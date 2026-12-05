@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
+import type { AgentInfo, Envelope } from "@/lib/protocol";
+import { applyEvents, initialAgentsState } from "@/store/agents";
 import {
+  candidateThreads,
   draftFrom,
   draftProblem,
   editOf,
@@ -58,5 +61,37 @@ describe("schedule picker", () => {
     expect(isScheduleShortcut(chord)).toBe(true);
     expect(isScheduleShortcut({ ...chord, metaKey: false })).toBe(false);
     expect(isScheduleShortcut({ ...chord, shiftKey: false })).toBe(false);
+  });
+});
+
+describe("candidateThreads", () => {
+  const thread = (id: string, runner?: string): AgentInfo => ({
+    id,
+    parentId: null,
+    rootId: id,
+    projectId: "p1",
+    kind: "thread",
+    title: id,
+    color: 0,
+    options: { model: "m", effort: "high", mode: "autoEdit" },
+    cwd: "/tmp",
+    branch: null,
+    forkedFrom: null,
+    createdAt: 0,
+    ...(runner && { runner }),
+  });
+  const envs: Envelope[] = [thread("here"), thread("there", "r_1")].map((agent, i) => ({
+    seq: i + 1,
+    agentId: agent.id,
+    at: i,
+    event: { type: "spawned", agent },
+  }));
+  const state = applyEvents(initialAgentsState, envs);
+  const ids = (runner: string | null) => candidateThreads(state, "p1", null, [], runner).map((a) => a.info.id).sort();
+
+  it("offers only threads on the scheduled thread's runner", () => {
+    expect(ids(null)).toEqual(["here", "there"]);
+    expect(ids("local")).toEqual(["here"]);
+    expect(ids("r_1")).toEqual(["there"]);
   });
 });

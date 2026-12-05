@@ -4,6 +4,9 @@ import { useDone } from "@/features/agents/done-store";
 import { useMentionableAgents } from "@/features/external/store";
 import { offerProjectModel } from "@/features/project/actions";
 import { recordModelUse } from "@/features/providers";
+import { RunnerLabel } from "@/features/runners/RunnerBadges";
+import { sendBlocked } from "@/features/runners/runners";
+import { useRunner } from "@/features/runners/store";
 import { api } from "@/lib/api";
 import type { AgentOptions } from "@/lib/protocol";
 import { finishedTurn, isActive, type AgentState } from "@/store/agents";
@@ -19,6 +22,8 @@ export function ThreadComposer({ agent, onSent }: { agent: AgentState; onSent?: 
   const setDraft = useDrafts((s) => s.setDraft);
   const externalAgents = useMentionableAgents(agent.info.projectId);
   const joined = useMemo(() => agent.participants.map((p) => p.id), [agent.participants]);
+  const runnerId = agent.info.runner;
+  const blocked = sendBlocked(useRunner(runnerId));
 
   const configure = async (options: AgentOptions) => {
     const previous = agent.info.options.model;
@@ -51,6 +56,8 @@ export function ThreadComposer({ agent, onSent }: { agent: AgentState; onSent?: 
       onDraftChange={(text) => setDraft(id, text)}
       steering={isActive(agent.status)}
       focusKey={restored}
+      runner={runnerId && <RunnerLabel runnerId={runnerId} />}
+      blocked={blocked}
     />
   );
 }

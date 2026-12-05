@@ -69,6 +69,10 @@ interface ComposerProps {
   mentions?: MentionConfig;
   /** Opens the schedule picker on ⌘⇧↵ (new threads only). */
   onSchedule?: () => void;
+  /** Where the agent runs: a picker for a new thread, a label for a remote one. After the options. */
+  runner?: ReactNode;
+  /** Why sending is off for now, e.g. the thread's runner is unreachable. The draft stays editable. */
+  blocked?: string | null;
 }
 
 export function Composer({
@@ -89,6 +93,8 @@ export function Composer({
   attachKey,
   mentions,
   onSchedule,
+  runner,
+  blocked = null,
 }: ComposerProps) {
   const [ownDraft, setOwnDraft] = useState("");
   const draft = controlledDraft ?? ownDraft;
@@ -119,7 +125,7 @@ export function Composer({
 
   const send = async (action: SendAction = steering ? mode : "steer", shareWith: string[] = []) => {
     const text = draft.trim();
-    if ((!text && attachments.length === 0) || sending || disabled) return;
+    if ((!text && attachments.length === 0) || sending || disabled || blocked) return;
     const unshared = mentions ? needingConsent(text, mentions.agents, [...mentions.joined, ...shareWith]) : [];
     if (unshared.length > 0) return setConsent({ agents: unshared, action });
     setConsent(null);
@@ -175,7 +181,7 @@ export function Composer({
     });
   };
 
-  const canSend = Boolean(draft.trim() || attachments.length > 0) && !sending && !disabled;
+  const canSend = Boolean(draft.trim() || attachments.length > 0) && !sending && !disabled && !blocked;
   const spinner = <Loader2 className="size-4 animate-spin" />;
 
   return (
@@ -227,6 +233,7 @@ export function Composer({
         <div className="@container flex items-center gap-1 px-2 pb-2">
           {attachKey && <AttachButton attachKey={attachKey} disabled={disabled} />}
           <OptionsBar options={options} onChange={onOptionsChange} context={context} />
+          {runner}
           <div className="ml-auto flex shrink-0 items-center gap-1">
             {accessory}
             {steering && (
@@ -238,7 +245,14 @@ export function Composer({
                 {submitLabel}
               </Button>
             ) : (
-              <Button size="icon" aria-label="Send" onClick={() => void send()} disabled={!canSend} className="size-8 rounded-lg">
+              <Button
+                size="icon"
+                aria-label={blocked ?? "Send"}
+                title={blocked ?? undefined}
+                onClick={() => void send()}
+                disabled={!canSend}
+                className="size-8 rounded-lg"
+              >
                 {sending ? spinner : <ArrowUp className="size-4" />}
               </Button>
             )}

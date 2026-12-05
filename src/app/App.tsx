@@ -7,6 +7,7 @@ import { OnboardingGate } from "@/features/onboarding/OnboardingGate";
 import { followProcessOutput } from "@/features/processes/output-store";
 import { followExternalAgents } from "@/features/external/store";
 import { followModelChanges } from "@/features/providers";
+import { followRunners } from "@/features/runners/store";
 import { DeleteArtifactDialog } from "@/features/artifacts/DeleteArtifactDialog";
 import { DiscardFileDialog } from "@/features/file-chat/DiscardFileDialog";
 import { ExtensionDialogs, ExtensionsPage, useExtensionsRuntime } from "@/features/extensions";
@@ -39,13 +40,21 @@ export function App() {
     let cancelled = false;
     const stopClosingDeleted = followDeletedAgents();
     const stopClosingExtensionPanels = followTurnedOffExtensions();
-    Promise.all([useWorkspace.getState().load(), startSync(notifyOnEvent), followModelChanges(), followProcessOutput(), followExternalAgents()])
-      .then(([, unlistenAgents, unlistenModels, unlistenOutput, unlistenExternal]) => {
+    Promise.all([
+      useWorkspace.getState().load(),
+      startSync(notifyOnEvent),
+      followModelChanges(),
+      followProcessOutput(),
+      followExternalAgents(),
+      followRunners(),
+    ])
+      .then(([, unlistenAgents, unlistenModels, unlistenOutput, unlistenExternal, unlistenRunners]) => {
         const unlisten = () => {
           unlistenAgents();
           unlistenModels();
           unlistenOutput();
           unlistenExternal();
+          unlistenRunners();
         };
         if (cancelled) unlisten();
         else stop = unlisten;

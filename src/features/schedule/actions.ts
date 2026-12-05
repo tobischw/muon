@@ -1,7 +1,7 @@
 // Scheduled-thread commands, with a toast when one fails.
 import { toast } from "sonner";
 import { api } from "@/lib/api";
-import type { AgentId, AgentOptions, ProjectId, ScheduleEdit } from "@/lib/protocol";
+import type { AgentId, AgentOptions, ProjectId, RunnerId, ScheduleEdit } from "@/lib/protocol";
 import { editOf, triggerOf, type ScheduleDraft } from "./picker";
 
 async function attempt<T>(failure: string, run: () => Promise<T>): Promise<T | undefined> {
@@ -13,10 +13,13 @@ async function attempt<T>(failure: string, run: () => Promise<T>): Promise<T | u
   }
 }
 
-/** Schedules a new thread from the picker; resolves to its id, or throws so the picker stays open. */
-export function scheduleThread(projectId: ProjectId, draft: ScheduleDraft, options: AgentOptions): Promise<AgentId> {
+/**
+ * Schedules a new thread from the picker; resolves to its id, or throws so the picker stays open.
+ * `target`: the runner it runs on; null for the default.
+ */
+export function scheduleThread(projectId: ProjectId, draft: ScheduleDraft, options: AgentOptions, target: RunnerId | null = null): Promise<AgentId> {
   const title = draft.title.trim() || null;
-  return api.scheduleThread(projectId, { prompt: draft.prompt.trim(), trigger: triggerOf(draft), title, options });
+  return api.scheduleThread(projectId, { prompt: draft.prompt.trim(), trigger: triggerOf(draft), title, options }, target);
 }
 
 export function updateSchedule(threadId: AgentId, draft: ScheduleDraft): Promise<void> {

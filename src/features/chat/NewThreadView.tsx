@@ -5,9 +5,12 @@ import { useMentionableAgents } from "@/features/external/store";
 import { showFileChanges } from "@/features/file-chat/actions";
 import { newThreadOptions } from "@/features/project/default-model";
 import { api } from "@/lib/api";
-import type { AgentId, AttachmentUpload, ProjectId } from "@/lib/protocol";
+import type { AgentId, AttachmentUpload, ProjectId, RunnerId } from "@/lib/protocol";
 import { useWorkspace } from "@/store/workspace";
 import { recordModelUse } from "@/features/providers";
+import { RunnerPicker } from "@/features/runners/RunnerPicker";
+import { defaultRunnerId } from "@/features/runners/runners";
+import { useRunners } from "@/features/runners/store";
 import { FileDropZone } from "./attachments/FileDropZone";
 import { newThreadKey } from "./attachments/store";
 import { Composer } from "./Composer";
@@ -41,10 +44,13 @@ export function NewThreadView({ projectId, newProject, onNewProjectChange, onCre
   const setDraft = useDrafts((s) => s.setDraft);
   const externalAgents = useMentionableAgents(projectId);
   const [scheduling, setScheduling] = useState(false);
+  // Null until picked: the engine then uses `runners.defaultTarget`, which the picker shows.
+  const [target, setTarget] = useState<RunnerId | null>(null);
+  const defaultTarget = useRunners((s) => defaultRunnerId(s.list));
   if (!options) return null;
 
   const start = async (prompt: string, _action: SendAction, attachments: AttachmentUpload[], shareWith: string[], focusFile: string | null) => {
-    const threadId = await api.createThread(projectId, prompt, options, attachments, shareWith, focusFile);
+    const threadId = await api.createThread(projectId, prompt, options, attachments, shareWith, focusFile, target);
     recordModelUse(options.model);
     onCreated(threadId);
     if (focusFile) showFileChanges(threadId, focusFile);
@@ -75,6 +81,7 @@ export function NewThreadView({ projectId, newProject, onNewProjectChange, onCre
           placeholder="Describe a task"
           mentions={newThreadMentions(externalAgents)}
           onSchedule={() => setScheduling(true)}
+          runner={<RunnerPicker value={target ?? defaultTarget} onChange={setTarget} />}
           accessory={<ScheduleButton onClick={() => setScheduling(true)} />}
         />
       )}
@@ -82,10 +89,11 @@ export function NewThreadView({ projectId, newProject, onNewProjectChange, onCre
         <ScheduleDialog
           projectId={projectId}
           initial={emptyDraft(draft)}
+          runner={{ value: target ?? defaultTarget, onChange: setTarget }}
           heading="Schedule a thread"
           submitLabel="Schedule"
           onSubmit={async (picked) => {
-            const threadId = await scheduleThread(projectId, picked, options);
+            const threadId = await scheduleThread(projectId, picked, options, target);
             setDraft(attachKey, "");
             onCreated(threadId);
           }}

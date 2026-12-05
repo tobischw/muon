@@ -7,6 +7,8 @@ import { EXTERNAL_AGENTS, EXTERNAL_AGENTS_TERMS } from "@/features/external/sett
 import { McpServersSection } from "@/features/project/McpServersSection";
 import { MCP_SERVERS, MCP_SERVERS_TERMS } from "@/features/project/settings";
 import { PROVIDERS, PROVIDERS_TERMS, ProvidersSection } from "@/features/providers";
+import { RunnersSection } from "@/features/runners/RunnersSection";
+import { RUNNERS, RUNNERS_TERMS } from "@/features/runners/settings";
 import { ThemeButton } from "@/features/themes/ThemeButton";
 import type { JsonValue, Preferences, SettingSpec } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
@@ -25,6 +27,7 @@ const VIEW_SECTIONS = [
   { name: PROVIDERS, terms: PROVIDERS_TERMS, View: ProvidersSection },
   { name: EXTERNAL_AGENTS, terms: EXTERNAL_AGENTS_TERMS, View: ExternalAgentsSection },
   { name: MCP_SERVERS, terms: MCP_SERVERS_TERMS, View: McpServersSection },
+  { name: RUNNERS, terms: RUNNERS_TERMS, View: RunnersSection },
 ];
 /** Categories listed as settings rows: a view section shows its own category's settings itself (e.g. `externalAgents.disabled` as switches). */
 const listedAsSettings = (group: SettingGroup) => !VIEW_SECTIONS.some((v) => v.name === group.category);
@@ -37,7 +40,7 @@ const APPEARANCE = "Appearance";
 /** The headings of the category nav and the order under each. Extensions add their categories at the end. */
 const NAV_SECTIONS: NavSection[] = [
   { title: "Agents", categories: [AGENTS_AND_MODELS, PROVIDERS, EXTERNAL_AGENTS, "Instructions", "Context", "Writing", "Permissions", "Tools"] },
-  { title: "Connections", categories: [MCP_SERVERS] },
+  { title: "Connections", categories: [MCP_SERVERS, RUNNERS] },
   { title: "Workspace", categories: ["Threads", "Projects"] },
   { title: "Interface", categories: [APPEARANCE, "Editor", "Notifications"] },
   { title: EXTENSIONS_SECTION, categories: ["Marketplace"] },

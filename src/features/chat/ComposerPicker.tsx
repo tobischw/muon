@@ -36,18 +36,20 @@ interface PickerProps {
   /** Stands in for the label when the toolbar's `@container` is narrower than `compactBelow`. */
   icon?: LucideIcon;
   compactBelow?: keyof typeof COMPACT;
+  /** Shows the icon beside the label too, where the label alone wouldn't say what it is. */
+  keepIcon?: boolean;
   align?: "start" | "end";
   children: ReactNode;
 }
 
 /** A toolbar dropdown: the current value as the trigger, the choices under a small heading. */
-export function Picker({ label, heading, icon: Icon, compactBelow = "md", align = "start", children }: PickerProps) {
+export function Picker({ label, heading, icon: Icon, compactBelow = "md", keepIcon = false, align = "start", children }: PickerProps) {
   const compact = COMPACT[compactBelow];
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <PickerTrigger title={`${heading}: ${label}`}>
-          {Icon && <Icon className={cn("size-4", compact.icon)} />}
+          {Icon && <Icon className={cn("size-4", !keepIcon && compact.icon)} />}
           <span className={cn(Icon && compact.label)}>{label}</span>
         </PickerTrigger>
       </DropdownMenuTrigger>

@@ -6,6 +6,7 @@ import { isPendingSchedule } from "@/features/schedule/schedule";
 import { SchedulePlan } from "@/features/schedule/SchedulePlan";
 import { RunningBar } from "@/features/processes/RunningBar";
 import { PinnedWidgets } from "@/features/widgets/PinnedWidgets";
+import { RunnerNotice } from "@/features/runners/RunnerNotice";
 import { DoneBanner } from "./DoneBanner";
 import { FileDropZone } from "./attachments/FileDropZone";
 import { DonePrompt } from "./DonePrompt";
@@ -44,6 +45,7 @@ const AgentViewOf = memo(function AgentViewOf({ agent, onSent }: { agent: AgentS
           <Transcript agent={agent} />
         </TranscriptAgentContext>
         <TaskDock agent={agent} />
+        <RunnerNotice runnerId={agent.info.runner} />
         {agent.info.kind === "subagent" ? (
           <SubagentComposer agent={agent} />
         ) : (

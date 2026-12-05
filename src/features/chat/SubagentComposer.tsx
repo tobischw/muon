@@ -1,4 +1,6 @@
 import { toast } from "sonner";
+import { sendBlocked } from "@/features/runners/runners";
+import { useRunner } from "@/features/runners/store";
 import { api } from "@/lib/api";
 import type { AgentOptions } from "@/lib/protocol";
 import { isActive, type AgentState } from "@/store/agents";
@@ -13,6 +15,7 @@ export function SubagentComposer({ agent }: { agent: AgentState }) {
   const draft = useDrafts((s) => s.drafts[id] ?? "");
   const restored = useDrafts((s) => s.restored[id] ?? 0);
   const setDraft = useDrafts((s) => s.setDraft);
+  const blocked = sendBlocked(useRunner(agent.info.runner));
   if (isActive(agent.status)) {
     return (
       <div className="flex items-center justify-center gap-2 border-t px-6 py-2 text-sm text-muted-foreground">
@@ -40,6 +43,7 @@ export function SubagentComposer({ agent }: { agent: AgentState }) {
         draft={draft}
         onDraftChange={(text) => setDraft(id, text)}
         focusKey={restored}
+        blocked={blocked}
       />
     </div>
   );

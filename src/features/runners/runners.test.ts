@@ -1,0 +1,116 @@
+import { describe, expect, it } from "vitest";
+import type { RunnerSummary } from "@/lib/protocol";
+import {
+  addFormProblem,
+  connectionNotice,
+  defaultRunnerId,
+  NO_RUNNERS,
+  reduceRunners,
+  remoteRunners,
+  runnerName,
+  runnerTooltip,
+  sendBlocked,
+  type RunnersState,
+} from "./runners";
+
+const local: RunnerSummary = { id: "local", name: "This computer", url: "", local: true, isDefault: true, state: "connected" };
+const studio: RunnerSummary = { id: "r_1", name: "Studio", url: "http://127.0.0.1:7390", local: false, isDefault: false, state: "connected" };
+const box: RunnerSummary = { id: "r_2", name: "Box", url: "http://box:7390", local: false, isDefault: false, state: "connecting" };
+
+const loaded = (runners: RunnerSummary[]): RunnersState => reduceRunners(NO_RUNNERS, { type: "loaded", runners });
+
+describe("reduceRunners", () => {
+  it("keeps this Mac first", () => {
+    expect(loaded([studio, local]).list.map((r) => r.id)).toEqual(["local", "r_1"]);
+  });
+
+  it("replaces a runner's status in place", () => {
+    const state = reduceRunners(loaded([local, studio, box]), { type: "status", runner: { ...studio, state: "unreachable", error: "timed out" } });
+    expect(state.list.map((r) => [r.id, r.state])).toEqual([
+      ["local", "connected"],
+      ["r_1", "unreachable"],
+      ["r_2", "connecting"],
+    ]);
+  });
+
+  it("adds a runner it hasn't seen, after this Mac", () => {
+    const state = reduceRunners(loaded([local]), { type: "status", runner: studio });
+    expect(state.list.map((r) => r.id)).toEqual(["local", "r_1"]);
+  });
+
+  it("moves the default when a status says so", () => {
+    const state = reduceRunners(loaded([local, studio]), { type: "status", runner: { ...studio, isDefault: true } });
+    expect(state.list.filter((r) => r.isDefault).map((r) => r.id)).toEqual(["r_1"]);
+  });
+
+  it("sets the default", () => {
+    const state = reduceRunners(loaded([local, studio]), { type: "defaultSet", id: "r_1" });
+    expect(defaultRunnerId(state.list)).toBe("r_1");
+    expect(state.list.find((r) => r.local)?.isDefault).toBe(false);
+  });
+
+  it("falls back to this Mac when the default runner is removed", () => {
+    const withDefault = reduceRunners(loaded([local, studio]), { type: "defaultSet", id: "r_1" });
+    const state = reduceRunners(withDefault, { type: "removed", id: "r_1" });
+    expect(state.list.map((r) => r.id)).toEqual(["local"]);
+    expect(defaultRunnerId(state.list)).toBe("local");
+  });
+});
+
+describe("runner helpers", () => {
+  it("lists remote runners only", () => {
+    expect(remoteRunners([local, studio, box]).map((r) => r.id)).toEqual(["r_1", "r_2"]);
+  });
+
+  it("defaults to this Mac before anything loads", () => {
+    expect(defaultRunnerId([])).toBe("local");
+  });
+
+  it("calls the local runner this Mac", () => {
+    expect(runnerName(local)).toBe("This Mac");
+    expect(runnerName(studio)).toBe("Studio");
+  });
+
+  it("says where a thread runs, and the state only when it isn't connected", () => {
+    expect(runnerTooltip(studio)).toBe("Runs on Studio");
+    expect(runnerTooltip({ ...studio, state: "authFailed" })).toBe("Runs on Studio · Token refused");
+  });
+});
+
+describe("sendBlocked", () => {
+  it("allows sending to a connected runner or an unknown one", () => {
+    expect(sendBlocked(studio)).toBeNull();
+    expect(sendBlocked(undefined)).toBeNull();
+  });
+
+  it("says why otherwise", () => {
+    expect(sendBlocked({ ...studio, state: "unreachable" })).toBe("Studio is unreachable");
+    expect(sendBlocked({ ...studio, state: "authFailed" })).toBe("Studio refused the token");
+    expect(sendBlocked(box)).toBe("Connecting to Box");
+  });
+});
+
+describe("connectionNotice", () => {
+  it("is quiet while connected", () => {
+    expect(connectionNotice(studio)).toBeNull();
+  });
+
+  it("says the thread keeps running when the runner is unreachable", () => {
+    expect(connectionNotice({ ...studio, state: "unreachable" })).toEqual({
+      text: "Studio is unreachable. The thread keeps running there; updates resume when it's back.",
+      repair: false,
+    });
+  });
+
+  it("points to pairing again when the token is refused", () => {
+    expect(connectionNotice({ ...studio, state: "authFailed" })?.repair).toBe(true);
+  });
+});
+
+describe("addFormProblem", () => {
+  it("wants an http(s) URL and a token", () => {
+    expect(addFormProblem("127.0.0.1:7390", "t")).toBe("Enter the runner's http:// or https:// URL");
+    expect(addFormProblem("http://127.0.0.1:7390", " ")).toBe("Paste the token `muon-runner pair` printed");
+    expect(addFormProblem(" https://studio.tail.ts.net ", "abc")).toBeNull();
+  });
+});

@@ -5,7 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import type { AgentId, ProjectId, WaitFor } from "@/lib/protocol";
+import { RunnerPicker } from "@/features/runners/RunnerPicker";
+import type { AgentId, ProjectId, RunnerId, WaitFor } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
 import { useAgents } from "@/store/agents-store";
 import { candidateThreads, draftProblem, filterByTitle, nextHour, toggleThread, type ScheduleDraft } from "./picker";
@@ -21,6 +22,8 @@ interface ScheduleDialogProps {
   /** Throws to keep the dialog open (with the error shown). */
   onSubmit: (draft: ScheduleDraft) => Promise<void>;
   onClose: () => void;
+  /** Where a new thread runs, when it's being created; it can only wait for threads there. */
+  runner?: { value: RunnerId; onChange: (id: RunnerId) => void };
 }
 
 const WAIT_FOR: { value: WaitFor; label: string }[] = [
@@ -29,13 +32,13 @@ const WAIT_FOR: { value: WaitFor; label: string }[] = [
 ];
 
 /** Picks what a scheduled thread waits for: threads to finish, a time, or both. */
-export function ScheduleDialog({ projectId, exclude = null, initial, heading, submitLabel, onSubmit, onClose }: ScheduleDialogProps) {
+export function ScheduleDialog({ projectId, exclude = null, initial, heading, submitLabel, onSubmit, onClose, runner }: ScheduleDialogProps) {
   const [draft, setDraft] = useState(initial);
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const agents = useAgents((s) => s.agents);
-  const candidates = useAgents(useShallow((s) => candidateThreads(s, projectId, exclude, initial.threadIds)));
+  const candidates = useAgents(useShallow((s) => candidateThreads(s, projectId, exclude, initial.threadIds, runner?.value ?? null)));
   const shown = useMemo(() => filterByTitle(candidates, query), [candidates, query]);
   const problem = draftProblem(draft);
 
@@ -136,6 +139,20 @@ export function ScheduleDialog({ projectId, exclude = null, initial, heading, su
             </>
           )}
         </section>
+        {runner && (
+          // A container, so the picker shows the runner's name rather than only its icon.
+          <section className="@container">
+            <RunnerPicker
+              label="Runs on"
+              value={runner.value}
+              onChange={(id) => {
+                runner.onChange(id);
+                // Threads picked on the other runner can't be waited for from this one.
+                if (id !== runner.value) setDraft({ ...draft, threadIds: [] });
+              }}
+            />
+          </section>
+        )}
         <DialogFooter className="items-center">
           <span className={cn("mr-auto text-sm", error ? "text-status-failed" : "text-muted-foreground")}>{error ?? problem}</span>
           <Button variant="ghost" onClick={onClose} disabled={saving}>

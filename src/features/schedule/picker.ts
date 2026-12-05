@@ -1,5 +1,5 @@
 // The schedule picker's state: which threads to wait for and when. Pure.
-import type { AgentId, ProjectId, ScheduleCondition, ScheduleEdit, WaitFor } from "@/lib/protocol";
+import { LOCAL_RUNNER, type AgentId, type ProjectId, type RunnerId, type ScheduleCondition, type ScheduleEdit, type WaitFor } from "@/lib/protocol";
 import { selectThreads, type AgentState, type AgentsState } from "@/store/agents";
 import { dependencyIds, triggerTime } from "./schedule";
 
@@ -60,19 +60,22 @@ export function toggleThread(draft: ScheduleDraft, id: AgentId): ScheduleDraft {
 
 /**
  * Threads it can wait for: the project's threads and forks outside Done (plus those in `keep`,
- * already picked), newest first, minus `exclude`.
+ * already picked), newest first, minus `exclude`. With a `runner`, only threads on it: a runner's
+ * scheduler can't see threads on other machines.
  */
 export function candidateThreads(
   state: AgentsState,
   projectId: ProjectId,
   exclude: AgentId | null,
   keep: readonly AgentId[] = [],
+  runner: RunnerId | null = null,
 ): AgentState[] {
   return selectThreads(state, projectId).filter(
     (a) =>
       a.info.id !== exclude &&
       (!a.archived || keep.includes(a.info.id)) &&
-      (a.info.kind === "thread" || a.info.kind === "fork"),
+      (a.info.kind === "thread" || a.info.kind === "fork") &&
+      (runner === null || (a.info.runner ?? LOCAL_RUNNER) === runner),
   );
 }
 
