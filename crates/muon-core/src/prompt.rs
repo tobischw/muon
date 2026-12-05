@@ -89,7 +89,7 @@ file. Don't re-read what you already have: an unchanged range comes back as \"un
 
 const COMMIT_GUIDANCE: &str = " Commit your work on this branch as you go: after each logical step that works, run \
 `git add -A && git commit -m \"<message>\"` with a short imperative message that says what changed and, when it \
-isn't obvious, why. Never push, and never rewrite history (no amend, rebase or reset of commits).";
+isn't obvious, why. Never rewrite history (no amend, rebase or reset of commits).";
 
 const SUBAGENT_COMMIT_GUIDANCE: &str =
     " Don't commit: the agent that started you commits the work on this branch.";
