@@ -4,7 +4,8 @@
 //!
 //! Anyone who can commit to the repository can edit these files, so a file's
 //! hooks run only after the user approves them for the project. A decision
-//! covers the `hooks` value exactly as written: if it changes, Muon asks again.
+//! covers the `hooks` value exactly as written, and the repository's scripts
+//! its commands name ([`scripts`]): if either changes, Muon asks again.
 
 use std::path::Path;
 use std::time::Duration;
@@ -12,6 +13,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::scripts::{self, Scripts};
 use super::{DEFAULT_TIMEOUT, HookAction, HookOrigin, HookSpec, MAX_TIMEOUT};
 use crate::extensions::claude_matcher;
 use crate::mcp::project_file::Approval;
@@ -37,6 +39,9 @@ pub struct HookFileDecision {
     pub file: String,
     /// The `hooks` value the user saw.
     pub definition: Value,
+    /// The scripts its commands name, as they were.
+    #[serde(default, skip_serializing_if = "Scripts::is_empty")]
+    pub scripts: Scripts,
     pub approved: bool,
 }
 
@@ -46,15 +51,16 @@ pub struct ProjectHookFile {
     /// Relative to the project, e.g. `.claude/settings.json`.
     pub file: String,
     pub definition: Value,
+    /// Every script its hooks' commands name.
+    pub scripts: Scripts,
     pub specs: Vec<HookSpec>,
 }
 
 impl ProjectHookFile {
     pub fn approval(&self, decisions: &[HookFileDecision]) -> Approval {
-        match decisions
-            .iter()
-            .find(|d| d.file == self.file && d.definition == self.definition)
-        {
+        match decisions.iter().find(|d| {
+            d.file == self.file && d.definition == self.definition && d.scripts == self.scripts
+        }) {
             Some(decision) if decision.approved => Approval::Approved,
             Some(_) => Approval::Denied,
             None => Approval::Pending,
@@ -84,6 +90,7 @@ pub fn decide(decisions: &mut Vec<HookFileDecision>, file: &ProjectHookFile, app
     decisions.push(HookFileDecision {
         file: file.file.clone(),
         definition: file.definition.clone(),
+        scripts: file.scripts.clone(),
         approved,
     });
 }
@@ -100,10 +107,12 @@ pub fn read(project: &Path) -> Vec<ProjectHookFile> {
                 return None;
             };
             let definition = root.remove("hooks")?;
-            let specs = specs(&definition, *names);
+            let specs = specs(project, &definition, *names);
+            let scripts = specs.iter().flat_map(|s| s.scripts.clone()).collect();
             (!specs.is_empty()).then(|| ProjectHookFile {
                 file: (*file).to_owned(),
                 definition,
+                scripts,
                 specs,
             })
         })
@@ -118,9 +127,10 @@ struct Group {
     hooks: Vec<Value>,
 }
 
-/// The command hooks in a `hooks` value. Events and hook types Muon doesn't
-/// have (`PreCompact`, `"type": "prompt"`) are left out.
-fn specs(definition: &Value, names: ToolNames) -> Vec<HookSpec> {
+/// The command hooks in a `hooks` value, with the scripts in `project` they
+/// name. Events and hook types Muon doesn't have (`PreCompact`,
+/// `"type": "prompt"`) are left out.
+fn specs(project: &Path, definition: &Value, names: ToolNames) -> Vec<HookSpec> {
     let Some(events) = definition.as_object() else {
         return Vec::new();
     };
@@ -160,6 +170,7 @@ fn specs(definition: &Value, names: ToolNames) -> Vec<HookSpec> {
                     env: Vec::new(),
                     timeout,
                     fail_closed: None,
+                    scripts: scripts::referenced(project, [command]),
                 });
             }
         }

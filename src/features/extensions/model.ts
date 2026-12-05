@@ -40,8 +40,19 @@ export function isHighRisk(group: CapabilityGroup): group is Exclude<CapabilityG
 
 export interface CapabilityItem {
   capability: Capability;
-  /** Not granted to the installed version: an update adds it. */
+  /** Not granted to the installed version: an update adds or changes it. */
   isNew: boolean;
+}
+
+/** `mcp:fetch#1a2b…` → `mcp:fetch`: a capability id without the hash of its details. */
+export function baseId(id: string): string {
+  return id.split("#")[0];
+}
+
+/** The label an update's capability gets: "Changed" when the installed version has it with other details. */
+export function capabilityMark(item: CapabilityItem): "New" | "Changed" | null {
+  if (!item.isNew) return null;
+  return item.capability.previousDetail != null ? "Changed" : "New";
 }
 
 export interface CapabilitySection {
@@ -52,14 +63,15 @@ export interface CapabilitySection {
 
 /**
  * Capabilities grouped by risk, highest first, empty groups left out. Ids in `newIds` are marked
- * new and lead their group, so an update's additions are the first thing read.
+ * new and lead their group, so an update's additions are the first thing read. An id without its
+ * detail hash (`mcp:fetch`, as a marketplace index lists it) marks that capability whatever its hash.
  */
 export function groupCapabilities(capabilities: readonly Capability[], newIds: readonly string[] = []): CapabilitySection[] {
   const fresh = new Set(newIds);
   return CAPABILITY_GROUPS.flatMap((group) => {
     const items = capabilities
       .filter((capability) => capability.group === group)
-      .map((capability) => ({ capability, isNew: fresh.has(capability.id) }))
+      .map((capability) => ({ capability, isNew: fresh.has(capability.id) || fresh.has(baseId(capability.id)) }))
       .sort((a, b) => Number(b.isNew) - Number(a.isNew));
     return items.length > 0 ? [{ group, title: CAPABILITY_GROUP_TITLE[group], items }] : [];
   });
@@ -90,15 +102,22 @@ function joinWithAnd(items: readonly string[]): string {
   return `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 }
 
-/** What an update adds: the capabilities whose ids the installed version wasn't granted. */
-export function addedCapabilities(capabilities: readonly Capability[], newIds: readonly string[]): Capability[] {
+/** What an update asks about again, e.g. "1 new capability and 2 changed capabilities", or null for nothing. */
+export function updateChanges(capabilities: readonly Capability[], newIds: readonly string[]): string | null {
   const fresh = new Set(newIds);
-  return capabilities.filter((c) => fresh.has(c.id));
+  const asked = capabilities.filter((c) => fresh.has(c.id));
+  const changed = asked.filter((c) => c.previousDetail != null).length;
+  const added = asked.length - changed;
+  const parts = [
+    added > 0 ? plural(added, "new capability", "new capabilities") : null,
+    changed > 0 ? plural(changed, "changed capability", "changed capabilities") : null,
+  ].filter((part) => part !== null);
+  return parts.length > 0 ? parts.join(" and ") : null;
 }
 
 /**
  * Whether installing needs the user's consent. A fresh install always asks; an update asks only
- * when it adds a capability.
+ * when it adds a capability or changes one (another command, matcher or host).
  */
 export function needsConsent(plan: { replaces: string | null; newPermissions: readonly string[] }): boolean {
   return plan.replaces === null || plan.newPermissions.length > 0;

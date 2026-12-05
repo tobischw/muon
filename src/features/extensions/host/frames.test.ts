@@ -13,6 +13,10 @@ const m = vi.hoisted(() => ({
   onTheme: null as ((theme: unknown) => void) | null,
   onPrefs: null as ((state: unknown, previous: unknown) => void) | null,
   agents: {} as Record<string, unknown>,
+  onProjects: null as ((state: unknown, previous: unknown) => void) | null,
+  /** Projects each extension is on in; every frame sees project "p" unless a test says otherwise. */
+  scopes: {} as Record<string, ReadonlySet<string>>,
+  forgetScopes: vi.fn(),
 }));
 vi.mock("@/lib/api", () => ({
   api,
@@ -25,7 +29,17 @@ vi.mock("@/features/preferences/store", () => ({
   usePreferences: { subscribe: (fn: (state: unknown, previous: unknown) => void) => ((m.onPrefs = fn), () => (m.onPrefs = null)) },
 }));
 vi.mock("@/store/agents-store", () => ({ useAgents: { getState: () => ({ agents: m.agents }) } }));
-vi.mock("@/store/workspace", () => ({ useWorkspace: { getState: () => ({ models: [] }) } }));
+vi.mock("@/store/workspace", () => ({
+  useWorkspace: {
+    getState: () => ({ models: [] }),
+    subscribe: (fn: (state: unknown, previous: unknown) => void) => ((m.onProjects = fn), () => (m.onProjects = null)),
+  },
+}));
+vi.mock("./project-scope", () => ({
+  inScope: (scope: ReadonlySet<string> | undefined, project: string) => scope?.has(project) ?? false,
+  knownProjectScope: (id: string) => m.scopes[id] ?? new Set(["p"]),
+  forgetProjectScopes: m.forgetScopes,
+}));
 vi.mock("./agent-summary", () => ({
   // Text needs transcripts:read; everything else goes to every subscriber.
   toEventLite: (event: { type: string }, _agent: unknown, _models: unknown, transcripts: boolean) =>
@@ -59,6 +73,7 @@ const add = (frame: Fake) => {
 beforeEach(() => {
   vi.clearAllMocks();
   m.agents = {};
+  m.scopes = {};
   useExtensionHost.setState({ statusTexts: {}, commands: [], startedMains: {} });
 });
 
@@ -194,7 +209,7 @@ describe("followHostEvents", () => {
   });
 
   it("sends agent events only to subscribers, and text only with transcripts:read", async () => {
-    m.agents = { a1: {} };
+    m.agents = { a1: { info: { projectId: "p" } } };
     const plain = fakeFrame("e.plain", "panel", ["agents:read"]);
     const reader = fakeFrame("e.reader", "panel", ["agents:read", "transcripts:read"]);
     const quiet = fakeFrame("e.quiet", "panel", ["agents:read"]);
@@ -220,8 +235,29 @@ describe("followHostEvents", () => {
     expect(plain.emit).toHaveBeenCalledTimes(1);
   });
 
+  it("sends agent events only of projects the extension is on in", async () => {
+    m.agents = { a1: { info: { projectId: "p" } }, b1: { info: { projectId: "q" } } };
+    m.scopes = { "e.scoped": new Set(["q"]) };
+    const frame = fakeFrame("e.scoped", "panel", ["agents:read"]);
+    add(frame);
+    frames.setAgentSubscription(frame.bridge, true);
+    m.onAgent!(envelope("a1", "status"));
+    m.onAgent!(envelope("b1", "error"));
+    await tick();
+    expect(frame.emit.mock.calls).toEqual([["agentEvent", { type: "error" }]]);
+  });
+
+  it("asks again which projects extensions are on in when extensions or projects change", () => {
+    m.onEngine!({ type: "extensionsChanged", generation: 2 } as EngineEvent);
+    const projects: unknown[] = [];
+    m.onProjects!({ projects }, { projects });
+    expect(m.forgetScopes).toHaveBeenCalledTimes(1);
+    m.onProjects!({ projects: [] }, { projects: [{}] });
+    expect(m.forgetScopes).toHaveBeenCalledTimes(2);
+  });
+
   it("stops sending agent events to a frame once it's removed", async () => {
-    m.agents = { a1: {} };
+    m.agents = { a1: { info: { projectId: "p" } } };
     const frame = fakeFrame("e.removed", "panel");
     const remove = add(frame);
     frames.setAgentSubscription(frame.bridge, true);

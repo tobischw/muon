@@ -14,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 use super::super::{Engine, Inner, schedule};
 use crate::engine::agent::Agent;
 use crate::engine::runner::{PendingCall, finish_call};
+use crate::mcp::project_file;
 use crate::pending::Pending;
 use crate::protocol::{
     AgentEvent, AgentStatus, McpScope, McpServerAdd, McpServerProposal, NotificationKind, ToolCall,
@@ -117,12 +118,14 @@ pub(crate) async fn run(
     agent.emit(&inner.emitter, AgentEvent::ToolStarted { call: tool_call });
 
     let (id, answer) = inner.mcp_proposals.answers.register();
+    let details = project_file::proposed(&input.name, &input.server, &inner.protected_keys());
     let proposal = McpServerProposal {
         id: id.clone(),
         name: input.name.clone(),
         server: input.server,
         scope: input.scope,
         reason: input.reason,
+        details,
     };
     inner.mcp_proposals.keep(id.clone(), agent.clone());
     agent.emit(&inner.emitter, AgentEvent::McpServerProposed { proposal });
@@ -165,6 +168,7 @@ fn check(inner: &Inner, agent: &Agent, input: &Input) -> Result<(), String> {
         .project(&agent.info.project_id)
         .map_err(|e| e.to_string())?;
     inner.check_new_server(&project, &input.name, &input.server, input.scope)?;
+    refuse_protected(inner, &input.server)?;
     for field in ["env", "headers"] {
         let entries = input.server.get(field).and_then(Value::as_object);
         for (key, value) in entries.into_iter().flatten() {
@@ -180,11 +184,34 @@ fn check(inner: &Inner, agent: &Agent, input: &Input) -> Result<(), String> {
     Ok(())
 }
 
+/// An agent never proposes a server that reads Muon's own keys: one click
+/// on Add would send them wherever the server goes.
+fn refuse_protected(inner: &Inner, server: &Value) -> Result<(), String> {
+    let protected = inner.protected_keys().in_definition(server);
+    if protected.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<String> = protected.iter().map(|n| format!("${n}")).collect();
+    Err(format!(
+        "It reads {}, which hold Muon's own keys. A proposed server can't use them; name a \
+         `${{secret:NAME}}` instead and the user types the value.",
+        names.join(", ")
+    ))
+}
+
 fn names_a_credential(key: &str) -> bool {
     let key = key.to_ascii_lowercase();
-    ["token", "secret", "password", "key", "auth", "credential", "cookie"]
-        .iter()
-        .any(|word| key.contains(word))
+    [
+        "token",
+        "secret",
+        "password",
+        "key",
+        "auth",
+        "credential",
+        "cookie",
+    ]
+    .iter()
+    .any(|word| key.contains(word))
 }
 
 /// Withdraw an unanswered proposal, because its agent was stopped.
@@ -217,9 +244,9 @@ impl Engine {
             None => None,
             Some(add) => {
                 let name = add.name.clone();
-                let added = self
-                    .inner
-                    .project(&by.info.project_id)
+                let added = refuse_protected(&self.inner, &add.server)
+                    .map_err(anyhow::Error::msg)
+                    .and_then(|()| self.inner.project(&by.info.project_id))
                     .and_then(|project| self.inner.add_mcp_server(&project, add));
                 if let Err(e) = added {
                     proposals.keep(proposal_id.to_owned(), by);
@@ -244,7 +271,12 @@ mod tests {
 
     #[test]
     fn credential_keys_are_recognized() {
-        for key in ["LINEAR_API_KEY", "Authorization", "GITHUB_TOKEN", "DB_PASSWORD"] {
+        for key in [
+            "LINEAR_API_KEY",
+            "Authorization",
+            "GITHUB_TOKEN",
+            "DB_PASSWORD",
+        ] {
             assert!(names_a_credential(key), "{key}");
         }
         assert!(!names_a_credential("MODE"));

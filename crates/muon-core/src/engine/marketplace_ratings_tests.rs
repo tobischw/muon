@@ -1,6 +1,7 @@
 //! Star ratings end to end against a test server with the ratings API:
 //! summaries per source, `sort=rating`, and when Muon sends a rating and
-//! its install id (only on rating, only to a source that takes ratings).
+//! its client id (only on rating, only to a source that takes ratings, and
+//! a different one for each source).
 
 use std::sync::{Arc, Mutex};
 
@@ -58,7 +59,7 @@ fn serve_rated(server: &TestServer, entries: Vec<Value>) -> Arc<Mutex<Vec<Value>
 }
 
 #[tokio::test]
-async fn rates_on_the_install_source_with_a_random_install_id() {
+async fn rates_on_the_install_source_with_an_id_of_its_own_there() {
     let rated = TestServer::start().await;
     let plain = TestServer::start().await;
     let v1 = publish(&rated, &manifest("acme.paper", "1.0.0", false), &["theme"]);
@@ -125,6 +126,15 @@ async fn rates_on_the_install_source_with_a_random_install_id() {
         .await
         .unwrap();
     h.engine.extension_install(&plan.plan_id).await.unwrap();
+    // Installed but never rated: there's nothing to ask about.
+    assert_eq!(
+        h.engine
+            .my_extension_rating("acme.paper", Some("rated"))
+            .await
+            .unwrap(),
+        None
+    );
+    assert!(!install_id.exists() && !sent_mine());
     // The install source wins over the page's source.
     let summary = h
         .engine
@@ -132,8 +142,13 @@ async fn rates_on_the_install_source_with_a_random_install_id() {
         .await
         .unwrap();
     assert_eq!((summary.average, summary.count), (4.3, 3));
-    let client = std::fs::read_to_string(&install_id).unwrap();
+    let install = std::fs::read_to_string(&install_id).unwrap();
+    let client = posted.lock().unwrap()[0]["client"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     assert!(uuid::Uuid::parse_str(&client).is_ok(), "{client}");
+    assert_ne!(client, install.trim(), "the source gets an id of its own");
     assert_eq!(
         posted.lock().unwrap()[0],
         json!({ "stars": 5, "version": "1.0.0", "client": client })

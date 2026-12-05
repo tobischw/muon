@@ -111,7 +111,7 @@ impl ServerHandler for Fixture {
                 tool("image", "Return a picture."),
                 tool("fail", "Always fails."),
                 tool("crash", "Exit in the middle of the call."),
-                tool("peek", "Show the working directory and greeting."),
+                tool("peek", "Show the working directory, project and greeting."),
             ],
             ..Default::default()
         })
@@ -143,8 +143,9 @@ impl ServerHandler for Fixture {
             "peek" => {
                 let cwd = std::env::current_dir().unwrap();
                 let greeting = std::env::var("FIXTURE_GREETING").unwrap_or_default();
+                let project = std::env::var("MUON_PROJECT_DIR").unwrap_or_default();
                 CallToolResult::success(vec![ContentBlock::text(format!(
-                    "{}\n{greeting}",
+                    "{}\n{project}\n{greeting}",
                     cwd.display()
                 ))])
             }

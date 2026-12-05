@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Capability, ExtensionSummary, MarketplaceEntry, MarketplaceSourceSummary } from "@/lib/protocol";
 import {
-  addedCapabilities,
   capabilityHeadline,
+  capabilityMark,
   devConsentKey,
   devLinksAwaitingConsent,
   extensionState,
@@ -16,6 +16,7 @@ import {
   sourceLabel,
   sourceUrlProblem,
   trustNotice,
+  updateChanges,
   versionNote,
   withUpdates,
 } from "./model";
@@ -83,11 +84,30 @@ describe("groupCapabilities", () => {
     ]);
     expect(sections.flatMap((s) => s.items).filter((i) => i.isNew)).toHaveLength(1);
   });
+
+  it("matches an index's ids without detail hashes", () => {
+    const hashed = [cap("mcp:fetch#1a2b3c4d5e6f", "code"), cap("theme", "low")];
+    const items = groupCapabilities(hashed, ["mcp:fetch"]).flatMap((s) => s.items);
+    expect(items.map((i) => [i.capability.id, i.isNew])).toEqual([
+      ["mcp:fetch#1a2b3c4d5e6f", true],
+      ["theme", false],
+    ]);
+  });
 });
 
 describe("update diff", () => {
-  it("picks out what an update adds", () => {
-    expect(addedCapabilities(CAPABILITIES, ["mcp:fetch", "theme"]).map((c) => c.id)).toEqual(["theme", "mcp:fetch"]);
+  it("says what an update adds and changes", () => {
+    const changed = CAPABILITIES.map((c) => (c.id === "mcp:fetch" ? { ...c, previousDetail: "uvx old-fetch" } : c));
+    expect(updateChanges(changed, ["mcp:fetch", "theme"])).toBe("1 new capability and 1 changed capability");
+    expect(updateChanges(CAPABILITIES, ["mcp:fetch", "theme"])).toBe("2 new capabilities");
+    expect(updateChanges(CAPABILITIES, [])).toBeNull();
+  });
+
+  it("labels changed capabilities apart from new ones", () => {
+    const fetch = CAPABILITIES.find((c) => c.id === "mcp:fetch")!;
+    expect(capabilityMark({ capability: fetch, isNew: false })).toBeNull();
+    expect(capabilityMark({ capability: fetch, isNew: true })).toBe("New");
+    expect(capabilityMark({ capability: { ...fetch, previousDetail: "uvx old" }, isNew: true })).toBe("Changed");
   });
 
   it("asks for fresh installs and for updates that add capabilities only", () => {

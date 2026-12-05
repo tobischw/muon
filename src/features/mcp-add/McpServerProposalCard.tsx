@@ -52,7 +52,7 @@ export function McpServerProposalCard({ projectId, proposal, state, addedAs }: M
             <span className="text-muted-foreground"> · {scope}</span>
           </div>
           {proposal.reason && <p className="text-sm whitespace-pre-wrap text-muted-foreground">{proposal.reason}</p>}
-          <ServerSummary entry={entry} />
+          <ServerSummary entry={entry} details={proposal.details} />
           <SecretInputs names={needed} values={secrets} onChange={setSecrets} />
         </div>
       </div>

@@ -105,16 +105,15 @@ impl Engine {
         self.inner.providers().summaries()
     }
 
-    /// Save a provider's key; an empty key removes it.
+    /// Save a provider's key, for that provider of that extension only; an
+    /// empty key removes it.
     pub fn set_provider_key(&self, provider_id: &str, key: &str) -> Result<()> {
-        if self.inner.providers().summary(provider_id).is_none() {
+        let Some(slot) = self.inner.providers().key_slot(provider_id) else {
             bail!("There's no provider \"{provider_id}\"");
-        }
+        };
         self.inner.store.update_config(|config| match key.trim() {
-            "" => config.api_keys.remove(provider_id),
-            key => config
-                .api_keys
-                .insert(provider_id.to_owned(), key.to_owned()),
+            "" => config.api_keys.remove(&slot),
+            key => config.api_keys.insert(slot, key.to_owned()),
         })?;
         self.inner.reload_providers();
         self.inner.refresh_models(Some(provider_id));

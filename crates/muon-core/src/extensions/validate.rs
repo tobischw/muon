@@ -11,9 +11,14 @@ use regex::Regex;
 use serde_json::Value;
 
 use super::editor_themes::{self, EditorTheme, MAX_EDITOR_THEME_BYTES};
+use super::external_agents::ExternalAuth;
 use super::manifest::{self, Manifest, SettingDecl, SettingType};
 use super::subst;
-use super::{CODE_PERMISSIONS, HOOKS_PERMISSION_PREFIX, NETWORK_PERMISSION_PREFIX};
+use super::{
+    CODE_PERMISSIONS, ENV_PERMISSION_PREFIX, HOOKS_PERMISSION_PREFIX, NETWORK_PERMISSION_PREFIX,
+    USER_MCP,
+};
+use crate::mcp::project_file::{insecure_http, is_muon_key_name};
 use crate::protocol::{Activation, EnumOption, HookEvent, SettingKind};
 use crate::{permissions, preferences, skills};
 
@@ -113,6 +118,7 @@ static CSS_COLOR: LazyLock<Regex> =
     LazyLock::new(|| regex(r"^(#[0-9a-fA-F]{3,8}|(rgb|rgba|hsl|hsla|oklch)\([0-9.%,\s/+-]+\))$"));
 static HEX_COLOR: LazyLock<Regex> = LazyLock::new(|| regex(r"^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"));
 static NETWORK_ORIGIN: LazyLock<Regex> = LazyLock::new(|| regex(r"^(\*|https?://[^/\s?#]+)$"));
+static ENV_NAME: LazyLock<Regex> = LazyLock::new(|| regex(r"^[A-Za-z_][A-Za-z0-9_]*$"));
 
 /// Whether `name` may key an MCP server: tools are `mcp__<name>__<tool>`.
 pub(crate) fn is_server_name(name: &str) -> bool {
@@ -157,6 +163,19 @@ pub struct Header {
     pub description: Option<String>,
 }
 
+/// Who wrote an extension, which decides the ids and variables it may use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Author {
+    /// Shipped in the app's resources: may use the `muon.` publisher and
+    /// read Muon's own key variables.
+    Bundled,
+    /// Written by Muon for the user, like `user.mcp`, from definitions the
+    /// user added one by one.
+    Muon,
+    /// A publisher's, or a folder of the user's.
+    Other,
+}
+
 #[derive(Debug, Clone)]
 pub struct Failure {
     pub header: Header,
@@ -164,8 +183,8 @@ pub struct Failure {
 }
 
 /// Load the extension in `dir`. Only bundled extensions may use the `muon.`
-/// publisher.
-pub fn load(dir: &Path, bundled: bool) -> Result<Package, Failure> {
+/// publisher, and only Muon may write `user.mcp`.
+pub fn load(dir: &Path, author: Author) -> Result<Package, Failure> {
     let path = dir.join(manifest::FILE_NAME);
     let text = std::fs::read_to_string(&path).map_err(|e| Failure {
         header: Header::default(),
@@ -177,9 +196,16 @@ pub fn load(dir: &Path, bundled: bool) -> Result<Package, Failure> {
     })?;
     let mut check = Checker {
         root: dir,
+        author,
         problems: Vec::new(),
+        env: manifest
+            .permissions
+            .iter()
+            .filter_map(|p| p.strip_prefix(ENV_PERMISSION_PREFIX))
+            .map(str::to_owned)
+            .collect(),
     };
-    let package = check.package(manifest, bundled);
+    let package = check.package(manifest);
     if check.problems.is_empty() {
         Ok(package)
     } else {
@@ -209,7 +235,10 @@ fn header(text: &str) -> Header {
 
 struct Checker<'a> {
     root: &'a Path,
+    author: Author,
     problems: Vec<String>,
+    /// The environment variables the manifest declares it reads (`env:NAME`).
+    env: HashSet<String>,
 }
 
 impl Checker<'_> {
@@ -217,8 +246,8 @@ impl Checker<'_> {
         self.problems.push(format!("{field}: {message}"));
     }
 
-    fn package(&mut self, manifest: Manifest, bundled: bool) -> Package {
-        self.identity(&manifest, bundled);
+    fn package(&mut self, manifest: Manifest) -> Package {
+        self.identity(&manifest);
         let incompatible = self.engines(&manifest);
         let icon = self.icon(&manifest);
         let readme = self.document("readme", manifest.readme.as_deref(), "README.md");
@@ -235,6 +264,7 @@ impl Checker<'_> {
         let writing_styles = self.writing_styles(&manifest);
         let providers = self.providers(&manifest, &own_settings);
         self.mcp_servers(&manifest, &own_settings);
+        self.external_agents(&manifest, &own_settings);
         self.provider_tools(&manifest);
         self.commands(&manifest);
         self.settings(&manifest);
@@ -261,7 +291,8 @@ impl Checker<'_> {
         }
     }
 
-    fn identity(&mut self, m: &Manifest, bundled: bool) {
+    fn identity(&mut self, m: &Manifest) {
+        let bundled = self.author == Author::Bundled;
         if m.manifest_version != 1 {
             self.problem("manifestVersion", "must be 1");
         }
@@ -274,6 +305,11 @@ impl Checker<'_> {
             self.problem(
                 "id",
                 "the muon publisher is reserved for built-in extensions",
+            );
+        } else if m.id == USER_MCP && self.author != Author::Muon {
+            self.problem(
+                "id",
+                format!("{USER_MCP} is kept by Muon for the MCP servers you add"),
             );
         }
         if !m.supersedes.is_empty() && !bundled {
@@ -421,6 +457,17 @@ impl Checker<'_> {
                 if event != "*" && hook_event(event).is_none() {
                     self.problem(&field, format!("\"{event}\" isn't a hook event"));
                 }
+            } else if let Some(name) = permission.strip_prefix(ENV_PERMISSION_PREFIX) {
+                if !ENV_NAME.is_match(name) {
+                    self.problem(&field, format!("\"{name}\" isn't an environment variable"));
+                } else if self.author != Author::Bundled && is_muon_key_name(name) {
+                    self.problem(
+                        &field,
+                        format!(
+                            "${name} holds one of Muon's provider keys, which extensions can't read"
+                        ),
+                    );
+                }
             } else if !CODE_PERMISSIONS.contains(&permission.as_str()) {
                 self.problem(&field, format!("\"{permission}\" isn't a permission"));
             }
@@ -529,11 +576,24 @@ impl Checker<'_> {
             };
             // The provider loader checks the definition itself, after the
             // variables are substituted; here it only has to be JSON.
-            if let Err(e) = serde_json::from_str::<Value>(&text) {
-                self.problem(&field, format!("isn't valid JSON: {e}"));
-                continue;
-            }
+            let definition = match serde_json::from_str::<Value>(&text) {
+                Ok(definition) => definition,
+                Err(e) => {
+                    self.problem(&field, format!("isn't valid JSON: {e}"));
+                    continue;
+                }
+            };
             self.variables(&field, &text, own);
+            if definition
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| id.contains("${"))
+            {
+                self.problem(&format!("{field} id"), "can't use variables");
+            }
+            if let Some(name) = definition.pointer("/auth/env").and_then(Value::as_str) {
+                self.env_read(&format!("{field} auth.env"), name);
+            }
             files.push((file, text));
         }
         files
@@ -559,6 +619,11 @@ impl Checker<'_> {
                             &format!("{field}.url"),
                             "an http server needs an http(s) URL",
                         );
+                    }
+                    let url = server.url.as_deref().unwrap_or_default();
+                    let secrets = !server.headers.is_empty() || url.contains("${");
+                    if let Some(problem) = insecure_http(url, secrets) {
+                        self.problem(&format!("{field}.url"), problem);
                     }
                     if server.command.is_some()
                         || !server.args.is_empty()
@@ -1075,7 +1140,8 @@ impl Checker<'_> {
         }
     }
 
-    /// `${setting:…}` may only name the extension's own settings.
+    /// `${setting:…}` may only name the extension's own settings, and
+    /// `${env:…}` only variables the manifest declares.
     fn variables(&mut self, field: &str, text: &str, own: &HashSet<&str>) {
         for key in subst::setting_references(text) {
             if !own.contains(key) {
@@ -1083,6 +1149,47 @@ impl Checker<'_> {
                     field,
                     format!("${{setting:{key}}} isn't one of this extension's settings"),
                 );
+            }
+        }
+        for name in subst::env_references(text) {
+            self.env_read(field, name);
+        }
+    }
+
+    /// Reading the environment variable `name` needs `env:<name>` in
+    /// `permissions`, so consent shows it. Muon's own extensions and the
+    /// servers the user added to `user.mcp` (checked when added) don't.
+    fn env_read(&mut self, field: &str, name: &str) {
+        if self.author == Author::Other && !self.env.contains(name) {
+            self.problem(
+                field,
+                format!("reads ${name}; declare \"{ENV_PERMISSION_PREFIX}{name}\" in permissions"),
+            );
+        }
+    }
+
+    /// The variables external agents' URLs and credentials read.
+    fn external_agents(&mut self, m: &Manifest, own: &HashSet<&str>) {
+        for (i, agent) in m.contributes.external_agents.iter().enumerate() {
+            let field = format!("contributes.externalAgents[{i}]");
+            for url in agent.url.iter().chain(&agent.agent_card_url) {
+                self.variables(&field, url, own);
+            }
+            let texts: Vec<&String> = match &agent.auth {
+                Some(ExternalAuth::Env { var }) => {
+                    self.env_read(&format!("{field}.auth.var"), var);
+                    Vec::new()
+                }
+                Some(ExternalAuth::Bearer { token }) => token.iter().collect(),
+                Some(ExternalAuth::Header { name, value }) => vec![name, value],
+                Some(ExternalAuth::ApiKey { name, value, .. }) => {
+                    std::iter::once(name).chain(value).collect()
+                }
+                Some(ExternalAuth::Basic { credentials }) => credentials.iter().collect(),
+                Some(ExternalAuth::None) | None => Vec::new(),
+            };
+            for text in texts {
+                self.variables(&format!("{field}.auth"), text, own);
             }
         }
     }
@@ -1323,7 +1430,7 @@ mod tests {
         let mut manifest = base();
         change(&mut manifest, dir.path());
         std::fs::write(dir.path().join(manifest::FILE_NAME), manifest.to_string()).unwrap();
-        match load(dir.path(), false) {
+        match load(dir.path(), Author::Other) {
             Ok(_) => Vec::new(),
             Err(failure) => failure.problems,
         }
@@ -1332,10 +1439,31 @@ mod tests {
     #[test]
     fn the_base_extension_is_valid() {
         let dir = folder(&base());
-        let package = load(dir.path(), false).unwrap_or_else(|f| panic!("{:?}", f.problems));
+        let package =
+            load(dir.path(), Author::Other).unwrap_or_else(|f| panic!("{:?}", f.problems));
         assert_eq!(package.skills[0].name, "review");
         assert_eq!(package.instructions["a11y"], "Check focus and labels.");
         assert!(package.incompatible.is_none());
+    }
+
+    #[test]
+    fn declared_variables_and_local_http_are_fine() {
+        let mut manifest = base();
+        manifest["permissions"] = json!(["env:GITHUB_TOKEN"]);
+        manifest["contributes"]["mcpServers"]["gh"] =
+            json!({ "command": "x", "env": { "T": "${env:GITHUB_TOKEN}" } });
+        manifest["contributes"]["mcpServers"]["local"] = json!({ "type": "http", "url": "http://127.0.0.1:8080/mcp", "headers": { "X-Key": "k" } });
+        manifest["contributes"]["mcpServers"]["open"] =
+            json!({ "type": "http", "url": "http://mcp.acme.dev" });
+        let dir = folder(&manifest);
+        load(dir.path(), Author::Other).unwrap_or_else(|f| panic!("{:?}", f.problems));
+        // Muon checks the user's own servers when they're added.
+        manifest["id"] = json!("user.mcp");
+        manifest["permissions"] = json!([]);
+        manifest["contributes"] =
+            json!({ "mcpServers": { "gh": manifest["contributes"]["mcpServers"]["gh"] } });
+        let dir = folder(&manifest);
+        load(dir.path(), Author::Muon).unwrap_or_else(|f| panic!("{:?}", f.problems));
     }
 
     #[test]
@@ -1343,11 +1471,16 @@ mod tests {
         let mut manifest = base();
         manifest["engines"]["muon"] = json!(">=0.2.0 <0.4.0 || ^9");
         let dir = folder(&manifest);
-        let package = load(dir.path(), false).unwrap();
+        let package = load(dir.path(), Author::Other).unwrap();
         assert!(package.incompatible.unwrap().contains(">=0.2.0"));
         manifest["engines"]["muon"] = json!(">=0.1.0 <0.4.0");
         std::fs::write(dir.path().join(manifest::FILE_NAME), manifest.to_string()).unwrap();
-        assert!(load(dir.path(), false).unwrap().incompatible.is_none());
+        assert!(
+            load(dir.path(), Author::Other)
+                .unwrap()
+                .incompatible
+                .is_none()
+        );
     }
 
     #[test]
@@ -1743,6 +1876,75 @@ mod tests {
                 "isn't one of this extension's settings",
             ),
             (
+                "undeclared env variable",
+                set(
+                    "/contributes/mcpServers/fetch/args/0",
+                    json!("--token=${env:GITHUB_TOKEN}"),
+                ),
+                "reads $GITHUB_TOKEN; declare \"env:GITHUB_TOKEN\" in permissions",
+            ),
+            (
+                "env permission for a provider key",
+                set("/permissions", json!(["env:ANTHROPIC_API_KEY"])),
+                "$ANTHROPIC_API_KEY holds one of Muon's provider keys",
+            ),
+            (
+                "env permission for an AWS credential",
+                set("/permissions", json!(["env:AWS_SECRET_ACCESS_KEY"])),
+                "provider keys",
+            ),
+            (
+                "bad env permission",
+                set("/permissions", json!(["env:NOT-A-NAME"])),
+                "isn't an environment variable",
+            ),
+            (
+                "undeclared provider auth variable",
+                Box::new(|m: &mut Value, root: &Path| {
+                    std::fs::write(
+                        root.join("p.json"),
+                        r#"{ "id": "p", "auth": { "env": "P_KEY" } }"#,
+                    )
+                    .unwrap();
+                    m["contributes"]["providers"] = json!(["p.json"]);
+                }),
+                "auth.env: reads $P_KEY",
+            ),
+            (
+                "provider id from a variable",
+                Box::new(|m: &mut Value, root: &Path| {
+                    std::fs::write(
+                        root.join("p.json"),
+                        r#"{ "id": "${setting:webKit.notes}" }"#,
+                    )
+                    .unwrap();
+                    m["contributes"]["providers"] = json!(["p.json"]);
+                }),
+                "id: can't use variables",
+            ),
+            (
+                "undeclared external agent variable",
+                set(
+                    "/contributes/externalAgents",
+                    json!([{ "id": "a", "name": "A", "protocol": "a2a", "url": "https://a.dev",
+                             "auth": { "type": "env", "var": "A_TOKEN" } }]),
+                ),
+                "externalAgents[0].auth.var: reads $A_TOKEN",
+            ),
+            (
+                "credentials over plain http",
+                set(
+                    "/contributes/mcpServers/fetch",
+                    json!({ "type": "http", "url": "http://mcp.acme.dev", "headers": { "X-Key": "k" } }),
+                ),
+                "needs https",
+            ),
+            (
+                "the id Muon keeps for the user's servers",
+                set("/id", json!("user.mcp")),
+                "user.mcp is kept by Muon",
+            ),
+            (
                 "unknown provider tool",
                 set("/contributes/providerTools", json!(["webSerach"])),
                 "unknown provider tool \"webSerach\"",
@@ -1828,7 +2030,8 @@ mod tests {
             }"##,
         )
         .unwrap();
-        let package = load(dir.path(), false).unwrap_or_else(|f| panic!("{:?}", f.problems));
+        let package =
+            load(dir.path(), Author::Other).unwrap_or_else(|f| panic!("{:?}", f.problems));
         assert_eq!(
             package.editor_themes["dusk"].format,
             crate::protocol::EditorThemeFormat::Monaco
@@ -1848,7 +2051,7 @@ mod tests {
         std::fs::remove_file(dir.path().join("a11y.md")).unwrap();
         std::os::unix::fs::symlink(outside.path().join("secret.md"), dir.path().join("a11y.md"))
             .unwrap();
-        let failure = load(dir.path(), false).unwrap_err();
+        let failure = load(dir.path(), Author::Other).unwrap_err();
         assert!(
             failure.problems.iter().any(|p| p.contains("symlink")),
             "{:?}",
@@ -1863,8 +2066,8 @@ mod tests {
         let mut ids = Vec::new();
         for entry in std::fs::read_dir(bundled).unwrap() {
             let dir = entry.unwrap().path();
-            let package =
-                load(&dir, true).unwrap_or_else(|f| panic!("{}: {:?}", dir.display(), f.problems));
+            let package = load(&dir, Author::Bundled)
+                .unwrap_or_else(|f| panic!("{}: {:?}", dir.display(), f.problems));
             // The extension page shows the README as its overview.
             assert!(
                 package.readme.is_some(),

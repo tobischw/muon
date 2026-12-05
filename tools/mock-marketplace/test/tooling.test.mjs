@@ -53,7 +53,7 @@ test("the built index is valid and lists every extension, newest version first",
   assert.deepEqual(paper.versions[0].contributes, { themes: 1 });
   assert.match(paper.icon, /^extensions\/muon-samples\.paper-theme\/1\.1\.0\/icon\.svg$/);
   const guardrails = index.extensions.find((e) => e.id === "muon-samples.guardrails");
-  assert.deepEqual(guardrails.versions[0].permissions, ["hooks:PreToolUse", "settings", "shell:hooks.PreToolUse"]);
+  assert.deepEqual(guardrails.versions[0].permissions, ["commandHooks:PreToolUse", "settings", "shell:hooks.PreToolUse"]);
   assert.ok(skipped.some((line) => line.startsWith("muon-samples.claude-code-plugin")));
   assert.deepEqual(await validateMarketplace(join(scratch, "v1")), []);
 });

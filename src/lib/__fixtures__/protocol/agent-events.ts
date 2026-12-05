@@ -601,7 +601,13 @@ export const agentEvents = [
         }
       },
       "scope": "allProjects",
-      "reason": "To read the ticket"
+      "reason": "To read the ticket",
+      "details": [
+        {
+          "text": "Header Authorization: Bearer ${secret:LINEAR_TOKEN}: sends your saved secret LINEAR_TOKEN to mcp.linear.app",
+          "warning": false
+        }
+      ]
     }
   },
   {

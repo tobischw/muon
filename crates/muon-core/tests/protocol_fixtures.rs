@@ -580,6 +580,10 @@ fn agent_event_samples() -> Vec<AgentEvent> {
                 }),
                 scope: McpScope::AllProjects,
                 reason: "To read the ticket".into(),
+                details: vec![McpServerDetail {
+                    text: "Header Authorization: Bearer ${secret:LINEAR_TOKEN}: sends your saved secret LINEAR_TOKEN to mcp.linear.app".into(),
+                    warning: false,
+                }],
             },
         },
         AgentEvent::McpServerProposalResolved {
@@ -833,6 +837,7 @@ fn summary_samples() -> Vec<(&'static str, &'static str, Value)> {
                     group: CapabilityGroup::Code,
                     text: "Runs an MCP server".into(),
                     detail: Some("npx fetch".into()),
+                    previous_detail: None,
                 }],
                 new_permissions: vec!["mcp:fetch".into()],
                 replaces: Some("1.1.0".into()),

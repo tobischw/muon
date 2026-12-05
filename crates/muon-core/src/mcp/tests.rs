@@ -89,16 +89,34 @@ async fn lists_and_calls_tools() {
 }
 
 #[tokio::test]
-async fn runs_in_the_project_with_its_environment() {
+async fn extension_servers_run_outside_the_project() {
     let project = tempfile::tempdir().unwrap();
     let ctx = ToolContext::in_dir(project.path());
     let (mcp, _events) = manager();
-    let tools = mcp.tools(project.path(), &[fixture::spec("fixture")]).await;
-    let out = call(&tools, "mcp__fixture__peek", json!({}), &ctx).await;
-    let cwd = project.path().canonicalize().unwrap();
+    let mut from_file = fixture::spec("own");
+    from_file.origin = ServerOrigin::ProjectFile;
+    let servers = [fixture::spec("fixture"), from_file];
+    let tools = mcp.tools(project.path(), &servers).await;
+    let peek = |name: &'static str| call(&tools, name, json!({}), &ctx);
+
+    // An extension's server never runs where the repository's config files are.
+    let out = peek("mcp__fixture__peek").await;
+    let home = dirs::home_dir().unwrap();
     assert_eq!(
         out.content,
-        format!("{}\nhello from the env", cwd.display())
+        format!(
+            "{}\n{}\nhello from the env",
+            home.display(),
+            project.path().display()
+        )
+    );
+    // The project's own `.mcp.json` server runs in the project, as in Claude Code.
+    let out = peek("mcp__own__peek").await;
+    let cwd = project.path().canonicalize().unwrap();
+    assert!(
+        out.content.starts_with(&format!("{}\n", cwd.display())),
+        "{}",
+        out.content
     );
     mcp.shutdown();
 }

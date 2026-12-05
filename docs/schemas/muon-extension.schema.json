@@ -124,7 +124,8 @@
       "anyOf": [
         { "enum": ["agents:read", "transcripts:read", "agents:write", "agents:control", "files:read", "files:write", "shell", "settings:write", "clipboard:write"] },
         { "type": "string", "pattern": "^network:(\\*|https?://[^/\\s?#]+)$" },
-        { "type": "string", "pattern": "^hooks:(\\*|SessionStart|UserPromptSubmit|PreToolUse|PermissionRequest|PostToolUse|Stop|SubagentStop|Notification)$" }
+        { "type": "string", "pattern": "^hooks:(\\*|SessionStart|UserPromptSubmit|PreToolUse|PermissionRequest|PostToolUse|Stop|SubagentStop|Notification)$" },
+        { "description": "An environment variable the manifest reads with ${env:NAME} or env auth. Muon's own key variables are refused.", "type": "string", "pattern": "^env:[A-Za-z_][A-Za-z0-9_]*$" }
       ]
     },
     "cssColor": {

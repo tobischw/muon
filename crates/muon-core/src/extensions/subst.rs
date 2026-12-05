@@ -119,6 +119,13 @@ pub fn setting_references(text: &str) -> impl Iterator<Item = &str> {
         .filter_map(|caps| caps.get(1).map(|m| m.as_str()))
 }
 
+/// The environment variables `text` reads with `${env:NAME}`.
+pub fn env_references(text: &str) -> impl Iterator<Item = &str> {
+    VARIABLE
+        .captures_iter(text)
+        .filter_map(|caps| caps.get(2).map(|m| m.as_str()))
+}
+
 /// Each `${…}` variable in a shell command line, as `(the variable, the
 /// environment reference to write instead)`. Shell text is never
 /// substituted, so these are validation problems.
@@ -162,6 +169,10 @@ mod tests {
         assert_eq!(
             setting_references("${setting:a.b} ${env:X} ${setting:c.d}").collect::<Vec<_>>(),
             ["a.b", "c.d"]
+        );
+        assert_eq!(
+            env_references("${setting:a.b} ${env:X} ${HOME} ${env:Y}").collect::<Vec<_>>(),
+            ["X", "Y"]
         );
     }
 

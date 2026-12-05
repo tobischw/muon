@@ -1630,7 +1630,8 @@ pub struct ExtensionList {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CapabilityGroup {
-    /// Can change what agents do: hooks that block, rewrite or auto-approve.
+    /// Can change what agents do: hooks that block, rewrite or auto-approve;
+    /// skills, instructions and writing styles, which agents act on.
     Agents,
     /// Can run code on your computer: command hooks, MCP servers, shell.
     Code,
@@ -1638,7 +1639,7 @@ pub enum CapabilityGroup {
     Data,
     /// Can change Muon: `agents:control`, `settings:write`.
     Muon,
-    /// Themes, skills, instructions and the like.
+    /// Themes, settings, previews and the like.
     Low,
 }
 
@@ -1654,6 +1655,10 @@ pub struct Capability {
     pub text: String,
     /// Exact command lines, matchers or hosts, shown under the sentence.
     pub detail: Option<String>,
+    /// In an update's plan, for a capability the installed version has
+    /// with other details: what `detail` was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_detail: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1869,6 +1874,9 @@ pub struct McpServerProposal {
     pub scope: McpScope,
     /// Why the agent wants it, in its words.
     pub reason: String,
+    /// Each header and env entry, naming the variables and secrets it sends and where.
+    #[serde(default)]
+    pub details: Vec<McpServerDetail>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

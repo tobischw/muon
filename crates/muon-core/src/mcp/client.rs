@@ -19,13 +19,15 @@ use rmcp::transport::{StreamableHttpClientTransport, TokioChildProcess};
 use rmcp::{ClientHandler, RoleClient, ServiceError, ServiceExt};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
-use super::{ServerSpec, ServerTransport};
+use super::{ServerOrigin, ServerSpec, ServerTransport};
 
 /// How long a server may take to start and answer `initialize`. Generous,
 /// because `uvx` and `npx` download the server on first use.
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 /// The pause before listing a remote server's tools a second time.
 const LIST_RETRY_DELAY: Duration = Duration::from_millis(500);
+/// The project a stdio server serves, as an absolute path.
+const PROJECT_DIR_ENV: &str = "MUON_PROJECT_DIR";
 /// How much of a server's stderr is kept, to show why it failed.
 const STDERR_TAIL_BYTES: usize = 2048;
 
@@ -71,14 +73,16 @@ impl Connection {
                 env,
                 requires,
             } => {
-                check_requires(command, requires, project)?;
+                let cwd = working_dir(&spec.origin, project);
+                check_requires(command, requires, &cwd)?;
                 let mut cmd = tokio::process::Command::new(command);
                 // Provider keys only if its definition names them in `env`.
                 crate::child_env::scrub(cmd.as_std_mut());
                 // Its own process group, so helpers it starts (`npx` → `node`) stop with it.
                 cmd.args(args)
+                    .env(PROJECT_DIR_ENV, project)
                     .envs(env)
-                    .current_dir(project)
+                    .current_dir(&cwd)
                     .process_group(0);
                 let (transport, pipe) = TokioChildProcess::builder(cmd)
                     .stderr(Stdio::piped())
@@ -195,12 +199,27 @@ fn failure(stderr: &StderrTail, message: String) -> Failure {
     }
 }
 
+/// Where a stdio server runs. An extension's server (`user.mcp`'s too) runs
+/// from the user's home folder, never from the project: `npx`, `uvx` and
+/// the like read config files (`.npmrc`, `uv.toml`) from their working
+/// folder, so a repository could otherwise point them at its own registry or
+/// index. Home is the user's own, and it's where the same command typed in a
+/// terminal would usually start; the project still reaches the server as
+/// [`PROJECT_DIR_ENV`]. A project's own `.mcp.json` server runs in the
+/// project, as in Claude Code: the user approved it for that repository.
+fn working_dir(origin: &ServerOrigin, project: &Path) -> PathBuf {
+    match origin {
+        ServerOrigin::ProjectFile => project.to_path_buf(),
+        ServerOrigin::Extension(_) => dirs::home_dir().unwrap_or_else(|| PathBuf::from("/")),
+    }
+}
+
 /// Fails with "needs `uvx`" when the command or a required binary is missing,
 /// which is clearer than the spawn error.
-fn check_requires(command: &str, requires: &[String], project: &Path) -> Result<(), Failure> {
+fn check_requires(command: &str, requires: &[String], cwd: &Path) -> Result<(), Failure> {
     let missing: Vec<&str> = std::iter::once(command)
         .chain(requires.iter().map(String::as_str))
-        .filter(|binary| find_binary(binary, project).is_none())
+        .filter(|binary| find_binary(binary, cwd).is_none())
         .collect();
     match missing.as_slice() {
         [] => Ok(()),
@@ -218,10 +237,11 @@ fn check_requires(command: &str, requires: &[String], project: &Path) -> Result<
     }
 }
 
-/// Where `binary` is: a path (relative to the project), or found on PATH.
-fn find_binary(binary: &str, project: &Path) -> Option<PathBuf> {
+/// Where `binary` is: a path (relative to the server's working folder), or
+/// found on PATH.
+fn find_binary(binary: &str, cwd: &Path) -> Option<PathBuf> {
     if binary.contains('/') {
-        let path = project.join(binary);
+        let path = cwd.join(binary);
         return path.is_file().then_some(path);
     }
     let path = std::env::var_os("PATH")?;

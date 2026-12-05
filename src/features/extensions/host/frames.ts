@@ -9,6 +9,7 @@ import { useAgents } from "@/store/agents-store";
 import { useWorkspace } from "@/store/workspace";
 import { toEventLite } from "./agent-summary";
 import type { FrameBridge } from "./bridge";
+import { forgetProjectScopes, inScope, knownProjectScope } from "./project-scope";
 import { forgetExtension, startMain, type RegisteredCommand } from "./store";
 import { followTheme } from "./theme";
 
@@ -142,6 +143,7 @@ function forwardAgentEvent(env: Envelope): void {
     if (!agent) return;
     const models = useWorkspace.getState().models;
     for (const bridge of agentSubscribers) {
+      if (!inScope(knownProjectScope(bridge.identity.extensionId), agent.info.projectId)) continue;
       const transcripts = bridge.identity.granted.includes("transcripts:read");
       const lite = toEventLite(env.event, agent, models, transcripts);
       if (lite) bridge.emit("agentEvent", lite);
@@ -173,11 +175,17 @@ export async function followHostEvents(): Promise<() => void> {
   const stopAgents = await onAgentEvent(forwardAgentEvent);
   const stopEngine = await onEngineEvent((event) => {
     if (event.type === "extensionHookCall") void runHook(event);
+    if (event.type === "extensionsChanged") forgetProjectScopes();
+  });
+  // A project opened or closed changes which agents each extension may see.
+  const stopProjects = useWorkspace.subscribe((state, previous) => {
+    if (state.projects !== previous.projects) forgetProjectScopes();
   });
   return () => {
     stopTheme();
     stopSettings();
     stopAgents();
     stopEngine();
+    stopProjects();
   };
 }

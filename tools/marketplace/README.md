@@ -103,7 +103,7 @@ Every `200` carries a strong `ETag` and answers `If-None-Match` with `304`. `Cac
 
 ### Ratings
 
-Each entry in `index.json`, search and extension documents carries `"rating": {"average": 4.6, "count": 200}` once someone has rated it: `average` is the mean of every client's stars, rounded to one decimal. Each client has one rating per extension, whatever version it rated; `client` is an opaque install id (Muon sends a random UUID), at most 64 letters, digits and dashes. A rating changes entries but not `generatedAt`, since nothing was published.
+Each entry in `index.json`, search and extension documents carries `"rating": {"average": 4.6, "count": 200}` once someone has rated it: `average` is the mean of every client's stars, rounded to one decimal. Each client has one rating per extension, whatever version it rated; `client` is an opaque install id (Muon sends a UUID-shaped id of its own for each source), at most 64 letters, digits and dashes. A rating changes entries but not `generatedAt`, since nothing was published.
 
 `sort=rating` lists rated entries by a Bayesian average, so a few ratings can't outrank many:
 

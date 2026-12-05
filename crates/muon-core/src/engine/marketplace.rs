@@ -12,7 +12,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use futures::future::join_all;
 
 use super::{Engine, Inner};
-use crate::extensions::capabilities::capabilities;
+use crate::extensions::capabilities::{self, base_id, capabilities};
 use crate::extensions::install::{self, Expected};
 use crate::extensions::manifest::Manifest;
 use crate::extensions::marketplace::index::{self, IndexEntry, IndexVersion};
@@ -25,9 +25,6 @@ use crate::protocol::{
     MarketplaceQuery, MarketplaceResults, MarketplaceSource, MarketplaceSourceSummary,
     MarketplaceVersion, SourceRating,
 };
-
-/// Emit download progress at most this often (bytes).
-const PROGRESS_STEP: u64 = 64 * 1024;
 
 /// Check for updates soon after startup and then daily, while
 /// `extensions.checkForUpdates` is on. With `extensions.autoUpdate`, updates
@@ -241,19 +238,24 @@ impl Engine {
             InstallRequest::Folder { path } => self.plan_folder(Path::new(&path)).await?,
             InstallRequest::Dev { path } => self.plan_dev(&path).await?,
         };
-        let state = self.inner.extensions().state().clone();
+        let registry = self.inner.extensions();
         // What was granted before: the installed copy's, or a linked dev
         // folder's (a reload added capabilities); asking again marks the new ones.
         let before = match &plan.source {
-            ExtensionSource::Dev { path } => state
+            ExtensionSource::Dev { path } => registry
+                .state()
                 .dev
                 .iter()
                 .find(|link| link.path == *path)
                 .map(|link| (plan.version.clone(), link.granted.clone())),
-            _ => state
-                .installed
-                .get(&plan.id)
-                .map(|i| (i.version.clone(), i.granted.clone())),
+            _ => registry.state().installed.get(&plan.id).map(|i| {
+                // As loaded, so grants from before ids carried detail hashes count.
+                let granted = registry
+                    .extension(&plan.id)
+                    .filter(|e| !e.is_bundled())
+                    .map_or_else(|| i.granted.clone(), |e| e.granted.clone());
+                (i.version.clone(), granted)
+            }),
         };
         let granted: BTreeSet<&str> = before
             .iter()
@@ -265,6 +267,14 @@ impl Engine {
             .map(|c| c.id.clone())
             .filter(|id| !granted.contains(id.as_str()))
             .collect();
+        if before.is_some() {
+            let installed = registry
+                .extension(&plan.id)
+                .and_then(|e| e.package.as_deref().ok())
+                .map(capabilities::of_package)
+                .unwrap_or_default();
+            mark_changes(&mut plan, &installed);
+        }
         plan.replaces = before.map(|(version, _)| version);
         self.inner.marketplaces.store_plan(plan.clone(), payload);
         Ok(plan)
@@ -395,7 +405,14 @@ impl Engine {
             })
             .await?;
         if !plan.new_permissions.is_empty() {
-            bail!("it asks for more than was granted; it waits for consent");
+            self.inner.marketplaces.note_update(
+                id,
+                ExtensionUpdate {
+                    version: plan.version.clone(),
+                    new_permissions: plan.new_permissions,
+                },
+            );
+            bail!("it asks for more than was granted, or changes it; it waits for consent");
         }
         self.extension_install(&plan.plan_id).await.map(|_| ())
     }
@@ -461,6 +478,30 @@ impl Engine {
             .fetch_text(&found.source.url, &chosen.manifest)
             .await?;
         let (manifest, value) = parse_published(&text, id, chosen)?;
+        // Consent is computed from the package itself: its provider files
+        // name where prompts go, and the index can't vouch for them.
+        let bytes = self
+            .inner
+            .marketplaces
+            .download(&download, chosen.size, &chosen.sha256, |_, _| {})
+            .await?;
+        let capabilities = {
+            let expected = Expected {
+                id: Some(id.to_owned()),
+                version: Some(chosen.version.clone()),
+                sha256: Some(chosen.sha256.clone()),
+                manifest: Some(value.clone()),
+                ..Expected::default()
+            };
+            let bytes = bytes.clone();
+            tokio::task::spawn_blocking(move || -> Result<Vec<Capability>> {
+                let scratch = Scratch::new()?;
+                let report = install::install_archive(&scratch.0, &bytes, &expected)?;
+                let (manifest, providers) = installed_manifest(&report.dir)?;
+                Ok(capabilities(&manifest, &providers))
+            })
+            .await??
+        };
         let plan = InstallPlan {
             plan_id: new_plan_id(),
             id: id.to_owned(),
@@ -477,12 +518,12 @@ impl Engine {
                 url: found.source.url.clone(),
                 sha256: chosen.sha256.clone(),
             },
-            capabilities: marketplace_capabilities(&manifest, chosen),
+            capabilities,
             new_permissions: Vec::new(),
             replaces: None,
         };
         let payload = PlanPayload::Marketplace {
-            download,
+            bytes,
             sha256: chosen.sha256.clone(),
             manifest: value,
         };
@@ -602,33 +643,16 @@ impl Engine {
         let expected = Expected {
             id: Some(plan.id.clone()),
             version: Some(plan.version.clone()),
+            capabilities: Some(plan.capabilities.iter().map(|c| c.id.clone()).collect()),
             ..Expected::default()
         };
         let dir = self.inner.store.extensions_dir();
         let report = match payload {
             PlanPayload::Marketplace {
-                download,
+                bytes,
                 sha256,
                 manifest,
             } => {
-                let mut reported = 0;
-                progress(InstallPhase::Downloading, 0, plan.size, None);
-                let bytes = self
-                    .inner
-                    .marketplaces
-                    .download(&download, plan.size, &sha256, |received, total| {
-                        if received >= reported + PROGRESS_STEP || (total > 0 && received == total)
-                        {
-                            reported = received;
-                            progress(
-                                InstallPhase::Downloading,
-                                received,
-                                total.max(plan.size),
-                                None,
-                            );
-                        }
-                    })
-                    .await?;
                 progress(InstallPhase::Verifying, plan.size, plan.size, None);
                 let expected = Expected {
                     sha256: Some(sha256),
@@ -820,8 +844,23 @@ impl Inner {
     }
 }
 
+/// Each capability the plan asks about again that the installed version has
+/// with other details gets those details as `previous_detail`.
+fn mark_changes(plan: &mut InstallPlan, installed: &[Capability]) {
+    for cap in &mut plan.capabilities {
+        if !plan.new_permissions.contains(&cap.id) {
+            continue;
+        }
+        cap.previous_detail = installed
+            .iter()
+            .find(|old| old.id != cap.id && base_id(&old.id) == base_id(&cap.id))
+            .map(|old| old.detail.clone().unwrap_or_default());
+    }
+}
+
 /// The newest compatible version above `current` that isn't yanked, if
-/// any, with the permissions it adds.
+/// any, with the permissions the index says it adds. The index lists ids
+/// without detail hashes, so this is a hint; planning the update decides.
 fn update_for(
     entry: &IndexEntry,
     current: &str,
@@ -838,7 +877,7 @@ fn update_for(
         new_permissions: newest
             .permissions
             .iter()
-            .filter(|p| !granted.contains(p))
+            .filter(|p| !granted.iter().any(|g| base_id(g) == base_id(p)))
             .cloned()
             .collect(),
     })
@@ -865,9 +904,10 @@ fn parse_published(
     Ok((manifest, value))
 }
 
-/// Capabilities from a published manifest. Provider files are inside the
-/// package, so their hosts aren't known before download; the index's
-/// `provider:` ids stand in for them.
+/// Capabilities from a published manifest, for the detail page. Provider
+/// files are inside the package, so their hosts aren't known before
+/// download; the index's `provider:` ids stand in for them. Installing
+/// computes them from the package.
 fn marketplace_capabilities(manifest: &Manifest, version: &IndexVersion) -> Vec<Capability> {
     let mut list = capabilities(manifest, &[]);
     for id in &version.permissions {
@@ -881,6 +921,7 @@ fn marketplace_capabilities(manifest: &Manifest, version: &IndexVersion) -> Vec<
                     "Adds the {provider} model provider, which sends your prompts to its server"
                 ),
                 detail: None,
+                previous_detail: None,
             });
         }
     }

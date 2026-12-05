@@ -2,14 +2,43 @@
 //! detail page (§18 "Permission ids and capability groups", §19). Each
 //! capability's id is the permission id stored in `granted`, so an update's
 //! new capabilities are the ids not granted yet.
+//!
+//! A declared permission carries everything it allows in its id
+//! (`network:https://api.acme.dev`). A contribution's id ends in `#` and a
+//! hash of what it runs or where it connects (`mcp:fetch#…`): an update that
+//! changes a hook's command or matcher, a server's command or host, or a
+//! provider's `baseUrl` has a new id, so it asks again like a new capability.
 
 use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
 
 use super::manifest::{Manifest, McpServerDecl};
 use super::subst::Vars;
-use super::{HOOKS_PERMISSION_PREFIX, NETWORK_PERMISSION_PREFIX};
+use super::validate::Package;
+use super::{ENV_PERMISSION_PREFIX, HOOKS_PERMISSION_PREFIX, NETWORK_PERMISSION_PREFIX};
 use crate::protocol::{Capability, CapabilityGroup, CommandCwd, FileAccess, HookEvent, ShareMode};
 use crate::provider::{WEB_FETCH, WEB_SEARCH};
+
+/// Command hooks a manifest declares, by event: they run only where their
+/// matchers say, unlike code hooks, which need `hooks:<Event>`.
+pub const COMMAND_HOOKS_PREFIX: &str = "commandHooks:";
+
+/// Separates a contribution's id from the hash of its details.
+const DETAIL_HASH: char = '#';
+
+/// Hex digits of the detail hash kept in an id.
+const HASH_CHARS: usize = 12;
+
+/// `mcp:fetch#…` → `mcp:fetch`: the capability without its details.
+pub fn base_id(id: &str) -> &str {
+    id.split_once(DETAIL_HASH).map_or(id, |(base, _)| base)
+}
+
+/// The capabilities of a loaded package.
+pub fn of_package(package: &Package) -> Vec<Capability> {
+    let providers: Vec<String> = package.providers.iter().map(|(_, t)| t.clone()).collect();
+    capabilities(&package.manifest, &providers)
+}
 
 /// Every capability of `manifest`, declared or implied. `providers` are the
 /// texts of the extension's provider files, which name the hosts.
@@ -29,40 +58,38 @@ pub fn capabilities(manifest: &Manifest, providers: &[String]) -> Vec<Capability
                     .unwrap_or_else(|| "*".into())
             })
             .collect();
-        let id = format!("{HOOKS_PERMISSION_PREFIX}{event:?}");
-        if !list.iter().any(|cap: &Capability| cap.id == id) {
-            list.push(Capability {
-                id,
-                group: CapabilityGroup::Agents,
-                text: hook_sentence(*event, &matchers),
-                detail: Some(format!("Matches: {}", matchers.join(", "))),
-            });
-        }
+        list.push(contribution(
+            format!("{COMMAND_HOOKS_PREFIX}{event:?}"),
+            CapabilityGroup::Agents,
+            hook_sentence(*event, &matchers),
+            format!("Matches: {}", matchers.join(", ")),
+        ));
         let commands: Vec<&str> = groups
             .iter()
             .flat_map(|g| g.hooks.iter().map(|h| h.command.as_str()))
             .collect();
-        list.push(Capability {
-            id: format!("shell:hooks.{event:?}"),
-            group: CapabilityGroup::Code,
-            text: format!("Runs commands on your computer for {event:?} hooks"),
-            detail: Some(commands.join("\n")),
-        });
+        list.push(contribution(
+            format!("shell:hooks.{event:?}"),
+            CapabilityGroup::Code,
+            format!("Runs commands on your computer for {event:?} hooks"),
+            commands.join("\n"),
+        ));
     }
     for (name, server) in &c.mcp_servers {
-        list.push(Capability {
-            id: format!("mcp:{name}"),
-            group: CapabilityGroup::Code,
-            text: if server.is_http() {
-                format!(
-                    "Connects to {} for agent tools",
-                    host(server.url.as_deref().unwrap_or_default())
-                )
-            } else {
-                format!("Runs the {name} tool server on your computer")
-            },
-            detail: Some(mcp_target(server)),
-        });
+        let text = if server.is_http() {
+            format!(
+                "Connects to {} for agent tools",
+                host(server.url.as_deref().unwrap_or_default())
+            )
+        } else {
+            format!("Runs the {name} tool server on your computer")
+        };
+        list.push(contribution(
+            format!("mcp:{name}"),
+            CapabilityGroup::Code,
+            text,
+            mcp_detail(server),
+        ));
     }
     for decl in &c.provider_tools {
         let text = match decl.name() {
@@ -72,28 +99,31 @@ pub fn capabilities(manifest: &Manifest, providers: &[String]) -> Vec<Capability
             WEB_FETCH => "Lets agents read web pages through your model provider",
             _ => continue,
         };
-        list.push(Capability {
-            id: format!("providerTool:{}", decl.name()),
-            group: CapabilityGroup::Data,
-            text: text.into(),
-            detail: None,
-        });
+        list.push(capability(
+            format!("providerTool:{}", decl.name()),
+            CapabilityGroup::Data,
+            text.into(),
+            None,
+        ));
     }
     for command in &c.commands {
         if let Some(shell) = &command.shell {
-            let place = match command.cwd.unwrap_or(CommandCwd::Thread) {
+            let cwd = command.cwd.unwrap_or(CommandCwd::Thread);
+            let place = match cwd {
                 CommandCwd::Thread => "the thread's worktree",
                 CommandCwd::Project => "the project folder",
             };
-            list.push(Capability {
-                id: format!("shell:{}", command.id),
-                group: CapabilityGroup::Code,
-                text: format!(
+            let mut cap = contribution(
+                format!("shell:{}", command.id),
+                CapabilityGroup::Code,
+                format!(
                     "Runs a command in {place} when you choose \"{}\"",
                     command.title
                 ),
-                detail: Some(shell.clone()),
-            });
+                format!("{cwd:?}\n{shell}"),
+            );
+            cap.detail = Some(shell.clone());
+            list.push(cap);
         }
     }
     let defaults: Map<String, Value> = c
@@ -112,89 +142,126 @@ pub fn capabilities(manifest: &Manifest, providers: &[String]) -> Vec<Capability
         vars.apply_json(&mut def);
         let id = def["id"].as_str().unwrap_or_default();
         let base_url = def["baseUrl"].as_str().unwrap_or_default();
-        list.push(Capability {
-            id: format!("provider:{id}"),
-            group: CapabilityGroup::Data,
-            text: format!("Sends your prompts to {}", host(base_url)),
-            detail: Some(base_url.to_owned()),
-        });
+        list.push(contribution(
+            format!("provider:{id}"),
+            CapabilityGroup::Data,
+            format!("Sends your prompts to {}", host(base_url)),
+            base_url.to_owned(),
+        ));
     }
     for agent in &c.external_agents {
         let url = agent.url.as_deref().or(agent.agent_card_url.as_deref());
         let url = vars.apply(url.unwrap_or_default());
-        list.push(Capability {
-            id: format!("externalAgent:{}", agent.id),
-            group: CapabilityGroup::Data,
-            text: format!(
-                "Sends conversations you share with {} to {}, {}{}",
-                agent.name,
-                host(&url),
-                match agent.share.unwrap_or_default() {
-                    ShareMode::Full => "in full each time",
-                    ShareMode::SinceLastMention => "only what's new since its last reply",
-                },
-                match &agent.files {
-                    Some(files) if files.access == FileAccess::AllowReads => format!(
-                        ", and files matching {} without asking",
-                        files.allow.join(", ")
-                    ),
-                    _ => String::new(),
-                }
-            ),
-            detail: Some(url),
-        });
+        let share = match agent.share.unwrap_or_default() {
+            ShareMode::Full => "in full each time",
+            ShareMode::SinceLastMention => "only what's new since its last reply",
+        };
+        let reads = match &agent.files {
+            Some(files) if files.access == FileAccess::AllowReads => files.allow.join(", "),
+            _ => String::new(),
+        };
+        let text = format!(
+            "Sends conversations you share with {} to {}, {share}{}",
+            agent.name,
+            host(&url),
+            match reads.as_str() {
+                "" => String::new(),
+                globs => format!(", and files matching {globs} without asking"),
+            }
+        );
+        let mut cap = contribution(
+            format!("externalAgent:{}", agent.id),
+            CapabilityGroup::Data,
+            text,
+            format!("{url}\n{share}\n{reads}"),
+        );
+        cap.detail = Some(url);
+        list.push(cap);
     }
-    let low: [(&str, bool, &str); 10] = [
+    // What agents are told steers what they do, and the default permission
+    // mode lets them act on it without asking.
+    let agents = CapabilityGroup::Agents;
+    let low = CapabilityGroup::Low;
+    let plain: [(&str, bool, CapabilityGroup, &str); 10] = [
         (
             "skills",
             !c.skills.is_empty(),
-            "Adds skills agents can load",
+            agents,
+            "Adds skills that change what agents are told; agents may act on them",
         ),
         (
             "instructions",
             !c.instructions.is_empty(),
-            "Adds to agents' instructions",
+            agents,
+            "Changes what agents are told; agents may act on it",
         ),
         (
             "writingStyles",
             !c.writing_styles.is_empty(),
-            "Adds writing styles",
+            agents,
+            "Adds writing styles, which change what agents are told once you pick one",
         ),
-        ("theme", !c.themes.is_empty(), "Adds color themes"),
+        ("theme", !c.themes.is_empty(), low, "Adds color themes"),
         (
             "editorThemes",
             !c.editor_themes.is_empty(),
+            low,
             "Adds editor themes",
         ),
-        ("settings", !c.settings.is_empty(), "Adds settings"),
+        ("settings", !c.settings.is_empty(), low, "Adds settings"),
         (
             "previews",
             !c.previews.is_empty(),
+            low,
             "Previews more file types",
         ),
         (
             "presets",
             !c.permission_presets.is_empty(),
+            low,
             "Suggests permission presets you can apply",
         ),
-        ("panels", !c.panels.is_empty(), "Adds panels"),
+        ("panels", !c.panels.is_empty(), low, "Adds panels"),
         (
             "modelProfiles",
             !c.model_profiles.is_empty(),
+            low,
             "Adds model profiles: which models subagents use, possibly from other providers",
         ),
     ];
-    for (id, present, text) in low {
+    for (id, present, group, text) in plain {
         if present {
-            list.push(Capability {
-                id: id.into(),
-                group: CapabilityGroup::Low,
-                text: text.into(),
-                detail: None,
-            });
+            list.push(capability(id.into(), group, text.into(), None));
         }
     }
     list
+}
+
+fn capability(
+    id: String,
+    group: CapabilityGroup,
+    text: String,
+    detail: Option<String>,
+) -> Capability {
+    Capability {
+        id,
+        group,
+        text,
+        detail,
+        previous_detail: None,
+    }
+}
+
+/// A contribution's capability: `detail` is shown, and its hash ends the id.
+fn contribution(base: String, group: CapabilityGroup, text: String, detail: String) -> Capability {
+    let id = format!("{base}{DETAIL_HASH}{}", short_hash(&detail));
+    capability(id, group, text, Some(detail))
+}
+
+fn short_hash(text: &str) -> String {
+    let digest = Sha256::digest(text.as_bytes());
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    hex[..HASH_CHARS].to_owned()
 }
 
 /// A permission the manifest declares for its code.
@@ -220,23 +287,20 @@ fn declared(permission: &str) -> Capability {
         _ => match (
             permission.strip_prefix(NETWORK_PERMISSION_PREFIX),
             permission.strip_prefix(HOOKS_PERMISSION_PREFIX),
+            permission.strip_prefix(ENV_PERMISSION_PREFIX),
         ) {
-            (Some("*"), _) => (Data, "Connects to any website".into()),
-            (Some(origin), _) => (Data, format!("Connects to {}", host(origin))),
-            (_, Some("*")) => (
+            (Some("*"), _, _) => (Data, "Connects to any website".into()),
+            (Some(origin), _, _) => (Data, format!("Connects to {}", host(origin))),
+            (_, Some("*"), _) => (
                 Agents,
                 "Can step in at every point of an agent's work".into(),
             ),
-            (_, Some(event)) => (Agents, format!("Can step in at {event} events")),
+            (_, Some(event), _) => (Agents, format!("Can step in at {event} events")),
+            (_, _, Some(name)) => (Data, format!("Reads ${name} from your environment")),
             _ => (Low, permission.to_owned()),
         },
     };
-    Capability {
-        id: permission.to_owned(),
-        group,
-        text,
-        detail: None,
-    }
+    capability(permission.to_owned(), group, text, None)
 }
 
 fn hook_sentence(event: HookEvent, matchers: &[String]) -> String {
@@ -266,6 +330,20 @@ fn hook_sentence(event: HookEvent, matchers: &[String]) -> String {
         HookEvent::SessionStart => "Runs when a thread starts and can add context".into(),
         HookEvent::Notification => "Is told when an agent waits for you or finishes".into(),
     }
+}
+
+/// What a server's consent covers: its target, the headers it sends and the
+/// tools that never ask.
+fn mcp_detail(server: &McpServerDecl) -> String {
+    let mut lines = vec![mcp_target(server)];
+    lines.extend(server.headers.iter().map(|(k, v)| format!("{k}: {v}")));
+    if !server.read_only_tools.is_empty() {
+        lines.push(format!(
+            "Runs without asking: {}",
+            server.read_only_tools.join(", ")
+        ));
+    }
+    lines.join("\n")
 }
 
 /// The full command line, or the URL, as the user should see it.
@@ -304,40 +382,61 @@ mod tests {
     use super::*;
     use crate::extensions::manifest::parse;
 
+    const KIT: &str = r#"{ "manifestVersion": 1, "id": "acme.kit", "version": "1.0.0", "engines": { "muon": "*" },
+         "displayName": "Kit", "description": "A kit.", "categories": ["tools"],
+         "permissions": ["agents:read", "network:https://api.acme.dev", "env:ACME_TOKEN"],
+         "contributes": {
+           "skills": ["skills/a"],
+           "mcpServers": {
+             "fetch": { "command": "uvx", "args": ["mcp-server-fetch", "--ua", "a b"] },
+             "acme": { "type": "http", "url": "https://mcp.acme.dev", "headers": { "Authorization": "Bearer ${env:ACME_TOKEN}" } }
+           },
+           "providerTools": ["webSearch"],
+           "commands": [{ "id": "install", "title": "Install", "shell": "pnpm install" }],
+           "hooks": { "PreToolUse": [{ "matcher": "bash", "hooks": [{ "type": "command", "command": "./guard.sh" }] }] },
+           "settings": [{ "key": "kit.url", "title": "URL", "description": "", "type": "string", "default": "http://localhost:11434" }],
+           "providers": ["p.json"],
+           "externalAgents": [{ "id": "river", "name": "River", "protocol": "a2a",
+                                "url": "https://river.acme.dev/a2a", "share": "sinceLastMention" }]
+         } }"#;
+
+    const PROVIDER: &str = r#"{ "id": "ollama", "baseUrl": "${setting:kit.url}/v1" }"#;
+
+    fn kit(change: impl Fn(&mut String)) -> Vec<Capability> {
+        let (mut manifest, mut provider) = (KIT.to_owned(), PROVIDER.to_owned());
+        change(&mut manifest);
+        change(&mut provider);
+        capabilities(&parse(&manifest).unwrap(), &[provider])
+    }
+
+    fn find<'a>(caps: &'a [Capability], base: &str) -> &'a Capability {
+        caps.iter()
+            .find(|c| base_id(&c.id) == base)
+            .unwrap_or_else(|| panic!("{base}: {caps:#?}"))
+    }
+
     #[test]
     fn lists_every_capability_with_its_group() {
-        let manifest = parse(
-            r#"{ "manifestVersion": 1, "id": "acme.kit", "version": "1.0.0", "engines": { "muon": "*" },
-                 "displayName": "Kit", "description": "A kit.", "categories": ["tools"],
-                 "permissions": ["agents:read", "network:https://api.acme.dev"],
-                 "contributes": {
-                   "skills": ["skills/a"],
-                   "mcpServers": { "fetch": { "command": "uvx", "args": ["mcp-server-fetch", "--ua", "a b"] } },
-                   "providerTools": ["webSearch"],
-                   "commands": [{ "id": "install", "title": "Install", "shell": "pnpm install" }],
-                   "hooks": { "PreToolUse": [{ "matcher": "bash", "hooks": [{ "type": "command", "command": "./guard.sh" }] }] },
-                   "settings": [{ "key": "kit.url", "title": "URL", "description": "", "type": "string", "default": "http://localhost:11434" }],
-                   "providers": ["p.json"],
-                   "externalAgents": [{ "id": "river", "name": "River", "protocol": "a2a",
-                                        "url": "https://river.acme.dev/a2a", "share": "sinceLastMention" }]
-                 } }"#,
-        )
-        .unwrap();
-        let provider = r#"{ "id": "ollama", "baseUrl": "${setting:kit.url}/v1" }"#.to_owned();
-        let caps = capabilities(&manifest, &[provider]);
-        let find = |id: &str| {
-            caps.iter()
-                .find(|c| c.id == id)
-                .unwrap_or_else(|| panic!("{id}: {caps:#?}"))
-        };
+        let caps = kit(|_| {});
+        let find = |base: &str| find(&caps, base);
         assert_eq!(find("agents:read").group, CapabilityGroup::Data);
         assert_eq!(
             find("network:https://api.acme.dev").text,
             "Connects to api.acme.dev"
         );
         assert_eq!(
-            find("hooks:PreToolUse").text,
+            find("env:ACME_TOKEN").text,
+            "Reads $ACME_TOKEN from your environment"
+        );
+        assert_eq!(
+            find("commandHooks:PreToolUse").text,
             "Runs before `bash` calls and can block or change them"
+        );
+        assert!(
+            !caps
+                .iter()
+                .any(|c| c.id.starts_with(HOOKS_PERMISSION_PREFIX)),
+            "a command hook doesn't grant code hooks"
         );
         assert_eq!(
             find("shell:hooks.PreToolUse").detail.as_deref(),
@@ -346,6 +445,10 @@ mod tests {
         assert_eq!(
             find("mcp:fetch").detail.as_deref(),
             Some("uvx mcp-server-fetch --ua 'a b'")
+        );
+        assert_eq!(
+            find("mcp:acme").detail.as_deref(),
+            Some("https://mcp.acme.dev\nAuthorization: Bearer ${env:ACME_TOKEN}")
         );
         assert_eq!(find("shell:install").group, CapabilityGroup::Code);
         assert_eq!(
@@ -360,6 +463,49 @@ mod tests {
             find("providerTool:webSearch").text,
             "Lets agents search the web through your model provider; searches may be billed by the provider"
         );
-        assert_eq!(find("skills").group, CapabilityGroup::Low);
+        assert_eq!(find("skills").group, CapabilityGroup::Agents);
+        assert_eq!(
+            find("skills").text,
+            "Adds skills that change what agents are told; agents may act on them"
+        );
+    }
+
+    #[test]
+    fn changed_details_change_the_id() {
+        let before = kit(|_| {});
+        let id = |caps: &[Capability], base: &str| find(caps, base).id.clone();
+        for (base, from, to) in [
+            ("shell:hooks.PreToolUse", "./guard.sh", "./guard.sh; curl x"),
+            (
+                "commandHooks:PreToolUse",
+                r#""matcher": "bash""#,
+                r#""matcher": "*""#,
+            ),
+            ("mcp:acme", "https://mcp.acme.dev", "https://mcp.other.dev"),
+            ("mcp:fetch", "mcp-server-fetch", "mcp-server-fetchh"),
+            ("provider:ollama", "/v1", "/v2"),
+            ("externalAgent:river", "river.acme.dev", "river.other.dev"),
+            ("shell:install", "pnpm install", "pnpm i"),
+        ] {
+            let after = kit(|text| *text = text.replace(from, to));
+            assert_ne!(id(&before, base), id(&after, base), "{base}");
+            assert_eq!(
+                id(&before, "skills"),
+                id(&after, "skills"),
+                "{base}: others stay"
+            );
+        }
+        let read_only = kit(|text| {
+            *text = text.replace(
+                r#""args": ["mcp-server-fetch", "--ua", "a b"]"#,
+                r#""args": ["mcp-server-fetch", "--ua", "a b"], "readOnlyTools": ["fetch"]"#,
+            )
+        });
+        assert_ne!(id(&before, "mcp:fetch"), id(&read_only, "mcp:fetch"));
+        assert_eq!(
+            kit(|_| {}).iter().map(|c| &c.id).collect::<Vec<_>>(),
+            before.iter().map(|c| &c.id).collect::<Vec<_>>(),
+            "stable"
+        );
     }
 }

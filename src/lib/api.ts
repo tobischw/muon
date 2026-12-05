@@ -360,6 +360,8 @@ export const api = {
     invoke<void>("extension_set_setting", { id, key, value }),
   /** Agent calls that act through the engine; resolves to the call's result (an id, tasks or null). */
   extensionAgents: (id: string, call: ExtensionAgentCall) => invoke<JsonValue>("extension_agents", { id, call }),
+  /** The open projects an extension is on in; frames see only those projects' agents. */
+  extensionProjects: (id: string) => invoke<ProjectId[]>("extension_projects", { id }),
   /** Replaces the code hooks an extension's `main` page registered. */
   extensionSetCodeHooks: (id: string, hooks: CodeHookRegistration[]) =>
     invoke<void>("extension_set_code_hooks", { id, hooks }),

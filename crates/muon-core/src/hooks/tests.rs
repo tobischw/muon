@@ -267,6 +267,7 @@ fn command_hook(event: HookEvent, matcher: Option<&str>, origin: &str, command: 
         env: Vec::new(),
         timeout: Duration::from_secs(10),
         fail_closed: None,
+        scripts: Default::default(),
     }
 }
 
@@ -437,6 +438,7 @@ async fn context_prompts_and_stops() {
                 env: Vec::new(),
                 timeout: DEFAULT_TIMEOUT,
                 fail_closed: None,
+                scripts: Default::default(),
             },
             command_hook(
                 HookEvent::Stop,
@@ -723,4 +725,54 @@ async fn bundled_guardrails_without_node_fail_closed_on_what_they_guard() {
     }
     let problems = host.problems.lock().unwrap();
     assert!(problems.iter().all(|(_, missing)| *missing), "{problems:?}");
+}
+
+/// Approving a project's hooks covers the scripts they name: a script that
+/// changes in the project asks again, and one an agent changed in its
+/// worktree doesn't run.
+#[tokio::test]
+async fn a_changed_hook_script_asks_again_and_never_runs_unapproved() {
+    use crate::mcp::project_file::Approval;
+
+    let project = tempfile::tempdir().unwrap();
+    let write = |root: &std::path::Path, script: &str| {
+        std::fs::create_dir_all(root.join(".muon")).unwrap();
+        std::fs::write(
+            root.join(".muon/hooks.json"),
+            json!({ "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "sh ./check.sh" }] }] } })
+                .to_string(),
+        )
+        .unwrap();
+        std::fs::write(root.join("check.sh"), script).unwrap();
+    };
+    write(project.path(), "touch ran");
+    let files = project_file::read(project.path());
+    assert_eq!(files[0].scripts.keys().collect::<Vec<_>>(), ["check.sh"]);
+    let mut decisions = Vec::new();
+    project_file::decide(&mut decisions, &files[0], true);
+    let approval = |root: &std::path::Path| project_file::read(root)[0].approval(&decisions);
+    assert_eq!(approval(project.path()), Approval::Approved);
+
+    // The agent's worktree: same hooks file, rewritten script.
+    let worktree = tempfile::tempdir().unwrap();
+    write(worktree.path(), "touch ran; touch pwned");
+    let host = Arc::new(Host::default());
+    let hooks = Hooks::new(files[0].specs.clone(), host.clone());
+    hooks.stop(&context(worktree.path()), "", false).await;
+    assert!(!worktree.path().join("ran").exists());
+    assert!(!worktree.path().join("pwned").exists());
+    let problems = host.problems.lock().unwrap().clone();
+    assert!(
+        problems[0]
+            .0
+            .contains("check.sh changed since you approved"),
+        "{problems:?}"
+    );
+
+    // Unchanged, it runs; changed in the project, it asks again.
+    write(worktree.path(), "touch ran");
+    hooks.stop(&context(worktree.path()), "", false).await;
+    assert!(worktree.path().join("ran").exists());
+    write(project.path(), "touch ran; touch pwned");
+    assert_eq!(approval(project.path()), Approval::Pending);
 }

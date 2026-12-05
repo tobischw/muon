@@ -19,7 +19,7 @@ export function ratingDescription(rating: MarketplaceRating, sourceName: string)
 
 /** The rating control's tooltip: what rating sends, and where. */
 export function ratingPrivacyNote(sourceName: string): string {
-  return `Your rating is sent to ${sourceName} with a random install id`;
+  return `Your rating is sent to ${sourceName} with a random id used only there`;
 }
 
 /**

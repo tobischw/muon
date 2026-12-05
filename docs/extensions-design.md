@@ -225,9 +225,10 @@ Paths to provider definition files in the **format owned by the providers rewrit
   "models": [{ "id": "qwen3-coder:30b", "label": "Qwen3 Coder 30B", "contextTokens": 262144 }] }
 ```
 
-- String values may use `${setting:<own key>}` and `${env:NAME}`. The registry substitutes them before passing the file to the provider loader.
+- String values may use `${setting:<own key>}` and `${env:NAME}`. The registry substitutes them before passing the file to the provider loader. Every variable the file reads, `auth.env` included, needs `env:NAME` in `permissions` (§23).
 - Extension providers appear in `ProviderSummary` with `builtIn: false` and a new `extensionId: string | null`.
-- Keys are still stored by core, the same way as for any provider.
+- The built-in providers' ids are reserved: another extension that defines one gets a problem and stays off, and the built-in definition always wins. The `id` can't use variables.
+- Keys are stored by core. A built-in provider's key is saved under its id; another extension's provider's under `<extension id>/<provider id>`, so a key is only ever sent to the provider it was entered for (§23).
 - Implied permission: "Sends your prompts to `<host of baseUrl>`."
 
 #### `mcpServers`: `Record<string, McpServer>`
@@ -246,14 +247,15 @@ type McpServer =
 ```
 
 How it runs:
-- **Variables**: `${setting:<own key>}`, `${env:NAME}` and `${extensionPath}`. Arguments go to the program directly, never through a shell, so substituted values are data. `${secret:NAME}` is resolved only for `user.mcp` (below).
-- **Processes**: there's one client per (server, project), started lazily when the first thread in that project starts. Its cwd is the project path and its MCP `roots` is `[project path]`. It shuts down after 10 minutes with no running thread in the project, or when the extension is disabled, and on exit. A server that crashes is restarted up to 3 times in 60 seconds, then marked failed, with the last 2 KB of stderr shown on the extension page.
+- **Variables**: `${setting:<own key>}`, `${env:NAME}` (declared as `env:NAME` in `permissions`, §23) and `${extensionPath}`. Arguments go to the program directly, never through a shell, so substituted values are data. `${secret:NAME}` is resolved only for `user.mcp` (below).
+- **Plain http**: an http server that sends headers, or whose URL names a variable, needs `https://`, except to `localhost` and loopback addresses. The same holds for project files and added servers.
+- **Processes**: there's one client per (server, project), started lazily when the first thread in that project starts. An extension's stdio server (`user.mcp` included) runs in the user's home folder, so the repository's own config files (`.npmrc` and the like) don't steer `npx` or `uvx`; it gets the project as `MUON_PROJECT_DIR` and as its MCP `roots`. A project's own `.mcp.json` servers run in the project, as in Claude Code. It shuts down after 10 minutes with no running thread in the project, or when the extension is disabled, and on exit. A server that crashes is restarted up to 3 times in 60 seconds, then marked failed, with the last 2 KB of stderr shown on the extension page.
 - **Tool names**: `mcp__<server>__<tool>`, as in Claude Code, sanitized to `^[a-zA-Z0-9_-]{1,64}$`. If two extensions use the same server key, the second becomes `<extName>_<server>`.
 - **Caching**: a thread's tool set is captured when the thread starts, so tool definitions stay byte-stable. A `tools/list_changed` notification only affects threads started afterwards. Adding a server (below) is the one exception: running threads in the projects it covers load their MCP tools again at the start of their next turn, never mid-turn.
 - **Output**: MCP text content becomes the tool result. The first image becomes `image_for_model`. Resources and prompts are not supported in v1.
 - **Permissions**: `ProjectRules` gains `tools: Vec<String>` (e.g. `"mcp__fetch__fetch"`), so "Always allow" works for MCP tools. An MCP annotation such as `readOnlyHint` is **not** trusted. Only the manifest's `readOnlyTools`, which the user saw at consent, counts.
 - **`unlessProviderTool`**: a thread whose model has that provider tool natively (see `providerTools`) doesn't get the server, and its runtime isn't set up for it. Web research's `fetch` uses `webFetch`, so with Claude or Gemini, which read pages themselves, uv is never installed. Decided when the thread's MCP tools are loaded, at its first step.
-- Implied permission: "Runs `uvx mcp-server-fetch` on your computer" (the full command line is shown), or for HTTP servers, "Connects to `mcp.linear.app`."
+- Implied permission: "Runs `uvx mcp-server-fetch` on your computer" (the full command line is shown), or for HTTP servers, "Connects to `mcp.linear.app`." The detail also lists its headers and its `readOnlyTools`, and a change to any of them asks again (§23).
 
 #### Adding MCP servers (amended 2026-12-05)
 
@@ -261,9 +263,9 @@ Besides extensions and hand-edited project files, servers are added in Muon, by 
 
 - `server` is a Claude Code `.mcp.json` entry, checked by the same parser that reads project files (stdio or streamable HTTP; SSE is refused). The name must be free where it goes: a clash with an extension's server, a project file's server or another added server is an error, not a rename.
 - **`scope: "project"`** writes the entry into the project's `.mcp.json`, creating it or merging into it (other entries, their order and the file's indentation are kept; no other file is touched). Writing it there is the user's approval of that exact definition, so it isn't asked again.
-- **`scope: "allProjects"`** writes it into **`user.mcp`**, a local extension Muon keeps under `~/.muon/extensions/user.mcp@1.0.0/` with `source: managed`. It's enabled, listed on the Extensions page, and can be turned off or deleted like any installed extension; adding a server turns it back on. Each added server is recorded as the consent `mcp:<name>` in its `granted`. Nothing else may install under the id `user.mcp`.
+- **`scope: "allProjects"`** writes it into **`user.mcp`**, a local extension Muon keeps under `~/.muon/extensions/user.mcp@1.0.0/` with `source: managed`. It's enabled, listed on the Extensions page, and can be turned off or deleted like any installed extension; adding a server turns it back on. Each added server is recorded as its consent id (`mcp:<name>#…`) in its `granted`. Validation refuses the id `user.mcp` for anything Muon didn't write, dev links included. A server for all projects can't read one of Muon's own keys (the built-in providers' key variables, every provider's `keyEnv`, AWS credentials, saved keys): it would reach every project. Use a `${secret:NAME}` instead.
 - **Secrets** never go into `.mcp.json` (it may be committed) or the manifest. Env and header values name them as `${secret:NAME}` (never args or the URL, which are shown wherever the server is listed), and the values go to `config.json` under the server they belong to: `mcpSecrets["<project id>/<server>"]` or `mcpSecrets["user.mcp/<server>"]`. A reference resolves only from its own server's entry, so another project's file or another extension naming the same secret gets nothing. A project server whose secret isn't saved on this machine (a teammate's checkout) shows as invalid. Deleting `user.mcp` deletes its servers' secrets. Saved secret values also count as protected keys for other project servers.
-- **Agents** have `add_mcp_server { name, server, scope, reason }`, offered to threads (not subagents), like `schedule_thread`. It validates, then emits `mcpServerProposed`; the card shows what will run or connect, every env var and header with secrets marked, and the scope, and asks for each secret's value. **Add**, **Edit** (the same dialog as Settings, prefilled) or **Cancel** answer it through `resolve_mcp_server_proposal`, routed to the runner that owns the thread; `mcpServerProposalResolved` records the name it was added under, or none. No permission mode answers it, Auto-allow included, and the agent never supplies secret values: a literal value under a credential-looking env or header name is refused with a hint to use `${secret:NAME}`. The bundled `muon.mcp-setup` skill teaches agents where to find official install lines, stdio versus http, and checking the server afterwards.
+- **Agents** have `add_mcp_server { name, server, scope, reason }`, offered to threads (not subagents), like `schedule_thread`. It validates, then emits `mcpServerProposed`; the card shows what will run or connect, every env var and header with secrets marked, and the scope, and asks for each secret's value. **Add**, **Edit** (the same dialog as Settings, prefilled) or **Cancel** answer it through `resolve_mcp_server_proposal`, routed to the runner that owns the thread; `mcpServerProposalResolved` records the name it was added under, or none. No permission mode answers it, Auto-allow included, and the agent never supplies secret values: a literal value under a credential-looking env or header name is refused with a hint to use `${secret:NAME}`. A proposal that reads one of Muon's own keys is refused before the user sees it, and again if it comes back that way through Add. The card lists each header and env entry the way an approval does (`McpServerProposal.details`): which variables and secrets it sends, and where. The bundled `muon.mcp-setup` skill teaches agents where to find official install lines, stdio versus http, and checking the server afterwards.
 - **When tools arrive:** a new tool changes the request's tool list, which comes first in the prompt and so re-sends the whole conversation uncached. Rather than pay that mid-turn, running threads covered by the new server reload their MCP tools at the start of their next turn (`ToolSet::reload_mcp_tools_next_turn`, checked by `load_mcp_tools` when `turn_start` is set). The agent's tool result says so: "Its tools are available from the user's next message". New threads get them right away.
 
 #### `providerTools`: `(string | ProviderTool)[]`
@@ -704,7 +706,7 @@ sequenceDiagram
 ### Updates
 
 - When `extensions.checkForUpdates` is true (the default), Muon checks at startup and then every 24 hours by refetching the index. Updates are listed in the "Updates (n)" list.
-- With `extensions.autoUpdate` true (default false), updates that add **no new permissions** install automatically. Updates that add permissions always open the consent dialog with the new permissions highlighted.
+- With `extensions.autoUpdate` true (default false), updates that add **no new permissions** install automatically. Updates that add permissions, or change one (another hook command or matcher, MCP command, host or headers, provider `baseUrl`, external agent URL, §23), always open the consent dialog with what's new and what changed highlighted. Auto-update plans the update from the downloaded package and stops when it finds such a change, leaving it in the Updates list.
 - The new version is installed next to the old one, then `state.json` switches to it and the old folder is deleted. On failure, the old version stays active.
 - Dev extensions are never updated. Bundled extensions update with the app.
 
@@ -1402,20 +1404,23 @@ Each extension's granted permission ids are stored in `state.json` under `grante
 | `files:read` | declared | data |
 | `network:<origin>`, `network:*` | declared | data |
 | `agents:write` | declared | agents |
-| `hooks:<Event>`, `hooks:*` | declared (code hooks), or implied by `contributes.hooks` (detail lists the matchers) | agents |
+| `hooks:<Event>`, `hooks:*` | declared, for code hooks | agents |
+| `commandHooks:<Event>#…` | implied by `contributes.hooks` (detail lists the matchers); never unlocks code hooks | agents |
+| `env:<NAME>` | declared: a variable the manifest reads (§23) | data |
 | `files:write` | declared | code |
 | `shell` | declared | code |
 | `agents:control`, `settings:write` | declared | muon |
 | `clipboard:write` | declared | low |
-| `mcp:<server>` | implied (detail: full command line or URL) | code |
-| `shell:<commandId>` | implied by `shell` commands | code |
-| `shell:hooks.<Event>` | implied by command hooks (detail: the commands) | code |
-| `provider:<id>` | implied ("Sends your prompts to <host>") | data |
+| `mcp:<server>#…` | implied (detail: full command line or URL, headers, `readOnlyTools`) | code |
+| `shell:<commandId>#…` | implied by `shell` commands | code |
+| `shell:hooks.<Event>#…` | implied by command hooks (detail: the commands) | code |
+| `provider:<id>#…` | implied ("Sends your prompts to <host>") | data |
 | `providerTool:<name>` | implied by `contributes.providerTools` ("Lets agents search the web through your model provider; …") | data |
-| `externalAgent:<id>` | implied by `contributes.externalAgents` ("Sends conversations you share to <host>", see `external-agents.md` §5) | data |
-| `skills`, `instructions`, `writingStyles`, `theme`, `settings`, `previews`, `presets`, `panels`, `modelProfiles` | implied | low |
+| `externalAgent:<id>#…` | implied by `contributes.externalAgents` ("Sends conversations you share to <host>", see `external-agents.md` §5) | data |
+| `skills`, `instructions`, `writingStyles` | implied ("Changes what agents are told; agents may act on it") | agents |
+| `theme`, `settings`, `previews`, `presets`, `panels`, `modelProfiles` | implied | low |
 
-The packer computes `permissions` in the index with the same rules. WP-A owns the engine's computation (manifest to `Vec<Capability>`) and the sentences. WP-D renders the groups and the trust notice.
+An implied id marked `#…` ends in `#` and the first 12 hex digits of the sha256 of its details, so a changed command, matcher, host or `baseUrl` is a new id (§23). The packer computes `permissions` in the index with the same rules, without the hashes; the index's list is a hint, and Muon decides from the package. WP-A owns the engine's computation (manifest to `Vec<Capability>`) and the sentences. WP-D renders the groups and the trust notice.
 
 ### Frame host API (`src/lib/extension-host-api.ts`)
 
@@ -1528,9 +1533,9 @@ Phase 0 needed no new crates.
 - **Where:** the client is `extensions/marketplace/` (`index`: parsing and rules; `fetch`: hardened HTTP; `search`; `sources`: the setting) and `engine/marketplace.rs` (the commands). `Inner.marketplaces` holds the cached indexes, pending plans and the last update check. Installs go through `install::install_archive`/`install_folder` and `Inner::finish_install` (WP-A).
 - **Cache:** `~/.muon/extensions/.cache/marketplaces/<source-id>/` holds `index.json`, `meta.json` (URL, ETag, fetch time) and `icons.json` (icons as `data:` URLs, keyed by `<id>@<version>`). That replaces §10's single `.cache/index.json`. An index is fresh for its `max-age` (300 s by default, 24 h at most), then revalidated with `If-None-Match`; a failed fetch keeps the cached index and sets the summary's `error`. `marketplacesChanged` is emitted when sources change and whenever a search or update check actually contacted a source.
 - **Version ranges are npm-style** (`>=0.2.0 <0.4.0`, `^`, `~`, `x`, `||`; commas are also accepted). `extensions::marketplace::index::engines_match` reads them. Both `engines_match` and WP-A's `validate.rs` read them with `extensions::manifest::version_range`, which also lets validation tell a malformed range (a problem) from one that doesn't match (status `incompatible`).
-- **Consent before download:** capabilities come from the published manifest through WP-A's `capabilities()`. Provider files are inside the package, so for marketplace plans the index's `provider:<id>` ids stand in, with a generic sentence. `granted` is the plan's capability ids. `newPermissions` is those ids minus what the installed version was granted.
+- **Consent from the package** (amended in §23): planning a marketplace install downloads the package and checks its sha256, and capabilities come from the package itself, provider files included, through WP-A's `capabilities()`. The install checks that the package still has exactly the capabilities the dialog showed. `granted` is the plan's capability ids. `newPermissions` is those ids minus what the installed version was granted. The detail page still lists the published manifest's capabilities, with the index's `provider:<id>` ids standing in for provider files.
 - **Plans** are single-use and expire after 10 minutes. File plans unpack the archive into a scratch folder to validate it and read its provider files. If the file changes after consent, the install is refused. Folder plans use `install::folder_manifest`, which also converts Claude Code plugins.
-- **Progress:** `downloading` (repeated at most every 64 KB), `verifying`, `installing`, then `done` or `failed` with the error.
+- **Progress:** `verifying`, `installing`, then `done` or `failed` with the error. The download happens while planning (above), so installs no longer report `downloading`.
 - **Updates:** `extension_check_updates` force-refetches only the sources that installed extensions came from, and offers the newest compatible version above the installed one from the install source only. The result is kept in `Marketplaces::update_for`, which fills `ExtensionSummary.update` in WP-A's listing. `Engine::open` starts a check 15 s after launch and then daily while `extensions.checkForUpdates` is on. With `extensions.autoUpdate`, updates that need no new permissions install by themselves.
 - **`add_marketplace`** normalizes the URL (dropping a trailing `/` or `/index.json`), refuses a URL that's already a source, and takes the new source's id from the index `name` (with `-2`, `-3` and so on on a clash).
 - **Mock marketplace:** `tools/mock-marketplace/` (`pnpm mock-marketplace`, tests `pnpm test:marketplace`). Sources are `extensions/<id>@<version>/` folders, and `build.mjs` also writes the optional `extensions/<id>/index.json`. `pnpm tauri dev` doesn't start it.
@@ -1601,7 +1606,7 @@ This amends WP-C. `docs/marketplace-protocol.md` is now `muon-marketplace/1.1`: 
   - `Stop`/`SubagentStop`: when the agent would end its run, after the task-upkeep reminder (so the tests run on settled work). `block` leaves the reason as a note and gives it another step; at most `MAX_STOP_BLOCKS` (3) per run, then a notice and the run ends. `stop_hook_active` is true after the first block.
   - `Notification`: `waiting` on a permission prompt, `ask_user` or a widget; `finished` when a thread's turn ends. Run in the background.
 - **Code hooks:** `extension_set_code_hooks` checks `hooks:<Event>`/`hooks:*` against the extension's grants and replaces its list (empty removes it). A call emits `extensionHookCall` and waits up to `DEFAULT_TIMEOUT` for `extension_hook_result`; no answer, `null`, or a page that went away counts as a failed run. Only extensions active in the agent's project run. WP-E's bridge still has to answer `extensionHookCall`.
-- **Project hooks:** approval per file, covering its `hooks` value as written (`ProjectRules.projectHooks: [{file, definition, approved}]`, next to `projectServers`); a changed file needs approving again. `Engine::project_hooks` and `set_project_hooks_approval` are the commands. The project overview's "MCP servers and hooks" section (`src/features/project/ToolsAndHooks.tsx`) shows each file, what its hooks run, and Approve/Deny; it refetches when Muon regains focus, since no event reports a file change.
+- **Project hooks:** approval per file, covering its `hooks` value as written and the repository scripts its commands name (`ProjectRules.projectHooks: [{file, definition, scripts, approved}]`, next to `projectServers`); a changed file or script needs approving again (§23). `Engine::project_hooks` and `set_project_hooks_approval` are the commands. The project overview's "MCP servers and hooks" section (`src/features/project/ToolsAndHooks.tsx`) shows each file, what its hooks run, and Approve/Deny; it refetches when Muon regains focus, since no event reports a file change.
 - **Bundled `muon.guardrails`:** the §20 demo with a conservative default list (`rm -rf` of `/` or home, force-push to main, `mkfs`, `dd` to a device, fork bombs, and writes to `.env*`, keys and credentials files). Piping downloads into a shell and dropping databases need `guardrails.strict`. It runs on Node, Muon's own when the user has none, and fails closed on its default list when it can't run (§22).
 - **Removed:** `extensions::not_implemented`, now unused.
 - **Tests:** unit tests for matchers, exit codes, timeouts, output shapes, ordering, chaining and env; e2e (`engine/e2e/hooks.rs`) for guardrails, format-on-edit, test-gate, prompt and input rewriting with `SessionStart` context, project approval and the stop cap. The Node and rustfmt ones skip when those aren't installed.
@@ -1813,3 +1818,32 @@ Why per call rather than all or nothing: failing open on everything is what made
 
 ### The notice
 While a guard can't run, its extension's summary carries `guardOff { reason, runtime }`, set when the hook fails and cleared when it runs again or its runtime is set up. The UI shows one quiet line under the title bar, in every view: "Guardrails can't run: couldn't set up node. What it checks is blocked; the rest runs unchecked." with "Set up node" (`setup_runtime`) when a runtime would fix it, and "Details" for the extension page. The transcript's hook line reads "couldn't run and blocked a tool call". At launch, Muon sets up the runtimes that guard hooks name, so Node is ready before the first call, and a guard that can't be readied shows its notice before any agent runs.
+
+## 23. Amendment: consent that covers what runs (2026-12-05)
+
+A security review found places where what an extension or project file could do went past what the user saw when they agreed to it. These are the rules now.
+
+### Capability ids carry their details
+A contribution's capability id ends in a hash of its details (§18 table): the hook command and matcher, the shell command, an MCP server's command line, URL, headers and `readOnlyTools`, a provider's `baseUrl`, an external agent's URL, what it shares and which files it reads without asking. An update or a dev reload that changes any of them has a new id, so it asks again, like a new capability, and auto-update stops for it. The plan marks such a capability "Changed" and shows its old details (`Capability.previousDetail`). Grants recorded before the hashes existed (`mcp:fetch`, and `hooks:<Event>` for command hooks) cover the installed package as it is, since Muon unpacked it from what was consented to.
+
+Every installed, managed and dev extension is checked against its grants when the registry loads: one that can do more than was granted stays off with a problem, instead of running with more than the user saw. Bundled extensions are trusted with what they declare.
+
+Command hooks have their own id, `commandHooks:<Event>#…`: a hook that runs before `bash` calls doesn't let the extension's code register hooks that see every call. Code hooks still need the declared `hooks:<Event>` or `hooks:*`.
+
+Skills, instructions and writing styles are in the "Can change what agents do" group: agents act on what they're told, in Auto-allow without asking.
+
+### Consent comes from the package
+Planning a marketplace install downloads the package, checks its sha256 and computes the capabilities from its manifest and provider files; the index's list is only a hint for the badge in the Updates list. The install checks that the package has exactly the capabilities the dialog showed, for files and folders too.
+
+### Providers
+The built-in providers' ids are reserved (§6 `providers`), and keys are bound to the provider they were entered for: the built-in ones by id, as before, and another extension's as `<extension id>/<provider id>`. Keys saved for another extension's provider before this need entering again.
+
+### Environment variables
+An extension declares each environment variable it reads, as `env:NAME` in `permissions`: `${env:NAME}` in MCP servers, provider files and external agents, a provider's `auth.env`, and an external agent's `env` auth. Consent shows each one ("Reads $GITHUB_TOKEN from your environment"). Muon's own key variables (the built-in providers' `*_API_KEY` names and AWS credentials) can't be declared. Bundled extensions and the servers the user adds to `user.mcp` (checked when added) don't declare them.
+
+### Project hooks and servers name scripts
+A project hook's or `.mcp.json` server's command line often runs a script from the repository (`bash .claude/hooks/check.sh`, `node ./mcp/server.mjs`). The approval records the sha256 of each script the command line names (`hooks/scripts.rs`): a script that changes in the project asks again, and a hook whose script differs in the agent's worktree doesn't run, with a problem saying so. The alternative, running project hooks from the user's checkout, would leave hooks that read the worktree wrong and still trust a script anyone with commit access can change. Only the named scripts are covered, not what they load.
+
+### Extensions turned off in a project
+Calls that act on an agent (`agents.send`, `stop`, `tasks`, …) are checked in that agent's project, and `startThread` in its target project. `agents.list`, `get` and `transcript`, and forwarded agent events, leave out agents of projects where the extension is off (`extensionProjects`).
+

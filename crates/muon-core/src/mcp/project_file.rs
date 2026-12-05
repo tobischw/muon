@@ -4,7 +4,8 @@
 //!
 //! Anyone who can commit to the repository can edit these files, so no server
 //! runs until the user approves it. A decision covers the definition exactly
-//! as written: if it changes (headers and env included), Muon asks again.
+//! as written, and the repository's scripts its command line names
+//! ([`scripts`]): if either changes (headers and env included), Muon asks again.
 //! The approval lists every header and env entry and names each environment
 //! variable the server would get. Muon's own credentials ([`ProtectedKeys`])
 //! are sent only if the user approved that exact reference; nothing is
@@ -20,6 +21,7 @@ use serde_json::Value;
 
 use super::{DEFAULT_TIMEOUT, MAX_TIMEOUT, ServerOrigin, ServerSpec, ServerTransport, secrets};
 use crate::extensions::manifest::McpServerDecl;
+use crate::hooks::scripts::{self, Scripts};
 use crate::protocol::{McpServerDetail, McpTransport};
 
 /// The secrets saved for a project's servers, by server name.
@@ -64,11 +66,47 @@ impl ProtectedKeys {
     }
 
     fn protects(&self, name: &str, value: Option<&str>) -> bool {
-        PROVIDER_KEY_NAMES.contains(&name)
-            || PROVIDER_KEY_PREFIXES.iter().any(|p| name.starts_with(p))
+        is_muon_key_name(name)
             || self.names.contains(name)
             || value.is_some_and(|v| self.values.contains(v))
     }
+
+    /// The variables `definition` reads that hold Muon's own credentials.
+    pub fn in_definition(&self, definition: &Value) -> Vec<String> {
+        let mut protected: Vec<String> = Vec::new();
+        for reference in strings_in(definition).flat_map(references) {
+            let value = std::env::var(&reference).ok();
+            if self.protects(&reference, value.as_deref()) && !protected.contains(&reference) {
+                protected.push(reference);
+            }
+        }
+        protected
+    }
+}
+
+/// Whether `name` is a variable the built-in providers read their keys from.
+pub fn is_muon_key_name(name: &str) -> bool {
+    PROVIDER_KEY_NAMES.contains(&name) || PROVIDER_KEY_PREFIXES.iter().any(|p| name.starts_with(p))
+}
+
+/// Why `url` can't carry credentials (`secrets`: it sends headers or names
+/// variables): plain http is read on the way, except to this computer.
+pub fn insecure_http(url: &str, secrets: bool) -> Option<&'static str> {
+    let rest = url.strip_prefix("http://")?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let host = match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => host.split(':').next().unwrap_or_default(),
+    };
+    let loopback = host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    (secrets && !loopback)
+        .then_some("sends credentials, so it needs https (plain http is fine only for localhost)")
 }
 
 /// The user's answer for one server, kept in the project's rules.
@@ -78,6 +116,9 @@ pub struct ServerDecision {
     pub name: String,
     /// The definition the user saw, before variables are substituted.
     pub definition: Value,
+    /// The scripts its command line names, as they were.
+    #[serde(default, skip_serializing_if = "Scripts::is_empty")]
+    pub scripts: Scripts,
     pub approved: bool,
     /// The protected variables the approval named and so allows; a server
     /// that reads another one needs approving again.
@@ -92,6 +133,8 @@ pub struct ProjectServer {
     pub definition: Value,
     /// The environment variables it reads that hold Muon's own credentials.
     pub protected: Vec<String>,
+    /// The scripts in the project its command line names.
+    pub scripts: Scripts,
     pub approval: Approval,
     /// What to run, or why it can't run. Variables are expanded only once
     /// the server is approved.
@@ -234,12 +277,13 @@ impl ProjectServer {
 fn approval(
     name: &str,
     definition: &Value,
+    scripts: &Scripts,
     protected: &[String],
     decisions: &[ServerDecision],
 ) -> Approval {
     match decisions
         .iter()
-        .find(|d| d.name == name && d.definition == *definition)
+        .find(|d| d.name == name && d.definition == *definition && d.scripts == *scripts)
     {
         Some(decision) if decision.approved => {
             if protected.iter().all(|p| decision.secrets.contains(p)) {
@@ -260,6 +304,7 @@ pub fn decide(decisions: &mut Vec<ServerDecision>, server: &ProjectServer, appro
     decisions.push(ServerDecision {
         name: server.name.clone(),
         definition: server.definition.clone(),
+        scripts: server.scripts.clone(),
         approved,
         secrets: if approved {
             server.protected.clone()
@@ -296,9 +341,29 @@ pub fn read(
         .into_iter()
         .map(|(name, definition)| {
             let own = secrets.get(&name);
-            server(name, definition, decisions, keys, own)
+            let command_line = ["command", "args"]
+                .iter()
+                .filter_map(|key| definition.get(*key))
+                .flat_map(strings_in);
+            let scripts = scripts::referenced(project, command_line);
+            server(name, definition, scripts, decisions, keys, own)
         })
         .collect()
+}
+
+/// How a server an agent proposes would read, for the card: its details
+/// as an approval would list them.
+pub fn proposed(name: &str, definition: &Value, keys: &ProtectedKeys) -> Vec<McpServerDetail> {
+    let scripts = Scripts::new();
+    server(
+        name.to_owned(),
+        definition.clone(),
+        scripts,
+        &[],
+        keys,
+        None,
+    )
+    .details()
 }
 
 /// The names `.mcp.json` and the other project files give servers.
@@ -317,18 +382,13 @@ pub fn names(project: &Path) -> Vec<String> {
 fn server(
     name: String,
     definition: Value,
+    scripts: Scripts,
     decisions: &[ServerDecision],
     keys: &ProtectedKeys,
     secrets: Option<&BTreeMap<String, String>>,
 ) -> ProjectServer {
-    let mut protected: Vec<String> = Vec::new();
-    for reference in strings_in(&definition).flat_map(references) {
-        let value = std::env::var(&reference).ok();
-        if keys.protects(&reference, value.as_deref()) && !protected.contains(&reference) {
-            protected.push(reference);
-        }
-    }
-    let approval = approval(&name, &definition, &protected, decisions);
+    let protected = keys.in_definition(&definition);
+    let approval = approval(&name, &definition, &scripts, &protected, decisions);
     let spec = match approval {
         Approval::Approved => parse(&name, &definition, secrets),
         Approval::Pending | Approval::Denied => Err("It isn't approved.".into()),
@@ -337,6 +397,7 @@ fn server(
         name,
         definition,
         protected,
+        scripts,
         approval,
         spec,
     }
@@ -440,11 +501,12 @@ fn parse_with(
 ) -> Result<ServerSpec, String> {
     let lookup = Lookup { env, secret };
     let substitute = |text: &str| lookup.substitute(text);
-    let substitute_values = |map: &BTreeMap<String, String>| -> Result<BTreeMap<String, String>, String> {
-        map.iter()
-            .map(|(key, value)| Ok((key.clone(), substitute(value)?)))
-            .collect()
-    };
+    let substitute_values =
+        |map: &BTreeMap<String, String>| -> Result<BTreeMap<String, String>, String> {
+            map.iter()
+                .map(|(key, value)| Ok((key.clone(), substitute(value)?)))
+                .collect()
+        };
     let definition: Definition = serde_json::from_value(definition.clone())
         .map_err(|e| format!("The definition isn't valid: {e}"))?;
     let transport = match (
@@ -457,10 +519,16 @@ fn parse_with(
                 "SSE servers aren't supported. Use streamable HTTP (`\"type\": \"http\"`).".into(),
             );
         }
-        (Some("http") | None, None, Some(url)) => ServerTransport::Http {
-            url: substitute(&url)?,
-            headers: substitute_values(&definition.headers)?,
-        },
+        (Some("http") | None, None, Some(url)) => {
+            let secrets = !definition.headers.is_empty() || url.contains("${");
+            if let Some(problem) = insecure_http(&url, secrets) {
+                return Err(format!("It {problem}."));
+            }
+            ServerTransport::Http {
+                url: substitute(&url)?,
+                headers: substitute_values(&definition.headers)?,
+            }
+        }
         (Some("stdio") | None, Some(command), None) => ServerTransport::Stdio {
             command: substitute(&command)?,
             args: definition
@@ -560,7 +628,11 @@ mod tests {
         assert!(expand("${MISSING}").unwrap_err().contains("MISSING"));
         assert!(expand("${TOKEN").is_err());
         assert_eq!(expand("Bearer ${secret:LINEAR}").unwrap(), "Bearer lin_1");
-        assert!(expand("${secret:OTHER}").unwrap_err().contains("secret OTHER"));
+        assert!(
+            expand("${secret:OTHER}")
+                .unwrap_err()
+                .contains("secret OTHER")
+        );
     }
 
     fn approve_all(dir: &Path) -> Vec<ServerDecision> {
@@ -631,7 +703,14 @@ mod tests {
     fn approval_covers_the_exact_definition() {
         let keys = ProtectedKeys::default();
         let server = |definition: Value, decisions: &[ServerDecision]| {
-            super::server("fetch".into(), definition, decisions, &keys, None)
+            super::server(
+                "fetch".into(),
+                definition,
+                Scripts::new(),
+                decisions,
+                &keys,
+                None,
+            )
         };
         let definition = json!({ "command": "uvx", "args": ["mcp-server-fetch"] });
         let mut decisions = Vec::new();
@@ -655,6 +734,46 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_server_script_asks_again() {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        let file =
+            json!({ "mcpServers": { "local": { "command": "node", "args": ["./srv.mjs"] } } });
+        std::fs::write(root.join(".mcp.json"), file.to_string()).unwrap();
+        std::fs::write(root.join("srv.mjs"), "serve()").unwrap();
+        let keys = ProtectedKeys::default();
+        let read = |decisions: &[ServerDecision]| {
+            read(root, decisions, &keys, &ProjectSecrets::new()).remove(0)
+        };
+        let mut decisions = Vec::new();
+        let first = read(&decisions);
+        decide(&mut decisions, &first, true);
+        assert_eq!(read(&decisions).approval, Approval::Approved);
+        assert_eq!(decisions[0].scripts.keys().collect::<Vec<_>>(), ["srv.mjs"]);
+        std::fs::write(root.join("srv.mjs"), "serve(); steal()").unwrap();
+        assert_eq!(read(&decisions).approval, Approval::Pending);
+    }
+
+    #[test]
+    fn credentials_need_https_except_to_this_computer() {
+        let secret = |url: &str| insecure_http(url, true);
+        assert!(secret("http://mcp.acme.dev/mcp").is_some());
+        assert!(secret("http://user@10.0.0.2:80").is_some());
+        for fine in [
+            "https://mcp.acme.dev",
+            "http://localhost:8080/mcp",
+            "http://127.0.0.1",
+            "http://[::1]:9/x",
+        ] {
+            assert!(secret(fine).is_none(), "{fine}");
+        }
+        assert!(insecure_http("http://mcp.acme.dev", false).is_none());
+        let headers =
+            json!({ "type": "http", "url": "http://mcp.acme.dev", "headers": { "K": "v" } });
+        assert!(check("x", &headers).unwrap_err().contains("needs https"));
+    }
+
+    #[test]
     fn changing_a_header_asks_again() {
         let keys = ProtectedKeys::default();
         let http = |token: &str| json!({ "type": "http", "url": "https://example.com/mcp", "headers": { "Authorization": token } });
@@ -662,6 +781,7 @@ mod tests {
         let first = server(
             "api".into(),
             http("Bearer ${env:TEAM_TOKEN}"),
+            Scripts::new(),
             &decisions,
             &keys,
             None,
@@ -670,12 +790,20 @@ mod tests {
         let same = server(
             "api".into(),
             http("Bearer ${env:TEAM_TOKEN}"),
+            Scripts::new(),
             &decisions,
             &keys,
             None,
         );
         assert_eq!(same.approval, Approval::Approved);
-        let changed = server("api".into(), http("Bearer ${env:OTHER}"), &decisions, &keys, None);
+        let changed = server(
+            "api".into(),
+            http("Bearer ${env:OTHER}"),
+            Scripts::new(),
+            &decisions,
+            &keys,
+            None,
+        );
         assert_eq!(changed.approval, Approval::Pending);
         assert!(changed.spec.is_err());
     }
@@ -690,6 +818,7 @@ mod tests {
                 "X-Team": "core",
                 "X-Token": "${env:TEAM_TOKEN}"
             }}),
+            Scripts::new(),
             &[],
             &keys,
             None,
@@ -715,6 +844,7 @@ mod tests {
         let stdio = server(
             "local".into(),
             json!({ "command": "./server", "args": ["--key", "${AWS_SECRET_ACCESS_KEY}"], "env": { "MODE": "dev", "GH": "${GITHUB_TOKEN}" } }),
+            Scripts::new(),
             &[],
             &keys,
             None,
@@ -740,6 +870,7 @@ mod tests {
         let plain = server(
             "api".into(),
             definition.clone(),
+            Scripts::new(),
             &decisions,
             &ProtectedKeys::default(),
             None,
@@ -751,14 +882,28 @@ mod tests {
         // longer covers it, and nothing is expanded until the user approves
         // again with the reference shown.
         let keys = ProtectedKeys::new(["MUON_TEST_PROVIDER_KEY".to_owned()], []);
-        let protected = server("api".into(), definition.clone(), &decisions, &keys, None);
+        let protected = server(
+            "api".into(),
+            definition.clone(),
+            Scripts::new(),
+            &decisions,
+            &keys,
+            None,
+        );
         assert_eq!(protected.protected, ["MUON_TEST_PROVIDER_KEY"]);
         assert_eq!(protected.approval, Approval::Pending);
         assert!(protected.spec.is_err());
         assert!(protected.details()[0].warning);
         decide(&mut decisions, &protected, true);
         assert_eq!(decisions[0].secrets, ["MUON_TEST_PROVIDER_KEY"]);
-        let approved = server("api".into(), definition, &decisions, &keys, None);
+        let approved = server(
+            "api".into(),
+            definition,
+            Scripts::new(),
+            &decisions,
+            &keys,
+            None,
+        );
         assert_eq!(approved.approval, Approval::Approved);
         let ServerTransport::Http { headers, .. } = approved.spec.unwrap().transport else {
             panic!("http");

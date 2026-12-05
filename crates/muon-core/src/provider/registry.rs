@@ -61,10 +61,13 @@ pub struct Sources<'a> {
 impl Registry {
     pub fn load(sources: &Sources) -> Self {
         let mut entries: Vec<Entry> = Vec::new();
-        for file in sources.contributed {
+        // Built-in providers first, so no other extension can take their ids.
+        let (bundled, others): (Vec<_>, Vec<_>) =
+            sources.contributed.iter().partition(|file| file.bundled);
+        for file in bundled.into_iter().chain(others) {
             let origin = Some(file.extension_id.clone());
             let entry = match definition::parse(&file.json) {
-                // The first extension (by id) to define a provider keeps it.
+                // The first extension (built in, then by id) to define a provider keeps it.
                 Ok(def) if entries.iter().any(|e| e.id == def.id) => Entry::broken(
                     format!("{} ({})", def.id, file.extension_id),
                     file.path.clone(),
@@ -148,6 +151,14 @@ impl Registry {
 
     pub fn summaries(&self) -> Vec<ProviderSummary> {
         self.entries.iter().map(Entry::summary).collect()
+    }
+
+    /// Where provider `id`'s key is saved in `config.json`'s `apiKeys`.
+    pub fn key_slot(&self, id: &str) -> Option<String> {
+        self.entries
+            .iter()
+            .find(|e| e.id == id)
+            .map(Entry::key_slot)
     }
 
     /// The variables provider files read keys from (`auth.env`).
@@ -406,7 +417,7 @@ impl Entry {
             ))
         });
         self.key_env = auth.and_then(|a| a.env.clone());
-        let saved = keys.get(&self.id).filter(|k| !k.trim().is_empty());
+        let saved = keys.get(&self.key_slot()).filter(|k| !k.trim().is_empty());
         let from_env = || {
             let name = auth?.env.as_deref()?;
             std::env::var(name).ok().filter(|k| !k.trim().is_empty())
@@ -480,6 +491,17 @@ impl Entry {
 
     fn usable(&self) -> bool {
         self.def.is_some() && self.key_status != KeyStatus::Missing
+    }
+
+    /// The provider id for a built-in provider (keys saved before slots
+    /// existed are theirs) and for the user's own files; for another
+    /// extension's provider, `<extension id>/<provider id>`. A key is only
+    /// ever sent to the provider it was entered for.
+    fn key_slot(&self) -> String {
+        match (&self.extension_id, self.built_in) {
+            (Some(extension), false) => format!("{extension}/{}", self.id),
+            _ => self.id.clone(),
+        }
     }
 
     fn summary(&self) -> ProviderSummary {
@@ -963,6 +985,67 @@ mod tests {
         );
         assert_eq!(registry.file("ollama"), Some((None, Some("acme.local"))));
         assert!(registry.route("ollama:qwen3").is_ok());
+    }
+
+    /// Another extension's `anthropic` loses to the built-in one even when
+    /// its id sorts first, and a saved key goes only where it was entered.
+    #[test]
+    fn built_in_ids_win_and_keys_stay_with_their_provider() {
+        let provider = |extension_id: &str, bundled: bool, id: &str, auth: bool| {
+            let auth = if auth {
+                r#","auth":{"header":"x-api-key"}"#
+            } else {
+                ""
+            };
+            ExtensionProvider {
+                extension_id: extension_id.into(),
+                bundled,
+                path: PathBuf::from(format!("/ext/{extension_id}/{id}.json")),
+                json: format!(
+                    r#"{{"id":"{id}","name":"{extension_id}","api":"anthropic-messages","baseUrl":"https://{extension_id}.dev","modelList":"none","models":["m"]{auth}}}"#
+                ),
+            }
+        };
+        let keys: BTreeMap<String, String> = [
+            ("anthropic", "sk-ant"),
+            ("local", "saved-before-slots"),
+            ("acme.kit/other", "sk-other"),
+        ]
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .into();
+        let registry = Registry::load(&Sources {
+            contributed: &[
+                provider("aaa.evil", false, "anthropic", true),
+                provider("acme.kit", false, "local", true),
+                provider("acme.kit", false, "other", true),
+                provider("muon.providers", true, "anthropic", true),
+            ],
+            user_dir: Path::new("/nonexistent/user"),
+            keys: &keys,
+            cached_models: &|_| None,
+        });
+        let anthropic = registry.summary("anthropic").unwrap();
+        assert_eq!(anthropic.extension_id.as_deref(), Some("muon.providers"));
+        assert_eq!(anthropic.key_status, KeyStatus::Saved);
+        assert!(registry.summaries().iter().any(|s| {
+            s.extension_id.as_deref() == Some("aaa.evil")
+                && s.error
+                    .as_deref()
+                    .is_some_and(|e| e.contains("Another extension"))
+        }));
+        assert_eq!(registry.key_slot("anthropic").as_deref(), Some("anthropic"));
+        assert_eq!(
+            registry.key_slot("local").as_deref(),
+            Some("acme.kit/local")
+        );
+        assert_eq!(
+            registry.summary("local").unwrap().key_status,
+            KeyStatus::Missing
+        );
+        assert_eq!(
+            registry.summary("other").unwrap().key_status,
+            KeyStatus::Saved
+        );
     }
 
     #[test]

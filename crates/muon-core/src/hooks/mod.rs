@@ -12,6 +12,7 @@
 mod command;
 mod output;
 pub mod project_file;
+pub mod scripts;
 #[cfg(test)]
 mod tests;
 
@@ -58,6 +59,9 @@ pub struct HookSpec {
     pub timeout: Duration,
     /// What a `PreToolUse` guard blocks while it can't run.
     pub fail_closed: Option<FailClosed>,
+    /// A project hook's scripts as approved; a changed copy in the agent's
+    /// worktree isn't run.
+    pub scripts: scripts::Scripts,
 }
 
 /// A guard hook's answer for when it can't run (manifest `failClosed`):
@@ -499,6 +503,14 @@ impl Hooks {
     async fn run_one(&self, spec: &HookSpec, ctx: &HookContext, input: &HookInput) -> Outcome {
         match &spec.action {
             HookAction::Command { command } => {
+                if let Some(script) = scripts::changed(&ctx.cwd, &spec.scripts) {
+                    return Outcome::Failed {
+                        message: format!(
+                            "{script} changed since you approved this project's hooks, so it didn't run"
+                        ),
+                        missing_program: false,
+                    };
+                }
                 let json = serde_json::to_string(input).expect("hook input serializes");
                 let runtimes = match self.host.command_env(&spec.origin, command).await {
                     Ok(env) => env,

@@ -173,8 +173,10 @@ pub struct StoredPlan {
 /// Where a plan's bytes come from, and what they must match.
 #[derive(Debug, Clone)]
 pub enum PlanPayload {
+    /// Downloaded and checked when planned, so consent covers the package
+    /// itself, including its provider files.
     Marketplace {
-        download: Url,
+        bytes: Vec<u8>,
         sha256: String,
         /// The published manifest consent was given for.
         manifest: serde_json::Value,
@@ -401,6 +403,14 @@ impl Marketplaces {
     /// `ExtensionSummary.update`.
     pub fn update_for(&self, id: &str) -> Option<ExtensionUpdate> {
         self.updates.lock().expect("updates lock").get(id).cloned()
+    }
+
+    /// Record what an update of `id` needs, found by planning it.
+    pub fn note_update(&self, id: &str, update: ExtensionUpdate) {
+        self.updates
+            .lock()
+            .expect("updates lock")
+            .insert(id.to_owned(), update);
     }
 
     pub fn forget_update(&self, id: &str) {

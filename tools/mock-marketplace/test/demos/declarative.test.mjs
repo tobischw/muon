@@ -53,10 +53,10 @@ test("web-research: provider web search and fetch, the pinned fetch MCP server w
     for (const key of [tool.maxUses, tool.allowedDomains, tool.blockedDomains]) assert.ok(keys.has(key), key);
   }
   const { args, ...fetch } = mcpServers.fetch;
+  // Reading a URL reaches the network, so `fetch` asks like any such tool.
   assert.deepEqual(fetch, {
     command: "uvx",
     requires: ["uvx"],
-    readOnlyTools: ["fetch"],
     timeoutSeconds: 60,
     unlessProviderTool: "webFetch",
   });

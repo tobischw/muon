@@ -145,7 +145,7 @@ mod tests {
     use std::path::Path;
     use std::sync::Arc;
 
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::*;
     use crate::extensions::install::{self, Expected};
@@ -157,7 +157,8 @@ mod tests {
         fn engine_event(&self, _: &EngineEvent) {}
     }
 
-    fn engine_with_hooks_extension(home: &Path) -> Engine {
+    /// An engine with `acme.hooks` installed, granted everything it declares.
+    fn engine_with_extension(home: &Path, permissions: Value, contributes: Value) -> Engine {
         std::fs::write(
             home.join("settings.json"),
             json!({ "context.projectContext": false }).to_string(),
@@ -171,7 +172,7 @@ mod tests {
             "manifestVersion": 1, "id": "acme.hooks", "version": "1.0.0",
             "engines": { "muon": ">=0.1.0" }, "displayName": "Hooks",
             "description": "Test extension.", "categories": ["other"],
-            "main": "main.html", "permissions": ["hooks:*"], "contributes": {}
+            "main": "main.html", "permissions": permissions, "contributes": contributes
         });
         std::fs::write(
             folder.path().join("muon-extension.json"),
@@ -188,11 +189,43 @@ mod tests {
         let source = ExtensionSource::Folder {
             path: folder.path().to_string_lossy().into(),
         };
+        let manifest = crate::extensions::manifest::parse(&manifest.to_string()).unwrap();
+        let granted = crate::extensions::capabilities::capabilities(&manifest, &[])
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
         engine
             .inner
-            .finish_install(&report, source, vec!["hooks:*".into()])
+            .finish_install(&report, source, granted)
             .unwrap();
         engine
+    }
+
+    fn engine_with_hooks_extension(home: &Path) -> Engine {
+        engine_with_extension(home, json!(["hooks:*"]), json!({}))
+    }
+
+    /// Consent to a command hook covers its command and matcher, not code
+    /// that sees every call.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_command_hook_doesnt_unlock_code_hooks() {
+        let home = tempfile::tempdir().unwrap();
+        let hooks = json!({ "hooks": { "Stop": [{ "matcher": "bash", "hooks": [{ "type": "command", "command": "./a.sh" }] }] } });
+        let engine = engine_with_extension(home.path(), json!([]), hooks);
+        let hook = CodeHookRegistration {
+            id: "h1".into(),
+            event: HookEvent::Stop,
+            matcher: None,
+        };
+        let refused = engine
+            .extension_set_code_hooks("acme.hooks", vec![hook])
+            .unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains("doesn't have the hooks:Stop permission"),
+            "{refused}"
+        );
     }
 
     fn input() -> HookInput {

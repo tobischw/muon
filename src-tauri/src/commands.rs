@@ -148,6 +148,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         extension_setting,
         extension_set_setting,
         extension_agents,
+        extension_projects,
         extension_set_code_hooks,
         extension_hook_result,
         extensions_marketplaces,
@@ -1180,6 +1181,12 @@ async fn extension_agents(
     call: ExtensionAgentCall,
 ) -> Result<serde_json::Value> {
     engine.extension_agents(&id, call).await.map_err(ui_error)
+}
+
+/// Reads every open project's overrides.
+#[tauri::command]
+async fn extension_projects(engine: State<'_, Engine>, id: String) -> Result<Vec<String>> {
+    off_main(&engine, move |engine| engine.extension_projects(&id)).await
 }
 
 /// Checking the grants of an extension that is off globally reads every project's overrides.

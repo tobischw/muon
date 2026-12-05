@@ -834,7 +834,7 @@ export interface ExtensionList {
 
 /** How far a capability reaches. Every group but "low" is high risk and gets the trust notice. */
 export type CapabilityGroup =
-  /** Can change what agents do: hooks that block, rewrite or auto-approve. */
+  /** Can change what agents do: hooks that block, rewrite or auto-approve; skills and instructions. */
   | "agents"
   /** Can run code on your computer: command hooks, MCP servers, shell. */
   | "code"
@@ -846,12 +846,14 @@ export type CapabilityGroup =
 
 /** One thing an extension can do, in plain words. */
 export interface Capability {
-  /** The permission id it comes from, e.g. "mcp:fetch", "hooks:PreToolUse", "network:https://api.acme.dev". */
+  /** The permission id it comes from, e.g. "mcp:fetch#<hash>", "hooks:PreToolUse", "network:https://api.acme.dev". */
   id: string;
   group: CapabilityGroup;
   text: string;
   /** Exact command lines, matchers or hosts. */
   detail: string | null;
+  /** In an update's plan: what `detail` was in the installed version, when it changed. */
+  previousDetail?: string | null;
 }
 
 export interface ExtensionDetail extends ExtensionSummary {
@@ -1138,6 +1140,8 @@ export interface McpServerProposal {
   scope: McpScope;
   /** Why the agent wants it, in its words. */
   reason: string;
+  /** Each header and env entry, naming the variables and secrets it sends and where. Missing in older threads. */
+  details?: McpServerDetail[];
 }
 
 export type McpServerState =

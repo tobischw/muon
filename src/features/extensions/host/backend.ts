@@ -19,6 +19,7 @@ import { toAgentSummary, toTranscript } from "./agent-summary";
 import { HostCallError, type FrameBridge } from "./bridge";
 import { addCodeHook, removeCodeHook, runCodeCommand, setAgentSubscription } from "./frames";
 import { openExtensionPanel } from "./open-panel";
+import { inScope, projectScope } from "./project-scope";
 import { openUrlNeedsConsent } from "./permissions";
 import { RUNTIME_COMMAND_ID, registerCommand, setStatusText, unregisterCommand } from "./store";
 
@@ -50,6 +51,22 @@ function agentOf(agentId: string) {
   const agent = useAgents.getState().agents[agentId];
   if (!agent) throw new HostCallError("not_found", `There's no agent ${agentId}`);
   return agent;
+}
+
+/** The agent, when it's in a project the extension is on in; otherwise as if it didn't exist. */
+async function visibleAgent(extensionId: string, agentId: string) {
+  const agent = useAgents.getState().agents[agentId];
+  return agent && inScope(await projectScope(extensionId), agent.info.projectId) ? agent : undefined;
+}
+
+/** Refuses an answer to a question or permission prompt of an agent the extension can't see. */
+async function checkRequestScope(extensionId: string, requestId: string): Promise<void> {
+  const asking = Object.values(useAgents.getState().agents).find(
+    (a) => a.pendingPermission?.id === requestId || a.pendingQuestion?.id === requestId,
+  );
+  if (asking && !inScope(await projectScope(extensionId), asking.info.projectId)) {
+    throw new HostCallError("permission_denied", "The extension is turned off in this agent's project");
+  }
 }
 
 function runCoreCommand(commandId: string): void {
@@ -106,20 +123,25 @@ export function createHostHandler(frame: FrameHandle): (method: HostMethod, para
       case "agents.list": {
         const projectId = optionalText(p, "projectId");
         const models = useWorkspace.getState().models;
+        const scope = await projectScope(id);
         return Object.values(useAgents.getState().agents)
-          .filter((a) => !projectId || a.info.projectId === projectId)
+          .filter((a) => inScope(scope, a.info.projectId) && (!projectId || a.info.projectId === projectId))
           .map((a) => toAgentSummary(a, models));
       }
       case "agents.get": {
-        const agent = useAgents.getState().agents[text(p, "agentId")];
+        const agent = await visibleAgent(id, text(p, "agentId"));
         return agent ? toAgentSummary(agent, useWorkspace.getState().models) : null;
       }
       case "agents.subscribe":
       case "agents.unsubscribe":
         setAgentSubscription(frame.bridge(), method === "agents.subscribe");
         return null;
-      case "agents.transcript":
-        return toTranscript(agentOf(text(p, "agentId")));
+      case "agents.transcript": {
+        const agentId = text(p, "agentId");
+        const agent = await visibleAgent(id, agentId);
+        if (!agent) throw new HostCallError("not_found", `There's no agent ${agentId}`);
+        return toTranscript(agent);
+      }
       case "agents.send": {
         const mode = optionalText(p, "mode");
         if (mode !== undefined && mode !== "queue" && mode !== "steer") throw new HostCallError("invalid", `"mode" must be "queue" or "steer"`);
@@ -133,10 +155,16 @@ export function createHostHandler(frame: FrameHandle): (method: HostMethod, para
         return agents({ method: method.slice("agents.".length) as "stop" | "resume" | "tasks", agentId: text(p, "agentId") });
       case "agents.fork":
         return agents({ method: "fork", agentId: text(p, "agentId"), turn: Number(p.turn) });
-      case "agents.answerQuestion":
-        return agents({ method: "answerQuestion", requestId: text(p, "requestId"), answers: (p.answers ?? null) as never });
-      case "agents.resolvePermission":
-        return agents({ method: "resolvePermission", requestId: text(p, "requestId"), decision: p.decision as never });
+      case "agents.answerQuestion": {
+        const requestId = text(p, "requestId");
+        await checkRequestScope(id, requestId);
+        return agents({ method: "answerQuestion", requestId, answers: (p.answers ?? null) as never });
+      }
+      case "agents.resolvePermission": {
+        const requestId = text(p, "requestId");
+        await checkRequestScope(id, requestId);
+        return agents({ method: "resolvePermission", requestId, decision: p.decision as never });
+      }
       case "agents.configure":
         return agents({ method: "configure", agentId: text(p, "agentId"), options: (p.options ?? {}) as never });
       case "agents.editTasks":

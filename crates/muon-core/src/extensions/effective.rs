@@ -8,11 +8,12 @@ use std::time::Duration;
 use super::USER_MCP;
 use super::contributions;
 use super::external_agents::{self, ExternalAgentSpec};
-use super::manifest::Manifest;
+use super::manifest::{Manifest, McpServerDecl};
 use super::registry::Extension;
 use super::subst::{self, Vars};
 use super::validate::Package;
 use crate::hooks::{self, FailClosed, HookAction, HookOrigin, HookSpec};
+use crate::mcp::project_file::is_muon_key_name;
 use crate::mcp::secrets::SecretStore;
 use crate::mcp::{self, ServerOrigin, ServerSpec, ServerTransport};
 use crate::preferences::{Prefs, keys};
@@ -426,6 +427,15 @@ fn mcp_servers(
                 }
             };
             let transport = if m.id == USER_MCP {
+                // Muon checks this when a server is added; a file from
+                // before that check might still name a key.
+                if let Some(name) = protected_reference(decl) {
+                    problems.push((
+                        m.id.clone(),
+                        format!("mcpServers.{key}: reads ${name}, one of Muon's own keys; remove the server and add it again with a secret"),
+                    ));
+                    return None;
+                }
                 let own = secrets.get(&mcp::secrets::all_projects_owner(key));
                 match with_secrets(transport, own) {
                     Ok(transport) => transport,
@@ -450,6 +460,18 @@ fn mcp_servers(
             Some((spec, decl.unless_provider_tool.clone()))
         })
         .collect()
+}
+
+/// The first variable holding one of Muon's own keys that `decl` reads.
+fn protected_reference(decl: &McpServerDecl) -> Option<&str> {
+    decl.command
+        .iter()
+        .chain(&decl.args)
+        .chain(decl.env.values())
+        .chain(&decl.url)
+        .chain(decl.headers.values())
+        .flat_map(|text| subst::env_references(text))
+        .find(|name| is_muon_key_name(name))
 }
 
 /// Secrets are only ever env and header values (`mcp::secrets::check_placement`).
@@ -513,6 +535,7 @@ fn hook_specs(m: &Manifest, vars: &Vars) -> Vec<HookSpec> {
                         .min(hooks::MAX_TIMEOUT),
                     fail_closed: (!hook.fail_closed.is_empty())
                         .then(|| FailClosed(hook.fail_closed.clone())),
+                    scripts: Default::default(),
                 })
             })
         })

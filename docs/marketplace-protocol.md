@@ -116,7 +116,7 @@ A *resource* is a string in the index that names a file:
 | Id | When |
 |---|---|
 | each string in the manifest's `permissions` | declared by the extension's code |
-| `hooks:<Event>` and `shell:hooks.<Event>` | for each event in `contributes.hooks` |
+| `commandHooks:<Event>` and `shell:hooks.<Event>` | for each event in `contributes.hooks` |
 | `mcp:<server>` | for each key in `contributes.mcpServers` |
 | `shell:<commandId>` | for each command in `contributes.commands` with `shell` |
 | `provider:<id>` | for each file in `contributes.providers`, where `<id>` is that provider file's `id` |
@@ -129,7 +129,7 @@ A *resource* is a string in the index that names a file:
 
 Its keys are the **contribution kinds**, named exactly as in the manifest: `externalAgents`, `themes`, `editorThemes`, `mcpServers`, `providers`, `skills`, `commands`, `hooks`, `panels`, `previews`, `settings`, `instructions`, `writingStyles`, `permissionPresets`, `composerActions` and `statusItems`. Later manifest versions may add kinds; they appear here under their manifest key with no change to the protocol. Search filters on them (`contributes`, §6.2).
 
-These fields are informational. Muon computes the real list from the manifest itself, asks for consent on that, and records what was granted. A source that gets them wrong only produces a misleading list.
+These fields are informational. Before asking for consent, Muon downloads the package, checks its `sha256`, computes the real list from the package itself (provider files included), and records what was granted. Muon's own ids also carry a hash of each contribution's details, so an update that changes a command, matcher or host asks again even when the ids above stay the same. A source that gets these fields wrong only produces a misleading list.
 
 ### 3.5 Forward compatibility
 
@@ -348,7 +348,7 @@ A source MAY take star ratings. It advertises them with `capabilities.ratings` (
 |---|---|
 | `stars` | An integer from 1 to 5. |
 | `version` | A published version of the extension, the one the user runs. Yanked versions are allowed: installed copies keep working (§3.6). |
-| `client` | An opaque install id, `^[A-Za-z0-9-]{8,64}$`. Muon sends a random v4 UUID. |
+| `client` | An opaque install id, `^[A-Za-z0-9-]{8,64}$`. Muon sends a UUID-shaped id of its own for each source (Privacy, below). |
 
 The server answers `200` with the extension's new summary and this client's stars, `Cache-Control: no-store`:
 
@@ -364,10 +364,11 @@ A rating is **idempotent per client**: rating again replaces that client's earli
 
 **Privacy.** The `client` id exists so a re-rating replaces the earlier one instead of counting twice. It identifies an installation, never a person:
 
-- Muon makes it on the user's first rating: a random UUID in `~/.muon/install-id`, not derived from the user's email, account, machine or anything else. Before that rating there is no id, and Muon sends nothing.
-- Muon sends it only to sources that advertise `ratings`, and only when the user rates, or when the detail page of an extension asks that source for this install's own stars (`mine`). The rating control's tooltip says so: "Your rating is sent to <source> with a random install id".
+- Muon makes a random UUID in `~/.muon/install-id` on the user's first rating, not derived from the user's email, account, machine or anything else. Before that rating there is no id, and Muon sends nothing.
+- Each source gets its own `client` id, derived from that random id and the source's URL, so two sources can't tell that their ratings came from one installation. The random id itself is never sent.
+- Muon sends a source's id only to that source, only if it advertises `ratings`, and only when the user rates, or when the detail page of an extension the user rated on that source asks for this installation's own stars (`mine`). Muon remembers which extensions it rated on which source, and asks about no others. The rating control's tooltip says so: "Your rating is sent to <source> with a random id used only there".
 - Muon rates an extension only when it was installed from that source, or to change a rating it gave there before.
-- Sources SHOULD treat the id as a pseudonym: keep it only to replace re-ratings, never publish it, and not combine it with request logs to identify people. Deleting `~/.muon/install-id` starts a new pseudonym; earlier ratings stay counted under the old one.
+- Sources SHOULD treat the id as a pseudonym: keep it only to replace re-ratings, never publish it, and not combine it with request logs to identify people. Deleting `~/.muon/install-id` starts new pseudonyms everywhere; earlier ratings stay counted under the old ones.
 
 ## 7. Client behavior (informative)
 

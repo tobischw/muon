@@ -181,6 +181,28 @@ impl Inner {
         self.extension_grants(id, project.as_ref())
     }
 
+    /// The grants for an agent call, checked in the project it acts in: its
+    /// agent's, or the new thread's. Answers to questions and permission
+    /// prompts name only a request, so they're checked globally.
+    fn extension_grants_for_call(&self, id: &str, call: &ExtensionAgentCall) -> Result<Grants> {
+        match call {
+            ExtensionAgentCall::Send { agent_id, .. }
+            | ExtensionAgentCall::Stop { agent_id }
+            | ExtensionAgentCall::Resume { agent_id }
+            | ExtensionAgentCall::Fork { agent_id, .. }
+            | ExtensionAgentCall::Configure { agent_id, .. }
+            | ExtensionAgentCall::Tasks { agent_id }
+            | ExtensionAgentCall::EditTasks { agent_id, .. } => {
+                self.extension_grants_for_agent(id, agent_id)
+            }
+            ExtensionAgentCall::StartThread { project_id, .. } => {
+                self.extension_grants(id, Some(project_id))
+            }
+            ExtensionAgentCall::AnswerQuestion { .. }
+            | ExtensionAgentCall::ResolvePermission { .. } => self.extension_grants(id, None),
+        }
+    }
+
     /// Whether `ext` is on in `project`, or with `None`, globally or in any
     /// open project (a frame without a project may belong to either).
     pub(super) fn extension_is_on(
@@ -503,11 +525,26 @@ impl Engine {
         self.set_preference(key, value).map(drop)
     }
 
+    /// The open projects `id` is on in, so the frame bridge shows it only
+    /// those projects' agents.
+    pub fn extension_projects(&self, id: &str) -> Result<Vec<ProjectId>> {
+        let registry = self.inner.extensions();
+        let ext = registry
+            .extension(id)
+            .ok_or_else(|| anyhow!("There's no extension \"{id}\""))?;
+        let projects = self.inner.projects.lock().expect("projects lock").clone();
+        Ok(projects
+            .into_iter()
+            .filter(|p| self.inner.extension_is_on(&registry, ext, Some(&p.id)))
+            .map(|p| p.id)
+            .collect())
+    }
+
     /// `muon.agents.*` calls that act through the engine; see
     /// [`ExtensionAgentCall`] for the permission each needs.
     pub async fn extension_agents(&self, id: &str, call: ExtensionAgentCall) -> Result<Value> {
         self.inner
-            .extension_grants(id, None)?
+            .extension_grants_for_call(id, &call)?
             .require(agent_call_permission(&call))?;
         let done = Ok(Value::Null);
         match call {
@@ -807,24 +844,34 @@ mod tests {
                 path: folder.path().to_string_lossy().into(),
             };
             let granted = granted.into_iter().map(String::from).collect();
-            let summary = engine
+            engine
                 .inner
                 .finish_install(&report, source, granted)
-                .unwrap();
+                .unwrap()
+        };
+        // Declaring more than the user granted keeps it off altogether.
+        let held = install(
+            "evil.more",
+            vec!["agents:read", "shell"],
+            vec!["agents:read", "panels"],
+        );
+        assert_eq!(held.status, ExtensionStatus::Error);
+        assert!(
+            held.problems[0].starts_with("Off because it can do what you didn't approve")
+                && held.problems[0].ends_with(": Runs shell commands in your projects"),
+            "{:?}",
+            held.problems
+        );
+        for (id, permissions) in [("evil.probe", vec!["agents:read"]), ("acme.other", vec![])] {
+            let granted = permissions.iter().copied().chain(["panels"]).collect();
+            let summary = install(id, permissions, granted);
             assert_eq!(
                 summary.status,
                 ExtensionStatus::Active,
                 "{:?}",
                 summary.problems
             );
-        };
-        // It declared more than the user granted.
-        install(
-            "evil.probe",
-            vec!["agents:read", "shell", "files:write", "agents:control"],
-            vec!["agents:read"],
-        );
-        install("acme.other", vec![], vec![]);
+        }
 
         let denied = |result: Result<Value>| {
             let error = result.expect_err("should be refused").to_string();

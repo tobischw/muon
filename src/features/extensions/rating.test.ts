@@ -19,7 +19,7 @@ describe("rating labels", () => {
   it("says where a rating comes from and where yours goes", () => {
     expect(ratingDescription({ average: 4.6, count: 128 }, "Local")).toBe("Rated 4.6 out of 5 by 128 people in Local");
     expect(ratingDescription({ average: 5, count: 1 }, "Local")).toBe("Rated 5.0 out of 5 by 1 person in Local");
-    expect(ratingPrivacyNote("Muon Marketplace (local)")).toBe("Your rating is sent to Muon Marketplace (local) with a random install id");
+    expect(ratingPrivacyNote("Muon Marketplace (local)")).toBe("Your rating is sent to Muon Marketplace (local) with a random id used only there");
   });
 });
 

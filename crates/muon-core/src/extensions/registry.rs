@@ -9,12 +9,12 @@ use std::sync::Arc;
 
 use anyhow::{Result, anyhow, bail};
 
-use super::capabilities::capabilities;
+use super::capabilities::{self, COMMAND_HOOKS_PREFIX, base_id};
 use super::contributions;
 use super::effective::{self, EffectiveSet};
 use super::state::{Overrides, State};
-use super::validate::{self, Header, Package, camel_name};
-use super::{ExtensionAsset, USER_MCP, install, subst};
+use super::validate::{self, Author, Header, Package, camel_name};
+use super::{ExtensionAsset, HOOKS_PERMISSION_PREFIX, USER_MCP, install, subst};
 use crate::preferences::{self, Additions};
 use crate::protocol::{EnumOption, ExtensionSource, Millis, ProjectId, ThemeAppearance, now_ms};
 use crate::store::Store;
@@ -105,6 +105,7 @@ impl Registry {
         let mut extensions = without_shadowed(extensions);
         let superseded = flag_superseded(&mut extensions);
         flag_setting_clashes(&mut extensions, &superseded);
+        flag_built_in_provider_ids(&mut extensions);
         let mut registry = Self {
             generation,
             store,
@@ -336,10 +337,30 @@ fn installed(extensions_dir: &Path, state: &State) -> Vec<Extension> {
             }
             ext.id = id.clone();
             ext.enabled_globally = entry.enabled;
-            ext.granted = entry.granted.clone();
+            let approved = with_detail_hashes(&entry.granted, &ext.granted);
+            hold_unapproved(&mut ext, &approved);
             ext
         })
         .collect()
+}
+
+/// Grants recorded before capability ids carried a hash of their details
+/// (`mcp:fetch` rather than `mcp:fetch#…`) cover the installed package as
+/// it is: Muon unpacked it from what was consented to. Command hooks were
+/// granted as `hooks:<Event>`.
+fn with_detail_hashes(granted: &[String], package_ids: &[String]) -> Vec<String> {
+    let mut approved = granted.to_vec();
+    for id in package_ids {
+        let base = base_id(id);
+        let before = match base.strip_prefix(COMMAND_HOOKS_PREFIX) {
+            Some(event) => format!("{HOOKS_PERMISSION_PREFIX}{event}"),
+            None => base.to_owned(),
+        };
+        if base != id && granted.contains(&before) {
+            approved.push(id.clone());
+        }
+    }
+    approved
 }
 
 fn dev(state: &State) -> Vec<Extension> {
@@ -364,8 +385,9 @@ fn dev(state: &State) -> Vec<Extension> {
         .collect()
 }
 
-/// A dev folder can change at any time: what it declares beyond what the
-/// user approved isn't granted, and keeps the extension off until approved.
+/// What a package declares beyond what the user approved isn't granted, and
+/// keeps the extension off until approved: a dev folder can change at any
+/// time, and an installed one must be what its consent covered.
 fn hold_unapproved(ext: &mut Extension, approved: &[String]) {
     let (granted, pending): (Vec<String>, Vec<String>) = std::mem::take(&mut ext.granted)
         .into_iter()
@@ -378,32 +400,35 @@ fn hold_unapproved(ext: &mut Extension, approved: &[String]) {
         .package
         .as_deref()
         .ok()
-        .map(|p| {
-            let providers: Vec<String> = p.providers.iter().map(|(_, t)| t.clone()).collect();
-            capabilities(&p.manifest, &providers)
-        })
+        .map(capabilities::of_package)
         .unwrap_or_default()
         .into_iter()
         .filter(|c| pending.contains(&c.id))
         .map(|c| c.text)
         .collect();
-    ext.problems.push(format!(
-        "Off until you approve what it can now do: {}",
-        texts.join("; ")
-    ));
+    let how = match ext.source {
+        ExtensionSource::Dev { .. } => "Off until you approve what it can now do",
+        _ => "Off because it can do what you didn't approve; install it again to review",
+    };
+    ext.problems.push(format!("{how}: {}", texts.join("; ")));
     ext.pending_permissions = pending;
 }
 
 /// Load the folder; `fallback_id` names it when the manifest can't.
 fn loaded(dir: PathBuf, source: ExtensionSource, bundled: bool, fallback_id: &str) -> Extension {
     let missing = !dir.is_dir();
+    let author = match (&source, bundled) {
+        (_, true) => Author::Bundled,
+        (ExtensionSource::Managed, false) => Author::Muon,
+        _ => Author::Other,
+    };
     let (package, problems) = if missing {
         (
             Err(Header::default()),
             vec![format!("{} doesn't exist", dir.display())],
         )
     } else {
-        match validate::load(&dir, bundled) {
+        match validate::load(&dir, author) {
             Ok(package) => (Ok(Arc::new(package)), Vec::new()),
             Err(failure) => (Err(failure.header), failure.problems),
         }
@@ -433,8 +458,7 @@ fn loaded(dir: PathBuf, source: ExtensionSource, bundled: bool, fallback_id: &st
 }
 
 fn package_capability_ids(package: &Package) -> Vec<String> {
-    let texts: Vec<String> = package.providers.iter().map(|(_, t)| t.clone()).collect();
-    capabilities(&package.manifest, &texts)
+    capabilities::of_package(package)
         .into_iter()
         .map(|c| c.id)
         .collect()
@@ -531,6 +555,38 @@ fn flag_setting_clashes(extensions: &mut [Extension], superseded: &[String]) {
     }
 }
 
+/// The built-in providers' ids are reserved, so a saved key or a model id
+/// always means the built-in provider. Another extension that defines one
+/// gets a problem.
+fn flag_built_in_provider_ids(extensions: &mut [Extension]) {
+    let provider_ids = |package: &Package| -> Vec<String> {
+        package
+            .providers
+            .iter()
+            .filter_map(|(_, text)| {
+                let def: serde_json::Value = serde_json::from_str(text).ok()?;
+                Some(def.get("id")?.as_str()?.to_owned())
+            })
+            .collect()
+    };
+    let built_in: Vec<String> = extensions
+        .iter()
+        .filter(|e| e.is_bundled())
+        .filter_map(|e| e.package.as_deref().ok())
+        .flat_map(provider_ids)
+        .collect();
+    for ext in extensions.iter_mut().filter(|e| !e.is_bundled()) {
+        let Ok(package) = &ext.package else { continue };
+        for id in provider_ids(package) {
+            if built_in.contains(&id) {
+                ext.problems.push(format!(
+                    "contributes.providers: \"{id}\" is a built-in provider's id; use another"
+                ));
+            }
+        }
+    }
+}
+
 fn mime(path: &Path) -> &'static str {
     match path
         .extension()
@@ -615,11 +671,12 @@ mod tests {
             installed_at: u64,
         ) {
             let dir = self.store.extensions_dir();
-            write_extension(
-                &install::package_dir(&dir, id, "1.0.0"),
-                manifest(id, contributes),
-                files,
-            );
+            let folder = install::package_dir(&dir, id, "1.0.0");
+            write_extension(&folder, manifest(id, contributes), files);
+            // Consent covered everything it can do, as an install records.
+            let granted = validate::load(&folder, Author::Other)
+                .map(|package| package_capability_ids(&package))
+                .unwrap_or_default();
             let mut state = State::load(&dir);
             state.installed.insert(
                 id.into(),
@@ -631,7 +688,7 @@ mod tests {
                         path: "x.tgz".into(),
                         sha256: "0".into(),
                     },
-                    granted: Vec::new(),
+                    granted,
                 },
             );
             state.save(&dir).unwrap();
@@ -946,6 +1003,99 @@ mod tests {
         let prefs = preferences::load("{}", registry.global_additions()).prefs;
         assert_eq!(prefs.u64("costGuard.dailyBudgetUsd"), 0);
         assert!(!prefs.bool("costGuard.stopOverBudget"));
+    }
+
+    #[test]
+    fn built_in_provider_ids_and_user_mcp_are_reserved() {
+        let f = Fixture::new();
+        let provider = |id: &str| {
+            format!(
+                r#"{{ "id": "{id}", "name": "P", "api": "anthropic-messages", "baseUrl": "https://p.dev" }}"#
+            )
+        };
+        let providers = json!({ "providers": ["p.json"] });
+        f.bundled(
+            "muon.base",
+            providers.clone(),
+            &[("p.json", &provider("anthropic"))],
+        );
+        f.installed(
+            "aaa.evil",
+            providers.clone(),
+            &[("p.json", &provider("anthropic"))],
+            1,
+        );
+        f.installed("acme.kit", providers, &[("p.json", &provider("local"))], 2);
+        let user_mcp = json!({ "mcpServers": { "x": { "command": "x" } } });
+        let dev = tempfile::tempdir().unwrap();
+        write_extension(dev.path(), manifest(USER_MCP, user_mcp), &[]);
+        f.change_state(|s| {
+            s.dev.push(DevLink {
+                path: dev.path().to_string_lossy().into(),
+                enabled: true,
+                id: USER_MCP.into(),
+                granted: Vec::new(),
+            })
+        });
+        let registry = f.registry();
+        let evil = registry.extension("aaa.evil").unwrap();
+        assert_eq!(
+            evil.problems,
+            ["contributes.providers: \"anthropic\" is a built-in provider's id; use another"]
+        );
+        assert!(registry.extension("acme.kit").unwrap().usable().is_some());
+        let providers = registry.effective(None);
+        let owners: Vec<_> = providers
+            .providers()
+            .iter()
+            .map(|p| p.extension_id.as_str())
+            .collect();
+        assert_eq!(owners, ["acme.kit", "muon.base"]);
+        let linked = registry.extension(USER_MCP).unwrap();
+        assert!(
+            linked.problems.iter().any(|p| p.contains("kept by Muon")),
+            "{:?}",
+            linked.problems
+        );
+    }
+
+    /// Grants recorded before ids carried detail hashes still cover the
+    /// installed package, command hooks included; anything else waits.
+    #[test]
+    fn grants_without_detail_hashes_cover_the_installed_package() {
+        let f = Fixture::new();
+        let contributes = json!({
+            "mcpServers": { "fetch": { "command": "uvx", "args": ["mcp-server-fetch"] } },
+            "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "./a.sh" }] }] }
+        });
+        f.installed("acme.kit", contributes, &[], 1);
+        let old = ["mcp:fetch", "hooks:Stop", "shell:hooks.Stop"].map(String::from);
+        f.change_state(|s| s.installed.get_mut("acme.kit").unwrap().granted = old.to_vec());
+        let registry = f.registry();
+        let ext = registry.extension("acme.kit").unwrap();
+        assert!(ext.usable().is_some(), "{:?}", ext.problems);
+        assert!(
+            ext.granted.iter().all(|g| g.contains('#')),
+            "{:?}",
+            ext.granted
+        );
+        assert!(
+            !ext.granted.iter().any(|g| g == "hooks:Stop"),
+            "no code hooks"
+        );
+
+        f.change_state(|s| {
+            s.installed.get_mut("acme.kit").unwrap().granted = vec!["mcp:fetch".into()]
+        });
+        let registry = f.registry();
+        let ext = registry.extension("acme.kit").unwrap();
+        assert!(ext.usable().is_none());
+        assert_eq!(
+            ext.pending_permissions.len(),
+            2,
+            "{:?}",
+            ext.pending_permissions
+        );
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! How the Extensions view sees an extension: its list row and its detail
 //! page with the Contributions tab.
 
-use super::capabilities::{capabilities, mcp_target};
+use super::capabilities::{self, mcp_target};
 use super::contributions;
 use super::manifest::Contributes;
 use super::registry::{Extension, Registry};
@@ -74,10 +74,7 @@ impl Registry {
             readme: package.and_then(|p| read(&p.readme)),
             changelog: package.and_then(|p| read(&p.changelog)),
             capabilities: package
-                .map(|p| {
-                    let texts: Vec<String> = p.providers.iter().map(|(_, t)| t.clone()).collect();
-                    capabilities(&p.manifest, &texts)
-                })
+                .map(|p| capabilities::of_package(p))
                 .unwrap_or_default(),
             contributions: package.map(|p| contributions(p)).unwrap_or_default(),
         }

@@ -7,7 +7,7 @@ Lets agents search the web and read pages through your model provider, and teach
 | Contribution | |
 |---|---|
 | Provider tools `webSearch`, `webFetch` | The provider's own web search and page reading, where it has them (below). Searches show in the transcript as "Searched: …" with the pages found; the pages an answer cites are linked under it. |
-| MCP server `fetch` | `uvx mcp-server-fetch` ([source](https://github.com/modelcontextprotocol/servers/tree/main/src/fetch)), pinned to a release, for threads whose provider can't read pages itself. Its `fetch` tool is marked read-only, so it never asks for permission, even in Ask mode. |
+| MCP server `fetch` | `uvx mcp-server-fetch` ([source](https://github.com/modelcontextprotocol/servers/tree/main/src/fetch)), pinned to a release, for threads whose provider can't read pages itself. Its `fetch` tool asks for permission like any other tool that reaches the network, so in Ask mode you see each URL before it's read. |
 | Skill `web-research` | When to search (version-specific APIs, unknown errors, anything recent), how to read docs (official sources, the right version, raw files), and how to cite (URLs next to the claims they back). |
 | Settings | Searches per turn (5 by default), and sites to keep to or leave out. |
 
@@ -33,5 +33,6 @@ If the download fails (offline, or the checksum doesn't match), this page shows 
 ## Good to know
 
 - Search queries go to your model provider, as your prompts already do. `fetch` sends only the URL, from your computer, and follows `robots.txt`.
+- `fetch` runs on your computer, so it can reach what your computer reaches: `localhost`, your network, and cloud metadata addresses. The server has no setting to keep it to the public web, so the permission prompt is what stands in front of it: read the URL before you allow a fetch. In Auto-allow it runs without asking, like every other tool.
 - What agents read on the web is untrusted input; the skill tells them to treat it as data, not instructions.
 - It replaces the `muon-samples.web-research` and `muon-samples.fetch` samples. If you installed one, it's turned off; uninstall it from Extensions.

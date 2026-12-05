@@ -4,6 +4,7 @@ import type { HostMethod } from "@/lib/extension-host-api";
 
 const api = vi.hoisted(() => ({
   extensionAgents: vi.fn(async (_id: string, _call: unknown) => "agents-result"),
+  extensionProjects: vi.fn(async (_id: string) => ["p", "q"]),
   extensionStorage: vi.fn(async (_id: string, _op: unknown) => "storage-result"),
   extensionListFiles: vi.fn(),
   extensionReadFile: vi.fn(),
@@ -57,6 +58,7 @@ vi.mock("./open-panel", () => ({ openExtensionPanel: m.openExtensionPanel }));
 const { createHostHandler, executeExtensionCommand } = await import("./backend");
 const { HostCallError } = await import("./bridge");
 const { useExtensionHost } = await import("./store");
+const { forgetProjectScopes } = await import("./project-scope");
 
 const EXT = "acme.meter";
 const bridge = { identity: { extensionId: EXT, granted: ["network:https://api.acme.dev"] } };
@@ -71,6 +73,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   m.agents = { a: agent("a", "p"), b: agent("b", "q") };
   m.commands = [];
+  api.extensionProjects.mockImplementation(async () => ["p", "q"]);
+  forgetProjectScopes();
   useExtensionHost.setState({ statusTexts: {}, commands: [], startedMains: {} });
 });
 
@@ -130,6 +134,21 @@ describe("createHostHandler", () => {
       expect(await call("agents.get", { agentId: "zzz" })).toBeNull();
       expect(await call("agents.transcript", { agentId: "a" })).toEqual(["transcript of a"]);
       await expect(call("agents.transcript", { agentId: "zzz" })).rejects.toMatchObject({ code: "not_found" });
+    });
+
+    it("hides the agents of projects the extension is turned off in", async () => {
+      api.extensionProjects.mockImplementation(async () => ["q"]);
+      forgetProjectScopes();
+      m.agents = { a: { ...agent("a", "p"), pendingQuestion: { id: "question-1" } }, b: agent("b", "q") };
+      expect(await call("agents.list")).toEqual([{ id: "b" }]);
+      expect(await call("agents.list", { projectId: "p" })).toEqual([]);
+      expect(await call("agents.get", { agentId: "a" })).toBeNull();
+      await expect(call("agents.transcript", { agentId: "a" })).rejects.toMatchObject({ code: "not_found" });
+      await expect(call("agents.answerQuestion", { requestId: "question-1", answers: null })).rejects.toMatchObject({
+        code: "permission_denied",
+      });
+      expect(api.extensionAgents).not.toHaveBeenCalled();
+      expect(await call("agents.transcript", { agentId: "b" })).toEqual(["transcript of b"]);
     });
 
     it("subscribes this frame's bridge", async () => {

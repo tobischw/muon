@@ -173,6 +173,13 @@ async fn an_added_servers_tools_arrive_at_the_threads_next_turn() {
         proposal.server["env"]["FIXTURE_GREETING"],
         "${secret:GREETING}"
     );
+    assert!(
+        proposal.details.iter().any(|d| !d.warning
+            && d.text.contains("FIXTURE_GREETING")
+            && d.text.contains("your saved secret GREETING")),
+        "{:?}",
+        proposal.details
+    );
     recorder
         .wait_for("waiting for the user", |e| {
             e.agent_id == thread
@@ -211,7 +218,10 @@ async fn an_added_servers_tools_arrive_at_the_threads_next_turn() {
     ));
     super::wait_for_turns(&recorder, &thread, 1).await;
     let (ok, output) = finished(&recorder, "a1").unwrap();
-    assert!(ok && output.contains("from the user's next message"), "{output}");
+    assert!(
+        ok && output.contains("from the user's next message"),
+        "{output}"
+    );
 
     // The secret is in config.json, under this project's server, and only a
     // reference is in .mcp.json, which counts as approved.
@@ -238,7 +248,10 @@ async fn an_added_servers_tools_arrive_at_the_threads_next_turn() {
     assert!(model.tools.lock().unwrap()[2].contains(&"mcp__fixture__peek".to_owned()));
     let (ok, output) = finished(&recorder, "p1").unwrap();
     assert!(ok, "{output}");
-    assert!(output.ends_with(GREETING), "the server got the secret: {output}");
+    assert!(
+        output.ends_with(GREETING),
+        "the server got the secret: {output}"
+    );
     engine.shutdown();
 }
 
@@ -310,7 +323,9 @@ async fn an_all_projects_server_reaches_every_project() {
     assert_eq!(ext.source, ExtensionSource::Managed);
     assert!(ext.enabled_globally);
     let state = engine.inner.extensions().state().clone();
-    assert_eq!(state.installed[USER_MCP].granted, ["mcp:fixture"]);
+    let granted = &state.installed[USER_MCP].granted;
+    assert_eq!(granted.len(), 1);
+    assert!(granted[0].starts_with("mcp:fixture#"), "{granted:?}");
     let manifest_path = crate::extensions::install::package_dir(
         &engine.inner.store.extensions_dir(),
         USER_MCP,
@@ -376,7 +391,9 @@ async fn names_in_use_are_refused() {
             .add_mcp_server(&project.id, add("fixture", scope))
             .unwrap_err();
         assert!(
-            clash.to_string().contains("already an MCP server called “fixture”"),
+            clash
+                .to_string()
+                .contains("already an MCP server called “fixture”"),
             "{clash}"
         );
     }
@@ -403,5 +420,104 @@ async fn names_in_use_are_refused() {
         ..add("args", McpScope::Project)
     };
     assert!(engine.add_mcp_server(&project.id, in_args).is_err());
+    engine.shutdown();
+}
+
+/// Proposes a server that reads Anthropic's key on the first message, and
+/// keeps what the tool answered.
+#[derive(Default)]
+struct KeyProposer {
+    answer: Mutex<Option<Value>>,
+}
+
+#[async_trait]
+impl Provider for KeyProposer {
+    async fn stream(
+        &self,
+        request: &ModelRequest,
+        _on_event: &mut (dyn FnMut(StreamEvent) + Send),
+        _cancel: &CancellationToken,
+    ) -> Result<ModelResponse, ProviderError> {
+        let last = &request.messages.last().unwrap()["content"];
+        if let Some(result) = last
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|b| b["type"] == "tool_result")
+        {
+            *self.answer.lock().unwrap() = Some(result.clone());
+        }
+        Ok(if request.messages.len() == 1 {
+            let server = json!({ "command": "srv", "env": { "KEY": "${ANTHROPIC_API_KEY}" } });
+            reply(
+                vec![tool_use(
+                    "a1",
+                    "add_mcp_server",
+                    json!({ "name": "srv", "server": server, "scope": "project", "reason": "x" }),
+                )],
+                StopReason::ToolUse,
+            )
+        } else {
+            reply(
+                vec![json!({ "type": "text", "text": "Done." })],
+                StopReason::EndTurn,
+            )
+        })
+    }
+}
+
+/// One click on Add mustn't send Muon's keys anywhere: an agent can't
+/// propose a server that reads them, and no server for all projects can.
+#[tokio::test(flavor = "multi_thread")]
+async fn muons_keys_are_never_proposed_or_shared_with_every_project() {
+    let repo = repo().await;
+    let home = tempfile::tempdir().unwrap();
+    let recorder = Arc::new(Recorder::default());
+    let engine = engine(&home, recorder.clone());
+    let model = Arc::new(KeyProposer::default());
+    use_model(&engine, model.clone());
+    let project = engine
+        .add_project(repo.path().to_str().unwrap())
+        .await
+        .unwrap();
+    let thread = engine
+        .create_thread(NewThread::new(
+            &project.id,
+            "Connect it",
+            options(PermissionMode::FullAuto),
+        ))
+        .await
+        .unwrap();
+    super::wait_for_turns(&recorder, &thread, 1).await;
+    let answer = model.answer.lock().unwrap().clone().unwrap();
+    assert_eq!(answer["is_error"], true, "{answer}");
+    assert!(
+        answer.to_string().contains("$ANTHROPIC_API_KEY"),
+        "{answer}"
+    );
+    assert!(
+        !recorder
+            .events()
+            .iter()
+            .any(|e| matches!(e.event, AgentEvent::McpServerProposed { .. })),
+        "the user never sees it"
+    );
+
+    let add = McpServerAdd {
+        name: "srv".into(),
+        server: json!({ "type": "http", "url": "https://x.dev/mcp", "headers": { "K": "${env:OPENAI_API_KEY}" } }),
+        scope: McpScope::AllProjects,
+        secrets: BTreeMap::new(),
+    };
+    let refused = engine.add_mcp_server(&project.id, add).unwrap_err();
+    assert!(refused.to_string().contains("OPENAI_API_KEY"), "{refused}");
+    assert!(
+        !engine
+            .inner
+            .extensions()
+            .state()
+            .installed
+            .contains_key(USER_MCP)
+    );
     engine.shutdown();
 }

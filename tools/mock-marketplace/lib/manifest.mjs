@@ -130,13 +130,14 @@ function semanticProblems(manifest, folder, files) {
 /**
  * Permission ids the extension declares or implies, sorted (§18 "Permission
  * ids and capability groups"). Muon computes the same ids from the manifest
- * and provider files; the index lists them so a list renders before download.
+ * and provider files, and adds a hash of each contribution's details (`mcp:fetch#…`);
+ * the index lists them without it, so a list renders before download.
  */
 export function computePermissions(manifest, readFile) {
   const c = manifest.contributes;
   const ids = new Set(manifest.permissions ?? []);
   for (const event of Object.keys(c.hooks ?? {})) {
-    ids.add(`hooks:${event}`);
+    ids.add(`commandHooks:${event}`);
     ids.add(`shell:hooks.${event}`);
   }
   for (const server of Object.keys(c.mcpServers ?? {})) ids.add(`mcp:${server}`);

@@ -9,9 +9,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow, bail};
 use sha2::{Digest, Sha256};
 
+use super::capabilities;
+use super::claude_plugin;
 use super::manifest::{self, FILE_NAME};
-use super::{claude_plugin, user_mcp};
-use super::validate::{self, relative};
+use super::validate::{self, Author, relative};
 
 /// A `.tgz` at most (§5), however it arrives.
 pub const MAX_ARCHIVE_BYTES: u64 = 20 * 1024 * 1024;
@@ -32,6 +33,9 @@ pub struct Expected {
     /// For a folder, which can change between the consent dialog and the
     /// copy: what the dialog was built from.
     pub reviewed: Option<Reviewed>,
+    /// The capability ids the consent dialog showed; the package must have
+    /// exactly these.
+    pub capabilities: Option<Vec<String>>,
 }
 
 /// What a folder's consent dialog showed: its manifest (after a Claude Code
@@ -101,7 +105,7 @@ pub fn install_archive(
     let staging = Staging::new(extensions_dir)?;
     extract(bytes, &staging.dir)?;
     let root = package_root(&staging.dir)?;
-    commit(extensions_dir, &root, expected)
+    place(extensions_dir, &root, expected, Author::Other)
 }
 
 /// Copy a folder into `extensions_dir`, converting a Claude Code plugin
@@ -125,17 +129,20 @@ pub fn install_folder(
     if !is_extension {
         claude_plugin::convert(&root)?;
     }
-    commit(extensions_dir, &root, expected)
+    place(extensions_dir, &root, expected, Author::Other)
 }
 
 /// Install a manifest Muon wrote itself, such as `user.mcp`'s, validated
 /// like any other. Nothing else may install under its id.
-pub fn install_managed(extensions_dir: &Path, manifest: &serde_json::Value) -> Result<InstallReport> {
+pub fn install_managed(
+    extensions_dir: &Path,
+    manifest: &serde_json::Value,
+) -> Result<InstallReport> {
     let staging = Staging::new(extensions_dir)?;
     let root = staging.dir.join("package");
     fs::create_dir_all(&root)?;
     fs::write(root.join(FILE_NAME), serde_json::to_vec_pretty(manifest)?)?;
-    place(extensions_dir, &root, &Expected::default())
+    place(extensions_dir, &root, &Expected::default(), Author::Muon)
 }
 
 /// Delete an installed version and the extension's storage.
@@ -152,18 +159,13 @@ pub fn uninstall(extensions_dir: &Path, id: &str, version: &str) -> Result<()> {
 }
 
 /// Validate the unpacked package at `root` and move it into place.
-fn commit(extensions_dir: &Path, root: &Path, expected: &Expected) -> Result<InstallReport> {
-    let id = manifest::parse(&fs::read_to_string(root.join(FILE_NAME)).unwrap_or_default())
-        .map(|m| m.id)
-        .unwrap_or_default();
-    if id == user_mcp::ID {
-        bail!("{id} is kept by Muon for the MCP servers you add; it can't be installed");
-    }
-    place(extensions_dir, root, expected)
-}
-
-fn place(extensions_dir: &Path, root: &Path, expected: &Expected) -> Result<InstallReport> {
-    let package = validate::load(root, false).map_err(|failure| {
+fn place(
+    extensions_dir: &Path,
+    root: &Path,
+    expected: &Expected,
+    author: Author,
+) -> Result<InstallReport> {
+    let package = validate::load(root, author).map_err(|failure| {
         anyhow!(
             "The extension isn't valid:\n{}",
             failure.problems.join("\n")
@@ -191,6 +193,20 @@ fn place(extensions_dir: &Path, root: &Path, expected: &Expected) -> Result<Inst
             .collect();
         if serde_json::to_value(m)? != reviewed.manifest || providers != reviewed.providers {
             bail!("The folder changed since you reviewed it; install it again");
+        }
+    }
+    if let Some(shown) = &expected.capabilities {
+        let mut found: Vec<String> = capabilities::of_package(&package)
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
+        let mut shown = shown.clone();
+        found.sort();
+        shown.sort();
+        if found != shown {
+            bail!(
+                "The package can do other things than the install dialog showed; install it again"
+            );
         }
     }
     if let Some(reason) = &package.incompatible {
@@ -489,6 +505,7 @@ mod tests {
                 sha256: None,
                 manifest: Some(serde_json::from_str(&manifest("acme.kit")).unwrap()),
                 reviewed: None,
+                capabilities: None,
             },
         )
         .unwrap();
@@ -632,7 +649,9 @@ mod tests {
             ("jane-doe.review-tools", "2.1.0")
         );
         assert!(!report.dir.join(".git").exists());
-        let m = super::validate::load(&report.dir, false).unwrap().manifest;
+        let m = super::validate::load(&report.dir, Author::Other)
+            .unwrap()
+            .manifest;
         assert_eq!(m.contributes.skills, ["skills/review"]);
         let command = &m.contributes.commands[0];
         assert_eq!(

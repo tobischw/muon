@@ -4,12 +4,13 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import type { ExtensionSource } from "@/lib/protocol";
 import { CapabilityList } from "./CapabilityList";
 import { useConsent } from "./install";
-import { addedCapabilities, formatBytes, plural, sourceDescription, trustNotice } from "./model";
+import { formatBytes, sourceDescription, trustNotice, updateChanges } from "./model";
 import { useExtensions } from "./store";
 
 /**
- * Asks before installing an extension, or an update that can do more than the installed version.
- * Lists everything it can do by risk; an update marks what's new.
+ * Asks before installing an extension, or an update that can do more than the installed version or
+ * runs, matches or connects to something else. Lists everything it can do by risk; an update marks
+ * what's new and what changed.
  */
 export function ConsentDialog() {
   const request = useConsent((s) => s.queue[0]);
@@ -22,7 +23,7 @@ export function ConsentDialog() {
   const title = linking ? (updating ? `Allow more for ${plan.displayName}?` : `Link ${plan.displayName}?`) : updating ? `Update ${plan.displayName}?` : `Install ${plan.displayName}?`;
   const confirm = linking ? (updating ? "Allow" : "Link") : updating ? "Update" : "Install";
   const notice = trustNotice(plan.capabilities, publisher);
-  const added = updating ? addedCapabilities(plan.capabilities, plan.newPermissions).length : 0;
+  const changes = updating ? updateChanges(plan.capabilities, plan.newPermissions) : null;
 
   return (
     <Dialog open onOpenChange={(open) => !open && answer(false)}>
@@ -40,9 +41,9 @@ export function ConsentDialog() {
             {notice}
           </p>
         )}
-        {added > 0 && (
+        {changes && (
           <p className="text-sm text-muted-foreground">
-            {plural(added, "new capability", "new capabilities")} since {linking ? "you linked it; they're off until you allow them" : plan.replaces}.
+            {changes} since {linking ? "you linked it; they're off until you allow them" : plan.replaces}.
           </p>
         )}
         <div className="-mx-6 min-h-0 overflow-y-auto border-y px-6 py-4">

@@ -21,8 +21,8 @@ use serde_json::Value;
 
 use super::{Engine, Inner};
 use crate::extensions::install::{self, package_dir};
-use crate::extensions::manifest::FILE_NAME;
-use crate::extensions::{Installed, USER_MCP, is_server_name, user_mcp};
+use crate::extensions::manifest::{self, FILE_NAME};
+use crate::extensions::{Installed, USER_MCP, capabilities, is_server_name, user_mcp};
 use crate::mcp::{add, project_file, secrets};
 use crate::protocol::{EngineEvent, ExtensionSource, McpScope, McpServerAdd, Project, now_ms};
 
@@ -97,6 +97,15 @@ impl Inner {
             return Err("The server must be a JSON object, as in .mcp.json.".into());
         }
         project_file::check(name, server)?;
+        // A server for every project would take Muon's keys into all of them.
+        let protected = self.protected_keys().in_definition(server);
+        if scope == McpScope::AllProjects && !protected.is_empty() {
+            return Err(format!(
+                "It reads {}, one of Muon's own keys, which servers for all projects can't use. \
+                 Save the value as a secret instead, or add it to one project.",
+                protected.join(", ")
+            ));
+        }
         let mut taken: Vec<String> = self
             .extension_mcp_servers(project)
             .into_iter()
@@ -148,9 +157,13 @@ impl Inner {
         let decl = project_file::to_decl(server).map_err(anyhow::Error::msg)?;
         let manifest = user_mcp::with_server(self.user_mcp_manifest().as_ref(), name, &decl)?;
         let report = install::install_managed(&self.store.extensions_dir(), &manifest)?;
+        // Muon wrote every server in it, each one when the user added it.
+        let granted = manifest::parse(&manifest.to_string()).map_err(anyhow::Error::msg)?;
+        let granted = capabilities::capabilities(&granted, &[])
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
         self.update_state(|state| {
-            let mut granted = previous.as_ref().map(|p| p.granted.clone()).unwrap_or_default();
-            granted.push(format!("mcp:{name}"));
             state.installed.insert(
                 USER_MCP.to_owned(),
                 Installed {

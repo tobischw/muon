@@ -58,6 +58,10 @@ pub const NETWORK_PERMISSION_PREFIX: &str = "network:";
 /// Followed by a [`HookEvent`](crate::protocol::HookEvent) name (`hooks:PreToolUse`) or `*`.
 pub const HOOKS_PERMISSION_PREFIX: &str = "hooks:";
 
+/// Followed by the name of an environment variable the manifest reads with
+/// `${env:NAME}` (or a provider's or external agent's `env` auth).
+pub const ENV_PERMISSION_PREFIX: &str = "env:";
+
 /// Where a frame loads an extension file from. The `muon-ext` scheme handler
 /// serves it through `Engine::extension_asset`.
 pub fn asset_url(id: &str, version: &str, path: &str) -> String {

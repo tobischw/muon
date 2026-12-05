@@ -15,7 +15,8 @@ use crate::engine::NewThread;
 use crate::engine::{Engine, EventSink};
 use crate::extensions::install::{self, Expected};
 use crate::protocol::{
-    AgentOptions, Effort, EngineEvent, Envelope, ExtensionSource, ExtensionStatus, PermissionMode,
+    AgentOptions, Effort, EngineEvent, Envelope, ExtensionAgentCall, ExtensionSource,
+    ExtensionStatus, PermissionMode,
 };
 use crate::provider::{
     ModelRequest, ModelResponse, Provider, ProviderError, StopReason, StreamEvent,
@@ -272,4 +273,103 @@ async fn installed_extensions_reach_new_threads() {
         engine.extension_uninstall("muon.building").is_err(),
         "bundled can't be uninstalled"
     );
+}
+
+/// An extension turned off in one project neither sees nor acts on that
+/// project's agents, while it still does in the others.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_off_in_a_project_leaves_its_agents_alone() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.path().join("settings.json"),
+        json!({ "threads.useWorktrees": false, "context.projectContext": false }).to_string(),
+    )
+    .unwrap();
+    let sink = Arc::new(Sink::default());
+    let engine = Engine::open(
+        home.path().to_path_buf(),
+        bundled_extensions(),
+        sink.clone(),
+    )
+    .unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    write(
+        folder.path(),
+        "muon-extension.json",
+        &json!({
+            "manifestVersion": 1, "id": "acme.watch", "version": "1.0.0",
+            "engines": { "muon": ">=0.1.0" }, "displayName": "Watch",
+            "description": "Watches agents.", "categories": ["panels"],
+            "permissions": ["agents:read", "agents:control"],
+            "contributes": {
+                "panels": [{ "id": "main", "title": "Watch", "entry": "index.html", "scope": "global" }]
+            }
+        })
+        .to_string(),
+    );
+    write(folder.path(), "index.html", "<p>watch</p>");
+    let report = install::install_folder(
+        &engine.inner.store.extensions_dir(),
+        folder.path(),
+        &Expected::default(),
+    )
+    .unwrap();
+    let granted = ["agents:read", "agents:control", "panels"]
+        .map(String::from)
+        .to_vec();
+    let source = ExtensionSource::Folder {
+        path: folder.path().to_string_lossy().into(),
+    };
+    engine
+        .inner
+        .finish_install(&report, source, granted)
+        .unwrap();
+    use_model(&engine, Arc::new(PromptRecorder::default()));
+
+    let options = AgentOptions {
+        model: "test".into(),
+        effort: Effort::Low,
+        mode: PermissionMode::FullAuto,
+    };
+    let (off_repo, on_repo) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut threads = Vec::new();
+    for repo in [&off_repo, &on_repo] {
+        let project = engine
+            .add_project(repo.path().to_str().unwrap())
+            .await
+            .unwrap();
+        let thread = engine
+            .create_thread(NewThread::new(&project.id, "Hello", options.clone()))
+            .await
+            .unwrap();
+        sink.wait_idle(&thread).await;
+        threads.push((project.id, thread));
+    }
+    let [(off, in_off), (on, in_on)]: [(String, String); 2] = threads.try_into().unwrap();
+    engine
+        .extension_set_enabled("acme.watch", false, Some(&off))
+        .unwrap();
+
+    assert_eq!(engine.extension_projects("acme.watch").unwrap(), [on]);
+    let tasks = |agent_id: &str| {
+        engine.extension_agents(
+            "acme.watch",
+            ExtensionAgentCall::Tasks {
+                agent_id: agent_id.into(),
+            },
+        )
+    };
+    let error = tasks(&in_off).await.unwrap_err().to_string();
+    assert!(error.contains("turned off in this project"), "{error}");
+    let stop = ExtensionAgentCall::Stop {
+        agent_id: in_off.clone(),
+    };
+    assert!(engine.extension_agents("acme.watch", stop).await.is_err());
+    let start = ExtensionAgentCall::StartThread {
+        project_id: off.clone(),
+        prompt: "Hi".into(),
+        model: None,
+    };
+    assert!(engine.extension_agents("acme.watch", start).await.is_err());
+    tasks(&in_on).await.expect("still on in the other project");
 }
