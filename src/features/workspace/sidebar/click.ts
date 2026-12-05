@@ -1,49 +1,39 @@
-// What the activity bar shows about each view, and what clicking one does. Pure.
-
-/** Where a view's panel is: in the sidebar group, elsewhere in the dock, or not open. */
-export type ViewPlace = "sidebar" | "elsewhere" | "closed";
+// What the sidebar shows, and what clicking an icon of the activity bar does. Pure.
+import type { DockPanel } from "./views";
 
 export interface SidebarState {
-  /** By view key; views not listed are closed. */
-  places: Readonly<Record<string, ViewPlace>>;
-  /** The view in front in the sidebar group, if any. */
+  /** Every panel of the dock, in the sidebar's tab order first. */
+  panels: readonly DockPanel[];
+  /** The key of the panel in front in the sidebar group, if any. */
   front: string | null;
   /** The sidebar group is hidden, or there is none. */
   collapsed: boolean;
 }
 
-export const NO_SIDEBAR: SidebarState = { places: {}, front: null, collapsed: true };
+export const NO_SIDEBAR: SidebarState = { panels: [], front: null, collapsed: true };
 
-/** A panel of the dock, by the view key it shows. */
-export interface PanelPlace {
-  key: string;
-  inSidebar: boolean;
-}
-
-/** Reads the state from the dock's panels. A view open twice counts where the sidebar has it. */
-export function sidebarState(panels: readonly PanelPlace[], front: string | null, visible: boolean): SidebarState {
-  const places: Record<string, ViewPlace> = {};
-  for (const panel of panels) {
-    if (places[panel.key] !== "sidebar") places[panel.key] = panel.inSidebar ? "sidebar" : "elsewhere";
-  }
-  return { places, front, collapsed: !visible };
-}
-
-/** Whether the view is the one the sidebar shows right now. */
+/** Whether the item is what the sidebar shows right now. */
 export function isShown(state: SidebarState, key: string): boolean {
   return !state.collapsed && state.front === key;
+}
+
+/** Whether the item's panel is in the sidebar group, shown or not. */
+export function inSidebar(state: SidebarState, key: string): boolean {
+  return state.panels.some((p) => p.inSidebar && p.key === key);
+}
+
+/** Whether the panel is open somewhere other than the sidebar, and not in it. */
+export function openElsewhere(state: SidebarState, key: string): boolean {
+  return !inSidebar(state, key) && state.panels.some((p) => p.key === key);
 }
 
 /**
  * - `show`: bring it to the front of the sidebar, opening it there if it isn't open, and expand
  *   the sidebar.
- * - `focus`: it was dragged elsewhere; focus it there.
- * - `collapse`: it's the view on screen in the sidebar; hide the sidebar, as VS Code does.
+ * - `collapse`: it's what the sidebar shows; hide the sidebar, as VS Code does.
  */
-export type ClickAction = "show" | "focus" | "collapse";
+export type ClickAction = "show" | "collapse";
 
 export function clickAction(state: SidebarState, key: string): ClickAction {
-  const place = state.places[key] ?? "closed";
-  if (place === "elsewhere") return "focus";
   return isShown(state, key) ? "collapse" : "show";
 }

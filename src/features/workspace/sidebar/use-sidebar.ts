@@ -1,4 +1,4 @@
-// What the activity bar renders: its views in the user's order, the dock's sidebar state, badges.
+// What the activity bar renders: its icons in the user's order, the dock's sidebar state, badges.
 import { useEffect, useMemo, useState } from "react";
 import type { DockviewApi } from "dockview-react";
 import { useExtensions } from "@/features/extensions/store";
@@ -12,12 +12,14 @@ import { useActiveThreadId } from "../use-active-thread";
 import { NO_SIDEBAR, type SidebarState } from "./click";
 import { useActivityOrder } from "./order-store";
 import { readSidebar } from "./sidebar-group";
-import { orderViews, sidebarViews, viewBadges, type SidebarView, type ViewBadge } from "./views";
+import { barItems, defaultViews, orderItems, viewBadges, type BarItem, type ViewBadge } from "./views";
 
-export function useSidebarViews(): SidebarView[] {
-  const panels = useExtensions((s) => s.contributions?.panels);
+/** The bar's icons: the sidebar's panels and the default views not open anywhere, in the user's order. */
+export function useBarItems(state: SidebarState): BarItem[] {
+  const contributed = useExtensions((s) => s.contributions?.panels);
   const order = useActivityOrder((s) => s.order);
-  return useMemo(() => orderViews(sidebarViews(panels ?? []), order), [panels, order]);
+  const defaults = useMemo(() => defaultViews(contributed ?? []), [contributed]);
+  return useMemo(() => orderItems(barItems(defaults, state.panels), order), [defaults, state.panels, order]);
 }
 
 /** The sidebar as the dock has it, following drags, clicks and tab switches. */

@@ -1,59 +1,39 @@
 import { describe, expect, it } from "vitest";
-import { clickAction, isShown, sidebarState } from "./click";
+import { panelKey, type PanelSpec } from "../panels";
+import { clickAction, inSidebar, isShown, openElsewhere, type SidebarState } from "./click";
 
-describe("sidebarState", () => {
-  it("places each view: in the sidebar, elsewhere, or closed when absent", () => {
-    const state = sidebarState(
-      [
-        { key: "threads", inSidebar: true },
-        { key: "search:active", inSidebar: false },
-      ],
-      "threads",
-      true,
-    );
-    expect(state).toEqual({ places: { threads: "sidebar", "search:active": "elsewhere" }, front: "threads", collapsed: false });
-  });
+const panel = (spec: PanelSpec, inSidebar: boolean) => ({ key: panelKey(spec), spec, title: "Panel", inSidebar });
 
-  it("counts a view open twice where the sidebar has it", () => {
-    const panels = [
-      { key: "threads", inSidebar: false },
-      { key: "threads", inSidebar: true },
-      { key: "threads", inSidebar: false },
-    ];
-    expect(sidebarState(panels, null, true).places.threads).toBe("sidebar");
+const panels = [panel({ kind: "threads" }, true), panel({ kind: "agent", agentId: "t-1" }, true), panel({ kind: "search" }, false)];
+const open: SidebarState = { panels, front: "threads", collapsed: false };
+const collapsed: SidebarState = { ...open, collapsed: true };
+
+describe("where a panel is", () => {
+  it("tells the sidebar's panels from those dragged elsewhere and those not open", () => {
+    expect(inSidebar(open, "agent:t-1")).toBe(true);
+    expect(openElsewhere(open, "search:active")).toBe(true);
+    expect(inSidebar(open, "changes:active")).toBe(false);
+    expect(openElsewhere(open, "changes:active")).toBe(false);
   });
 });
 
 describe("clickAction", () => {
-  const panels = [
-    { key: "threads", inSidebar: true },
-    { key: "fileTree:active", inSidebar: true },
-    { key: "search:active", inSidebar: false },
-  ];
-  const open = sidebarState(panels, "threads", true);
-  const collapsed = sidebarState(panels, "threads", false);
-
-  it("collapses the sidebar when its shown view is clicked", () => {
+  it("collapses the sidebar when its shown panel is clicked", () => {
+    expect(isShown(open, "threads")).toBe(true);
     expect(clickAction(open, "threads")).toBe("collapse");
   });
 
-  it("shows a view behind the front one, or one that isn't open", () => {
-    expect(clickAction(open, "fileTree:active")).toBe("show");
+  it("shows a panel behind the front one, of any kind, or a view that isn't open", () => {
+    expect(clickAction(open, "agent:t-1")).toBe("show");
     expect(clickAction(open, "changes:active")).toBe("show");
   });
 
-  it("expands a collapsed sidebar, even on the view it was showing", () => {
+  it("expands a collapsed sidebar, even on the panel it was showing", () => {
     expect(isShown(collapsed, "threads")).toBe(false);
     expect(clickAction(collapsed, "threads")).toBe("show");
-    expect(clickAction(collapsed, "fileTree:active")).toBe("show");
-  });
-
-  it("focuses a view dragged out of the sidebar where it is now", () => {
-    expect(clickAction(open, "search:active")).toBe("focus");
-    expect(clickAction(collapsed, "search:active")).toBe("focus");
   });
 
   it("shows a view in a new sidebar when there is none", () => {
-    expect(clickAction(sidebarState([], null, false), "threads")).toBe("show");
+    expect(clickAction({ panels: [], front: null, collapsed: true }, "threads")).toBe("show");
   });
 });

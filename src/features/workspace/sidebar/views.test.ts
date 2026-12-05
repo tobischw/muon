@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { PanelContribution } from "@/lib/protocol";
-import { orderViews, reorder, sidebarViews, viewBadges } from "./views";
+import { panelKey, type PanelSpec } from "../panels";
+import { barItems, defaultViews, orderItems, reorder, viewBadges, type DockPanel } from "./views";
 
-const panel = (id: string, title: string, placement: PanelContribution["placement"]): PanelContribution => ({
+const contribution = (id: string, title: string, placement: PanelContribution["placement"]): PanelContribution => ({
   extensionId: "acme.tools",
   id,
   title,
@@ -12,58 +13,85 @@ const panel = (id: string, title: string, placement: PanelContribution["placemen
   placement,
 });
 
-const keys = (views: { key: string }[]) => views.map((v) => v.key);
+const keys = (items: { key: string }[]) => items.map((v) => v.key);
+const dockPanel = (spec: PanelSpec, inSidebar: boolean, title = "Panel"): DockPanel => ({ key: panelKey(spec), spec, title, inSidebar });
 
-describe("sidebarViews", () => {
+const DEFAULT_KEYS = ["threads", "fileTree:active", "search:active", "changes:active", "artifacts:active", "processes:active", "project:active"];
+
+describe("defaultViews", () => {
   it("lists Muon's views, then extension panels that ask for the sidebar, by title", () => {
-    const views = sidebarViews([panel("z", "Zebra", "sidebar"), panel("main", "Elsewhere", null), panel("a", "Alpha", "sidebar")]);
-    expect(keys(views)).toEqual([
-      "threads",
-      "fileTree:active",
-      "search:active",
-      "changes:active",
-      "artifacts:active",
-      "processes:active",
-      "project:active",
-      "extension:acme.tools/a:active",
-      "extension:acme.tools/z:active",
-    ]);
-    expect(views.at(-1)).toMatchObject({ title: "Zebra", icon: "lucide:kanban", spec: { kind: "extension", panelId: "z", title: "Zebra" } });
+    const views = defaultViews([contribution("z", "Zebra", "sidebar"), contribution("main", "Elsewhere", null), contribution("a", "Alpha", "sidebar")]);
+    expect(keys(views)).toEqual([...DEFAULT_KEYS, "extension:acme.tools/a:active", "extension:acme.tools/z:active"]);
+    expect(views.at(-1)).toMatchObject({ title: "Zebra", spec: { kind: "extension", panelId: "z", title: "Zebra" } });
   });
 
   it("names the shortcuts that exist", () => {
-    const shortcuts = Object.fromEntries(sidebarViews([]).map((v) => [v.title, v.shortcut]));
+    const shortcuts = Object.fromEntries(defaultViews([]).map((v) => [v.title, v.shortcut]));
     expect(shortcuts).toMatchObject({ Files: "⌘⇧E", Search: "⌘⇧F", Threads: null });
   });
 });
 
-describe("orderViews", () => {
-  const views = sidebarViews([panel("a", "Alpha", "sidebar")]);
+describe("barItems", () => {
+  const defaults = defaultViews([]);
+  const agent: PanelSpec = { kind: "agent", agentId: "t-1" };
+  const file: PanelSpec = { kind: "file", agentId: "t-1", path: "src/App.tsx" };
+
+  it("shows every default view while nothing is open", () => {
+    expect(keys(barItems(defaults, []))).toEqual(DEFAULT_KEYS);
+  });
+
+  it("drops a view dragged out of the sidebar, and brings it back when it's closed or back in", () => {
+    const out = [dockPanel({ kind: "search" }, false)];
+    expect(keys(barItems(defaults, out))).not.toContain("search:active");
+    expect(keys(barItems(defaults, [dockPanel({ kind: "search" }, true)]))).toContain("search:active");
+    expect(keys(barItems(defaults, []))).toContain("search:active");
+  });
+
+  it("always offers Threads: in the bar unless it's open elsewhere", () => {
+    expect(keys(barItems(defaults, [dockPanel({ kind: "threads" }, false)]))).not.toContain("threads");
+    expect(keys(barItems(defaults, [dockPanel(agent, false)]))[0]).toBe("threads");
+  });
+
+  it("gives any panel in the sidebar an icon, after the default views, in tab order", () => {
+    const items = barItems(defaults, [dockPanel(file, true, "App.tsx"), dockPanel(agent, true, "Landing page"), dockPanel({ kind: "newThread" }, false)]);
+    expect(keys(items).slice(-2)).toEqual(["file:t-1:src/App.tsx", "agent:t-1"]);
+    expect(items.at(-1)).toMatchObject({ spec: agent, title: "Landing page", shortcut: null });
+    expect(keys(items)).not.toContain("newThread");
+  });
+
+  it("lists a panel once even if it's somehow open twice", () => {
+    const items = barItems(defaults, [dockPanel(agent, true), dockPanel(agent, true)]);
+    expect(keys(items).filter((k) => k === "agent:t-1")).toHaveLength(1);
+  });
+});
+
+describe("orderItems", () => {
+  const items = defaultViews([contribution("a", "Alpha", "sidebar")]);
 
   it("keeps the default order until the user reorders", () => {
-    expect(orderViews(views, [])).toEqual(views);
+    expect(orderItems(items, [])).toEqual(items);
   });
 
-  it("follows the saved order, ignoring views that are gone and repeats", () => {
-    const ordered = keys(orderViews(views, ["search:active", "gone", "threads", "search:active"]));
+  it("follows the saved order, ignoring keys that are gone and repeats", () => {
+    const ordered = keys(orderItems(items, ["search:active", "gone", "threads", "search:active"]));
     expect(ordered[0]).toBe("search:active");
-    expect(ordered.indexOf("threads")).toBeGreaterThan(0);
-    expect(new Set(ordered)).toEqual(new Set(keys(views)));
-    expect(ordered).toHaveLength(views.length);
+    expect(new Set(ordered)).toEqual(new Set(keys(items)));
+    expect(ordered).toHaveLength(items.length);
   });
 
-  it("puts a view the order doesn't name after the one it follows by default", () => {
-    const saved = keys(views).filter((k) => k !== "fileTree:active" && !k.startsWith("extension:")).reverse();
-    const ordered = keys(orderViews(views, saved));
+  it("puts an item the order doesn't name after the one it follows by default", () => {
+    const withAgent = [...items, { key: "agent:t-1" }];
+    const saved = keys(items).filter((k) => k !== "fileTree:active").reverse();
+    const ordered = keys(orderItems(withAgent, saved));
     expect(ordered.indexOf("fileTree:active")).toBe(ordered.indexOf("threads") + 1);
-    expect(ordered.indexOf("extension:acme.tools/a:active")).toBe(ordered.indexOf("project:active") + 1);
+    expect(ordered.indexOf("agent:t-1")).toBe(ordered.indexOf("extension:acme.tools/a:active") + 1);
   });
 });
 
 describe("reorder", () => {
   const order = ["a", "b", "c", "d"];
 
-  it("puts a view moved up before its target, and one moved down after it", () => {
+  it("puts an item moved up before its target, and one moved down after it", () => {
     expect(reorder(order, "d", "b")).toEqual(["a", "d", "b", "c"]);
     expect(reorder(order, "a", "c")).toEqual(["b", "c", "a", "d"]);
   });

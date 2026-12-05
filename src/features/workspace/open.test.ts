@@ -6,8 +6,13 @@ import type { AgentState } from "@/store/agents";
 const toast = vi.hoisted(() => vi.fn());
 const placePanel = vi.hoisted(() => vi.fn());
 const applyProjectLayout = vi.hoisted(() => vi.fn());
+const revealView = vi.hoisted(() => vi.fn());
+const activityBar = vi.hoisted(() => ({ on: false }));
 vi.mock("sonner", () => ({ toast }));
 vi.mock("./default-layout", () => ({ applyProjectLayout }));
+vi.mock("./sidebar/setting", () => ({ activityBarOn: () => activityBar.on }));
+// What the sidebar does with a view is sidebar-group's job; here only that it gets the view.
+vi.mock("./sidebar/sidebar-group", () => ({ revealView, toggleSidebar: vi.fn() }));
 // Where a panel lands is placement.test.ts's job; here only which dock it goes to matters.
 vi.mock("./placement", async (original) => ({ ...(await original<typeof import("./placement")>()), placePanel }));
 
@@ -264,5 +269,15 @@ describe("focus shortcuts", () => {
       expect(placePanel).toHaveBeenLastCalledWith(expect.anything(), { kind }, undefined);
       expect(useFocus.getState().input?.target).toBe(input);
     }
+  });
+
+  it("show their view in the sidebar with the activity bar on", () => {
+    activityBar.on = true;
+    useTabs.getState().openProject("p");
+    const { api } = mount(P);
+    open.findFile();
+    expect(revealView).toHaveBeenLastCalledWith(api, { kind: "fileTree" });
+    expect(useFocus.getState().input?.target).toBe("fileFilter");
+    activityBar.on = false;
   });
 });

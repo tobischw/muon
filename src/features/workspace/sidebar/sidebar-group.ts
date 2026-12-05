@@ -2,9 +2,10 @@
 // views in and hides. Its panels stay normal dock panels, free to be dragged out, split off or
 // detached, and the group itself is saved with the rest of the layout.
 import type { DockviewApi, DockviewGroupPanel, IDockviewPanel } from "dockview-react";
-import { panelKey, type PanelSpec } from "../panels";
+import { panelKey, panelTitle, type PanelSpec } from "../panels";
 import { findPanel, paramsOf, placePanel, placePanelInGroup } from "../placement";
-import { clickAction, sidebarState, type SidebarState } from "./click";
+import { clickAction, openElsewhere, type SidebarState } from "./click";
+import type { DockPanel } from "./views";
 
 export const SIDEBAR_GROUP_ID = "muon-sidebar";
 /** Marks the group's element, so its tab strip can be quieted (see dock-theme.css). */
@@ -18,19 +19,20 @@ export function sidebarGroup(api: DockviewApi): DockviewGroupPanel | undefined {
 /** What the activity bar shows about the dock. */
 export function readSidebar(api: DockviewApi): SidebarState {
   const sidebar = sidebarGroup(api);
-  const panels = api.panels.flatMap((panel) => {
+  // The sidebar's own panels in tab order, then the rest.
+  const ordered = [...(sidebar?.panels ?? []), ...api.panels.filter((p) => p.group !== sidebar)];
+  const panels = ordered.flatMap((panel): DockPanel[] => {
     const params = paramsOf(panel);
-    return params ? [{ key: panelKey(params), inSidebar: panel.group === sidebar }] : [];
+    if (!params) return [];
+    return [{ key: panelKey(params), spec: params, title: panel.api.title ?? panelTitle(params), inSidebar: panel.group === sidebar }];
   });
   const front = sidebar?.activePanel ? paramsOf(sidebar.activePanel) : null;
-  return sidebarState(panels, front && panelKey(front), sidebar?.api.isVisible ?? false);
+  return { panels, front: front && panelKey(front), collapsed: !(sidebar?.api.isVisible ?? false) };
 }
 
-/** Does what clicking the view's icon does (see `clickAction`). */
+/** Does what clicking the icon does (see `clickAction`). */
 export function clickView(api: DockviewApi, spec: PanelSpec): void {
-  const action = clickAction(readSidebar(api), panelKey(spec));
-  if (action === "collapse") collapseSidebar(api);
-  else if (action === "focus") findPanel(api, spec)?.api.setActive();
+  if (clickAction(readSidebar(api), panelKey(spec)) === "collapse") collapseSidebar(api);
   else showView(api, spec);
 }
 
@@ -41,9 +43,9 @@ export function showView(api: DockviewApi, spec: PanelSpec): void {
   placePanelInGroup(api, spec, group);
 }
 
-/** A shortcut for a view: focuses it where it is if it was dragged elsewhere, else shows it in the sidebar. */
+/** A shortcut for a view (⌘⇧E, ⌘P): focuses it where it is if it was dragged out of the sidebar, else shows it there. */
 export function revealView(api: DockviewApi, spec: PanelSpec): void {
-  if (clickAction(readSidebar(api), panelKey(spec)) === "focus") findPanel(api, spec)?.api.setActive();
+  if (openElsewhere(readSidebar(api), panelKey(spec))) findPanel(api, spec)?.api.setActive();
   else showView(api, spec);
 }
 

@@ -1,18 +1,15 @@
 import { Pin, X } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { IDockviewPanelHeaderProps } from "dockview-react";
 import { ContextMenuFor } from "@/components/ContextMenuFor";
-import { ARTIFACT_HINT, artifactIcon, artifactKind } from "@/features/artifacts";
+import { ARTIFACT_HINT } from "@/features/artifacts";
 import { FadingTitle } from "@/features/agents/FadingTitle";
-import { agentColor, isRunning } from "@/features/agents/status";
-import { StatusGlyph } from "@/features/agents/StatusGlyph";
-import { selectIsFocusFile } from "@/store/agents";
+import { isRunning } from "@/features/agents/status";
 import { useAgents } from "@/store/agents-store";
 import { cn } from "@/lib/utils";
-import { ExtensionPanelIcon } from "./ExtensionPanelIcon";
-import { PANEL_ICONS } from "./panel-icons";
+import { PanelLead } from "./PanelLead";
 import { panelTabMenu } from "./panel-tab-menu";
-import { isPanelParams, type PanelParams } from "./panels";
+import { isPanelParams } from "./panels";
 import { setTabPinned } from "./pinned-tabs";
 import { revealTab } from "./reveal-tab";
 import { TabButton } from "./TabButton";
@@ -37,7 +34,7 @@ export function PanelTab({ api, params }: IDockviewPanelHeaderProps) {
         // dockview's own tab padding is zeroed in dock-theme.css; pl-5 keeps the old 20px lead.
         className="group relative flex h-full items-center gap-2 pr-1 pl-5 text-[13px]"
       >
-        <TabLead params={params} />
+        <PanelLead spec={params} className="size-3.5 text-muted-foreground" />
         <span
           title={params.kind === "artifact" ? ARTIFACT_HINT : undefined}
           className={cn(
@@ -65,45 +62,6 @@ export function PanelTab({ api, params }: IDockviewPanelHeaderProps) {
         {params.kind === "agent" && <AgentTabBar agentId={params.agentId} />}
       </div>
     </ContextMenuFor>
-  );
-}
-
-function TabLead({ params }: { params: PanelParams }): ReactNode {
-  if (params.kind === "agent") return <AgentLead agentId={params.agentId} />;
-  if (params.kind === "file") return <FileLead agentId={params.agentId} path={params.path} />;
-  if (params.kind === "extension") {
-    return <ExtensionPanelIcon extensionId={params.extensionId} panelId={params.panelId} className="size-3.5 shrink-0 text-muted-foreground" />;
-  }
-  const Icon = params.kind === "artifact" ? artifactIcon(artifactKind(params.path)) : PANEL_ICONS[params.kind];
-  return <Icon className="size-3.5 shrink-0 text-muted-foreground" />;
-}
-
-function AgentLead({ agentId }: { agentId: string }) {
-  const agent = useAgents((s) => s.agents[agentId]);
-  if (!agent) return null;
-  return (
-    <StatusGlyph status={agent.status} className="size-3" />
-  );
-}
-
-/** A file's icon, marked in its thread's color while a conversation is about it. */
-function FileLead({ agentId, path }: { agentId: string; path: string }) {
-  const color = useAgents((s) => {
-    const threadId = s.agents[agentId]?.info.rootId ?? agentId;
-    return selectIsFocusFile(s, threadId, path) ? (s.agents[threadId]?.info.color ?? null) : null;
-  });
-  const Icon = PANEL_ICONS.file;
-  return (
-    <span className="relative shrink-0">
-      <Icon className="size-3.5 text-muted-foreground" />
-      {color !== null && (
-        <span
-          aria-label="In a conversation"
-          className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ring-1 ring-background"
-          style={{ background: agentColor(color) }}
-        />
-      )}
-    </span>
   );
 }
 

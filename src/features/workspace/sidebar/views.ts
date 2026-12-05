@@ -1,16 +1,27 @@
-// The activity bar's views: which it shows, in what order, and their badges. Pure.
+// The activity bar's icons: which it shows, in what order, and their badges. Pure.
+//
+// The bar mirrors the sidebar group: one icon per panel in it, whatever its kind. A default view
+// (Threads, Files, Search, … and extension panels that ask for the sidebar) also has an icon while
+// it isn't open anywhere, so it can always be brought back; dragged elsewhere, it has none.
 import type { PanelContribution } from "@/lib/protocol";
 import { panelKey, panelTitle, type PanelSpec, type StandaloneKind } from "../panels";
 
-export interface SidebarView {
+/** One icon of the bar. */
+export interface BarItem {
   /** The `panelKey` of its spec, so a dock panel showing it can be matched. */
   key: string;
   spec: PanelSpec;
   title: string;
-  /** The contributed icon ("lucide:<name>" or a data: URL); null for Muon's own views. */
-  icon: string | null;
   /** Shown in the tooltip, e.g. "⌘⇧E". */
   shortcut: string | null;
+}
+
+/** A panel of the dock, as the bar sees it. */
+export interface DockPanel {
+  key: string;
+  spec: PanelSpec;
+  title: string;
+  inSidebar: boolean;
 }
 
 /** Muon's views, in their default order. */
@@ -18,34 +29,50 @@ const BUILT_IN: readonly StandaloneKind[] = ["threads", "fileTree", "search", "c
 
 const SHORTCUTS: Partial<Record<StandaloneKind, string>> = { fileTree: "⌘⇧E", search: "⌘⇧F" };
 
-/** Muon's views, then the extension panels that ask for a sidebar placement, by title. */
-export function sidebarViews(panels: readonly PanelContribution[]): SidebarView[] {
-  const builtIn = BUILT_IN.map((kind): SidebarView => {
+/** The default views: Muon's, then the extension panels that ask for a sidebar placement, by title. */
+export function defaultViews(panels: readonly PanelContribution[]): BarItem[] {
+  const builtIn = BUILT_IN.map((kind): BarItem => {
     const spec: PanelSpec = { kind };
-    return { key: panelKey(spec), spec, title: panelTitle(spec), icon: null, shortcut: SHORTCUTS[kind] ?? null };
+    return { key: panelKey(spec), spec, title: panelTitle(spec), shortcut: SHORTCUTS[kind] ?? null };
   });
   const contributed = panels
     .filter((p) => p.placement === "sidebar")
     .sort((a, b) => a.title.localeCompare(b.title))
-    .map((p): SidebarView => {
+    .map((p): BarItem => {
       const spec: PanelSpec = { kind: "extension", extensionId: p.extensionId, panelId: p.id, title: p.title };
-      return { key: panelKey(spec), spec, title: p.title, icon: p.icon, shortcut: null };
+      return { key: panelKey(spec), spec, title: p.title, shortcut: null };
     });
   return [...builtIn, ...contributed];
 }
 
 /**
- * `views` in the user's `order`. Views it doesn't name yet (a newly installed extension's) keep
- * their place after the view they follow by default; keys of views that are gone are ignored.
+ * The bar's icons before the user's order: the default views that are in the sidebar or not open
+ * at all, in their default order, then the sidebar's other panels in tab order.
  */
-export function orderViews(views: readonly SidebarView[], order: readonly string[]): SidebarView[] {
-  const known = new Map(views.map((v) => [v.key, v]));
+export function barItems(defaults: readonly BarItem[], panels: readonly DockPanel[]): BarItem[] {
+  const inSidebar = new Set(panels.filter((p) => p.inSidebar).map((p) => p.key));
+  const open = new Set(panels.map((p) => p.key));
+  const isDefault = new Set(defaults.map((v) => v.key));
+  const views = defaults.filter((v) => inSidebar.has(v.key) || !open.has(v.key));
+  const others = panels
+    .filter((p, i) => p.inSidebar && !isDefault.has(p.key) && panels.findIndex((q) => q.key === p.key && q.inSidebar) === i)
+    .map((p): BarItem => ({ key: p.key, spec: p.spec, title: p.title, shortcut: null }));
+  return [...views, ...others];
+}
+
+/**
+ * `items` in the user's `order`. Items it doesn't name yet (a panel just dragged in, a newly
+ * installed extension's view) keep their place after the item they follow by default; keys of
+ * items that are gone are ignored.
+ */
+export function orderItems<T extends { key: string }>(items: readonly T[], order: readonly string[]): T[] {
+  const known = new Map(items.map((v) => [v.key, v]));
   const ordered = [...new Set(order)].flatMap((key) => known.get(key) ?? []);
-  views.forEach((view, i) => {
-    if (ordered.includes(view)) return;
+  items.forEach((item, i) => {
+    if (ordered.includes(item)) return;
     let after = -1;
-    for (let j = i - 1; j >= 0 && after < 0; j--) after = ordered.indexOf(views[j]);
-    ordered.splice(after + 1, 0, view);
+    for (let j = i - 1; j >= 0 && after < 0; j--) after = ordered.indexOf(items[j]);
+    ordered.splice(after + 1, 0, item);
   });
   return ordered;
 }

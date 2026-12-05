@@ -1,6 +1,7 @@
 // A project tab's whole dock from fixtures, under the title bar and its project tabs, at
 // /workspace.html, with the activity bar on: the sidebar on Threads, beside the selected thread. `?theme=dark` renders dark mode; `?view=files`
-// clicks Files in the bar, `?view=collapsed` clicks the shown Threads, hiding the sidebar.
+// clicks Files in the bar, `?view=collapsed` clicks the shown Threads, hiding the sidebar, and
+// `?view=mixed` puts a waiting thread and a file in the sidebar and opens Search outside it.
 // `?migrate=1` starts with the bar off (today's layout) and turns it on, to see an old layout
 // adopted.
 import { StrictMode } from "react";
@@ -11,7 +12,8 @@ import { useFolders } from "@/features/agents/folders-store";
 import { useExtensions } from "@/features/extensions/store";
 import { usePreferences } from "@/features/preferences/store";
 import { withDock } from "@/features/workspace/dock-registry";
-import { clickView } from "@/features/workspace/sidebar/sidebar-group";
+import { placePanel } from "@/features/workspace/placement";
+import { clickView, showView } from "@/features/workspace/sidebar/sidebar-group";
 import { projectTabId, SETTINGS_TAB_ID, useTabs, type TopTab } from "@/features/workspace/tabs-store";
 import { Workspace } from "@/features/workspace/Workspace";
 import type { ChangedFile, PanelContribution, ProcessInfo, UiContributions } from "@/lib/protocol";
@@ -92,6 +94,11 @@ withDock(tab.id, (api) => {
   const view = params.get("view");
   if (view === "files") clickView(api, { kind: "fileTree" });
   if (view === "collapsed") clickView(api, { kind: "threads" });
+  if (view === "mixed") {
+    placePanel(api, { kind: "search" }, { position: { direction: "right" } });
+    showView(api, { kind: "file", agentId: THREAD, path: "src/landing/Hero.tsx" });
+    showView(api, { kind: "agent", agentId: "t-flaky" });
+  }
 });
 
 createRoot(document.getElementById("root")!).render(
