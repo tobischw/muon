@@ -520,9 +520,9 @@ fn declarations() -> Vec<Spec> {
             key: "workspace.activityBar",
             category: "Appearance",
             title: "Activity bar",
-            description: "A strip of icons at the left of each project that shows views like Threads, Files and Search in one sidebar. Click the shown view's icon again to hide the sidebar. Views stay dock panels you can drag anywhere. Experimental.",
+            description: "A strip of icons at the left of each project that shows views like Threads, Files and Search in one sidebar. Click the shown view's icon again to hide the sidebar. Views stay dock panels you can drag anywhere.",
             kind: SettingKind::Boolean,
-            default: json!(false),
+            default: json!(true),
             applies_to: Ui,
         },
         Spec {
@@ -975,10 +975,10 @@ mod tests {
     }
 
     #[test]
-    fn the_activity_bar_is_an_opt_in_prototype() {
+    fn the_activity_bar_is_on_by_default() {
         let specs = specs(&Additions::default());
         let spec = specs.iter().find(|s| s.key == "workspace.activityBar");
-        assert_eq!(spec.map(|s| &s.default), Some(&json!(false)));
+        assert_eq!(spec.map(|s| &s.default), Some(&json!(true)));
     }
 
     #[test]
