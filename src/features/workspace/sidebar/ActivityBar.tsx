@@ -60,7 +60,7 @@ export function ActivityBar({ dock, projectId }: { dock: DockviewApi | null; pro
   return (
     // Its own provider, so the bar works wherever a dock is mounted.
     <TooltipProvider>
-      <nav aria-label="Views" className="flex h-full w-12 shrink-0 flex-col items-center gap-2 py-2.5">
+      <nav aria-label="Views" className="flex h-full w-14 shrink-0 flex-col items-center gap-2.5 py-2.5">
         {views.map((view) => (
           <ViewButton
             key={view.key}
