@@ -11,7 +11,8 @@ import { requestRename } from "./rename-thread";
 import { useContextRow } from "./context-row-store";
 import { moveToFolderItem } from "./folder-menu";
 
-export function agentMenu(agent: AgentState): MenuGroup[] {
+/** `open: false` leaves out the ways to open it, for its own view's menu. */
+export function agentMenu(agent: AgentState, { open = true }: { open?: boolean } = {}): MenuGroup[] {
   const { id, kind, branch, projectId } = agent.info;
   // Threads, forks and context agents; not subagents.
   const isThread = kind !== "subagent";
@@ -19,8 +20,8 @@ export function agentMenu(agent: AgentState): MenuGroup[] {
   const forkTurn = kind === "subagent" ? null : latestCheckpointTurn(agent);
   return [
     [
-      { label: "Open", onSelect: () => openAgent(id, { keep: true }) },
-      { label: "Open to the side", icon: Columns2, onSelect: () => openAgent(id, { keep: true, beside: true }) },
+      open && { label: "Open", onSelect: () => openAgent(id, { keep: true }) },
+      open && { label: "Open to the side", icon: Columns2, onSelect: () => openAgent(id, { keep: true, beside: true }) },
       { label: "Open in new tab", icon: AppWindow, onSelect: () => detachSpec({ kind: "agent", agentId: id }) },
     ],
     [
