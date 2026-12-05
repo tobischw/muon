@@ -44,7 +44,7 @@ export function CategoryNav({ categories, selected, onSelect, query, onQuery }: 
         {categories.map(({ name, count, section }, index) => (
           <li key={name}>
             {section !== categories[index - 1]?.section && (
-              <SidebarHeading className={index > 0 ? "pt-5" : "pt-1"}>{section}</SidebarHeading>
+              <SidebarHeading className={index > 0 ? "pt-5" : "pt-2"}>{section}</SidebarHeading>
             )}
             <button
               type="button"

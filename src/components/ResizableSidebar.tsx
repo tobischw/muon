@@ -32,7 +32,8 @@ export function ResizableSidebar({ id, label, limits, className, children }: Res
 
 /** A heading over a group of rows in a sidebar. */
 export function SidebarHeading({ className, children }: { className?: string; children: ReactNode }) {
-  return <h3 className={cn("px-2.5 pb-1 text-xs font-semibold text-foreground", className)}>{children}</h3>;
+  // Quiet, like the threads sidebar's section headings: the selected row is what should stand out.
+  return <h3 className={cn("px-2.5 pb-1.5 text-xs font-medium text-muted-foreground", className)}>{children}</h3>;
 }
 
 interface ResizeHandleProps {

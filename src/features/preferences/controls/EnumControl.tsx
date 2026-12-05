@@ -21,7 +21,8 @@ export function EnumControl(props: EnumProps) {
 function Segmented({ labelId, describedBy, value, onChange, options }: EnumProps) {
   const selected = options.find((o) => o.value === value);
   return (
-    <div className="flex flex-col items-end gap-1.5">
+    // Beside the setting's text it lines up on the right; stacked under it, on the left.
+    <div className="flex flex-col items-start gap-1.5 @lg:items-end">
       <RadioGroup.Root
         value={value}
         onValueChange={onChange}
@@ -41,7 +42,7 @@ function Segmented({ labelId, describedBy, value, onChange, options }: EnumProps
           </RadioGroup.Item>
         ))}
       </RadioGroup.Root>
-      {selected?.description && <p className="max-w-72 text-right text-xs text-muted-foreground">{selected.description}</p>}
+      {selected?.description && <p className="max-w-72 text-xs text-muted-foreground @lg:text-right">{selected.description}</p>}
     </div>
   );
 }
