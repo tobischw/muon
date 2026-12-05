@@ -39,6 +39,7 @@ export const THEME_TOKENS = [
   "agent-7",
   "motion-fast",
   "motion-base",
+  "motion-pop",
   "motion-rise",
   "motion-ease",
   "motion-arrive",
