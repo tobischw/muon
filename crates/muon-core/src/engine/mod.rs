@@ -785,6 +785,7 @@ impl Engine {
         schedule::start(Arc::downgrade(&inner));
         context_refresh::start_drift_watch(Arc::downgrade(&inner));
         inner.watch_dev_folders();
+        runtimes::prepare_guards(&inner);
         // Tests never reach the network.
         #[cfg(not(test))]
         inner.refresh_models(None);

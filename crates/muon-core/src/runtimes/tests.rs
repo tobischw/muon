@@ -2,7 +2,7 @@
 //! PATH-first lookup and concurrent first use. Nothing leaves the machine.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -63,6 +63,11 @@ async fn serve(files: HashMap<String, Vec<u8>>) -> Server {
 
 /// A `.tar.gz` with one entry per `(path, contents)`, in a folder like uv's.
 fn archive(files: &[(&str, &[u8])]) -> Vec<u8> {
+    archive_with_links(files, &[])
+}
+
+/// [`archive`] plus symlinks, given as `(path, target)`, like npm's in Node's.
+fn archive_with_links(files: &[(&str, &[u8])], links: &[(&str, &str)]) -> Vec<u8> {
     let encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
     let mut tar = tar::Builder::new(encoder);
     for (path, contents) in files {
@@ -71,6 +76,13 @@ fn archive(files: &[(&str, &[u8])]) -> Vec<u8> {
         header.set_mode(0o644);
         header.set_entry_type(tar::EntryType::Regular);
         tar.append_data(&mut header, path, *contents).unwrap();
+    }
+    for (path, target) in links {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(0);
+        header.set_mode(0o755);
+        header.set_entry_type(tar::EntryType::Symlink);
+        tar.append_link(&mut header, path, target).unwrap();
     }
     tar.into_inner().unwrap().finish().unwrap()
 }
@@ -312,8 +324,39 @@ fn command_lines_name_the_runtimes_they_use() {
         [uv],
         "one entry per runtime"
     );
-    assert!(runtimes.named_in("node hooks/guard.mjs --uv").is_empty());
-    assert!(runtimes.named_in("echo uvicorn").is_empty());
+    assert_eq!(
+        runtimes.named_in("node \"$MUON_EXTENSION_PATH/hooks/guard.mjs\" --uv"),
+        [Resolution::Installable {
+            runtime: "node".into()
+        }]
+    );
+    assert!(runtimes.named_in("echo uvicorn nodemon").is_empty());
+}
+
+#[test]
+fn relative_path_entries_never_resolve() {
+    let home = tempfile::tempdir().unwrap();
+    let planted = home.path().join("node_modules/.bin");
+    std::fs::create_dir_all(&planted).unwrap();
+    let node = planted.join("node");
+    std::fs::write(&node, SCRIPT).unwrap();
+    std::fs::set_permissions(&node, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    // The same folder, written relative to the test's working folder, which
+    // stands in for the worktree a hook runs in.
+    let up = std::env::current_dir().unwrap().components().count() - 1;
+    let relative = std::iter::repeat_n(Path::new(".."), up)
+        .collect::<PathBuf>()
+        .join(planted.strip_prefix("/").unwrap());
+    assert!(relative.join("node").is_file());
+    let runtimes = Runtimes::new(home.path().join("runtimes")).with_search_path(&relative);
+    assert_eq!(
+        runtimes.resolve("node"),
+        Resolution::Installable {
+            runtime: "node".into()
+        }
+    );
+    let absolute = Runtimes::new(home.path().join("runtimes")).with_search_path(&planted);
+    assert_eq!(absolute.resolve("node"), Resolution::OnPath(node));
 }
 
 #[test]
@@ -332,6 +375,75 @@ fn the_pinned_uv_has_an_archive_for_both_macs() {
             )
         );
     }
+}
+
+#[test]
+fn the_pinned_node_has_an_archive_for_both_macs() {
+    let node = node::spec();
+    assert_eq!(node.binaries, ["node"]);
+    for (target, platform) in [
+        ("aarch64-apple-darwin", "darwin-arm64"),
+        ("x86_64-apple-darwin", "darwin-x64"),
+    ] {
+        let asset = node.assets.iter().find(|a| a.target == target).unwrap();
+        let file = format!("node-v{}-{platform}.tar.gz", node.version);
+        assert_eq!(asset.file, file);
+        assert_eq!(asset.sha256.len(), 64);
+        assert!(asset.sha256.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(
+            node.url(asset),
+            format!("https://nodejs.org/dist/v{}/{file}", node.version)
+        );
+    }
+}
+
+#[tokio::test]
+async fn installs_node_from_its_bin_folder() {
+    // Laid out like Node's archive: the program in `bin/`, npm a link beside it.
+    let bytes = archive_with_links(
+        &[
+            ("node-v9.9.9-test/bin/node", SCRIPT),
+            (
+                "node-v9.9.9-test/lib/node_modules/npm/bin/node",
+                b"not this one",
+            ),
+            ("node-v9.9.9-test/README.md", b"docs"),
+        ],
+        &[(
+            "node-v9.9.9-test/bin/npm",
+            "../lib/node_modules/npm/bin/npm-cli.js",
+        )],
+    );
+    let sha = sha256(&bytes);
+    let server = serve(HashMap::from([(
+        "9.9.9/node-test.tar.gz".to_owned(),
+        bytes,
+    )]))
+    .await;
+    let home = tempfile::tempdir().unwrap();
+    let spec = RuntimeSpec {
+        name: "node".into(),
+        binaries: vec!["node".into()],
+        env: Vec::new(),
+        assets: vec![Asset {
+            file: "node-test.tar.gz".into(),
+            ..spec(&server, &sha).assets[0].clone()
+        }],
+        ..spec(&server, &sha)
+    };
+    let runtimes = runtimes(home.path(), spec);
+    let managed = runtimes.install("node", &quiet).await.unwrap();
+    let node = managed.program("node");
+    assert_eq!(std::fs::read(&node).unwrap(), SCRIPT);
+    assert_eq!(
+        runtimes.resolve("node"),
+        Resolution::Managed(managed.clone())
+    );
+    let installed: Vec<_> = std::fs::read_dir(&managed.bin_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(installed, ["node"], "npm's link and the rest stay behind");
 }
 
 mod extract {
@@ -387,6 +499,10 @@ mod extract {
     fn deep_or_unnamed_files_are_skipped() {
         let (dir, result) = unpack(&archive(&[("a/b/uv", SCRIPT), ("other", SCRIPT)]));
         assert!(result.is_err(), "uv two folders down doesn't count");
+        let (_, result) = unpack(&archive(&[("a/bin/x/uv", SCRIPT), ("bin/a/uv", SCRIPT)]));
+        assert!(result.is_err(), "only `<folder>/bin/` counts");
+        let (_, result) = unpack(&archive(&[("a/bin/uv", SCRIPT)]));
+        result.unwrap();
         assert!(!dir.path().join("out/other").exists());
         let (dir, result) = unpack(&archive(&[("uv", SCRIPT)]));
         result.unwrap();

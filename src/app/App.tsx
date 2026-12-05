@@ -11,7 +11,7 @@ import { followRunners } from "@/features/runners/store";
 import { followUpdates } from "@/features/updates/store";
 import { DeleteArtifactDialog } from "@/features/artifacts/DeleteArtifactDialog";
 import { DiscardFileDialog } from "@/features/file-chat/DiscardFileDialog";
-import { ExtensionDialogs, ExtensionsPage, useExtensionsRuntime } from "@/features/extensions";
+import { ExtensionDialogs, ExtensionsPage, GuardOffBanner, useExtensionsRuntime } from "@/features/extensions";
 import { ExtensionHost } from "@/features/extensions/host";
 import { CommandPalette } from "@/features/palette/CommandPalette";
 import { StartScreen } from "@/features/projects/StartScreen";
@@ -77,6 +77,7 @@ export function App() {
         <div className="flex h-full flex-col">
           <TitleBar />
           <StaleEngineBanner />
+          <GuardOffBanner />
           <div className="min-h-0 flex-1">
             <ActiveWorkspace />
           </div>

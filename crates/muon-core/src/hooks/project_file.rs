@@ -159,6 +159,7 @@ fn specs(definition: &Value, names: ToolNames) -> Vec<HookSpec> {
                     extension_dir: None,
                     env: Vec::new(),
                     timeout,
+                    fail_closed: None,
                 });
             }
         }

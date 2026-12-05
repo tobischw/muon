@@ -1592,6 +1592,20 @@ pub struct ExtensionSummary {
     /// The kinds of contribution it makes, by their manifest `contributes`
     /// keys (`externalAgents`, `themes`, …), for the Contributes filter.
     pub contributes: Vec<String>,
+    /// Set while one of its guard hooks can't run, until one runs again.
+    #[serde(default)]
+    pub guard_off: Option<GuardOff>,
+}
+
+/// Why an extension's guard hooks (hooks with `failClosed`) can't run.
+/// Meanwhile the calls they guard are blocked and the rest run unchecked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuardOff {
+    /// Short, for a one-line notice: "node isn't installed".
+    pub reason: String,
+    /// The managed runtime that would fix it (`setup_runtime`), if any.
+    pub runtime: Option<String>,
 }
 
 /// Everything the Extensions view lists, for one project or none.

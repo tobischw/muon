@@ -606,7 +606,7 @@ fn declarations() -> Vec<Spec> {
             key: keys::AUTO_INSTALL_RUNTIMES,
             category: "Marketplace",
             title: "Install runtimes automatically",
-            description: "When an extension needs uv and it isn't installed, download Astral's official release into ~/.muon/runtimes. Off: the extension reports what's missing.",
+            description: "When an extension needs uv or Node and it isn't installed, download the official release into ~/.muon/runtimes. Off: the extension reports what's missing.",
             kind: SettingKind::Boolean,
             default: json!(true),
             applies_to: Engine,

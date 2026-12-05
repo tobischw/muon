@@ -207,6 +207,10 @@ struct Host {
     problems: Mutex<Vec<(String, bool)>>,
     /// Code hooks answer with this.
     code_output: Mutex<Option<HookOutput>>,
+    /// Command hooks get this environment on top of their own.
+    command_env: Vec<(String, std::ffi::OsString)>,
+    /// What guards reported: `None` for "ran", else why not.
+    guards: Mutex<Vec<Option<String>>>,
 }
 
 #[async_trait]
@@ -233,6 +237,19 @@ impl HookHost for Host {
             .unwrap()
             .push((message.to_owned(), missing_program));
     }
+    async fn command_env(
+        &self,
+        _: &HookOrigin,
+        _: &str,
+    ) -> Result<Vec<(String, std::ffi::OsString)>, String> {
+        Ok(self.command_env.clone())
+    }
+    fn guard(&self, _: &HookOrigin, _: &str, ran: Result<(), &str>) {
+        self.guards
+            .lock()
+            .unwrap()
+            .push(ran.err().map(str::to_owned));
+    }
 }
 
 fn command_hook(event: HookEvent, matcher: Option<&str>, origin: &str, command: &str) -> HookSpec {
@@ -249,6 +266,7 @@ fn command_hook(event: HookEvent, matcher: Option<&str>, origin: &str, command: 
         extension_dir: None,
         env: Vec::new(),
         timeout: Duration::from_secs(10),
+        fail_closed: None,
     }
 }
 
@@ -418,6 +436,7 @@ async fn context_prompts_and_stops() {
                 extension_dir: None,
                 env: Vec::new(),
                 timeout: DEFAULT_TIMEOUT,
+                fail_closed: None,
             },
             command_hook(
                 HookEvent::Stop,
@@ -541,4 +560,167 @@ async fn stopping_the_turn_stops_the_hook_and_skips_the_rest() {
         host.runs.lock().unwrap().is_empty(),
         "a stopped run isn't reported"
     );
+}
+
+/// A guard (`failClosed` on `command`) running `command`.
+fn guard_hook(command: &str, patterns: &[&str]) -> HookSpec {
+    HookSpec {
+        fail_closed: Some(FailClosed(
+            [(
+                "command".to_owned(),
+                patterns.iter().map(|p| (*p).to_owned()).collect(),
+            )]
+            .into(),
+        )),
+        ..command_hook(HookEvent::PreToolUse, Some("bash"), "acme.guard", command)
+    }
+}
+
+#[tokio::test]
+async fn a_guard_that_cant_run_blocks_only_what_it_guards() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = Arc::new(Host::default());
+    let hooks = Hooks::new(vec![guard_hook("exit 1", &[r"\brm\b"])], host.clone());
+    let ctx = context(dir.path());
+    let rm = hooks
+        .pre_tool(&ctx, "bash", &json!({"command": "rm -rf build"}))
+        .await;
+    assert_eq!(rm.decision, Some(HookDecision::Deny));
+    assert_eq!(rm.decided_by.as_deref(), Some("acme.guard"));
+    let reason = rm.reason.unwrap();
+    assert!(
+        reason.starts_with("it couldn't run (exit code 1)"),
+        "{reason}"
+    );
+    let ls = hooks
+        .pre_tool(&ctx, "bash", &json!({"command": "ls"}))
+        .await;
+    assert_eq!(ls, HookVerdict::default(), "the rest run unchecked");
+    assert_eq!(
+        *host.guards.lock().unwrap(),
+        [
+            Some("exit code 1".to_owned()),
+            Some("exit code 1".to_owned())
+        ]
+    );
+    assert!(matches!(
+        host.runs.lock().unwrap()[0],
+        AgentEvent::HookRan {
+            ok: false,
+            decision: Some(HookDecision::Deny),
+            ..
+        }
+    ));
+
+    // Once it runs again, it says so; hooks without `failClosed` never do.
+    let host = Arc::new(Host::default());
+    let hooks = Hooks::new(
+        vec![
+            guard_hook("exit 0", &[r"\brm\b"]),
+            command_hook(HookEvent::PreToolUse, None, "acme.other", "exit 1"),
+        ],
+        host.clone(),
+    );
+    let verdict = hooks
+        .pre_tool(&ctx, "bash", &json!({"command": "rm -rf build"}))
+        .await;
+    assert_eq!(verdict.decision, None);
+    assert_eq!(*host.guards.lock().unwrap(), [None]);
+}
+
+/// The bundled Guardrails without Node: its hooks can't start, so the calls
+/// it exists to stop are blocked and everything else runs.
+#[tokio::test]
+async fn bundled_guardrails_without_node_fail_closed_on_what_they_guard() {
+    let manifest: Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../src-tauri/resources/extensions/muon.guardrails/muon-extension.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let specs: Vec<HookSpec> = manifest["contributes"]["hooks"]["PreToolUse"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|group| {
+            let hook = &group["hooks"][0];
+            let fail_closed = serde_json::from_value(hook["failClosed"].clone()).unwrap();
+            Some(HookSpec {
+                fail_closed: Some(FailClosed(fail_closed)),
+                ..command_hook(
+                    HookEvent::PreToolUse,
+                    group["matcher"].as_str(),
+                    "muon.guardrails",
+                    hook["command"].as_str()?,
+                )
+            })
+        })
+        .collect();
+    assert_eq!(specs.len(), 2);
+    let dir = tempfile::tempdir().unwrap();
+    let host = Arc::new(Host {
+        command_env: vec![("PATH".into(), "/nonexistent/no-node-here".into())],
+        ..Host::default()
+    });
+    let hooks = Hooks::new(specs, host.clone());
+    let ctx = context(dir.path());
+    let verdict = |tool: &'static str, input: Value| {
+        let (hooks, ctx) = (hooks.clone(), ctx.clone());
+        async move { hooks.pre_tool(&ctx, tool, &input).await.decision }
+    };
+
+    for command in [
+        "rm -rf /",
+        "false && sudo rm -fr ~",
+        "cd /tmp && rm -rf /*",
+        "rm -r --no-preserve-root /",
+        "rm -rf \"$HOME\"",
+        "git push --force origin main",
+        "git push -f origin master",
+        "git push origin +main",
+        "mkfs.ext4 /dev/sda1",
+        "dd if=/dev/zero of=/dev/disk2 bs=1m",
+        ":(){ :|:& };:",
+    ] {
+        let decision = verdict("bash", json!({ "command": command })).await;
+        assert_eq!(decision, Some(HookDecision::Deny), "{command}");
+    }
+    for command in [
+        "ls -la",
+        "rm -rf node_modules",
+        "rm -rf /tmp/build",
+        "git push origin feature/x",
+        "git push --force-with-lease origin main",
+        "cargo test",
+    ] {
+        assert_eq!(
+            verdict("bash", json!({ "command": command })).await,
+            None,
+            "{command}"
+        );
+    }
+    for path in [
+        ".env",
+        "config/.env.production",
+        "certs/server.pem",
+        "id_ed25519",
+        "/repo/.aws/credentials",
+        "credentials.json",
+        "secrets.yaml",
+    ] {
+        let input = json!({ "path": path, "content": "X=1" });
+        assert_eq!(
+            verdict("write_file", input).await,
+            Some(HookDecision::Deny),
+            "{path}"
+        );
+    }
+    for path in ["src/main.rs", "README.md", "src/env.ts"] {
+        let input = json!({ "path": path, "old_string": "a", "new_string": "b" });
+        assert_eq!(verdict("edit_file", input).await, None, "{path}");
+    }
+    let problems = host.problems.lock().unwrap();
+    assert!(problems.iter().all(|(_, missing)| *missing), "{problems:?}");
 }

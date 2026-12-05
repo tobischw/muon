@@ -287,6 +287,8 @@ impl Inner {
         if let Some(list) = problems.get(&summary.id) {
             summary.runtime_problems = list.iter().cloned().collect();
         }
+        let guards_off = self.hooks.guards_off.lock().expect("hooks lock");
+        summary.guard_off = guards_off.get(&summary.id).cloned();
         // What the last update check found (engine/marketplace.rs).
         summary.update = self.marketplaces.update_for(&summary.id);
         summary

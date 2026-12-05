@@ -3,19 +3,22 @@
 //! row and in the thread, and giving MCP servers, hooks and commands Muon's
 //! copy when theirs isn't on PATH. With `runtimes.autoInstall` off, nothing
 //! is downloaded and the missing program is reported as before.
+//!
+//! Guard hooks' runtimes are set up at launch instead of on first use.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Result, anyhow};
 
 use super::agent::Agent;
 use super::{Engine, Inner};
+use crate::hooks::{HookAction, HookOrigin};
 use crate::mcp::{ServerOrigin, ServerSpec, ServerTransport};
 use crate::preferences::keys;
-use crate::protocol::{AgentEvent, AgentStatus, EngineEvent, RuntimeSetupPhase};
+use crate::protocol::{AgentEvent, AgentStatus, EngineEvent, GuardOff, RuntimeSetupPhase};
 use crate::runtimes::{self, Managed, Progress, Resolution, Runtimes};
 
 /// The runtimes and who is waiting for one to be set up.
@@ -100,6 +103,7 @@ impl Inner {
                 self.runtime_event(runtime, &waiter, RuntimeSetupPhase::Ready, done, None);
                 if let Some(id) = extension_id {
                     self.forget_extension_problems(id, &contribution(runtime));
+                    self.guard_runtime_ready(id, runtime);
                 }
             }
             Err(error) => {
@@ -246,6 +250,72 @@ impl Inner {
         } else {
             runtimes::env_for(&used)
         })
+    }
+}
+
+/// Set up the runtimes that extensions' guard hooks need, in the background
+/// at launch: a guard has to be ready before the first call it checks, and
+/// if it can't be, the user should see that before an agent runs.
+pub(super) fn prepare_guards(inner: &Arc<Inner>) {
+    let guards: Vec<(String, String)> = inner
+        .extensions()
+        .effective(None)
+        .hooks()
+        .iter()
+        .filter(|spec| spec.fail_closed.is_some())
+        .filter_map(|spec| match (&spec.origin, &spec.action) {
+            (HookOrigin::Extension(id), HookAction::Command { command }) => {
+                Some((id.clone(), command.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    let weak = Arc::downgrade(inner);
+    inner.runtime.spawn(async move {
+        for (id, command) in guards {
+            let Some(inner) = weak.upgrade() else { return };
+            inner.prepare_guard(&id, &command).await;
+        }
+    });
+}
+
+impl Inner {
+    /// Set up what one guard's command needs; mark the guard off if that
+    /// fails, or if a runtime it needs is missing and mustn't be installed.
+    pub(super) async fn prepare_guard(&self, id: &str, command: &str) {
+        match self.runtime_env_for(command, Some(id)).await {
+            Err(why) => self.set_guard(id, command, Err(&why)),
+            Ok(_) if self.missing_runtime(command).is_some() => {
+                self.set_guard(id, command, Err("not installed"));
+            }
+            Ok(_) => {}
+        }
+    }
+
+    /// A managed runtime `command` names that's neither on PATH nor installed.
+    fn missing_runtime(&self, command: &str) -> Option<String> {
+        self.runtimes
+            .runtimes
+            .named_in(command)
+            .into_iter()
+            .find_map(|resolution| match resolution {
+                Resolution::Installable { runtime } => Some(runtime),
+                _ => None,
+            })
+    }
+
+    /// Why a guard running `command` can't run, for its notice: the runtime
+    /// it lacks when that's the cause, else the failure itself.
+    pub(super) fn guard_off(&self, command: &str, why: &str) -> GuardOff {
+        let runtime = self.missing_runtime(command);
+        let reason = match &runtime {
+            Some(runtime) if self.auto_install_runtimes() => {
+                format!("couldn't set up {runtime}")
+            }
+            Some(runtime) => format!("{runtime} isn't installed"),
+            None => why.to_owned(),
+        };
+        GuardOff { reason, runtime }
     }
 }
 
@@ -518,5 +588,78 @@ mod tests {
         let path = &env.iter().find(|(k, _)| k == "PATH").unwrap().1;
         assert_eq!(std::env::split_paths(path).next(), Some(bin));
         assert_eq!(events.setups().len(), before);
+    }
+
+    fn guard_off(engine: &Engine, id: &str) -> Option<GuardOff> {
+        engine
+            .inner
+            .hooks
+            .guards_off
+            .lock()
+            .unwrap()
+            .get(id)
+            .cloned()
+    }
+
+    /// How many `extensionsChanged` events arrived, after giving them time
+    /// to: they reach the sink on another task.
+    async fn extensions_changed(events: &Events) -> usize {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let events = events.0.lock().unwrap();
+        events
+            .iter()
+            .filter(|e| matches!(e, EngineEvent::ExtensionsChanged { .. }))
+            .count()
+    }
+
+    #[tokio::test]
+    async fn a_guard_whose_runtime_cant_be_set_up_is_off_from_launch() {
+        let (_home, engine, events) = engine(json!({}));
+        engine.inner.prepare_guard("acme.guard", "uvx guard").await;
+        assert_eq!(
+            guard_off(&engine, "acme.guard"),
+            Some(GuardOff {
+                reason: "couldn't set up uv".into(),
+                runtime: Some("uv".into()),
+            })
+        );
+        assert_eq!(
+            extensions_changed(&events).await,
+            1,
+            "the UI refetches once"
+        );
+        // The same failure again changes nothing the UI shows.
+        engine.inner.prepare_guard("acme.guard", "uvx guard").await;
+        assert_eq!(extensions_changed(&events).await, 1);
+
+        // Set up: the guard gets another chance, and its notice goes.
+        fake_install(&engine.inner.runtimes.runtimes, "#!/bin/sh\n");
+        engine
+            .setup_runtime("uv", Some("acme.guard"))
+            .await
+            .unwrap();
+        assert_eq!(guard_off(&engine, "acme.guard"), None);
+        engine.inner.prepare_guard("acme.guard", "uvx guard").await;
+        assert_eq!(guard_off(&engine, "acme.guard"), None);
+    }
+
+    #[tokio::test]
+    async fn without_auto_install_a_missing_runtime_turns_the_guard_off_without_a_download() {
+        let (_home, engine, events) = engine(json!({ "runtimes.autoInstall": false }));
+        engine.inner.prepare_guard("acme.guard", "uvx guard").await;
+        assert_eq!(
+            guard_off(&engine, "acme.guard"),
+            Some(GuardOff {
+                reason: "uv isn't installed".into(),
+                runtime: Some("uv".into()),
+            })
+        );
+        assert!(events.setups().is_empty());
+        // A guard that needs nothing Muon manages is left to fail when it runs.
+        engine
+            .inner
+            .prepare_guard("acme.other", "sh guard.sh")
+            .await;
+        assert_eq!(guard_off(&engine, "acme.other"), None);
     }
 }

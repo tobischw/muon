@@ -11,7 +11,8 @@ export interface HookRun {
 
 /** What the hook did, after its name: "blocked a tool call", "kept the agent working", … */
 export function hookAction(run: HookRun): string {
-  if (!run.ok) return "hook failed";
+  // A guard that can't run still blocks the calls it guards (its `failClosed`).
+  if (!run.ok) return run.decision ? `couldn't run and ${decisionPhrase(run.event, run.decision)}` : "hook failed";
   const decided = run.decision ? decisionPhrase(run.event, run.decision) : null;
   const changes = [decided, run.rewrote ? rewritePhrase(run.event) : null, run.addedContext ? "added context" : null].filter(
     (phrase): phrase is string => phrase !== null,

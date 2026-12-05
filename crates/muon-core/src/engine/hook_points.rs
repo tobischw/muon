@@ -21,9 +21,9 @@ use crate::hooks::{HookContext, HookHost, HookOrigin, HookSpec, HookVerdict, Hoo
 use crate::mcp::project_file::Approval;
 use crate::pending::Pending;
 use crate::protocol::{
-    AgentEvent, AgentId, AgentKind, CodeHookRegistration, HookEvent, HookInput, HookOutput,
-    HookToolResponse, NotificationKind, Project, ProjectHookFileStatus, ProjectHooksState,
-    ProjectId, SessionSource,
+    AgentEvent, AgentId, AgentKind, CodeHookRegistration, EngineEvent, GuardOff, HookEvent,
+    HookInput, HookOutput, HookToolResponse, NotificationKind, Project, ProjectHookFileStatus,
+    ProjectHooksState, ProjectId, SessionSource,
 };
 use crate::tools::{ToolOutput, truncate_middle};
 
@@ -49,6 +49,9 @@ pub(super) struct HookState {
     /// Problems already recorded, as (extension id, message), so a hook that
     /// fails on every call is reported once.
     reported: Mutex<HashSet<(String, String)>>,
+    /// Extensions whose guard hooks can't run, until one runs again; on
+    /// their summaries as `guardOff`.
+    pub(super) guards_off: Mutex<HashMap<String, GuardOff>>,
 }
 
 impl HookState {
@@ -60,6 +63,7 @@ impl HookState {
             call_owners: Mutex::default(),
             started: Mutex::default(),
             reported: Mutex::default(),
+            guards_off: Mutex::default(),
         }
     }
 
@@ -182,6 +186,39 @@ impl Inner {
         submit_prompt(&self.hooks_for(agent), agent, message).await
     }
 
+    /// Record whether extension `id`'s guard running `command` ran or
+    /// couldn't (with why), and tell the UI when that changes its notice.
+    pub(super) fn set_guard(&self, id: &str, command: &str, ran: Result<(), &str>) {
+        let off = ran.err().map(|why| self.guard_off(command, why));
+        let changed = {
+            let mut guards = self.hooks.guards_off.lock().expect("hooks lock");
+            match off {
+                Some(off) => guards.insert(id.to_owned(), off.clone()) != Some(off),
+                None => guards.remove(id).is_some(),
+            }
+        };
+        if changed {
+            let generation = self.extensions().generation();
+            self.emitter
+                .engine_event(EngineEvent::ExtensionsChanged { generation });
+        }
+    }
+
+    /// `runtime` is set up now: a guard that was off for want of it gets
+    /// another chance, and its notice goes until it fails again.
+    pub(super) fn guard_runtime_ready(&self, id: &str, runtime: &str) {
+        let waiting = self
+            .hooks
+            .guards_off
+            .lock()
+            .expect("hooks lock")
+            .get(id)
+            .is_some_and(|off| off.runtime.as_deref() == Some(runtime));
+        if waiting {
+            self.set_guard(id, "", Ok(()));
+        }
+    }
+
     /// The code hooks of extensions active in `project`, unordered.
     fn code_hook_specs(
         &self,
@@ -208,6 +245,7 @@ impl Inner {
                     extension_dir: None,
                     env: Vec::new(),
                     timeout: crate::hooks::DEFAULT_TIMEOUT,
+                    fail_closed: None,
                 })
             })
             .collect()
@@ -412,6 +450,12 @@ impl HookHost for EngineHost {
         command: &str,
     ) -> Result<Vec<(String, std::ffi::OsString)>, String> {
         self.0.runtime_env_for(command, origin.extension_id()).await
+    }
+
+    fn guard(&self, origin: &HookOrigin, command: &str, ran: Result<(), &str>) {
+        if let Some(id) = origin.extension_id() {
+            self.0.set_guard(id, command, ran);
+        }
     }
 }
 

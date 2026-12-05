@@ -4,8 +4,11 @@
 //! child would inherit them. A child that needs one names it in its own
 //! approved definition (an MCP server's `env`), which callers apply after
 //! scrubbing, so it wins.
+//!
+//! Programs started for extensions also get a PATH without relative entries.
 
 use std::collections::BTreeSet;
+use std::ffi::{OsStr, OsString};
 use std::process::Command;
 use std::sync::RwLock;
 
@@ -29,6 +32,21 @@ pub(crate) fn note_key_vars(names: impl IntoIterator<Item = String>) {
     known.extend(names.into_iter().filter(|name| !name.is_empty()));
 }
 
+/// `path` (a PATH value) with only its absolute folders. An empty or relative
+/// entry (`.`, `node_modules/.bin`) is looked up from the child's working
+/// folder, usually an agent's worktree, so a repository could put its own
+/// `node` or `git` there. Programs Muon starts for extensions, and Muon's own
+/// lookups for them, use this.
+pub(crate) fn absolute_entries(path: &OsStr) -> OsString {
+    let absolute = std::env::split_paths(path).filter(|dir| dir.is_absolute());
+    std::env::join_paths(absolute).unwrap_or_default()
+}
+
+/// [`absolute_entries`] of Muon's own PATH.
+pub(crate) fn absolute_path() -> OsString {
+    absolute_entries(&std::env::var_os("PATH").unwrap_or_default())
+}
+
 /// Remove every provider key variable from what `command` inherits. Call it
 /// before setting the child's own variables. For a `tokio::process::Command`,
 /// pass `as_std_mut()`.
@@ -45,6 +63,13 @@ pub(crate) fn scrub(command: &mut Command) -> &mut Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relative_path_entries_are_dropped() {
+        let path = OsStr::new("node_modules/.bin:/opt/homebrew/bin::.:/usr/bin:bin");
+        assert_eq!(absolute_entries(path), "/opt/homebrew/bin:/usr/bin");
+        assert_eq!(absolute_entries(OsStr::new("")), "");
+    }
 
     #[test]
     fn keys_are_removed_but_explicit_values_win() {

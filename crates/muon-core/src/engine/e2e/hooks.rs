@@ -1,7 +1,7 @@
 //! Hooks reach agents (§19): the bundled guardrails, the format-on-edit and
 //! test-gate demos, input and prompt rewriting, project hooks behind
-//! approval, and the cap on stop hooks. Tests that need Node or rustfmt
-//! skip without them.
+//! approval, the cap on stop hooks, and guards that can't run. Tests that
+//! need Node or rustfmt skip without them.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,7 +14,7 @@ use super::{Recorder, ScriptedRun, bundled_extensions, calling, is_idle, say, us
 use crate::engine::Engine;
 use crate::engine::NewThread;
 use crate::protocol::{
-    AgentEvent, AgentOptions, Effort, Envelope, HookDecision, HookEvent, PermissionMode,
+    AgentEvent, AgentOptions, Effort, Envelope, GuardOff, HookDecision, HookEvent, PermissionMode,
     ProjectHooksState,
 };
 
@@ -468,4 +468,89 @@ async fn a_stop_hook_that_always_blocks_is_capped() {
             .iter()
             .any(|n| n == "Stop hooks kept this agent working 3 times; the turn ends here.")
     );
+}
+
+/// A guard whose runtime can't be set up (tests' downloads fail at once, as
+/// offline): the call it guards is blocked, the rest run, and its extension
+/// says the guard is off until the runtime is there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guard_that_cant_run_blocks_what_it_guards_and_says_so() {
+    let model = Arc::new(ScriptedRun::new(|_, steps| match steps {
+        0 => calling("b1", "bash", json!({"command": "false && rm -rf build"})),
+        1 => calling("b2", "bash", json!({"command": "ls"})),
+        _ => say("Done."),
+    }));
+    let s = setup(json!({}), model.clone()).await;
+    let extension = hook_extension(
+        "guard",
+        json!({ "PreToolUse": [{ "matcher": "bash", "hooks": [{
+            "type": "command", "command": "uvx muon-guard", "failClosed": { "command": ["\\brm\\b"] },
+        }] }] }),
+    );
+    s.link(extension.path());
+    let thread = s.run(PermissionMode::FullAuto).await;
+    let events = s.recorder.events();
+
+    let requests = model.requests();
+    assert!(
+        requests[1].contains("A PreToolUse hook (acme.guard) blocked this call: it couldn't run"),
+        "{}",
+        requests[1]
+    );
+    let guard = |decision| Run {
+        extension: Some("acme.guard".into()),
+        event: HookEvent::PreToolUse,
+        ok: false,
+        decision,
+        rewrote: false,
+        added_context: false,
+    };
+    assert_eq!(
+        runs_besides_guardrails(&events, &thread),
+        [guard(Some(HookDecision::Deny)), guard(None)]
+    );
+    assert!(events.iter().any(|e| matches!(
+        &e.event,
+        AgentEvent::ToolFinished { result } if result.call_id == "b2" && result.ok
+    )));
+
+    let guard_off = || {
+        s.engine
+            .extensions(None)
+            .unwrap()
+            .extensions
+            .into_iter()
+            .find(|e| e.id == "acme.guard")
+            .unwrap()
+            .guard_off
+    };
+    assert_eq!(
+        guard_off(),
+        Some(GuardOff {
+            reason: "couldn't set up uv".into(),
+            runtime: Some("uv".into()),
+        })
+    );
+
+    // "Set up uv" works now (as if back online): the notice goes.
+    install_fake_uv(s._home.path());
+    s.engine
+        .setup_runtime("uv", Some("acme.guard"))
+        .await
+        .unwrap();
+    assert_eq!(guard_off(), None);
+}
+
+/// Put an executable `uv` and `uvx` (which exits 0) where Muon installs uv.
+fn install_fake_uv(home: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let runtimes = crate::runtimes::Runtimes::new(home.join("runtimes"));
+    let version = &runtimes.provider_of("uvx").unwrap().version;
+    let bin = home.join("runtimes/uv").join(version);
+    std::fs::create_dir_all(&bin).unwrap();
+    for name in ["uv", "uvx"] {
+        let path = bin.join(name);
+        std::fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
 }

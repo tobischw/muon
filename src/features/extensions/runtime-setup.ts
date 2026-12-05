@@ -1,4 +1,4 @@
-// Managed runtimes (uv) being set up for extensions: what each extension's row says while Muon
+// Managed runtimes (uv, Node) being set up for extensions: what each extension's row says while Muon
 // downloads one, and which runtime a "Retry" sets up again.
 import type { EngineEvent, RuntimeProblem } from "@/lib/protocol";
 

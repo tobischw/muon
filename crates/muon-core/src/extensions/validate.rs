@@ -950,6 +950,31 @@ impl Checker<'_> {
                         self.problem(&format!("{at}.timeout"), "must be 1 to 600 seconds");
                     }
                     self.shell_text(&format!("{at}.command"), &hook.command);
+                    self.fail_closed(&at, *event, &hook.fail_closed);
+                }
+            }
+        }
+    }
+
+    /// A guard's `failClosed`: `PreToolUse` only, with valid regexes.
+    fn fail_closed(&mut self, at: &str, event: HookEvent, fields: &BTreeMap<String, Vec<String>>) {
+        if fields.is_empty() {
+            return;
+        }
+        let field = format!("{at}.failClosed");
+        if event != HookEvent::PreToolUse {
+            self.problem(&field, "only PreToolUse hooks can fail closed");
+        }
+        for (input, patterns) in fields {
+            if patterns.is_empty() {
+                self.problem(&format!("{field}.{input}"), "list at least one");
+            }
+            for (k, pattern) in patterns.iter().enumerate() {
+                if let Err(e) = Regex::new(pattern) {
+                    self.problem(
+                        &format!("{field}.{input}[{k}]"),
+                        format!("isn't a valid regex: {e}"),
+                    );
                 }
             }
         }

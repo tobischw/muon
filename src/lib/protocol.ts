@@ -807,6 +807,16 @@ export interface ExtensionSummary {
   pendingPermissions: string[];
   /** The kinds of contribution it makes, by manifest `contributes` key ("externalAgents", "themes", …). */
   contributes: string[];
+  /** Set while one of its guard hooks can't run, until one runs again. */
+  guardOff: GuardOff | null;
+}
+
+/** Why an extension's guard hooks (`failClosed`) can't run; meanwhile the calls they guard are blocked. */
+export interface GuardOff {
+  /** Short, for a one-line notice: "node isn't installed". */
+  reason: string;
+  /** The managed runtime that would fix it (`setupRuntime`), if any. */
+  runtime: string | null;
 }
 
 /** Everything the Extensions view lists, for one project or none. */

@@ -435,6 +435,11 @@ pub struct HookCommandDecl {
     /// Seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<u64>,
+    /// `PreToolUse` only: when the hook can't run, deny the calls whose
+    /// input field (key) matches one of the regexes (value); the rest
+    /// proceed. See [`crate::hooks::FailClosed`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fail_closed: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
