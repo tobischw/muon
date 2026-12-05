@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect } from "react";
 import { FONT_SIZE as CODE_FONT_SIZE } from "@/features/inspector/monaco/options";
 import { usePrefersDark } from "@/hooks/use-prefers-dark";
 import { UI_SETTINGS, usePreferences, useSetting } from "./store";
+import { DEFAULT_UI_FONT, uiFontFamily } from "./ui-font";
 
 /** The body size index.css is designed at; rem-based sizes scale relative to it. */
 const DESIGN_FONT_SIZE = 15;
@@ -12,6 +13,7 @@ const DESIGN_FONT_SIZE = 15;
  */
 export function useApplyPreferences(): void {
   const dark = usePrefersDark();
+  const uiFont = useSetting<string>(UI_SETTINGS.uiFont, DEFAULT_UI_FONT);
   const fontSize = useSetting<number>(UI_SETTINGS.fontSize, DESIGN_FONT_SIZE);
   const codeFontSize = useSetting<number>(UI_SETTINGS.codeFontSize, CODE_FONT_SIZE);
 
@@ -30,6 +32,10 @@ export function useApplyPreferences(): void {
     root.classList.toggle("light", !dark);
     root.style.colorScheme = dark ? "dark" : "light";
   }, [dark]);
+
+  useLayoutEffect(() => {
+    document.documentElement.style.setProperty("--ui-font", uiFontFamily(typeof uiFont === "string" ? uiFont : DEFAULT_UI_FONT));
+  }, [uiFont]);
 
   useLayoutEffect(() => {
     const root = document.documentElement;

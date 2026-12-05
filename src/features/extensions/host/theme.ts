@@ -5,6 +5,7 @@ import type { ThemeState } from "@/lib/extension-host-api";
 /** Every custom property declared in `:root` (src/styles/tokens.css), without the `--`. */
 export const THEME_TOKENS = [
   "radius",
+  "ui-font",
   "background",
   "foreground",
   "card",

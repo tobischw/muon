@@ -5,10 +5,16 @@ import type { MermaidConfig } from "mermaid";
 import { mix, toHex } from "./color";
 
 /** The CSS tokens a diagram is colored from, as written in index.css. */
-export const THEME_TOKENS = ["background", "foreground", "muted-foreground"] as const;
+export const THEME_TOKENS = ["background", "foreground", "muted-foreground", "ui-font"] as const;
 export type ThemeTokens = Record<(typeof THEME_TOKENS)[number], string>;
 
+/** Inter, as tokens.css declares it; used when the `ui-font` token is empty. */
 export const FONT_FAMILY = '"Inter Variable", ui-sans-serif, system-ui, -apple-system, sans-serif';
+
+/** The interface font (the `appearance.uiFont` setting), so diagrams use the same type as the app. */
+export function fontFamily(tokens: ThemeTokens): string {
+  return tokens["ui-font"].trim() || FONT_FAMILY;
+}
 const FONT_SIZE = 13;
 const LABEL_FONT_SIZE = 12;
 
@@ -35,13 +41,13 @@ export function palette(tokens: ThemeTokens) {
 export type Palette = ReturnType<typeof palette>;
 
 /** Mermaid `base` theme variables: flat monochrome nodes and thin strokes. The SVG paints no background. */
-export function themeVariables(colors: Palette, dark: boolean): Record<string, string | number | boolean> {
+export function themeVariables(colors: Palette, dark: boolean, font = FONT_FAMILY): Record<string, string | number | boolean> {
   const { background, text, subtle, surface, surfaceStrong, stroke, faint, line, ramp } = colors;
   const shade = (i: number) => ramp[i % ramp.length];
   return {
     darkMode: dark,
     background,
-    fontFamily: FONT_FAMILY,
+    fontFamily: font,
     fontSize: `${FONT_SIZE}px`,
     // The neo look's extras, off: a flat stroke, no shadow.
     useGradient: false,
@@ -168,24 +174,25 @@ export function themeCSS({ background, text, subtle, faint, line }: Palette): st
 /** The whole Mermaid config for one theme: colors, type, spacing, per diagram. */
 export function mermaidConfig(tokens: ThemeTokens, dark: boolean): MermaidConfig {
   const colors = palette(tokens);
+  const font = fontFamily(tokens);
   return {
     startOnLoad: false,
     securityLevel: "strict",
     suppressErrorRendering: true,
     theme: "base",
     look: "neo",
-    fontFamily: FONT_FAMILY,
+    fontFamily: font,
     fontSize: FONT_SIZE,
-    themeVariables: themeVariables(colors, dark),
+    themeVariables: themeVariables(colors, dark, font),
     themeCSS: themeCSS(colors),
     flowchart: { curve: "basis", padding: 12, nodeSpacing: 36, rankSpacing: 44, diagramPadding: 8 },
     sequence: {
       mirrorActors: false,
-      actorFontFamily: FONT_FAMILY,
+      actorFontFamily: font,
       actorFontSize: FONT_SIZE,
-      messageFontFamily: FONT_FAMILY,
+      messageFontFamily: font,
       messageFontSize: LABEL_FONT_SIZE,
-      noteFontFamily: FONT_FAMILY,
+      noteFontFamily: font,
       noteFontSize: LABEL_FONT_SIZE,
       boxMargin: 8,
       height: 40,

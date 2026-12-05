@@ -1,7 +1,7 @@
 // Mermaid is large: loaded on the first diagram, then shared. Renders run one at a time,
 // because Mermaid's config is global and a theme change re-initializes it.
 import type { Mermaid } from "mermaid";
-import { FONT_FAMILY, THEME_TOKENS, mermaidConfig, type ThemeTokens } from "./theme";
+import { THEME_TOKENS, fontFamily, mermaidConfig, type ThemeTokens } from "./theme";
 
 let loading: Promise<Mermaid> | null = null;
 let queue: Promise<unknown> = Promise.resolve();
@@ -15,7 +15,8 @@ function load(): Promise<Mermaid> {
 
 /** Mermaid sizes boxes by measuring text, so the font must be loaded first or labels get clipped. */
 function fontsLoaded(): Promise<unknown> {
-  return Promise.all(["400", "500", "600"].map((weight) => document.fonts.load(`${weight} 13px ${FONT_FAMILY}`)));
+  const font = fontFamily(readTokens());
+  return Promise.all(["400", "500", "600"].map((weight) => document.fonts.load(`${weight} 13px ${font}`)));
 }
 
 /** The app's tokens as they are now; read after the `dark` class has been applied. */

@@ -121,6 +121,7 @@ export function settingValue<T extends JsonValue>(key: string, fallback: T): T {
 
 export const UI_SETTINGS = {
   theme: "appearance.theme",
+  uiFont: "appearance.uiFont",
   fontSize: "appearance.fontSize",
   codeFontSize: "appearance.codeFontSize",
   wordWrap: "editor.wordWrap",

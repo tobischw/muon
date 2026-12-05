@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { FONT_FAMILY, THEME_TOKENS, mermaidConfig, palette, themeCSS, themeVariables, type ThemeTokens } from "./theme";
 
 // As in index.css.
-const LIGHT: ThemeTokens = { background: "oklch(1 0 0)", foreground: "oklch(0.145 0 0)", "muted-foreground": "oklch(0.556 0 0)" };
-const DARK: ThemeTokens = { background: "oklch(0.18 0 0)", foreground: "oklch(0.985 0 0)", "muted-foreground": "oklch(0.708 0 0)" };
+const LIGHT: ThemeTokens = { background: "oklch(1 0 0)", foreground: "oklch(0.145 0 0)", "muted-foreground": "oklch(0.556 0 0)", "ui-font": "" };
+const DARK: ThemeTokens = { background: "oklch(0.18 0 0)", foreground: "oklch(0.985 0 0)", "muted-foreground": "oklch(0.708 0 0)", "ui-font": "" };
 
 const HEX = /^#[\da-f]{6}$/;
 const brightness = (hex: string) => parseInt(hex.slice(1, 3), 16);
@@ -40,6 +40,12 @@ describe("themeVariables", () => {
     const vars = themeVariables(palette(LIGHT), false);
     expect(vars).toMatchObject({ darkMode: false, useGradient: false, dropShadow: "none", strokeWidth: 1 });
     expect(vars.fontFamily).toBe(FONT_FAMILY);
+  });
+
+  it("uses the interface font when one is set", () => {
+    const config = mermaidConfig({ ...LIGHT, "ui-font": '"SF Pro Text", "Inter Variable"' }, false);
+    expect(config.fontFamily).toBe('"SF Pro Text", "Inter Variable"');
+    expect(config.themeVariables?.fontFamily).toBe('"SF Pro Text", "Inter Variable"');
   });
 
   it("shades charts in grays, not hues", () => {

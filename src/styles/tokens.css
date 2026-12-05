@@ -9,6 +9,8 @@
    status colors and the per-agent palette below. */
 :root {
   --radius: 0.625rem;
+  /* The interface font. The `appearance.uiFont` setting replaces it on the root element. */
+  --ui-font: "Inter Variable", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
   --card: oklch(1 0 0);
@@ -93,7 +95,7 @@
 }
 
 @theme inline {
-  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: var(--ui-font);
   --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
 
   --radius-sm: calc(var(--radius) - 4px);

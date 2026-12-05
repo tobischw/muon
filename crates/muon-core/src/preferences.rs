@@ -404,6 +404,15 @@ fn declarations() -> Vec<Spec> {
             applies_to: Ui,
         },
         Spec {
+            key: "appearance.uiFont",
+            category: "Appearance",
+            title: "Font",
+            description: "Font of interface text: Inter, which ships with Muon, or the name of a font installed on this Mac, e.g. \"SF Pro Text\". List several, separated by commas, to fall back in order.",
+            kind: SettingKind::String { multiline: false },
+            default: json!("Inter"),
+            applies_to: Ui,
+        },
+        Spec {
             key: "appearance.fontSize",
             category: "Appearance",
             title: "Text size",
