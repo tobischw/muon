@@ -5,8 +5,8 @@
 // line), and, when enabled, runs found automatically where one file was rewritten over and over
 // in a turn (write, look, rewrite…). Nothing the user must see or act on is ever folded.
 //
-// Outside those, runs of repeated tool calls ("Read 4 files") fold too, when enabled. They never
-// nest: a run inside another fold shows flat when that fold opens.
+// Outside those, runs of repeated tool calls ("Ran 6 commands", with the thinking between them) fold
+// too, when enabled. They never nest: a run inside another fold shows flat when that fold opens.
 import { artifactLabel } from "@/features/artifacts/kind";
 import { exchangeRuns, isAskRow } from "@/features/external/exchanges";
 import { fileName } from "@/lib/path";
@@ -39,6 +39,8 @@ export interface StepGroup {
   tool?: string;
   /** A repeat group's targets, after its label: "panel.html, panel.js". */
   detail?: string;
+  /** How many of a repeat group's calls failed. */
+  failed?: number;
 }
 
 export type TranscriptEntry = { kind: "item"; item: TranscriptItem } | { kind: "group"; group: StepGroup };
@@ -67,6 +69,7 @@ interface Span {
   count?: string;
   tool?: string;
   detail?: string;
+  failed?: number;
 }
 
 /** The transcript as it shows: single items, and folded runs in their place. */
@@ -113,6 +116,7 @@ function toGroup(items: readonly TranscriptItem[], span: Span): StepGroup {
     count: span.count,
     tool: span.tool,
     detail: span.detail,
+    failed: span.failed,
     items: folded,
     steps: folded.filter((item) => item.kind === "tool" && !isCollapseCall(item.call)).length,
   };

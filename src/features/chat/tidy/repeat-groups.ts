@@ -1,14 +1,16 @@
-// Folds a run of the same kind of tool call into one line ("Read 4 files"), so an agent looking
+// Folds a run of the same kind of tool call into one line ("Ran 6 commands"), so an agent looking
 // around reads as one step instead of a column of rows. Display only. Pure.
 //
-// A run is two or more adjacent calls of one family: reads; finds and searches; commands; or any
-// other tool with itself. Anything between them ends the run (prose, thinking, another tool, a
-// card), and so does a failed call, which stays its own row so its error shows. Calls that change
-// something (edits, writes) or show something (images, widgets, subagents) are never folded.
+// A run is two or more calls of one family: reads; finds and searches; commands; or any other tool
+// with itself. Thinking between them folds in with them, and so do failed calls (the line counts
+// them). Anything else ends the run: another family of tool, prose, a card, a subagent, an edit or
+// a write. Calls that change something (edits, writes) or show something (images, widgets,
+// subagents) are never folded. When the turn ended on a failed call, that call stays its own row
+// below the line, so the error the agent stopped on shows.
 //
-// While the agent works, a run it may still be adding to stays open: one at the end of the
-// transcript, or one with a call still running. It folds once something else follows it, or the
-// agent stops.
+// While the agent works, a run it may still be adding to (only thinking follows it, or a call in it
+// still runs) folds all but its newest calls, as "+N earlier". It folds fully once something else
+// follows, or the agent stops.
 import { artifactLabel } from "@/features/artifacts/kind";
 import { ASK_EXTERNAL_TOOL } from "@/features/external/exchanges";
 import { isScheduleCall } from "@/features/schedule/schedule";
@@ -21,6 +23,8 @@ import { isAskUserCall } from "../items/questions";
 import { isCollapseCall } from "./collapse-call";
 
 const MIN_RUN = 2;
+/** While a run grows, how many of its newest calls stay open below its line. */
+const OPEN_TAIL = 2;
 
 export interface RepeatRun {
   /** Transcript indexes, `start` through `end`. */
@@ -34,11 +38,13 @@ export interface RepeatRun {
   tool: string;
   /** Right-hand meta, like a single row's: the lines read. */
   count?: string;
+  /** How many of its calls failed. */
+  failed?: number;
 }
 
 type ToolItem = Extract<TranscriptItem, { kind: "tool" }>;
 
-/** The finished runs of repeated calls within `from..to`. `working`: the agent is running. */
+/** The runs of repeated calls within `from..to` that fold. `working`: the agent is running. */
 export function repeatRuns(items: readonly TranscriptItem[], from: number, to: number, working: boolean): RepeatRun[] {
   const runs: RepeatRun[] = [];
   let i = from;
@@ -48,25 +54,91 @@ export function repeatRuns(items: readonly TranscriptItem[], from: number, to: n
       i++;
       continue;
     }
-    let end = i;
-    while (end < to && familyOf(items[end + 1], working) === family) end++;
-    const run = items.slice(i, end + 1) as ToolItem[];
-    const live = working && (end === items.length - 1 || run.some((item) => item.result === null));
-    if (run.length >= MIN_RUN && !live) runs.push({ start: i, end, tool: run[0].call.name, ...describe(family, run) });
-    i = end + 1;
+    const calls = callsOfRun(items, i, to, family, working);
+    const run = foldOf(items, calls, family, working);
+    if (run) runs.push(run);
+    i = calls[calls.length - 1] + 1;
   }
   return runs;
+}
+
+/** The indexes of the calls in the run starting at `start`: its family's calls, with only thinking between. */
+function callsOfRun(items: readonly TranscriptItem[], start: number, to: number, family: string, working: boolean): number[] {
+  const calls = [start];
+  for (let j = start + 1; j <= to; j++) {
+    if (items[j].kind === "thinking") continue;
+    if (familyOf(items[j], working) !== family) break;
+    calls.push(j);
+  }
+  return calls;
+}
+
+/** What of a run folds: all of it, its earlier calls while it grows, or none when too short. */
+function foldOf(items: readonly TranscriptItem[], calls: number[], family: string, working: boolean): RepeatRun | null {
+  const last = calls[calls.length - 1];
+  const growing = working && (onlyThinkingAfter(items, last) || calls.some((i) => (items[i] as ToolItem).result === null));
+  if (growing) {
+    const running = calls.findIndex((i) => (items[i] as ToolItem).result === null);
+    const open = Math.min(calls.length - OPEN_TAIL, running === -1 ? Infinity : running);
+    const earlier = calls.slice(0, Math.max(0, open));
+    if (earlier.length < MIN_RUN) return null;
+    return { ...fold(items, earlier, family), label: `+${earlier.length} earlier` };
+  }
+  const kept = endedTurnOnFailure(items, last, working) ? calls.slice(0, -1) : calls;
+  return kept.length >= MIN_RUN ? fold(items, kept, family) : null;
+}
+
+function fold(items: readonly TranscriptItem[], calls: number[], family: string): RepeatRun {
+  const run = calls.map((i) => items[i] as ToolItem);
+  const failed = run.filter((item) => item.result?.ok === false).length;
+  return {
+    start: calls[0],
+    end: calls[calls.length - 1],
+    tool: run[0].call.name,
+    ...describe(family, run),
+    ...(failed > 0 && { failed }),
+  };
+}
+
+function onlyThinkingAfter(items: readonly TranscriptItem[], index: number): boolean {
+  return items.slice(index + 1).every((item) => item.kind === "thinking");
+}
+
+/**
+ * Whether the call at `index` failed and was the last thing its turn did: nothing but thinking,
+ * notices and the turn's own markers follow it before the turn ends.
+ */
+function endedTurnOnFailure(items: readonly TranscriptItem[], index: number, working: boolean): boolean {
+  const call = items[index];
+  if (call.kind !== "tool" || call.result?.ok !== false) return false;
+  for (const item of items.slice(index + 1)) {
+    switch (item.kind) {
+      case "thinking":
+      case "notice":
+      case "hook":
+      case "checkpoint":
+        continue;
+      case "turnEnd":
+      case "outcome":
+      case "user":
+        return true;
+      default:
+        return false;
+    }
+  }
+  return !working;
 }
 
 /**
  * Which run a call can join, or null when it stays its own row. A call still running joins while
  * the agent works (it holds its run open); one cut off by a stop never finishes, so it doesn't.
+ * A failed call joins: the line counts it.
  */
 function familyOf(item: TranscriptItem, working: boolean): string | null {
   if (item.kind !== "tool" || isShownAsWidget(item)) return null;
   const { call, result } = item;
-  if (result === null ? !working : !result.ok || result.patch || result.images.length > 0) return null;
-  if (call.childAgentId || ownsItsRow(call)) return null;
+  if (result === null ? !working : result.patch || result.images.length > 0) return null;
+  if (call.childAgentId || ownsItsRow(call) || CHANGES.has(call.name)) return null;
   switch (call.name) {
     case "read_file":
       return "read";
@@ -80,6 +152,9 @@ function familyOf(item: TranscriptItem, working: boolean): string | null {
       return call.name;
   }
 }
+
+/** Tools that change files: each stays its own row, so what changed shows. */
+const CHANGES = new Set(["edit_file", "write_file"]);
 
 /** Engine tools that show as something else (a question, the task list, a fold, a reply…). */
 function ownsItsRow(call: ToolCall): boolean {

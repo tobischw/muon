@@ -37,6 +37,12 @@ export function CollapsedSteps({ agentId, group, children }: CollapsedStepsProps
               <Icon className="size-4 shrink-0" />
               <span className={cn("min-w-0 truncate", !repeat && "text-foreground/90")}>
                 {group.label}
+                {group.failed ? (
+                  <>
+                    {" · "}
+                    <span className="text-status-failed">{group.failed}</span> failed
+                  </>
+                ) : null}
                 {group.detail && <span className="ml-2 text-muted-foreground/70">{group.detail}</span>}
               </span>
             </>

@@ -8,6 +8,7 @@ const meta = () => ({ key: String(++seq), at: seq });
 const user = (): TranscriptItem => ({ kind: "user", turn: 1, text: "Look at the extension", attachments: [], ...meta() });
 const text = (body = "Found it."): TranscriptItem => ({ kind: "text", text: body, ...meta() });
 const thinking = (): TranscriptItem => ({ kind: "thinking", text: "Hmm.", ...meta() });
+const turnEnd = (): TranscriptItem => ({ kind: "turnEnd", turn: 1, ms: 1000, ...meta() });
 
 interface ToolOptions {
   summary?: string;
@@ -35,6 +36,9 @@ const read = (path: string, summary = "10 lines", opts: ToolOptions = {}) => too
 const find = (pattern: string) => tool("glob", `Find ${pattern}`, { summary: "3 files" });
 const grep = (pattern: string) => tool("grep", `Search ${pattern}`, { summary: "1 match in 1 file" });
 const run = (command: string, opts: ToolOptions = {}) => tool("bash", `Run ${command}`, opts);
+const fetch = (url: string, opts: ToolOptions = {}) => tool("web_fetch", `Read: ${url}`, opts);
+const webSearch = (query: string) => tool("web_search", `Searched: ${query}`, { summary: "9 results" });
+const failed = { ok: false, summary: "exit 1" };
 
 const done = { repeats: { working: false } } as const;
 const working = { repeats: { working: true } } as const;
@@ -102,18 +106,53 @@ describe("repeated tool calls", () => {
     expect(groups(tidy([poll(), poll(), poll(), text()]))[0].label).toBe("Read process output 3 times");
   });
 
-  it("breaks on anything in between", () => {
-    for (const between of [text(), thinking(), user(), tool("edit_file", "Edit a.ts")]) {
+  it("folds the thinking between calls in with them", () => {
+    const items = [read("a.ts"), thinking(), read("b.ts"), text()];
+    const [group] = groups(tidy(items));
+    expect(group).toMatchObject({ label: "Read 2 files", steps: 2 });
+    expect(group.items).toEqual(items.slice(0, 3));
+  });
+
+  it("leaves thinking before and after a run outside it", () => {
+    const items = [thinking(), read("a.ts"), read("b.ts"), thinking(), text()];
+    expect(groups(tidy(items))[0].items).toEqual(items.slice(1, 3));
+  });
+
+  it("breaks on prose, a user message, a card, a subagent or an edit", () => {
+    const permission: TranscriptItem = {
+      kind: "permission",
+      request: { id: "p", tool: "bash", title: "Run", detail: null, suggestedRule: null },
+      decision: "allowOnce",
+      ...meta(),
+    };
+    const subagent = tool("task", "Explore", { child: "sub" });
+    const edit = tool("edit_file", "Edit a.ts");
+    for (const between of [text(), user(), permission, subagent, edit]) {
       expect(groups(tidy([read("a.ts"), between, read("b.ts"), text()]))).toEqual([]);
     }
   });
 
-  it("keeps a failed call as its own row, splitting the run around it", () => {
-    const failed = read("missing.ts", "not found", { ok: false });
-    const items = [read("a.ts"), failed, read("b.ts"), read("c.ts"), text()];
-    const entries = tidy(items);
-    expect(groups(entries).map((g) => g.label)).toEqual(["Read 2 files"]);
-    expect(entries.some((e) => e.kind === "item" && e.item === failed)).toBe(true);
+  it("never folds edits and writes", () => {
+    const edit = () => tool("edit_file", "Edit a.ts");
+    const write = () => tool("write_file", "Write b.ts");
+    expect(groups(tidy([edit(), edit(), write(), write(), text()]))).toEqual([]);
+  });
+
+  it("folds failed calls in and counts them", () => {
+    const items = [read("a.ts"), read("missing.ts", "not found", { ok: false }), read("b.ts"), text()];
+    const [group] = groups(tidy(items));
+    expect(group).toMatchObject({ label: "Read 3 files", failed: 1, steps: 3 });
+    expect(groups(tidy([read("a.ts"), read("b.ts"), text()]))[0].failed).toBeUndefined();
+  });
+
+  it("keeps the failed call a turn ended on below the line", () => {
+    const items = [run("ls"), run("cat a"), run("make", failed), thinking(), turnEnd()];
+    const [group] = groups(tidy(items));
+    expect(group.items).toEqual(items.slice(0, 2));
+    expect(group.failed).toBeUndefined();
+    // When the agent went on to say something, the failure folds with the rest.
+    const answered = [run("ls"), run("cat a"), run("make", failed), text()];
+    expect(groups(tidy(answered))[0]).toMatchObject({ label: "Ran 3 commands", failed: 1 });
   });
 
   it("never folds calls that show something: subagents and images", () => {
@@ -134,6 +173,23 @@ describe("repeated tool calls", () => {
       expect(groups(tidy(items, { auto: false, ...working }))).toEqual([]);
     });
 
+    it("folds all but its newest calls while it grows", () => {
+      const items = [user(), run("ls"), thinking(), run("cat a"), run("cat b", failed), run("cat c"), thinking()];
+      const [group, ...rest] = groups(tidy(items, { auto: false, ...working }));
+      expect(rest).toEqual([]);
+      expect(group).toMatchObject({ label: "+2 earlier", detail: "ls, cat a", key: `steps:${items[1].key}` });
+      expect(group.items).toEqual(items.slice(1, 4));
+      // Once the agent is done, the whole run folds under the same key, so an opened line stays open.
+      const [whole] = groups(tidy(items, { auto: false, ...done }));
+      expect(whole).toMatchObject({ label: "Ran 4 commands", failed: 1, key: group.key });
+    });
+
+    it("keeps a call that still runs open, with the ones after it", () => {
+      const items = [run("a"), run("b"), run("c"), run("d", { running: true }), run("e"), run("f"), text()];
+      const [group] = groups(tidy(items, { auto: false, ...working }));
+      expect(group.items).toEqual(items.slice(0, 3));
+    });
+
     it("folds a run once something else follows it", () => {
       const items = [read("a.ts"), read("b.ts"), grep("x")];
       expect(groups(tidy(items, { auto: false, ...working })).map((g) => g.label)).toEqual(["Read 2 files"]);
@@ -142,6 +198,56 @@ describe("repeated tool calls", () => {
     it("lets a call cut off by a stop end the run", () => {
       const items = [read("a.ts"), read("b.ts"), read("c.ts", "", { running: true })];
       expect(groups(tidy(items, { auto: false, ...done }))[0].items).toEqual(items.slice(0, 2));
+    });
+  });
+
+  describe("the user's stretch of mixed steps", () => {
+    // A thread mid-turn: commands with thinking between, then web reads around a search.
+    const stretch = () => [
+      user(),
+      thinking(),
+      run("ls site"),
+      thinking(),
+      run("gh release download", failed),
+      run("ls site/src/sections"),
+      run('mkdir -p "$MUON_ARTIFACTS"', failed),
+      run("cat site/src/sections/Hero.tsx"),
+      thinking(),
+      run("hdiutil detach"),
+      thinking(),
+      fetch("https://raw.githubusercontent.com/a", { ok: false, summary: "url not in prior context" }),
+      webSearch("tauri v2 bundle macOS dmg background"),
+      thinking(),
+      fetch("https://github.com/b", { ok: false, summary: "too many requests" }),
+      thinking(),
+    ];
+
+    it("folds the commands into one line and leaves the web steps apart", () => {
+      const items = stretch();
+      const entries = tidy(items, { auto: false, ...working });
+      const [group, ...rest] = groups(entries);
+      expect(rest).toEqual([]);
+      expect(group).toMatchObject({ label: "Ran 6 commands", failed: 2, steps: 6 });
+      expect(group.items).toEqual(items.slice(2, 10));
+      const shown = entries.map((e) => (e.kind === "group" ? e.group.label : e.item.kind === "tool" ? e.item.call.title : e.item.kind));
+      expect(shown).toEqual([
+        "user",
+        "thinking",
+        "Ran 6 commands",
+        "thinking",
+        "Read: https://raw.githubusercontent.com/a",
+        "Searched: tauri v2 bundle macOS dmg background",
+        "thinking",
+        "Read: https://github.com/b",
+        "thinking",
+      ]);
+    });
+
+    it("folds the earlier commands while they're still the newest steps", () => {
+      const items = stretch().slice(0, 11);
+      const [group] = groups(tidy(items, { auto: false, ...working }));
+      expect(group).toMatchObject({ label: "+4 earlier", failed: 2 });
+      expect(group.items).toEqual(items.slice(2, 7));
     });
   });
 

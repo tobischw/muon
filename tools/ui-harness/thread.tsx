@@ -4,6 +4,8 @@
 // `?view=subagent` shows a running subagent instead; `?measure=1` writes the column's edges and
 // any element that scrolls sideways as JSON into `#measure`, for `--dump-dom`. `?repeats=1` starts
 // with a finished turn of repeated finds and reads (folded), and `?open=1` opens every fold.
+// `?steps=1` shows a turn's mixed stretch of commands, thinking and web reads (the commands fold);
+// `?steps=tail` stops it while the commands are still the newest steps ("+N earlier").
 // `?processes=1` runs a dev server and a long build (`?processes=one` just the server) in the
 // process dock, `?pinned=1` pins a launch bar, a settings form and a widget waiting for the user,
 // and `?docks=open` opens the pinned card, the process dock and the task dock.
@@ -35,9 +37,9 @@ const now = Date.now();
 
 let seq = 0;
 const item = (body: Record<string, unknown>): TranscriptItem => ({ ...body, key: String(++seq), at: now - 60_000 }) as TranscriptItem;
-const tool = (name: string, title: string, summary: string): TranscriptItem => {
+const tool = (name: string, title: string, summary: string, ok = true): TranscriptItem => {
   const call: ToolCall = { id: `c${seq}`, name, title, detail: "…", childAgentId: null };
-  return item({ kind: "tool", call, result: { callId: call.id, ok: true, summary, output: "…", patch: null, images: [] }, finishedAt: now });
+  return item({ kind: "tool", call, result: { callId: call.id, ok, summary, output: "…", patch: null, images: [] }, finishedAt: now });
 };
 
 /** A finished turn of looking around, as in a real thread: finds, then reads. */
@@ -52,6 +54,32 @@ const repeats = (): TranscriptItem[] => [
   tool("read_file", "Read src-tauri/resources/extensions/muon.pr-helper/panel.js", "87 lines"),
   tool("read_file", "Read src-tauri/resources/extensions/muon.pr-helper/README.md", "24 lines"),
   item({ kind: "text", text: "It adds a panel that drafts a pull request from the thread's changes." }),
+];
+
+const thought = (text: string): TranscriptItem => item({ kind: "thinking", text });
+
+/** Mid-turn: commands with thinking between them, then web reads around a search. */
+const steps = (): TranscriptItem[] => [
+  item({ kind: "user", turn: 1, text: "Put the new DMG background on the landing page", attachments: [] }),
+  thought("I'll check the landing page in site/ first, then find the current DMG."),
+  tool("bash", "Run ls site", "12 lines"),
+  thought("I'll grab the current DMG from the latest release to see its background."),
+  tool("bash", "Run gh release download --pattern '*.dmg'", "exit 1", false),
+  tool("bash", "Run ls site/src/sections", "9 lines"),
+  tool("bash", 'Run mkdir -p "$MUON_ARTIFACTS/dmg"', "exit 1", false),
+  tool("bash", "Run cat site/src/sections/Hero.tsx", "64 lines"),
+  thought("The hero takes a screenshot prop. The DMG is still mounted from earlier."),
+  tool("bash", "Run hdiutil detach /Volumes/Muon", "1 line"),
+  thought("Tauri may document how it lays out the DMG background."),
+  ...(params.get("steps") === "tail"
+    ? []
+    : [
+        tool("web_fetch", "Read: https://raw.githubusercontent.com/tauri-apps/tauri/dev/README.md", "url not in prior context", false),
+        tool("web_search", "Searched: tauri v2 bundle macOS dmg background", "9 results"),
+        thought("The bundler docs on GitHub should list the DMG options."),
+        tool("web_fetch", "Read: https://github.com/tauri-apps/tauri/blob/dev/crates/tauri-bundler", "too many requests", false),
+        thought("GitHub is rate limiting. I'll try the docs site instead."),
+      ]),
 ];
 
 const button = (label: string, command: string, icon: string, style: "primary" | "secondary" = "secondary"): WidgetNode => ({
@@ -96,7 +124,7 @@ const pins = (): TranscriptItem[] => [
   ),
 ];
 
-const transcript: TranscriptItem[] = [
+const transcript: TranscriptItem[] = params.get("steps") ? steps() : [
   ...(params.get("repeats") ? repeats() : []),
   item({ kind: "user", turn: params.get("repeats") ? 2 : 1, text: "Capture crisp high-resolution screenshots of real app views", attachments: [] }),
   item({ kind: "thinking", text: "Looking for where the protocol types live before writing the fixture." }),
@@ -117,7 +145,7 @@ const agent: AgentState = {
   ...AGENTS["t-landing"],
   info,
   status: "thinking",
-  activity: "Thinking",
+  activity: params.get("steps") === "1" ? "Reading a web page" : "Thinking",
   activeSince: now - 611_000,
   transcript,
   children: [],
