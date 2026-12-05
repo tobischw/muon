@@ -281,65 +281,80 @@ impl Tool for ReadFile {
         if ctx.reads.is_some() {
             input.split_symbol(ctx);
         }
-        let path = match ctx.resolve(&input.path) {
-            Ok(p) => p,
+        let (path, found_at) = match ctx.resolve_for_read(&input.path) {
+            Ok(found) => found,
             Err(e) => return e,
         };
-        if path.is_dir() {
-            return ToolOutput::error(format!(
-                "{} is a directory. Use glob to list files.",
-                input.path
-            ));
+        let mut output = read_resolved(&input, &path, ctx).await;
+        if let Some(found) = found_at
+            && output.ok
+        {
+            // So the agent learns the real path.
+            output.content = format!(
+                "Read {found} (there's no {})\n{}",
+                input.path, output.content
+            );
         }
-        if let Some(media_type) = assets::model_mime(&path) {
-            return read_image(&path, media_type, ctx.display(&path)).await;
-        }
-        let bytes = match read_capped(&path, &input.path).await {
-            Ok(b) => b,
-            Err(e) => return ToolOutput::error(e),
-        };
-        if bytes.iter().take(8192).any(|b| *b == 0) {
-            return ToolOutput::error(format!("{} looks like a binary file.", input.path));
-        }
-        let text = String::from_utf8_lossy(&bytes);
-        if let Some(ledger) = &ctx.reads {
-            let shown = ctx.display(&path);
-            let reading = Reading {
-                ledger,
-                path: &path,
-                shown: &shown,
-                text: &text,
-            };
-            let request = Request {
-                offset: input.offset,
-                limit: input.limit,
-                mode: input.mode,
-                symbol: input.symbol.as_deref(),
-                full: input.full,
-                force: input.force,
-            };
-            return focused::read(&reading, &request, DEFAULT_LINE_LIMIT);
-        }
-        let start = input.offset.unwrap_or(1).max(1);
-        let limit = input.limit.unwrap_or(DEFAULT_LINE_LIMIT);
-        let total = text.lines().count();
-        let mut out = String::new();
-        for (i, line) in text.lines().enumerate().skip(start - 1).take(limit) {
-            let line: String = line.chars().take(MAX_LINE_CHARS).collect();
-            out.push_str(&format!("{:>6}\t{line}\n", i + 1));
-        }
-        let shown = total.saturating_sub(start - 1).min(limit);
-        if start - 1 + shown < total {
-            out.push_str(&format!(
-                "… {} more lines. Use offset to continue.\n",
-                total - (start - 1 + shown)
-            ));
-        }
-        if total == 0 {
-            out.push_str("(empty file)");
-        }
-        ToolOutput::ok(out, count(shown, "line", "lines"))
+        output
     }
+}
+
+/// `read_file` once its path is resolved.
+async fn read_resolved(input: &ReadInput, path: &Path, ctx: &ToolContext) -> ToolOutput {
+    if path.is_dir() {
+        return ToolOutput::error(format!(
+            "{} is a directory. Use glob to list files.",
+            input.path
+        ));
+    }
+    if let Some(media_type) = assets::model_mime(path) {
+        return read_image(path, media_type, ctx.display(path)).await;
+    }
+    let bytes = match read_capped(path, &input.path).await {
+        Ok(b) => b,
+        Err(e) => return ToolOutput::error(e),
+    };
+    if bytes.iter().take(8192).any(|b| *b == 0) {
+        return ToolOutput::error(format!("{} looks like a binary file.", input.path));
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    if let Some(ledger) = &ctx.reads {
+        let shown = ctx.display(path);
+        let reading = Reading {
+            ledger,
+            path,
+            shown: &shown,
+            text: &text,
+        };
+        let request = Request {
+            offset: input.offset,
+            limit: input.limit,
+            mode: input.mode,
+            symbol: input.symbol.as_deref(),
+            full: input.full,
+            force: input.force,
+        };
+        return focused::read(&reading, &request, DEFAULT_LINE_LIMIT);
+    }
+    let start = input.offset.unwrap_or(1).max(1);
+    let limit = input.limit.unwrap_or(DEFAULT_LINE_LIMIT);
+    let total = text.lines().count();
+    let mut out = String::new();
+    for (i, line) in text.lines().enumerate().skip(start - 1).take(limit) {
+        let line: String = line.chars().take(MAX_LINE_CHARS).collect();
+        out.push_str(&format!("{:>6}\t{line}\n", i + 1));
+    }
+    let shown = total.saturating_sub(start - 1).min(limit);
+    if start - 1 + shown < total {
+        out.push_str(&format!(
+            "… {} more lines. Use offset to continue.\n",
+            total - (start - 1 + shown)
+        ));
+    }
+    if total == 0 {
+        out.push_str("(empty file)");
+    }
+    ToolOutput::ok(out, count(shown, "line", "lines"))
 }
 
 pub struct WriteFile;
@@ -715,6 +730,111 @@ mod tests {
         }
         // Writes go through the same check (`confine`); not tried here, as
         // a regression would overwrite the real file.
+    }
+
+    /// A context whose artifacts hold `files` (paths inside the artifacts folder).
+    fn with_artifacts(dir: &std::path::Path, files: &[&str]) -> ToolContext {
+        let ctx = ctx(dir);
+        for file in files {
+            let path = ctx.roots.artifacts.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, format!("contents of {file}")).unwrap();
+        }
+        ctx
+    }
+
+    #[tokio::test]
+    async fn an_artifact_named_without_its_folder_is_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = with_artifacts(
+            dir.path(),
+            &["attachments/notes.md", "screenshots/home.png"],
+        );
+        let out = ReadFile
+            .run(json!({"path": "artifact:notes.md"}), &ctx)
+            .await;
+        assert!(out.ok, "{}", out.content);
+        assert!(
+            out.content
+                .starts_with("Read artifact:attachments/notes.md (there's no artifact:notes.md)"),
+            "{}",
+            out.content
+        );
+        assert!(out.content.contains("contents of attachments/notes.md"));
+    }
+
+    #[tokio::test]
+    async fn several_or_no_matches_suggest_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = with_artifacts(
+            dir.path(),
+            &[
+                "attachments/attachment.png",
+                "attachments/attachment-2.png",
+                "attachments/other.txt",
+                "drafts/attachment.png",
+                "screenshots/home.png",
+            ],
+        );
+        let read = |path: &'static str| ReadFile.run(json!({ "path": path }), &ctx);
+        let ambiguous = read("artifact:attachment.png").await;
+        assert!(!ambiguous.ok);
+        assert!(
+            ambiguous
+                .content
+                .starts_with("No artifact at artifact:attachment.png. Did you mean "),
+            "{}",
+            ambiguous.content
+        );
+        for path in [
+            "artifact:attachments/attachment.png",
+            "artifact:drafts/attachment.png",
+            "artifact:attachments/attachment-2.png",
+        ] {
+            assert!(ambiguous.content.contains(path), "{}", ambiguous.content);
+        }
+        assert!(!ambiguous.content.contains("home.png"));
+
+        // Nothing shares the name: the newest attachments.
+        let missing = read("artifact:report.pdf").await;
+        assert!(!missing.ok);
+        assert!(missing.content.contains("artifact:attachments/other.txt"));
+        assert!(!missing.content.contains("screenshots"));
+
+        let empty = tempfile::tempdir().unwrap();
+        let out = ReadFile
+            .run(
+                json!({"path": "artifact:x.png"}),
+                &ToolContext::in_dir(empty.path()),
+            )
+            .await;
+        assert_eq!(out.content, "No artifact at artifact:x.png.");
+    }
+
+    #[tokio::test]
+    async fn writes_to_a_missing_artifact_are_never_redirected() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = with_artifacts(dir.path(), &["attachments/notes.md"]);
+        let out = WriteFile
+            .run(json!({"path": "artifact:notes.md", "content": "new"}), &ctx)
+            .await;
+        assert!(out.ok, "{}", out.content);
+        let artifacts = &ctx.roots.artifacts;
+        assert_eq!(
+            std::fs::read_to_string(artifacts.join("notes.md")).unwrap(),
+            "new"
+        );
+        assert_eq!(
+            std::fs::read_to_string(artifacts.join("attachments/notes.md")).unwrap(),
+            "contents of attachments/notes.md"
+        );
+        let edit = EditFile
+            .run(
+                json!({"path": "artifact:drafts/notes.md", "old_string": "contents", "new_string": "x"}),
+                &ctx,
+            )
+            .await;
+        assert!(!edit.ok);
     }
 
     #[tokio::test]

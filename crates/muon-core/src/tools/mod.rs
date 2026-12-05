@@ -8,6 +8,7 @@
 // path, so the large error type is fine.
 #![allow(clippy::result_large_err)]
 
+mod artifact_lookup;
 mod edits;
 mod focused;
 mod fs;
@@ -59,6 +60,22 @@ impl Roots {
     /// Resolve a model-supplied path, refusing anything outside both roots.
     pub fn resolve(&self, raw: &str) -> Result<PathBuf, String> {
         self.resolve_with(raw, confine_path)
+    }
+
+    /// Like `resolve`, for a file about to be read. An `artifact:` path that
+    /// doesn't exist falls back to the one artifact with that file name
+    /// (agents drop the `attachments/` folder), returned with the path it
+    /// was found at; with none or several, the error suggests paths. Writes
+    /// never do this: there a missing path means "create it here".
+    pub fn resolve_for_read(&self, raw: &str) -> Result<(PathBuf, Option<String>), String> {
+        let path = self.resolve(raw)?;
+        if path.exists() || !raw.starts_with(ARTIFACT_PREFIX) {
+            return Ok((path, None));
+        }
+        match artifact_lookup::find(self, raw) {
+            artifact_lookup::Found::Moved { path, shown } => Ok((path, Some(shown))),
+            artifact_lookup::Found::Missing(message) => Err(message),
+        }
     }
 
     /// Like `resolve`, for a path about to be written: also refuses `.git`.
@@ -118,6 +135,10 @@ pub struct ToolContext {
 impl ToolContext {
     fn resolve(&self, raw: &str) -> Result<PathBuf, ToolOutput> {
         self.roots.resolve(raw).map_err(ToolOutput::error)
+    }
+
+    fn resolve_for_read(&self, raw: &str) -> Result<(PathBuf, Option<String>), ToolOutput> {
+        self.roots.resolve_for_read(raw).map_err(ToolOutput::error)
     }
 
     fn resolve_for_write(&self, raw: &str) -> Result<PathBuf, ToolOutput> {

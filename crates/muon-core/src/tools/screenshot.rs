@@ -171,8 +171,8 @@ impl Tool for Screenshot {
             );
         };
         let target = Target::parse(&input.target);
-        // Kept until the capture is done.
-        let (url, _server) = match page(&target, ctx).await {
+        // The server is kept until the capture is done.
+        let (url, _server, found_at) = match page(&target, ctx).await {
             Ok(page) => page,
             Err(e) => return e,
         };
@@ -201,9 +201,10 @@ impl Tool for Screenshot {
 
         let shown = ctx.display(&out);
         let summary = format!("{width}×{height}");
-        let what = match &target {
-            Target::File(path) => path,
-            _ => &url,
+        let what = match (&target, found_at) {
+            (Target::File(path), Some(found)) => format!("{found} (there's no {path})"),
+            (Target::File(path), None) => path.clone(),
+            _ => url.clone(),
         };
         let mut output = ToolOutput::ok(format!("Saved {shown} ({summary}) of {what}"), summary)
             .with_images(vec![shown]);
@@ -224,15 +225,16 @@ fn find_browser() -> Option<PathBuf> {
         .find(|path| path.exists())
 }
 
-/// The URL to load, and for a file the server that serves it. Files are
-/// served over loopback HTTP rather than opened as `file://` URLs, which
-/// could load any file on the disk (see `page_server`).
+/// The URL to load, and for a file the server that serves it and, if the
+/// agent dropped an artifact's folder, where it was found. Files are served
+/// over loopback HTTP rather than opened as `file://` URLs, which could load
+/// any file on the disk (see `page_server`).
 async fn page(
     target: &Target,
     ctx: &ToolContext,
-) -> Result<(String, Option<PageServer>), ToolOutput> {
+) -> Result<(String, Option<PageServer>, Option<String>), ToolOutput> {
     let path = match target {
-        Target::Loopback(url) | Target::Remote(url) => return Ok((url.clone(), None)),
+        Target::Loopback(url) | Target::Remote(url) => return Ok((url.clone(), None, None)),
         Target::Refused(raw) => {
             return Err(ToolOutput::error(format!(
                 "Can't screenshot {raw}. Use a file in the working directory, an artifact: file, \
@@ -241,7 +243,7 @@ async fn page(
         }
         Target::File(path) => path,
     };
-    let resolved = ctx.resolve(path)?;
+    let (resolved, found_at) = ctx.resolve_for_read(path)?;
     if !resolved.is_file() {
         return Err(ToolOutput::error(format!("{path} doesn't exist.")));
     }
@@ -253,7 +255,7 @@ async fn page(
     let server = PageServer::start(ctx.roots.clone(), root)
         .await
         .map_err(|e| ToolOutput::error(format!("Cannot serve {path} to the browser: {e}")))?;
-    Ok((server.url(&relative), Some(server)))
+    Ok((server.url(&relative), Some(server), found_at))
 }
 
 /// `artifact:screenshots/<name>.png`, numbered if taken.
