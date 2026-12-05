@@ -1,7 +1,8 @@
 //! Model profiles: a thread on Gemini delegates, and its subagent runs on
-//! the model the chosen profile names for the tier, from another provider;
-//! or, when that provider has no key or the parent's tier caps it, on the
-//! thread's own provider, as without a profile (the default).
+//! the model the chosen profile names for the tier, from another provider,
+//! up to and including the thread's own tier; or, when that provider has no
+//! key or the model costs more, on the thread's own provider, as without a
+//! profile (the default).
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -128,7 +129,12 @@ async fn delegate_once(run: Run) -> Delegated {
     });
     {
         let mut providers = engine.inner.providers.write().unwrap();
-        let anthropic = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"];
+        let anthropic = [
+            "claude-haiku-5-5",
+            "claude-sonnet-5-5",
+            "claude-opus-5-5",
+            "claude-fable-5-2",
+        ];
         let gemini = ["gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-carbon"];
         let scripted: Arc<dyn Provider> = Arc::new(SkipsTitles(model.clone()));
         *providers = Arc::new(
@@ -234,19 +240,61 @@ async fn without_the_profiles_key_the_threads_provider_serves_the_tier() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_profile_never_goes_above_the_parents_tier_across_providers() {
-    // Neon is a standard model: everyday work stays on it, though the profile names Sonnet.
+async fn a_profile_picks_the_model_for_the_threads_own_tier() {
+    // Neon is a standard model, and the profile's Sonnet costs less: everyday work moves to it.
     let outcome = delegate_once(Run {
         thread_model: NEON,
         tier: "standard",
         settings: json!({ "agent.modelProfile": MIXED }),
     })
     .await;
-    assert_eq!(outcome.announced, NEON);
+    assert_eq!(outcome.announced, "anthropic:claude-sonnet-5-5");
+    let subagent = models_sent(&outcome.sent, true);
+    assert!(!subagent.is_empty());
+    assert!(
+        subagent
+            .iter()
+            .all(|s| *s == ("claude-sonnet-5-5".into(), Effort::High)),
+        "{subagent:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hard_work_on_a_frontier_thread_uses_the_profiles_frontier_model() {
+    let outcome = delegate_once(Run {
+        thread_model: CARBON,
+        tier: "frontier",
+        settings: json!({ "agent.modelProfile": MIXED }),
+    })
+    .await;
+    assert_eq!(outcome.announced, "anthropic:claude-opus-5-5");
     assert!(
         models_sent(&outcome.sent, true)
             .iter()
-            .all(|s| *s == ("gemini-4-neon".into(), Effort::High))
+            .all(|s| *s == ("claude-opus-5-5".into(), Effort::High))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pricier_model_of_the_threads_tier_is_refused() {
+    // Fable costs twice what Carbon does: hard work stays on the thread's model.
+    let settings = json!({
+        "agent.modelProfiles": [
+            { "id": "fable", "title": "Fable", "tiers": { "frontier": "anthropic:claude-fable-*" } }
+        ],
+        "agent.modelProfile": "user/fable",
+    });
+    let outcome = delegate_once(Run {
+        thread_model: CARBON,
+        tier: "frontier",
+        settings,
+    })
+    .await;
+    assert_eq!(outcome.announced, CARBON);
+    assert!(
+        models_sent(&outcome.sent, true)
+            .iter()
+            .all(|s| *s == ("gemini-4-carbon".into(), Effort::High))
     );
 }
 
@@ -259,6 +307,16 @@ async fn by_default_tiers_come_from_the_threads_provider() {
     })
     .await;
     assert_eq!(outcome.announced, NEON);
+    // Work at the thread's own tier stays on its model.
+    for (thread_model, tier) in [(NEON, "standard"), (CARBON, "frontier")] {
+        let same = delegate_once(Run {
+            thread_model,
+            tier,
+            settings: json!({}),
+        })
+        .await;
+        assert_eq!(same.announced, thread_model);
+    }
     let fast = delegate_once(Run {
         thread_model: CARBON,
         tier: "fast",

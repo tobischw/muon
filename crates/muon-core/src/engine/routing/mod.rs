@@ -5,9 +5,8 @@
 //! from the work ([`heuristics`]). The tier's model comes from the model
 //! profile the user chose, when one is active and names a usable model for
 //! it, else from the parent's own provider. The parent's model is the
-//! ceiling: routing only ever goes down from it, and never to a model that
-//! costs more. Threads always stay on the model the user chose. Decided
-//! without a model call.
+//! ceiling: never a larger tier, never a model that costs more. Threads
+//! always stay on the model the user chose. Decided without a model call.
 
 pub(crate) mod heuristics;
 
@@ -71,27 +70,34 @@ impl Router {
     }
 
     /// The tier and options for work of tier `wanted` under `parent`, when
-    /// a smaller model qualifies.
+    /// another model qualifies.
     ///
-    /// The parent's model stays when it has no known tier, when `wanted`
-    /// isn't below its tier, or when no smaller model qualifies. Otherwise
-    /// the smallest tier from `wanted` up that has a model below the
-    /// parent's tier, costing no more, is used: the profile's first entry
-    /// that qualifies, else the parent's provider's own. Fast work also
-    /// drops to low effort.
+    /// The parent's model stays when it has no known tier, or when no model
+    /// qualifies. Otherwise the smallest tier from `wanted` up to the
+    /// parent's tier that has a model no larger than the parent's tier,
+    /// costing no more, is used: the profile's first entry that qualifies,
+    /// else, below the parent's tier, the parent's provider's own. So
+    /// without a profile, work at the parent's tier stays on its model;
+    /// with one, the profile picks for the parent's tier too. Fast work
+    /// also drops to low effort.
     pub(crate) fn route(
         &self,
         parent: &AgentOptions,
         wanted: Tier,
     ) -> Option<(Tier, AgentOptions)> {
         let ceiling = self.registry.model_tier(&parent.model)?;
-        let (tier, model) = [Tier::Fast, Tier::Standard]
+        let (tier, model) = [Tier::Fast, Tier::Standard, Tier::Frontier]
             .into_iter()
-            .filter(|&tier| tier >= wanted && tier < ceiling)
+            .filter(|&tier| tier >= wanted && tier <= ceiling)
             .find_map(|tier| {
                 let model = self
                     .profile_model(tier, &parent.model, ceiling)
-                    .or_else(|| self.provider_model(tier, &parent.model, ceiling))?;
+                    .or_else(|| {
+                        // The provider's "newest" model of the parent's own tier never replaces it.
+                        (tier < ceiling)
+                            .then(|| self.provider_model(tier, &parent.model, ceiling))
+                            .flatten()
+                    })?;
                 Some((tier, model))
             })?;
         let effort = if tier == Tier::Fast {
@@ -110,7 +116,7 @@ impl Router {
     }
 
     /// The profile's first entry for `tier` that names a usable model
-    /// within the bounds.
+    /// within the bounds: no larger tier than the parent's, no higher price.
     fn profile_model(&self, tier: Tier, parent: &str, ceiling: Tier) -> Option<String> {
         self.profile
             .as_ref()?
@@ -122,12 +128,12 @@ impl Router {
                     return None;
                 };
                 // A model its own provider doesn't sort into a tier has the one the profile gives it.
-                let below = self
+                let within_tier = self
                     .registry
                     .model_tier(&model)
-                    .is_none_or(|own| own < ceiling);
+                    .is_none_or(|own| own <= ceiling);
                 let affordable = self.within_price(&model, parent, profile_names_exactly(entry));
-                (below && affordable).then_some(model)
+                (within_tier && affordable).then_some(model)
             })
     }
 
@@ -312,7 +318,12 @@ mod tests {
             &[
                 (
                     "anthropic",
-                    &["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"],
+                    &[
+                        "claude-haiku-5-5",
+                        "claude-sonnet-5-5",
+                        "claude-opus-5-5",
+                        "claude-fable-5-2",
+                    ],
                 ),
                 (
                     "gemini",
@@ -358,10 +369,52 @@ mod tests {
             with_profile(&registry, &mixed, CARBON, Tier::Fast),
             "gemini:gemini-3.5-flash-lite"
         );
-        // Frontier work still stays on the thread's own model.
+        // The profile names no frontier model: frontier work stays on the thread's.
         assert_eq!(
             with_profile(&registry, &mixed, CARBON, Tier::Frontier),
             CARBON
+        );
+    }
+
+    #[test]
+    fn a_profile_picks_the_model_for_the_parents_own_tier() {
+        let registry = two_providers();
+        let claude = profile(serde_json::json!({
+            "frontier": "anthropic:claude-opus-*",
+            "standard": "anthropic:claude-sonnet-*",
+        }));
+        // Neon is standard, and Sonnet costs less per token.
+        assert_eq!(
+            with_profile(&registry, &claude, NEON, Tier::Standard),
+            "anthropic:claude-sonnet-5-5"
+        );
+        // Opus costs the same as Carbon.
+        assert_eq!(
+            with_profile(&registry, &claude, CARBON, Tier::Frontier),
+            "anthropic:claude-opus-5-5"
+        );
+        // Without a profile, work at the parent's tier stays on the parent's model.
+        let same = Router::same_provider(registry.clone());
+        assert_eq!(
+            same.options(&options(NEON), Some(Tier::Standard)).model,
+            NEON
+        );
+    }
+
+    #[test]
+    fn a_pricier_model_of_the_parents_tier_is_refused() {
+        let registry = two_providers();
+        let fable = profile(serde_json::json!({ "frontier": "anthropic:claude-fable-*" }));
+        assert_eq!(
+            with_profile(&registry, &fable, CARBON, Tier::Frontier),
+            CARBON
+        );
+        let fable_then_opus = profile(serde_json::json!({
+            "frontier": ["anthropic:claude-fable-*", "anthropic:claude-opus-*"],
+        }));
+        assert_eq!(
+            with_profile(&registry, &fable_then_opus, CARBON, Tier::Frontier),
+            "anthropic:claude-opus-5-5"
         );
     }
 
@@ -413,12 +466,12 @@ mod tests {
     fn a_profile_never_goes_above_the_parents_tier() {
         let registry = two_providers();
         let mixed = profile(serde_json::json!({
-            "standard": "anthropic:claude-sonnet-*",
+            "frontier": "anthropic:claude-opus-*",
             // A frontier model in the fast slot is still a frontier model.
             "fast": "anthropic:claude-opus-*",
         }));
-        // Neon is standard: standard work stays on it, even with Sonnet in the profile.
-        assert_eq!(with_profile(&registry, &mixed, NEON, Tier::Standard), NEON);
+        // Neon is standard: frontier work stays on it, and the fast slot's Opus is skipped.
+        assert_eq!(with_profile(&registry, &mixed, NEON, Tier::Frontier), NEON);
         assert_eq!(
             with_profile(&registry, &mixed, NEON, Tier::Fast),
             "gemini:gemini-3.5-flash-lite"

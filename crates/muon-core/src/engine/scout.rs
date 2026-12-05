@@ -32,9 +32,14 @@ const MAX_TOPIC_CHARS: usize = 40;
 
 /// What a scout of `parent` runs with: the fast tier (of the chosen model
 /// profile, else its provider), under its model. `None` when there's no
-/// fast model to give.
+/// fast model to give, or `parent` is on the fast tier itself: a scout
+/// skims for a bigger model.
 fn fast_options(inner: &Inner, parent: &Agent) -> Option<AgentOptions> {
-    match inner.router().route(&parent.options(), Tier::Fast)? {
+    let parent = parent.options();
+    if inner.providers().model_tier(&parent.model)? == Tier::Fast {
+        return None;
+    }
+    match inner.router().route(&parent, Tier::Fast)? {
         (Tier::Fast, options) => Some(options),
         _ => None,
     }
