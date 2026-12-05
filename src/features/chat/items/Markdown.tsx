@@ -1,4 +1,4 @@
-import type { ComponentProps, MouseEvent } from "react";
+import { memo, type ComponentProps, type MouseEvent } from "react";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import remarkGfm from "remark-gfm";
@@ -113,7 +113,8 @@ const components: Components = {
 /** GitHub-flavored markdown: tables, task lists, strikethrough, bare-URL links. */
 const REMARK_PLUGINS = [remarkGfm];
 
-export function Markdown({ text }: { text: string }) {
+/** Parsing is the costly part of a transcript render; memoized so unchanged text is never parsed again. */
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
   return (
     <div className="markdown selectable">
       <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components}>
@@ -121,4 +122,4 @@ export function Markdown({ text }: { text: string }) {
       </ReactMarkdown>
     </div>
   );
-}
+});

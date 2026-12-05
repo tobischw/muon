@@ -35,16 +35,20 @@ export function reportOf(agent: AgentState): string | null {
 }
 
 /**
- * Which run of a subagent the parent's call `callKey` started: 1 for the spawn,
- * 2 and up when the parent resumed it.
+ * Which run of its subagent each of the parent's subagent calls started, by the call's item key:
+ * 1 for the spawn, 2 and up when the parent resumed it.
  */
-export function subagentRun(parent: AgentState, childId: AgentId, callKey: string): number {
-  let run = 0;
+export function subagentRuns(parent: AgentState): Map<string, number> {
+  const runs = new Map<string, number>();
+  const perChild = new Map<AgentId, number>();
   for (const item of parent.transcript) {
-    if (item.kind === "tool" && item.call.childAgentId === childId) run++;
-    if (item.key === callKey) break;
+    const child = item.kind === "tool" ? item.call.childAgentId : null;
+    if (!child) continue;
+    const run = (perChild.get(child) ?? 0) + 1;
+    perChild.set(child, run);
+    runs.set(item.key, run);
   }
-  return run;
+  return runs;
 }
 
 export interface RunEnd {

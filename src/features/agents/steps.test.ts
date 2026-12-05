@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, AgentInfo, Envelope } from "@/lib/protocol";
 import { applyEvents, initialAgentsState, selectTree } from "@/store/agents";
-import { cacheShare, recentSteps, reportOf, runEnd, spawnItemKey, subagentRun, treeStats } from "./steps";
+import { cacheShare, recentSteps, reportOf, runEnd, spawnItemKey, subagentRuns, treeStats } from "./steps";
 
 function info(id: string, parentId: string | null): AgentInfo {
   return {
@@ -81,8 +81,9 @@ describe("resumed subagents", () => {
   const s1 = state.agents.s1;
 
   it("numbers the parent's calls to a subagent", () => {
-    expect(subagentRun(state.agents.t1, "s1", "5")).toBe(1);
-    expect(subagentRun(state.agents.t1, "s1", "14")).toBe(2);
+    const runs = subagentRuns(state.agents.t1);
+    expect(runs.get("5")).toBe(1);
+    expect(runs.get("14")).toBe(2);
   });
 
   it("keeps how an earlier run ended while the subagent runs again", () => {

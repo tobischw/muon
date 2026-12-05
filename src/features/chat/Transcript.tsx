@@ -1,18 +1,17 @@
 import { CircleCheck, Clock } from "lucide-react";
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { Collapse } from "@/components/Collapse";
 import { ContextMenuFor } from "@/components/ContextMenuFor";
 import { useSeenKeys } from "@/hooks/use-seen-keys";
 import { useStickToBottom } from "@/hooks/use-stick-to-bottom";
+import type { AgentInfo, Participant } from "@/lib/protocol";
 import { isActive, type AgentState, type TranscriptItem } from "@/store/agents";
-import { failedNoticeKey } from "@/store/retries";
 import type { Citation } from "@/store/citations";
 import { useFocus } from "@/store/focus";
 import { arrive, fadeIn, sendIn } from "@/lib/motion";
 import { copyText } from "@/lib/os";
 import { cn, scrollBehavior } from "@/lib/utils";
 import { formatDuration } from "@/features/agents/format";
-import { subagentRun } from "@/features/agents/steps";
 import { isPinnedWidget, isShownAsWidget } from "@/features/widgets/item";
 import { WidgetView } from "@/features/widgets/WidgetView";
 import { ExternalMessageRow } from "@/features/external/ExternalMessageRow";
@@ -24,7 +23,7 @@ import { FocusRow } from "@/features/file-chat/FocusRow";
 import { forkAt, retryTurn, stopAgent } from "./actions";
 import { timeLabel } from "./sent-at";
 import { arrivalOf, type Arrival } from "./arrival";
-import { finalAnswers } from "./final-answer";
+import { itemFacts, transcriptFacts, type ItemFacts } from "./item-facts";
 import { CheckpointDivider } from "./items/CheckpointDivider";
 import { citedMarkdown } from "./items/citations";
 import { CompactedDivider } from "./items/CompactedDivider";
@@ -64,14 +63,15 @@ export function Transcript({ agent }: { agent: AgentState }) {
     // Sending (a message, a mention, or one queued while it works) docks at the bottom.
     `${sentCount(agent.transcript)}:${agent.queued.length}`,
   );
-  const checkpointTurns = new Set(agent.transcript.flatMap((i) => (i.kind === "checkpoint" ? [i.turn] : [])));
-  const answers = useMemo(() => finalAnswers(agent.transcript), [agent.transcript]);
+  const facts = useMemo(() => transcriptFacts(agent), [agent]);
   const entries = useTidyTranscript(agent);
   const shown = entries.filter((e) => e.kind === "group" || isShown(e.item));
   useScrollToFocusedItem(scrollRef, agent.info.id, entries);
   const arrivalFor = useArrivals(agent, entries);
+  // Rows get only stable values (the item, the agent's info, plain facts), so a streamed delta
+  // re-renders just the row it grew.
   const renderItem = (item: TranscriptItem, isFirst: boolean) => (
-    <Item item={item} agent={agent} isFirst={isFirst} checkpointTurns={checkpointTurns} answers={answers} />
+    <Item item={item} info={agent.info} everJoined={agent.everJoined} isFirst={isFirst} {...itemFacts(item, facts)} />
   );
   const renderEntry = (entry: TranscriptEntry, i: number) =>
     entry.kind === "item" ? (
@@ -175,28 +175,26 @@ function groupKeys(entries: readonly TranscriptEntry[]): string[] {
   return entries.flatMap((e) => (e.kind === "group" ? [e.group.key] : []));
 }
 
-interface ItemProps {
+interface ItemProps extends ItemFacts {
   item: TranscriptItem;
-  agent: AgentState;
+  info: AgentInfo;
+  /** Everyone who joined the thread, to name external participants. */
+  everJoined: Record<string, Participant>;
   isFirst: boolean;
-  checkpointTurns: ReadonlySet<number>;
-  /** Each turn's answering prose, keyed by item, with the message it answers. */
-  answers: ReturnType<typeof finalAnswers>;
 }
 
-function Item({ item, agent, isFirst, checkpointTurns, answers }: ItemProps) {
-  const id = agent.info.id;
+const Item = memo(function Item({ item, info, everJoined, isFirst, ...facts }: ItemProps) {
+  const id = info.id;
   switch (item.kind) {
     case "user": {
-      // Branching before turn N restores the checkpoint that ended turn N−1.
-      const canBranch = agent.info.kind !== "subagent" && checkpointTurns.has(item.turn - 1);
+      const canBranch = info.kind !== "subagent" && facts.canBranch;
       return (
         <UserMessage
           agentId={id}
           at={item.at}
           text={item.text}
           attachments={item.attachments}
-          label={agent.info.kind === "subagent" ? (isFirst ? "Task" : "Resumed") : undefined}
+          label={info.kind === "subagent" ? (isFirst ? "Task" : "Resumed") : undefined}
           onBranch={canBranch ? () => void forkAt(id, item.turn - 1) : undefined}
         />
       );
@@ -206,9 +204,9 @@ function Item({ item, agent, isFirst, checkpointTurns, answers }: ItemProps) {
       return (
         <AnswerFrame
           agentId={id}
-          isAnswer={answers.has(item.key)}
-          label={agent.info.kind === "subagent" ? "Report" : "Answer"}
-          question={answers.get(item.key) ?? null}
+          isAnswer={facts.isAnswer}
+          label={info.kind === "subagent" ? "Report" : "Answer"}
+          question={facts.question}
         >
           <DiffOriginContext value={{ itemKey: item.key, text: item.text }}>
             <AssistantText text={item.text} citations={item.citations} at={item.at} />
@@ -218,7 +216,7 @@ function Item({ item, agent, isFirst, checkpointTurns, answers }: ItemProps) {
     case "thinking":
       return (
         <DiffOriginContext value={{ itemKey: item.key, text: item.text }}>
-          <ThinkingRow text={item.text} at={item.at} live={agent.status === "thinking" && item.key === agent.transcript.at(-1)?.key} />
+          <ThinkingRow text={item.text} at={item.at} live={facts.live} />
         </DiffOriginContext>
       );
     case "tool":
@@ -226,7 +224,7 @@ function Item({ item, agent, isFirst, checkpointTurns, answers }: ItemProps) {
         <SubagentCard
           agentId={item.call.childAgentId}
           fallbackTitle={item.call.title}
-          run={subagentRun(agent, item.call.childAgentId, item.key)}
+          run={facts.run}
         />
       ) : (
         <ToolRow call={item.call} result={item.result} />
@@ -235,10 +233,10 @@ function Item({ item, agent, isFirst, checkpointTurns, answers }: ItemProps) {
       return (
         <PermissionCard
           agentId={id}
-          options={agent.info.options}
+          options={info.options}
           request={item.request}
           decision={item.decision}
-          pending={agent.pendingPermission?.id === item.request.id}
+          pending={facts.pending}
         />
       );
     case "question":
@@ -247,14 +245,14 @@ function Item({ item, agent, isFirst, checkpointTurns, answers }: ItemProps) {
           request={item.request}
           answers={item.answers}
           state={item.state}
-          pending={agent.pendingQuestion?.id === item.request.id}
+          pending={facts.pending}
         />
       );
     case "checkpoint":
       return <CheckpointDivider agentId={id} turn={item.turn} sha={item.sha} />;
     case "focus":
     case "discarded":
-      return <FocusRow threadId={agent.info.rootId} path={item.path} discarded={item.kind === "discarded"} />;
+      return <FocusRow threadId={info.rootId} path={item.path} discarded={item.kind === "discarded"} />;
     case "compacted":
       return (
         <CompactedDivider
@@ -268,10 +266,9 @@ function Item({ item, agent, isFirst, checkpointTurns, answers }: ItemProps) {
       return (
         <NoticeRow
           message={item.message}
-          approvalsIn={item.approvals ? agent.info.projectId : undefined}
-          // Counts down only while the step is still waiting on it.
-          retryAt={item.retryAt !== undefined && isActive(agent.status) && item.key === agent.transcript.at(-1)?.key ? item.retryAt : undefined}
-          onRetry={item.key === failedNoticeKey(agent) ? () => void retryTurn(id) : undefined}
+          approvalsIn={item.approvals ? info.projectId : undefined}
+          retryAt={facts.retryAt}
+          onRetry={facts.canRetry ? () => void retryTurn(id) : undefined}
         />
       );
     case "hook":
@@ -286,13 +283,13 @@ function Item({ item, agent, isFirst, checkpointTurns, answers }: ItemProps) {
     case "outcome":
       return <OutcomeRow outcome={item.outcome} />;
     case "scheduleProposal":
-      return <ScheduleProposalCard projectId={agent.info.projectId} proposal={item.proposal} state={item.state} threadId={item.threadId} />;
+      return <ScheduleProposalCard projectId={info.projectId} proposal={item.proposal} state={item.state} threadId={item.threadId} />;
     case "scheduleFired":
       return <ScheduleFiredRow reason={item.reason} />;
     case "widget":
       return <WidgetView agentId={id} item={item} />;
     case "mention": {
-      const to = item.to.map((p) => participantOf(agent.everJoined, p));
+      const to = item.to.map((p) => participantOf(everJoined, p));
       return (
         <UserMessage
           agentId={id}
@@ -308,13 +305,13 @@ function Item({ item, agent, isFirst, checkpointTurns, answers }: ItemProps) {
       return (
         <ExternalMessageRow
           agentId={id}
-          participant={participantOf(agent.everJoined, item.participantId)}
+          participant={participantOf(everJoined, item.participantId)}
           reply={item}
           onStop={() => void stopAgent(id)}
         />
       );
   }
-}
+});
 
 /**
  * Prose, and when it answers its turn, a reply line above it tying it to the question, like a
