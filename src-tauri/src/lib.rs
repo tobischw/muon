@@ -5,6 +5,7 @@ mod commands;
 mod extension_scheme;
 mod handshake;
 mod menu;
+mod navigation;
 mod preview_scheme;
 mod shell_env;
 
@@ -60,6 +61,7 @@ pub fn run() {
     shell_env::adopt_login_path();
 
     tauri::Builder::default()
+        .plugin(navigation::guard())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())

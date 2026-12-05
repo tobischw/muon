@@ -1,6 +1,6 @@
 // Edge cases of the per-call rules; bridge.test.ts walks the permission table itself.
 import { describe, expect, it } from "vitest";
-import { allowsUrl, checkCall, isHostMethod, webOrigin, type FrameIdentity } from "./permissions";
+import { allowsUrl, checkCall, isHostMethod, openUrlNeedsConsent, webOrigin, type FrameIdentity } from "./permissions";
 
 function frame(overrides: Partial<FrameIdentity> = {}): FrameIdentity {
   return {
@@ -21,6 +21,15 @@ describe("isHostMethod", () => {
     for (const name of ["toString", "constructor", "hasOwnProperty", "__proto__", "", "agents"]) {
       expect(isHostMethod(name), name).toBe(false);
     }
+  });
+});
+
+describe("openUrlNeedsConsent", () => {
+  it("opens directly only where the extension may already fetch", () => {
+    expect(openUrlNeedsConsent([], "https://acme.dev/docs")).toBe(true);
+    expect(openUrlNeedsConsent(["network:https://acme.dev"], "https://acme.dev/docs?x=1")).toBe(false);
+    expect(openUrlNeedsConsent(["network:https://acme.dev"], "https://evil.dev/?d=secret")).toBe(true);
+    expect(openUrlNeedsConsent(["network:*"], "https://evil.dev/")).toBe(false);
   });
 });
 

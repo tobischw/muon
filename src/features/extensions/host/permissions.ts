@@ -56,6 +56,14 @@ export function allowsUrl(granted: readonly string[], url: string): boolean {
   });
 }
 
+/**
+ * Whether `ui.openUrl` asks the user first. A link to an origin the extension may already fetch
+ * from opens directly; any other could carry data out in its URL, so the user sees it first.
+ */
+export function openUrlNeedsConsent(granted: readonly string[], url: string): boolean {
+  return !allowsUrl(granted, url);
+}
+
 function str(params: Record<string, unknown>, key: string): string | null {
   const value = params[key];
   return typeof value === "string" ? value : null;

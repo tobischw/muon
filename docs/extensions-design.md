@@ -549,7 +549,7 @@ export interface Muon {
     openPanel(panelId: string, params?: Json): Promise<void>;          // own panels only
     openFile(threadId: string, path: string, line?: number): void;
     openAgent(agentId: string, opts?: { taskId?: number }): Promise<void>;  // agents:read; with taskId, scrolled to where that task last changed
-    openUrl(url: string): Promise<void>;                               // http(s) only, through the OS opener
+    openUrl(url: string): Promise<void>;                               // http(s) only, through the OS opener; outside `network:` grants the user confirms the URL
     setTitle(title: string): void;                                     // this panel's tab title
     setStatus(itemId: string, text: string | null): void;              // own status items only
   };
@@ -598,7 +598,7 @@ Core commands that code can execute: `muon.newThread`, `muon.openSettings`, `muo
 
 | Permission | Grants | Shown at consent as |
 |---|---|---|
-| *(always)* | toasts, own panels and status items, own settings and storage, `openUrl`, `openFile`, theme tokens | none |
+| *(always)* | toasts, own panels and status items, own settings and storage, `openUrl` (links outside its `network:` grants ask the user first), `openFile`, theme tokens | none |
 | `agents:read` | `agents.list/get/onEvent` (no message text), `agents.tasks`, `ui.openAgent` | "See your agents and what they're doing" |
 | `transcripts:read` | `agents.transcript`, plus text and tool events | "Read your conversations with agents" |
 | `agents:write` | `agents.send`, `agents.startThread` | "Send messages to agents and start threads" |

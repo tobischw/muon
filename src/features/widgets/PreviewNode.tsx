@@ -6,12 +6,15 @@ import { openFileRef } from "@/features/chat/items/media/open-file-ref";
 import { FilePreview } from "@/features/preview/FilePreview";
 import { openExternal } from "./actions";
 import { useWidget } from "./context";
-import { iframeSandbox, previewHeight, previewUrl } from "./format";
+import { framesInApp, iframeSandbox, previewHeight, previewUrl } from "./format";
 
 /** The tallest a preview gets in the pinned card, which keeps a capped height of its own. */
 const COMPACT_MAX_HEIGHT = 240;
 
-/** A live view of a page (sandboxed iframe) or of a worktree file or artifact (the file preview). */
+/**
+ * A live view of a local page (sandboxed iframe) or of a worktree file or artifact (the file
+ * preview). Other web pages open in the browser: frames stay on local hosts.
+ */
 export function PreviewNode({ target, height }: { target: string; height: number | null }) {
   const { compact } = useWidget();
   const url = previewUrl(target);
@@ -29,7 +32,11 @@ function PagePreview({ url, height }: { url: string; height: number }) {
         </span>
         <OpenButton onClick={() => openExternal(url)} />
       </header>
-      <iframe src={url} title={url} sandbox={iframeSandbox(url, window.location.origin)} style={{ height }} className="w-full border-0 bg-white" />
+      {framesInApp(url) ? (
+        <iframe src={url} title={url} sandbox={iframeSandbox(url, window.location.origin)} style={{ height }} className="w-full border-0 bg-white" />
+      ) : (
+        <p className="px-3 py-2 text-sm text-muted-foreground">Opens in your browser.</p>
+      )}
     </div>
   );
 }

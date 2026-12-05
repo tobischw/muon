@@ -93,6 +93,16 @@ function Link({ href, title, children }: ComponentProps<"a">) {
   );
 }
 
+/** An image that isn't loaded: a link to it, by its alt text, that opens in the browser. */
+function ImageLink({ src, alt, title }: ComponentProps<"img">) {
+  const href = typeof src === "string" ? src : undefined;
+  return (
+    <Link href={href} title={title ?? href}>
+      {alt || href}
+    </Link>
+  );
+}
+
 const components: Components = {
   a: ({ node: _node, ...props }) => <Link {...props} />,
   p: Paragraph,
@@ -111,6 +121,9 @@ const components: Components = {
   th: ({ node: _node, children, ...props }) => <th {...props}><LinkedChildren>{children}</LinkedChildren></th>,
 };
 
+/** For text from outside Muon: images become links, so reading it never fetches a URL it names. */
+const unloadedImages: Components = { ...components, img: ({ node: _node, ...props }) => <ImageLink {...props} /> };
+
 /** GitHub-flavored markdown: tables, task lists, strikethrough, bare-URL links. */
 const REMARK_PLUGINS = [remarkGfm];
 
@@ -119,19 +132,19 @@ const REMARK_PLUGINS = [remarkGfm];
  * whole is memoized on its text, and each top-level block on its own, so text being streamed
  * re-parses only its last block. Blocks render without wrappers: the DOM is as if parsed whole.
  */
-export const Markdown = memo(function Markdown({ text }: { text: string }) {
+export const Markdown = memo(function Markdown({ text, loadImages = true }: { text: string; loadImages?: boolean }) {
   return (
     <div className="markdown selectable">
       {markdownBlocks(text).map((block, i) => (
-        <MarkdownBlock key={i} text={block} />
+        <MarkdownBlock key={i} text={block} loadImages={loadImages} />
       ))}
     </div>
   );
 });
 
-const MarkdownBlock = memo(function MarkdownBlock({ text }: { text: string }) {
+const MarkdownBlock = memo(function MarkdownBlock({ text, loadImages }: { text: string; loadImages: boolean }) {
   return (
-    <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components}>
+    <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={loadImages ? components : unloadedImages}>
       {text}
     </ReactMarkdown>
   );

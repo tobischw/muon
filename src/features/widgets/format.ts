@@ -26,6 +26,20 @@ export function previewUrl(target: string): string | null {
   return null;
 }
 
+/**
+ * Whether a previewed page may load in the app: only local dev servers. The window's CSP and
+ * navigation guard keep frames off other hosts, so a frame can't carry data out by navigating.
+ */
+export function framesInApp(url: string): boolean {
+  try {
+    const { protocol, hostname } = new URL(url);
+    if (protocol === "https:") return hostname === "localhost";
+    return protocol === "http:" && ["localhost", "127.0.0.1", "0.0.0.0"].includes(hostname);
+  } catch {
+    return false;
+  }
+}
+
 const DEFAULT_PREVIEW_HEIGHT = 320;
 const MIN_PREVIEW_HEIGHT = 120;
 const MAX_PREVIEW_HEIGHT = 800;

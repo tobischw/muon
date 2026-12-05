@@ -239,7 +239,7 @@ export interface Muon {
     openFile(threadId: string, path: string, line?: number): Promise<null>;
     /** agents:read: shows the agent's conversation; with `taskId`, scrolled to where that task last changed. */
     openAgent(agentId: string, opts?: { taskId?: number }): Promise<null>;
-    /** http(s) only, in the user's browser. */
+    /** http(s) only, in the user's browser. Outside your `network:` grants the user confirms the URL first; declining rejects with `permission_denied`. */
     openUrl(url: string): Promise<null>;
     /** Panels only: this panel's tab title. */
     setTitle(title: string): Promise<null>;

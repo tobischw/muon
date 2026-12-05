@@ -64,7 +64,8 @@ export function ExternalMessageRow({ agentId, participant, reply, onStop }: Exte
         )}
         {shown && (
           <div className="min-w-0 selectable">
-            <Markdown text={shown} />
+            {/* Another party wrote this: its images stay links, so showing it fetches nothing. */}
+            <Markdown text={shown} loadImages={false} />
           </div>
         )}
         {fileRequests.map(({ request, decision, rule }) => (

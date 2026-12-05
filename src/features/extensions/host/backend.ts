@@ -2,6 +2,7 @@
 // Reads come from the app's stores; anything that acts goes through the engine's extension
 // commands, which check the permission again.
 import { toast } from "sonner";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api } from "@/lib/api";
 import type { HookEvent, JsonValue, StorageOp } from "@/lib/protocol";
@@ -18,6 +19,7 @@ import { toAgentSummary, toTranscript } from "./agent-summary";
 import { HostCallError, type FrameBridge } from "./bridge";
 import { addCodeHook, removeCodeHook, runCodeCommand, setAgentSubscription } from "./frames";
 import { openExtensionPanel } from "./open-panel";
+import { openUrlNeedsConsent } from "./permissions";
 import { RUNTIME_COMMAND_ID, registerCommand, setStatusText, unregisterCommand } from "./store";
 
 /** Status items are short, like the title bar's other text. */
@@ -85,6 +87,12 @@ function runtimeCommand(params: Params): RuntimeCommand {
     icon: optionalText(params, "icon"),
     when,
   };
+}
+
+/** Asks the user before an extension opens a link it couldn't fetch from itself, showing the whole URL. */
+async function confirmOpenUrl(extensionId: string, url: string): Promise<boolean> {
+  const name = useExtensions.getState().list?.extensions.find((e) => e.id === extensionId)?.displayName ?? extensionId;
+  return ask(`${name} wants to open\n${url}`, { title: "Open link?", kind: "warning", okLabel: "Open", cancelLabel: "Cancel" });
 }
 
 /** The function that carries out `frame`'s checked calls. */
@@ -165,9 +173,14 @@ export function createHostHandler(frame: FrameHandle): (method: HostMethod, para
         openAgent(agent.info.id, { keep: true, itemKey: task?.changeKey ?? undefined });
         return null;
       }
-      case "ui.openUrl":
-        await openUrl(text(p, "url"));
+      case "ui.openUrl": {
+        const url = text(p, "url");
+        if (openUrlNeedsConsent(frame.bridge().identity.granted, url) && !(await confirmOpenUrl(id, url))) {
+          throw new HostCallError("permission_denied", "The user didn't open the link");
+        }
+        await openUrl(url);
         return null;
+      }
       case "ui.setTitle":
         frame.setTitle?.(text(p, "title").slice(0, MAX_TITLE_CHARS));
         return null;

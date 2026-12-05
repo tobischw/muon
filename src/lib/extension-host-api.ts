@@ -136,7 +136,7 @@ export interface HostMethods {
   "ui.openFile": Call<{ threadId: AgentId; path: string; line?: number }, null>;
   /** Shows the agent's conversation; with `taskId`, scrolled to where that task last changed. */
   "ui.openAgent": Call<{ agentId: AgentId; taskId?: TaskId }, null>;
-  /** http(s) only, through the OS opener. */
+  /** http(s) only, through the OS opener. The user confirms links outside the extension's `network:` grants. */
   "ui.openUrl": Call<{ url: string }, null>;
   /** This panel's tab title. */
   "ui.setTitle": Call<{ title: string }, null>;

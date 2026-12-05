@@ -20,7 +20,7 @@ Nodes (`type`; ? = optional):
 row, column {children, gap?} · card {children, title?} · divider
 text {text, size?, tone?} · badge {text, tone?} · stat {label, value, change?} (change like "+12%")
 list {items: string[], ordered?} · table {columns: string[], rows: string[][]} · code {text, language?}
-progress {value: 0 to 1, label?} · image {src, alt?} · preview {target, height?}: live view of a URL or HTML file
+progress {value: 0 to 1, label?} · image {src, alt?} · preview {target, height?}: live view of a localhost URL or an HTML file (other pages show an open button)
 choice {id, options: [{label, description?}], label?, multiple?, value?: label[]}
 toggle {id, label, value?: bool} · slider {id, label, min, max, step?, value?, unit?}
 select {id, label, options: string[], value?} · text_input {id, label, placeholder?, multiline?, value?}

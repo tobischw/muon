@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeDirection, formatReading, iframeSandbox, isWebUrl, previewHeight, previewUrl, progressPercent } from "./format";
+import { changeDirection, formatReading, framesInApp, iframeSandbox, isWebUrl, previewHeight, previewUrl, progressPercent } from "./format";
 
 describe("changeDirection", () => {
   it("reads the leading sign or arrow", () => {
@@ -43,6 +43,19 @@ describe("previewHeight", () => {
     expect(previewHeight(40)).toBe(120);
     expect(previewHeight(5000)).toBe(800);
     expect(previewHeight(480.4)).toBe(480);
+  });
+});
+
+describe("framesInApp", () => {
+  it("frames local dev servers only", () => {
+    expect(framesInApp("http://localhost:5173/")).toBe(true);
+    expect(framesInApp("http://127.0.0.1:3000/a")).toBe(true);
+    expect(framesInApp("http://0.0.0.0:8080")).toBe(true);
+    expect(framesInApp("https://localhost:8443/")).toBe(true);
+    expect(framesInApp("https://example.com/")).toBe(false);
+    expect(framesInApp("http://localhost.evil.com/")).toBe(false);
+    expect(framesInApp("https://127.0.0.1/")).toBe(false);
+    expect(framesInApp("not a url")).toBe(false);
   });
 });
 

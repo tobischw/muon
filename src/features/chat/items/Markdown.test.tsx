@@ -32,6 +32,17 @@ describe("Markdown", () => {
     expect(shape(blocks)).toBe(shape(whole));
   });
 
+  it("shows images as links when told not to load them", () => {
+    const text = "See ![chart](https://evil.dev/x.png?d=secret) and ![](http://localhost:9/y.png).";
+    const loaded = renderToStaticMarkup(<Markdown text={text} />);
+    expect(loaded).toContain("<img");
+    const unloaded = renderToStaticMarkup(<Markdown text={text} loadImages={false} />);
+    expect(unloaded).not.toContain("<img");
+    expect(unloaded).toContain('href="https://evil.dev/x.png?d=secret"');
+    expect(unloaded).toContain(">chart</a>");
+    expect(unloaded).toContain(">http://localhost:9/y.png</a>");
+  });
+
   it("links paths to the worktree files its view provides", () => {
     const text = "Changed `src/lib/parse.ts` and src/lib/parse.ts, not `src/lib/gone.ts`.";
     const html = renderToStaticMarkup(
