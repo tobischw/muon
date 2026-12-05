@@ -31,11 +31,11 @@ interface FieldProps {
 
 /** An input with its label. A fieldset, so a sent widget disables every control inside at once. */
 function Field({ label, labelId, htmlFor, aside, inline = false, children }: FieldProps) {
-  const { readOnly } = useWidget();
+  const { readOnly, compact } = useWidget();
   const head = (label || aside) && (
     <div className="flex items-baseline justify-between gap-3">
       {label && (
-        <label id={labelId} htmlFor={htmlFor} className="text-sm font-medium">
+        <label id={labelId} htmlFor={htmlFor} className={cn("font-medium", compact ? "text-[13px]" : "text-sm")}>
           {label}
         </label>
       )}
@@ -43,15 +43,22 @@ function Field({ label, labelId, htmlFor, aside, inline = false, children }: Fie
     </div>
   );
   return (
-    <fieldset disabled={readOnly} data-widget-input className={cn("flex min-w-0", inline ? "items-center justify-between gap-3" : "flex-col gap-1.5")}>
+    <fieldset
+      disabled={readOnly}
+      data-widget-input
+      className={cn("flex min-w-0", inline ? "items-center justify-between gap-3" : compact ? "flex-col gap-1" : "flex-col gap-1.5")}
+    >
       {head}
       {children}
     </fieldset>
   );
 }
 
+/** Option rows, made smaller from outside: they're the question form's. */
+const COMPACT_OPTIONS = "gap-1 [&_[data-option]]:gap-2 [&_[data-option]]:px-2.5 [&_[data-option]]:py-1.5 [&_[data-option]]:text-[13px]";
+
 export function ChoiceInput({ node }: { node: NodeOf<"choice"> }) {
-  const { raw, setValue } = useWidget();
+  const { raw, setValue, compact } = useWidget();
   const labelId = useId();
   const value = choiceValue(node, raw(node.id));
   const multi = node.multiple ?? false;
@@ -60,7 +67,9 @@ export function ChoiceInput({ node }: { node: NodeOf<"choice"> }) {
 
   return (
     <Field label={node.label} labelId={labelId}>
-      <div role={multi ? "group" : "radiogroup"} aria-labelledby={node.label ? labelId : undefined} className="flex flex-col gap-1.5">
+      <div role={multi ? "group" : "radiogroup"} aria-labelledby={node.label ? labelId : undefined}
+        className={cn("flex flex-col", compact ? COMPACT_OPTIONS : "gap-1.5")}
+      >
         {node.options.map((option) => (
           <OptionRow
             key={option.label}
@@ -88,10 +97,12 @@ export function ToggleInput({ node }: { node: NodeOf<"toggle"> }) {
 }
 
 export function SliderInput({ node }: { node: NodeOf<"slider"> }) {
-  const { raw, setValue, readOnly } = useWidget();
+  const { raw, setValue, readOnly, compact } = useWidget();
   const labelId = useId();
   const value = sliderValue(node, raw(node.id));
-  const reading = <span className="text-sm text-muted-foreground tabular-nums">{formatReading(value, node.unit)}</span>;
+  const reading = (
+    <span className={cn("text-muted-foreground tabular-nums", compact ? "text-xs" : "text-sm")}>{formatReading(value, node.unit)}</span>
+  );
 
   return (
     <Field label={node.label} labelId={labelId} aside={reading}>
@@ -102,14 +113,17 @@ export function SliderInput({ node }: { node: NodeOf<"slider"> }) {
         value={[value]}
         onValueChange={([next]) => setValue(node.id, next)}
         disabled={readOnly}
-        className="relative flex h-5 w-full touch-none items-center select-none"
+        className={cn("relative flex w-full touch-none items-center select-none", compact ? "h-4" : "h-5")}
       >
         <Slider.Track className="relative h-1 grow overflow-hidden rounded-full bg-muted">
           <Slider.Range className="absolute h-full bg-foreground" />
         </Slider.Track>
         <Slider.Thumb
           aria-labelledby={labelId}
-          className="block size-4 rounded-full border border-foreground/50 bg-background shadow-sm transition-shadow outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          className={cn(
+            "block rounded-full border border-foreground/50 bg-background shadow-sm transition-shadow outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+            compact ? "size-3.5" : "size-4",
+          )}
         />
       </Slider.Root>
     </Field>
@@ -117,14 +131,19 @@ export function SliderInput({ node }: { node: NodeOf<"slider"> }) {
 }
 
 export function SelectInput({ node }: { node: NodeOf<"select"> }) {
-  const { raw, setValue } = useWidget();
+  const { raw, setValue, compact } = useWidget();
   const labelId = useId();
   const value = selectValue(node, raw(node.id));
   return (
     <Field label={node.label} labelId={labelId}>
-      <DropdownMenu.Root>
+      <DropdownMenu.Root modal={false}>
         <DropdownMenu.Trigger asChild>
-          <Button variant="outline" size="sm" aria-labelledby={labelId} className={cn("w-full max-w-72 justify-between font-normal", READ_ONLY)}>
+          <Button
+            variant="outline"
+            size={compact ? "xs" : "sm"}
+            aria-labelledby={labelId}
+            className={cn("w-full max-w-72 justify-between font-normal", READ_ONLY)}
+          >
             <span className="truncate">{value}</span>
             <ChevronDown className="text-muted-foreground" />
           </Button>
@@ -140,7 +159,10 @@ export function SelectInput({ node }: { node: NodeOf<"select"> }) {
                 <DropdownMenu.RadioItem
                   key={option}
                   value={option}
-                  className="relative flex cursor-default items-center rounded-md py-1.5 pr-2 pl-8 text-sm outline-hidden select-none focus:bg-accent"
+                  className={cn(
+                    "relative flex cursor-default items-center rounded-md pr-2 pl-8 outline-hidden select-none focus:bg-accent",
+                    compact ? "py-1 text-[13px]" : "py-1.5 text-sm",
+                  )}
                 >
                   <DropdownMenu.ItemIndicator className="absolute left-2.5">
                     <Check className="size-3.5" />
@@ -156,8 +178,13 @@ export function SelectInput({ node }: { node: NodeOf<"select"> }) {
   );
 }
 
+/** Smaller fields, with 13px text at every width (the inputs grow to 14px from `md`). */
+const COMPACT_FIELD = "px-2.5 text-[13px] md:text-[13px]";
+const COMPACT_INPUT = cn(COMPACT_FIELD, "h-7");
+const COMPACT_TEXTAREA = cn(COMPACT_FIELD, "min-h-12 py-1.5");
+
 export function TextInput({ node }: { node: NodeOf<"text_input"> }) {
-  const { raw, setValue } = useWidget();
+  const { raw, setValue, compact } = useWidget();
   const id = useId();
   const labelId = useId();
   const props = {
@@ -165,11 +192,15 @@ export function TextInput({ node }: { node: NodeOf<"text_input"> }) {
     value: textValue(node, raw(node.id)),
     placeholder: node.placeholder ?? undefined,
     onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setValue(node.id, e.target.value),
-    className: cn("bg-background", READ_ONLY),
   };
+  const field = cn("bg-background", READ_ONLY);
   return (
     <Field label={node.label} labelId={labelId} htmlFor={id}>
-      {node.multiline ? <Textarea {...props} /> : <Input {...props} />}
+      {node.multiline ? (
+        <Textarea {...props} className={cn(field, compact && COMPACT_TEXTAREA)} />
+      ) : (
+        <Input {...props} className={cn(field, compact && COMPACT_INPUT)} />
+      )}
     </Field>
   );
 }

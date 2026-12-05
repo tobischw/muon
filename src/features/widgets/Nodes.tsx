@@ -3,18 +3,21 @@ import { cn } from "@/lib/utils";
 import { BadgeNode, CodeNode, DividerNode, ListNode, ProgressNode, StatNode, TableNode, TextNode } from "./Display";
 import { ImageNode } from "./ImageNode";
 import { ChoiceInput, SelectInput, SliderInput, TextInput, ToggleInput } from "./Inputs";
+import { useWidget } from "./context";
 import { PreviewNode } from "./PreviewNode";
 import { WidgetButton } from "./WidgetButton";
 
 const GAP: Record<WidgetSize, string> = { sm: "gap-2", md: "gap-3", lg: "gap-5" };
+const COMPACT_GAP: Record<WidgetSize, string> = { sm: "gap-1.5", md: "gap-2", lg: "gap-3" };
 
 /** In a row these keep their own size; everything else shares the width, wrapping when narrow. */
 const INTRINSIC = new Set<WidgetNode["type"]>(["button", "badge", "divider", "image"]);
 
 /** Children in a row or a column. Keyed by place and type, so an update keeps what stayed put. */
 export function Nodes({ nodes, row = false, gap = null }: { nodes: readonly WidgetNode[]; row?: boolean; gap?: WidgetSize | null }) {
+  const { compact } = useWidget();
   return (
-    <div className={cn("flex min-w-0", row ? "flex-row flex-wrap items-center" : "flex-col", GAP[gap ?? "md"])}>
+    <div className={cn("flex min-w-0", row ? "flex-row flex-wrap items-center" : "flex-col", (compact ? COMPACT_GAP : GAP)[gap ?? "md"])}>
       {nodes.map((node, i) =>
         row && !INTRINSIC.has(node.type) ? (
           <div key={`${i}:${node.type}`} className="min-w-0 flex-1 basis-40">
@@ -35,12 +38,7 @@ function Node({ node, inRow }: { node: WidgetNode; inRow: boolean }) {
     case "column":
       return <Nodes nodes={node.children} gap={node.gap} />;
     case "card":
-      return (
-        <section className="flex min-w-0 flex-col gap-2 rounded-lg border p-3">
-          {node.title && <h4 className="text-sm font-medium">{node.title}</h4>}
-          <Nodes nodes={node.children} />
-        </section>
-      );
+      return <CardNode title={node.title} nodes={node.children} />;
     case "divider":
       return <DividerNode vertical={inRow} />;
     case "text":
@@ -74,4 +72,14 @@ function Node({ node, inRow }: { node: WidgetNode; inRow: boolean }) {
     case "button":
       return <WidgetButton node={node} />;
   }
+}
+
+function CardNode({ title, nodes }: { title: string | null; nodes: readonly WidgetNode[] }) {
+  const { compact } = useWidget();
+  return (
+    <section className={cn("flex min-w-0 flex-col rounded-lg border", compact ? "gap-1.5 p-2" : "gap-2 p-3")}>
+      {title && <h4 className={cn("font-medium", compact ? "text-[13px]" : "text-sm")}>{title}</h4>}
+      <Nodes nodes={nodes} />
+    </section>
+  );
 }

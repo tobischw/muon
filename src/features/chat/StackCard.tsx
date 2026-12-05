@@ -16,13 +16,15 @@ interface StackCardProps {
   actions?: ReactNode;
   /** What opening shows, under the header. */
   children: ReactNode;
+  /** Keeps what opening shows mounted while closed, so edits in progress survive. */
+  keepMounted?: boolean;
 }
 
 /**
- * One card in the stack above a thread's composer (running processes, tasks): a bordered line
+ * One card in the stack above a thread's composer (pinned widgets, processes, tasks): a bordered line
  * that opens upward into its list. The cards share this so the stack reads as one thing.
  */
-export function StackCard({ label, open, onOpenChange, summary, meta, actions, children }: StackCardProps) {
+export function StackCard({ label, open, onOpenChange, summary, meta, actions, children, keepMounted = false }: StackCardProps) {
   return (
     <section aria-label={label} className={cn(COLUMN, "pt-2")}>
       <div className="rounded-xl border">
@@ -39,7 +41,7 @@ export function StackCard({ label, open, onOpenChange, summary, meta, actions, c
           </button>
           {actions}
         </div>
-        {open && children}
+        {keepMounted ? <div hidden={!open}>{children}</div> : open && children}
       </div>
     </section>
   );

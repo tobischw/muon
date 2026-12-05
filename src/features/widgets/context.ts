@@ -16,6 +16,8 @@ export interface WidgetState {
   readOnly: boolean;
   submit: () => void;
   submitState: SubmitState;
+  /** Smaller controls and tighter spacing, for the pinned card. */
+  compact: boolean;
 }
 
 export const WidgetContext = createContext<WidgetState | null>(null);

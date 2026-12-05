@@ -5,7 +5,8 @@
 // any element that scrolls sideways as JSON into `#measure`, for `--dump-dom`. `?repeats=1` starts
 // with a finished turn of repeated finds and reads (folded), and `?open=1` opens every fold.
 // `?processes=1` runs a dev server and a long build (`?processes=one` just the server) in the
-// process dock, and `?docks=open` opens it and the task dock.
+// process dock, `?pinned=1` pins a launch bar, a settings form and a widget waiting for the user,
+// and `?docks=open` opens the pinned card, the process dock and the task dock.
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -16,7 +17,8 @@ import { useTidy } from "@/features/chat/tidy/store";
 import { useExtensions } from "@/features/extensions/store";
 import { useProcessDock } from "@/features/processes/dock-store";
 import { useTaskDock } from "@/features/tasks/dock-store";
-import type { AgentInfo, ModelInfo, ProcessInfo, ToolCall, UiContributions } from "@/lib/protocol";
+import { usePinnedDock } from "@/features/widgets/pinned-store";
+import type { AgentInfo, ModelInfo, ProcessInfo, ToolCall, UiContributions, Widget, WidgetNode } from "@/lib/protocol";
 import type { AgentState, TranscriptItem } from "@/store/agents";
 import { useAgents } from "@/store/agents-store";
 import { useWorkspace } from "@/store/workspace";
@@ -52,6 +54,48 @@ const repeats = (): TranscriptItem[] => [
   item({ kind: "text", text: "It adds a panel that drafts a pull request from the thread's changes." }),
 ];
 
+const button = (label: string, command: string, icon: string, style: "primary" | "secondary" = "secondary"): WidgetNode => ({
+  type: "button",
+  label,
+  style,
+  icon,
+  action: { kind: "run", command },
+});
+const pinned = (id: string, title: string, body: WidgetNode[], waiting = false): TranscriptItem => {
+  const widget: Widget = { id, title, pinned: true, waiting, body, version: 1 };
+  return item({ kind: "widget", widget, submitted: null, runs: {} });
+};
+/** A launch bar, a small settings form, and a question the agent waits on. */
+const pins = (): TranscriptItem[] => [
+  pinned("launch", "Dev server", [
+    { type: "row", gap: "sm", children: [button("Start", "pnpm dev", "play", "primary"), button("Open preview", "open http://localhost:5173", "external-link")] },
+  ]),
+  pinned("settings", "Screenshot settings", [
+    { type: "toggle", id: "retina", label: "Retina (2x)", value: true },
+    { type: "select", id: "theme", label: "Themes", options: ["Light and dark", "Light", "Dark"], value: null },
+    { type: "text_input", id: "width", label: "Panel width", placeholder: "520", multiline: null, value: null },
+    { type: "button", label: "Apply", style: "secondary", icon: null, action: { kind: "submit" } },
+  ]),
+  pinned(
+    "crop",
+    "Crop",
+    [
+      {
+        type: "choice",
+        id: "crop",
+        label: "Crop each screenshot to",
+        options: [
+          { label: "The panel", description: null },
+          { label: "The whole window", description: null },
+        ],
+        multiple: null,
+        value: null,
+      },
+    ],
+    true,
+  ),
+];
+
 const transcript: TranscriptItem[] = [
   ...(params.get("repeats") ? repeats() : []),
   item({ kind: "user", turn: params.get("repeats") ? 2 : 1, text: "Capture crisp high-resolution screenshots of real app views", attachments: [] }),
@@ -59,6 +103,7 @@ const transcript: TranscriptItem[] = [
   tool("read_file", "Read src/lib/protocol.ts", "lines 578-612"),
   tool("read_file", "Read src/features/chat/Composer.tsx", "lines 1-120"),
   tool("grep", "Search for TaskDock in src", "3 matches"),
+  ...(params.get("pinned") ? pins() : []),
 ];
 
 const info: AgentInfo = {
@@ -135,6 +180,7 @@ useWorkspace.setState({ models: [...MODELS, GEMINI], projects: [{ id: PROJECT, n
 useAgents.setState({ agents: { ...AGENTS, [ID]: agent }, processes: Object.fromEntries(shownProcesses.map((p) => [p.id, p])), lastSeq: 1 });
 useProcessDock.setState({ open: params.get("docks") === "open" });
 useTaskDock.setState({ open: params.get("docks") === "open" });
+usePinnedDock.setState({ open: params.get("docks") === "open", closed: {} });
 useExtensions.setState({ contributions });
 if (params.get("open")) {
   const groups = tidyTranscript(transcript, [], { auto: true, repeats: { working: true } }).flatMap((e) => (e.kind === "group" ? [e.group] : []));
