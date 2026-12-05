@@ -11,8 +11,9 @@ export function TitleBar() {
   const setPaletteOpen = useUi((s) => s.setPaletteOpen);
 
   return (
-    // Left padding clears the macOS traffic lights of the overlay title bar.
-    <header data-tauri-drag-region className="flex h-11 shrink-0 items-center gap-3 border-b pr-2 pl-20">
+    // Left padding clears the macOS traffic lights of the overlay title bar (they end about 70px
+    // in), with room to breathe before the first tab.
+    <header data-tauri-drag-region className="flex h-11 shrink-0 items-center gap-3 border-b pr-2 pl-24">
       <TopTabs />
       <div data-tauri-drag-region className="h-full min-w-6 flex-1" />
       <StatusItems />
