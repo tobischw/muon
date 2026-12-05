@@ -1,0 +1,55 @@
+# Checks every push to main and every pull request: the same commands CLAUDE.md requires before
+# work counts as done. macOS, because the Tauri shell builds against the system WebKit there and
+# needs extra packages on Linux.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ui:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: pnpm/action-setup@v6.1.1
+        with:
+          version: 12
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tsc --noEmit
+      - run: pnpm test
+      - run: pnpm build
+      - run: pnpm site:build
+      - run: pnpm test:marketplace
+
+  engine:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      # The Tauri shell embeds the built UI, so the workspace needs it even to type-check.
+      - uses: pnpm/action-setup@v6.1.1
+        with:
+          version: 12
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: swatinem/rust-cache@v2.9.3
+      # Engine tests make real commits in temporary repos; not every helper sets an identity.
+      - run: git config --global user.email ci@example.com && git config --global user.name CI
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace --no-fail-fast

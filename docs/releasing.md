@@ -1,7 +1,7 @@
 # Releasing Muon
 
 Muon updates itself with `tauri-plugin-updater`. The app reads
-`https://github.com/<owner>/<repo>/releases/latest/download/latest.json` (the `plugins.updater.endpoints`
+`https://github.com/tobischw/muon/releases/latest/download/latest.json` (the `plugins.updater.endpoints`
 entry in `src-tauri/tauri.conf.json`). If that file names a newer version, the app downloads the bundle
 it points to. It installs the bundle only after the bundle's signature verifies against
 `plugins.updater.pubkey`. A release therefore needs three things: a signed bundle, its `.sig`, and a
@@ -36,8 +36,8 @@ The build writes these files to `target/aarch64-apple-darwin/release/bundle/`:
 - `macos/Muon.app.tar.gz`: the updater bundle.
 - `macos/Muon.app.tar.gz.sig`: its signature.
 
-Bump `version` in `src-tauri/tauri.conf.json` before building. The updater compares that version, as
-semver, with the one in `latest.json`.
+Bump `version` in `package.json` before building; `tauri.conf.json` reads it from there. The updater
+compares that version, as semver, with the one in `latest.json`.
 
 ## latest.json
 
@@ -49,7 +49,7 @@ semver, with the one in `latest.json`.
   "platforms": {
     "darwin-aarch64": {
       "signature": "<contents of Muon.app.tar.gz.sig>",
-      "url": "https://github.com/<owner>/<repo>/releases/download/v0.2.0/Muon_aarch64.app.tar.gz"
+      "url": "https://github.com/tobischw/muon/releases/download/v0.2.0/Muon_aarch64.app.tar.gz"
     }
   }
 }
@@ -65,19 +65,26 @@ semver, with the one in `latest.json`.
 
 ## Publishing on GitHub
 
-`.github/workflows/release.yml` does all of this when a version tag is pushed:
+`.github/workflows/release.yml` does all of this when a version tag is pushed. Bump the version,
+commit, then tag that commit:
 
 ```sh
+npm version 0.2.0 --no-git-tag-version      # writes package.json
+git commit -am "Muon 0.2.0"
 git tag -a v0.2.0 -m "Muon 0.2.0" -m "- Threads start faster
 - Fixed the diff view on wide screens"
-git push origin v0.2.0
+git push origin main v0.2.0
 ```
 
-The tag message after the first line becomes the release notes. The workflow builds, signs and creates
-a **draft** release that holds the `.dmg`, the `.app.tar.gz` and its `.sig`, and `latest.json`. Check the
-draft and publish it.
-`releases/latest/download/latest.json` serves the newest *published* release that isn't marked as a
-pre-release, so a draft or pre-release never reaches users.
+The tag message after the first line becomes the release notes. The workflow checks that the tag
+matches `package.json`, then builds, signs and **publishes** a release holding the `.dmg`, the
+`.app.tar.gz` and its `.sig`, and `latest.json`. Installed copies pick it up at their next check
+(on launch, then every 4 hours). `releases/latest/download/latest.json` serves the newest published
+release that isn't marked as a pre-release; to hold a release back, mark it as a pre-release or
+delete it on GitHub before anyone checks.
+
+`.github/workflows/ci.yml` runs the type check, tests, builds and clippy on every push to `main` and
+every pull request.
 
 The workflow needs these repository secrets:
 
@@ -88,7 +95,7 @@ Without the workflow, build as above. Then create a release tagged `v<version>` 
 bundle files and a hand-written `latest.json` (named exactly that). Publish the release.
 
 The landing site's download link (`DOWNLOAD_URL` in `site/src/content.ts`) can point at the same
-release: `https://github.com/<owner>/<repo>/releases/latest/download/Muon_<version>_aarch64.dmg`.
+release: `https://github.com/tobischw/muon/releases/latest/download/Muon_<version>_aarch64.dmg`.
 
 ## Trying an update locally
 
