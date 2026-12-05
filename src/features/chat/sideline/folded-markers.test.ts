@@ -47,6 +47,15 @@ describe("deriveEntryMarkers", () => {
     expect(markers.map((m) => m.kind)).toEqual(["turn", "tool", "screenshot", "tool", "tool", "screenshot"]);
   });
 
+  it("marks a closed run of repeated calls once, with its targets", () => {
+    seq = 0;
+    const items = [tool("read_file"), tool("read_file"), { kind: "text", text: "Done.", key: "t", at: 9000 } as TranscriptItem];
+    const entries = tidyTranscript(items, [], { auto: false, repeats: { working: false } });
+    const markers = deriveEntryMarkers(entries, () => false, ctx);
+    expect(markers).toHaveLength(1);
+    expect(markers[0]).toMatchObject({ kind: "folded", title: "Read 2 files", detail: "1, 2" });
+  });
+
   it("leaves out collapse_steps calls: their group stands for them", () => {
     const items = [...transcript(), tool("collapse_steps")];
     const markers = deriveEntryMarkers(tidyTranscript(items, [], { auto: false }), () => false, ctx);
