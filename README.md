@@ -1,16 +1,25 @@
 <p align="center">
-  <img src="src-tauri/icons/icon.png" alt="Muon icon" width="112" height="112" />
-</p>
-
-<h1 align="center">Muon</h1>
-
-<p align="center">
-  <strong>Run many agents. Follow every one.</strong><br />
-  A desktop app for coding agents. Each task gets its own thread, git branch, and subagents.
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/hero-light.png" />
+    <img alt="Muon — Run many agents. Follow every one." src="docs/images/hero-dark.png" width="100%" />
+  </picture>
 </p>
 
 <p align="center">
-  <a href="#how-it-works">How it works</a> &middot; <a href="#get-started">Get started</a> &middot; <a href="#architecture">Architecture</a> &middot; <a href="#docs">Docs</a>
+  <a href="#tour">Tour</a> &middot; <a href="#how-it-works">How it works</a> &middot; <a href="#get-started">Get started</a> &middot; <a href="#architecture">Architecture</a> &middot; <a href="#docs">Docs</a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/workspace-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/workspace-light.png" />
+    <img alt="Muon workspace showing parallel threads, nested subagents, live tasks, git changes, and session artifacts" src="docs/images/workspace-dark.png" width="100%" />
+  </picture>
+</p>
+
+<p align="center">
+  <sub>Parallel threads, nested subagents, live task lists, worktree diffs, and session artifacts in one workspace.</sub>
 </p>
 
 ## How it works
@@ -34,6 +43,48 @@ Most AI tools put all your work in one long chat. Muon gives each task a separat
 - **Diffs, editor, and processes:** Review git diffs, edit files in Monaco, and watch live output from dev servers.
 - **Claude Code compatibility:** `CLAUDE.md`, `AGENTS.md`, `.claude/skills`, and MCP imports from `~/.claude.json` work as they are.
 - **Nothing lost on quit:** Every change appends to `events.jsonl`. Reopening Muon restores every thread and resumes interrupted turns.
+
+## Tour
+
+### Worktree diffs and checkpoints
+
+Each thread edits its own `muon/*` worktree branch and saves a checkpoint commit at every turn. Review diffs in Monaco, commit, merge, or fork from any turn.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/diff-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/diff-light.png" />
+  <img alt="Monaco diff editor open beside an agent transcript and checkpoint divider" src="docs/images/diff-dark.png" width="100%" />
+</picture>
+
+### Questions, widgets, permissions, and live processes
+
+Answer structured choices, approve commands with reusable project rules, use pinned launch bars, and watch live dev server output beside the thread.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/interactive-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/interactive-light.png" />
+  <img alt="Waiting thread with pinned dev server widget, multiple-choice question card, permission approval rule, and live process terminal" src="docs/images/interactive-dark.png" width="100%" />
+</picture>
+
+### Bring your own models
+
+Anthropic, OpenAI, Gemini, OpenRouter, and Amazon Bedrock are built in. Add Ollama, LM Studio, or any custom proxy as a JSON provider in Settings.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/providers-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/providers-light.png" />
+  <img alt="Providers settings showing Anthropic, OpenAI, Gemini, OpenRouter, Amazon Bedrock, and local Ollama" src="docs/images/providers-dark.png" width="100%" />
+</picture>
+
+### Local and remote runners
+
+Run threads on your machine or on remote `muon-runner` hosts from the same window. Long runs keep going even when your laptop sleeps.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/runners-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/runners-light.png" />
+  <img alt="Runners settings showing local Mac, connected remote Mac Studio and Linux build box, and unreachable GPU worker" src="docs/images/runners-dark.png" width="100%" />
+</picture>
 
 ## Get started
 
