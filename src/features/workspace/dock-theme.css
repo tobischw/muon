@@ -81,3 +81,30 @@
   box-shadow: none;
   font-weight: 500;
 }
+
+/* With the activity bar, every docked group is a card inset from the window and its neighbours:
+   the bar and the gaps sit on a slightly deeper ground, the cards a touch lifted. The gap
+   between two cards is where dockview's sash already is, so resizing works as before. Floating
+   and popout groups aren't inside a `.dv-view`, so they keep their own frame. */
+.muon-floating {
+  --floating-ground: color-mix(in oklch, var(--foreground) 4%, var(--background));
+  background: var(--floating-ground);
+  padding: 4px 4px 4px 0;
+}
+.dark .muon-floating {
+  --floating-ground: color-mix(in oklch, black 30%, var(--background));
+}
+.muon-floating .dockview-theme-light {
+  --dv-group-view-background-color: transparent;
+  /* The gap separates the cards; no full-height line through it. */
+  --dv-separator-border: transparent;
+}
+.muon-floating .dv-view > .dv-groupview {
+  /* dockview sizes the group inline at 100%; the margin needs room. */
+  width: calc(100% - 8px) !important;
+  height: calc(100% - 8px) !important;
+  margin: 4px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--background);
+}

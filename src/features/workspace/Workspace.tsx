@@ -102,7 +102,7 @@ export function Workspace({ tab, shown }: WorkspaceProps) {
   // The bar comes and goes beside the dock, never around it: re-parenting the dock would remount
   // every panel and reload extension frames.
   return (
-    <div className="flex h-full">
+    <div className={activityBar ? "muon-floating flex h-full" : "flex h-full"}>
       {barProject && <ActivityBar dock={dock} projectId={barProject} />}
       <div ref={frameRef} className="muon-dock h-full min-w-0 flex-1">
         <DockShownContext value={shown}>
