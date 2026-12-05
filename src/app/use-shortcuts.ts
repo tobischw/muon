@@ -2,7 +2,8 @@ import { useEffect } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { stopAgent } from "@/features/chat/actions";
 import { openFolder } from "@/features/projects/open-folder";
-import { findFile, openNewThread, searchCode } from "@/features/workspace/open";
+import { findFile, openNewThread, openView, searchCode, toggleActiveSidebar } from "@/features/workspace/open";
+import { activityBarOn } from "@/features/workspace/sidebar/setting";
 import { useTabs } from "@/features/workspace/tabs-store";
 import { isActive } from "@/store/agents";
 import { useAgents } from "@/store/agents-store";
@@ -20,7 +21,8 @@ let chordStartedAt = -Infinity;
 
 /**
  * App-wide keys. ⌘K palette · ⌘K ⌘T color theme · ⌘N new thread · ⌘T open folder · ⌘W close tab ·
- * ⌘1…9 switch tab · ⌘P find file · ⌘⇧F search code · ⌘⇧X extensions · ⌘, settings · Esc stops the focused agent.
+ * ⌘1…9 switch tab · ⌘P find file · ⌘⇧F search code · ⌘⇧E files · ⌘⇧X extensions · ⌘, settings ·
+ * Esc stops the focused agent. With the activity bar on, ⌘B hides or shows the sidebar.
  *
  * Keys are caught in the capture phase, before editors like Monaco (which uses ⌘K for
  * chords) can claim them. ⌘K and ⌘, are also native menu items, so they work where key
@@ -72,6 +74,7 @@ function commandFor(key: string, shift: boolean): (() => void) | null {
   }
   if (shift) {
     if (key === "f") return searchCode;
+    if (key === "e") return () => openView({ kind: "fileTree" });
     if (key === "x") return () => openExtensions({ list: "installed" });
     return null;
   }
@@ -94,6 +97,8 @@ function commandFor(key: string, shift: boolean): (() => void) | null {
       return tabs.activeTabId ? () => tabs.close(tabs.activeTabId!) : null;
     case "p":
       return findFile;
+    case "b":
+      return activityBarOn() ? toggleActiveSidebar : null;
     case ",":
       return openPreferences;
     default:

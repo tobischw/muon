@@ -1032,6 +1032,8 @@ export interface PanelContribution {
   /** A muon-ext: URL. */
   entry: string;
   scope: "global" | "project" | "thread";
+  /** "sidebar": one of the activity bar's views. */
+  placement: "sidebar" | null;
 }
 
 /** An extension's hidden background page. */

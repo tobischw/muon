@@ -180,6 +180,7 @@ pub fn panels(m: &Manifest) -> Vec<PanelContribution> {
             icon: p.icon.clone(),
             entry: asset_url(&m.id, &m.version, &p.entry),
             scope: p.scope,
+            placement: p.placement,
         })
         .collect()
 }

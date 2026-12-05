@@ -69,3 +69,15 @@
 .muon-dock .dv-content-container > .dv-react-part {
   animation: fade-in var(--motion-base) var(--motion-ease);
 }
+
+/* The activity bar's sidebar group: the bar lists its views, so the strip keeps only the front
+   view's tab, as a plain title that still drags the view out, and drops the group's buttons. */
+.muon-dock .muon-sidebar .dv-tab:not(.dv-active-tab),
+.muon-dock .muon-sidebar .dv-left-actions-container,
+.muon-dock .muon-sidebar .dv-right-actions-container {
+  display: none;
+}
+.muon-dock .muon-sidebar .dv-tab.dv-active-tab {
+  box-shadow: none;
+  font-weight: 500;
+}

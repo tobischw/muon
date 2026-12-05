@@ -2,8 +2,8 @@ import { iconSource } from "@/features/extensions/icons";
 import type { PanelEntry } from "./panel-entries";
 import { PANEL_ICONS } from "./panel-icons";
 
-/** A panel entry's icon: Muon's for its own panels, the contributed one for an extension's. */
-export function PanelEntryIcon({ entry, className }: { entry: PanelEntry; className?: string }) {
+/** A panel entry's (or activity bar view's) icon: Muon's for its own panels, the contributed one for an extension's. */
+export function PanelEntryIcon({ entry, className }: { entry: Pick<PanelEntry, "spec" | "icon">; className?: string }) {
   if (entry.spec.kind !== "extension") {
     const Icon = PANEL_ICONS[entry.spec.kind];
     return <Icon className={className} />;

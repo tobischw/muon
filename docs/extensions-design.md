@@ -450,10 +450,11 @@ A small button next to an agent's task list, above its composer (`TaskDock`), ru
 
 ### Tier 3: UI code in sandboxed iframes
 
-#### `panels`: `{id, title, icon?, entry, scope}[]`
+#### `panels`: `{id, title, icon?, entry, scope, placement?}[]`
 
 - `entry` is an HTML file.
 - `scope` controls what the panel follows: `"global"` (nothing), `"project"` (the tab's project) or `"thread"` (the workspace's active thread, like Files and Changes do today).
+- `placement: "sidebar"` adds the panel to the activity bar (the `workspace.activityBar` setting) beside Threads, Files and Search, with its own icon.
 - Panels become a new dock `PanelSpec`: `{ kind: "extension"; extensionId; panelId; threadId?; projectId? }`. They are standalone, so they can be opened from ⌘K "Show <title>", from a group's + menu and from the empty dock.
 
 #### `previews` (code form): `{id, title, extensions, entry, priority}[]`

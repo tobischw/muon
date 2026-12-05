@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::external_agents::ExternalAgentDecl;
 use crate::protocol::{
-    Activation, BuiltinPreview, CommandCwd, HookEvent, InstructionRole, PanelScope,
+    Activation, BuiltinPreview, CommandCwd, HookEvent, InstructionRole, PanelPlacement, PanelScope,
     PreviewPriority, ThemeAppearance,
 };
 use crate::provider::ModelProfile;
@@ -478,6 +478,8 @@ pub struct PanelDecl {
     pub icon: Option<String>,
     pub entry: String,
     pub scope: PanelScope,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<PanelPlacement>,
 }
 
 /// An npm-style range (`>=0.2.0 <0.4.0`, `^1.2`, `1.x || 2.x`) as the

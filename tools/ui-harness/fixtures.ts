@@ -191,6 +191,7 @@ function agent(spec: Spec): AgentState {
     participants: [],
     everJoined: {},
     schedule: null,
+    reminders: [],
   };
 }
 

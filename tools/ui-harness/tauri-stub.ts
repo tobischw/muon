@@ -1,6 +1,10 @@
 // Stands in for Tauri's IPC (`@tauri-apps/api/core` and `/event`, aliased here): there's no engine,
-// so commands fail quietly and events never arrive.
-export async function invoke(command: string): Promise<never> {
+// so commands fail quietly, unless a page gave one a canned answer in `responses`, and events never
+// arrive.
+export const responses: Record<string, unknown> = {};
+
+export async function invoke(command: string): Promise<unknown> {
+  if (Object.hasOwn(responses, command)) return responses[command];
   throw new Error(`ui-harness: no engine for "${command}"`);
 }
 

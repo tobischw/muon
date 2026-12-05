@@ -569,7 +569,8 @@
               "title": { "type": "string" },
               "icon": { "$ref": "#/$defs/lucideIcon" },
               "entry": { "$ref": "#/$defs/htmlPath" },
-              "scope": { "enum": ["global", "project", "thread"] }
+              "scope": { "enum": ["global", "project", "thread"] },
+              "placement": { "description": "\"sidebar\" adds the panel to the activity bar's views.", "enum": ["sidebar"] }
             }
           }
         },

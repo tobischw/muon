@@ -130,6 +130,7 @@ export const UI_SETTINGS = {
   collapseRevisions: "chat.collapseRevisions",
   groupRepeatedTools: "chat.groupRepeatedTools",
   previewAssociations: "preview.associations",
+  activityBar: "workspace.activityBar",
 } as const;
 
 /** Whether to show OS notifications. On until settings load. */

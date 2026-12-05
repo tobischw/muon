@@ -6,6 +6,7 @@ import {
   type DockviewApi,
   type DockviewDidDropEvent,
   type DockviewReadyEvent,
+  type IDockviewPanel,
 } from "dockview-react";
 import "dockview-react/dist/styles/dockview.css";
 import "./dock-theme.css";
@@ -19,9 +20,12 @@ import { loadLayout, saveLayout } from "./layout-storage";
 import { PanelTab } from "./PanelTab";
 import { PANEL_COMPONENTS } from "./panels/registry";
 import { keepPinnedFirst } from "./pinned-tabs";
-import { paramsOf, placePanel } from "./placement";
+import { findPanel, paramsOf, placePanel } from "./placement";
 import { isGone } from "./close-deleted";
 import { sanitizeLayout } from "./sanitize-layout";
+import { ActivityBar } from "./sidebar/ActivityBar";
+import { useActivityBarOn } from "./sidebar/setting";
+import { adoptSidebar, followFocus, syncSidebarChrome } from "./sidebar/sidebar-group";
 import { trackFocus, useTabs, type TopTab } from "./tabs-store";
 import { Watermark } from "./Watermark";
 
@@ -38,6 +42,9 @@ interface WorkspaceProps {
 export function Workspace({ tab, shown }: WorkspaceProps) {
   const [dock, setDock] = useState<DockviewApi | null>(null);
   const frameRef = useRef<HTMLDivElement>(null);
+  // Project tabs only: a detached tab holds one panel, with nothing to switch between.
+  const barProject = useActivityBarOn() && tab.kind === "project" ? tab.projectId : null;
+  const activityBar = barProject !== null;
 
   // dockview keeps one instance across React's StrictMode remount and calls onReady only
   // once, so onReady just restores the layout; registration and listeners live in an
@@ -75,6 +82,16 @@ export function Workspace({ tab, shown }: WorkspaceProps) {
     };
   }, [dock, tab.id]);
 
+  useEffect(() => {
+    if (!dock) return;
+    if (activityBar) adoptSidebar(dock);
+    syncSidebarChrome(dock, activityBar);
+    if (!activityBar) return;
+    // A sidebar made later (the first click after its last view was dragged out) is marked too.
+    const subscriptions = [dock.onDidLayoutChange(() => syncSidebarChrome(dock, true)), dock.onDidActivePanelChange((e) => followFocus(e.panel))];
+    return () => subscriptions.forEach((s) => s.dispose());
+  }, [dock, activityBar]);
+
   // Hidden, the dock skips resizes. Catch up before it shows, not a frame later; a no-op when the
   // size is unchanged.
   useLayoutEffect(() => {
@@ -82,21 +99,26 @@ export function Workspace({ tab, shown }: WorkspaceProps) {
     if (dock && shown && frame) dock.layout(frame.clientWidth, frame.clientHeight);
   }, [dock, shown]);
 
+  // The bar comes and goes beside the dock, never around it: re-parenting the dock would remount
+  // every panel and reload extension frames.
   return (
-    <div ref={frameRef} className="muon-dock h-full">
-      <DockShownContext value={shown}>
-        <DockviewReact
-          key={tab.id}
-          theme={themeLight}
-          components={PANEL_COMPONENTS}
-          tabComponents={TAB_COMPONENTS}
-          watermarkComponent={Watermark}
-          leftHeaderActionsComponent={GroupNewThread}
-          rightHeaderActionsComponent={GroupPanelsMenu}
-          onReady={onReady}
-          onDidDrop={onDidDrop}
-        />
-      </DockShownContext>
+    <div className="flex h-full">
+      {barProject && <ActivityBar dock={dock} projectId={barProject} />}
+      <div ref={frameRef} className="muon-dock h-full min-w-0 flex-1">
+        <DockShownContext value={shown}>
+          <DockviewReact
+            key={tab.id}
+            theme={themeLight}
+            components={PANEL_COMPONENTS}
+            tabComponents={TAB_COMPONENTS}
+            watermarkComponent={Watermark}
+            leftHeaderActionsComponent={GroupNewThread}
+            rightHeaderActionsComponent={GroupPanelsMenu}
+            onReady={onReady}
+            onDidDrop={onDidDrop}
+          />
+        </DockShownContext>
+      </div>
     </div>
   );
 }
@@ -118,15 +140,27 @@ function restore(api: DockviewApi, tab: TopTab) {
   else applyProjectLayout(api, useTabs.getState().activeAgent[tab.id] ?? null);
 }
 
-/** A tree item dropped in the dock opens exactly where it landed. */
+/** A tree item or activity bar icon dropped in the dock opens exactly where it landed. */
 function onDidDrop(e: DockviewDidDropEvent) {
   const spec = e.nativeEvent instanceof DragEvent ? readPanelDrag(e.nativeEvent.dataTransfer) : null;
   if (!spec) return;
   const direction = positionToDirection(e.position);
+  const existing = findPanel(e.api, spec);
+  if (existing) {
+    moveDropped(e, existing, direction === "within" ? "right" : direction);
+    return;
+  }
   placePanel(e.api, spec, {
     keep: true,
     position: e.group
       ? { referenceGroup: e.group, direction, index: e.index }
       : { direction: direction === "within" ? "right" : direction },
   });
+}
+
+/** Already open, it moves there rather than only being focused where it was. */
+function moveDropped(e: DockviewDidDropEvent, panel: IDockviewPanel, edge: "left" | "right" | "above" | "below") {
+  if (e.group) panel.api.moveTo({ group: e.group, position: e.position, index: e.index });
+  else panel.api.moveTo({ group: e.api.addGroup({ direction: edge }) });
+  panel.api.setActive();
 }

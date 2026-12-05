@@ -75,7 +75,8 @@
         "title": "Pull request",
         "icon": "lucide:git-pull-request",
         "entry": "panel.html",
-        "scope": "thread"
+        "scope": "thread",
+        "placement": "sidebar"
       }
     ]
   }

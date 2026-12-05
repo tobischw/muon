@@ -1,0 +1,45 @@
+// What the activity bar renders: its views in the user's order, the dock's sidebar state, badges.
+import { useEffect, useMemo, useState } from "react";
+import type { DockviewApi } from "dockview-react";
+import { useExtensions } from "@/features/extensions/store";
+import { isRunning, selectProcesses } from "@/features/processes/processes";
+import { useLoad } from "@/hooks/use-load";
+import { api } from "@/lib/api";
+import type { ProjectId } from "@/lib/protocol";
+import { selectNeedsYou, selectWorktreeVersion } from "@/store/agents";
+import { useAgents } from "@/store/agents-store";
+import { useActiveThreadId } from "../use-active-thread";
+import { NO_SIDEBAR, type SidebarState } from "./click";
+import { useActivityOrder } from "./order-store";
+import { readSidebar } from "./sidebar-group";
+import { orderViews, sidebarViews, viewBadges, type SidebarView, type ViewBadge } from "./views";
+
+export function useSidebarViews(): SidebarView[] {
+  const panels = useExtensions((s) => s.contributions?.panels);
+  const order = useActivityOrder((s) => s.order);
+  return useMemo(() => orderViews(sidebarViews(panels ?? []), order), [panels, order]);
+}
+
+/** The sidebar as the dock has it, following drags, clicks and tab switches. */
+export function useSidebarState(dock: DockviewApi | null): SidebarState {
+  const [state, setState] = useState(NO_SIDEBAR);
+  useEffect(() => {
+    if (!dock) return;
+    const update = () => setState(readSidebar(dock));
+    update();
+    // Hiding or showing a group is a layout change too.
+    const subscriptions = [dock.onDidLayoutChange(update), dock.onDidActivePanelChange(update)];
+    return () => subscriptions.forEach((s) => s.dispose());
+  }, [dock]);
+  return state;
+}
+
+export function useViewBadges(projectId: ProjectId): Record<string, ViewBadge> {
+  const threadId = useActiveThreadId();
+  const waiting = useAgents((s) => selectNeedsYou(s, projectId).length);
+  const running = useAgents((s) => selectProcesses(s, { threadId, projectId }).filter(isRunning).length);
+  const version = useAgents((s) => (threadId ? selectWorktreeVersion(s, threadId) : 0));
+  const changes = useLoad(threadId ? `${threadId}:${version}` : null, () => api.listChanges(threadId!));
+  const changed = threadId && changes.status === "ready" ? changes.data.length : 0;
+  return useMemo(() => viewBadges({ waiting, changed, running }), [waiting, changed, running]);
+}

@@ -8,6 +8,8 @@ import { activeDock, mountedDocks, withDock } from "./dock-registry";
 import { layoutHasPanel } from "./layout-storage";
 import { panelTitle, type FileTarget, type PanelParams, type PanelSpec } from "./panels";
 import { paramsOf, placePanel, type OpenOptions } from "./placement";
+import { activityBarOn } from "./sidebar/setting";
+import { revealView, toggleSidebar } from "./sidebar/sidebar-group";
 import { projectOf, projectTabId, trackFocus, useTabs } from "./tabs-store";
 
 /** Opens a panel in the active top-level tab. */
@@ -79,15 +81,39 @@ export function openProjectThread(projectId: ProjectId, threadId: AgentId): void
   withDock(tabId, (api) => placePanel(api, { kind: "agent", agentId: threadId }, { keep: true }));
 }
 
+/**
+ * Shows one of the activity bar's views. With the bar on, in a project tab, that's in the sidebar,
+ * or where it was dragged to; otherwise wherever it opens without the bar.
+ */
+export function openView(spec: PanelSpec): void {
+  const tabs = useTabs.getState();
+  const tab = tabs.tabs.find((t) => t.id === tabs.activeTabId);
+  if (tab?.kind !== "project" || !activityBarOn()) {
+    openPanel(spec);
+    return;
+  }
+  withDock(tab.id, (api) => {
+    revealView(api, spec);
+    trackFocus(tab.id, spec);
+  });
+}
+
+/** ⌘B: hides or shows the active project tab's sidebar. */
+export function toggleActiveSidebar(): void {
+  const dock = activeDock();
+  const tab = useTabs.getState().tabs.find((t) => t.id === dock?.tabId);
+  if (dock && tab?.kind === "project" && activityBarOn()) toggleSidebar(dock.api);
+}
+
 /** ⌘P: shows the file tree and focuses its filter. */
 export function findFile(): void {
-  openPanel({ kind: "fileTree" });
+  openView({ kind: "fileTree" });
   useFocus.getState().focusInput("fileFilter");
 }
 
 /** ⌘⇧F: shows code search and focuses it. */
 export function searchCode(): void {
-  openPanel({ kind: "search" });
+  openView({ kind: "search" });
   useFocus.getState().focusInput("codeSearch");
 }
 

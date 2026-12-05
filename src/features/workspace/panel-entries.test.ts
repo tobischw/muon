@@ -15,6 +15,7 @@ const panel = (extensionId: string, id: string, title: string, scope: PanelContr
   icon: "lucide:kanban",
   entry: `muon-ext://${extensionId}/index.html`,
   scope,
+  placement: null,
 });
 
 const extension = (id: string, displayName: string, enabledGlobally = true) =>

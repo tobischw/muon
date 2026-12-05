@@ -2121,6 +2121,14 @@ pub enum PanelScope {
     Thread,
 }
 
+/// Where a panel belongs in the workspace, besides wherever the user drags it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PanelPlacement {
+    /// One of the activity bar's views, shown in the primary sidebar.
+    Sidebar,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PanelContribution {
@@ -2132,6 +2140,7 @@ pub struct PanelContribution {
     /// A `muon-ext:` URL.
     pub entry: String,
     pub scope: PanelScope,
+    pub placement: Option<PanelPlacement>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
