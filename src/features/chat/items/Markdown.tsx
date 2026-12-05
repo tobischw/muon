@@ -6,18 +6,18 @@ import { DiffBlock } from "@/features/diffs/DiffBlock";
 import { MermaidDiagram } from "@/features/mermaid/MermaidDiagram";
 import { citationTitle } from "./citations";
 import { markdownBlocks } from "./markdown-blocks";
-import { NO_FILES, isImagePath, resolveFileRef, splitFileRefs } from "./media/file-refs";
+import { isImagePath, resolveFileRef, splitFileRefs } from "./media/file-refs";
 import { FileLink } from "./media/FileLink";
 import { ImageStrip } from "./media/ImageStrip";
 import { LinkedChildren } from "./media/LinkedChildren";
-import { useFileIndex, useWorktreeAgent } from "./media/worktree";
+import { useWorktreeAgent, useWorktreeFiles } from "./media/worktree";
 
 type HastElement = NonNullable<ExtraProps["node"]>;
 
 /** A paragraph with linked file paths, followed by previews of the images it names. */
 function Paragraph({ node, children, ...props }: ComponentProps<"p"> & ExtraProps) {
   const agentId = useWorktreeAgent();
-  const files = useFileIndex(agentId) ?? NO_FILES;
+  const files = useWorktreeFiles();
   const images = node
     ? [...new Set(splitFileRefs(textOf(node), files).flatMap(({ ref }) => (ref && isImagePath(ref.path) ? [ref.path] : [])))]
     : [];
@@ -32,7 +32,7 @@ function Paragraph({ node, children, ...props }: ComponentProps<"p"> & ExtraProp
 
 /** Inline code that is exactly a file path or artifact (optionally with a line) links to it. */
 function Code({ node: _node, children, ...props }: ComponentProps<"code"> & ExtraProps) {
-  const files = useFileIndex(useWorktreeAgent()) ?? NO_FILES;
+  const files = useWorktreeFiles();
   const code = <code {...props}>{children}</code>;
   // Fenced blocks carry a trailing newline (and usually a language class); leave them be.
   if (props.className || typeof children !== "string" || children.includes("\n")) return code;

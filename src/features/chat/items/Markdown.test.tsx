@@ -8,6 +8,7 @@ vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => new Promise(() => {})) }));
 
 const { Markdown } = await import("./Markdown");
+const { WorktreeFilesContext } = await import("./media/worktree");
 
 /**
  * Tags and text, leaving out attributes, the frames (`div`s: the container, tables' scroll frame)
@@ -29,5 +30,16 @@ describe("Markdown", () => {
     );
     const blocks = renderToStaticMarkup(<Markdown text={text} />);
     expect(shape(blocks)).toBe(shape(whole));
+  });
+
+  it("links paths to the worktree files its view provides", () => {
+    const text = "Changed `src/lib/parse.ts` and src/lib/parse.ts, not `src/lib/gone.ts`.";
+    const html = renderToStaticMarkup(
+      <WorktreeFilesContext value={new Set(["src/lib/parse.ts"])}>
+        <Markdown text={text} />
+      </WorktreeFilesContext>,
+    );
+    expect(html.match(/role="link"/g)).toHaveLength(2);
+    expect(renderToStaticMarkup(<Markdown text={text} />)).not.toContain('role="link"');
   });
 });

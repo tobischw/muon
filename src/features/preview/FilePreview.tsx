@@ -13,6 +13,7 @@ import { ArtifactBadge } from "@/features/artifacts/ArtifactBadge";
 import { artifactLabel } from "@/features/artifacts/kind";
 import { Loaded } from "@/features/artifacts/Loaded";
 import { Markdown } from "@/features/chat/items/Markdown";
+import { WorktreeFiles } from "@/features/chat/items/media/WorktreeFiles";
 import { TranscriptAgentContext } from "@/features/chat/transcript-agent";
 import { CodeView } from "@/features/inspector/monaco";
 import { MermaidCanvas } from "@/features/mermaid/MermaidCanvas";
@@ -57,7 +58,9 @@ export function FilePreview(props: FilePreviewProps) {
   // Keyed so a host that reuses the view for another file starts fresh.
   return (
     <TranscriptAgentContext value={props.agentId}>
-      <PreviewPane key={`${props.agentId}\0${props.path}`} {...props} />
+      <WorktreeFiles agentId={props.agentId}>
+        <PreviewPane key={`${props.agentId}\0${props.path}`} {...props} />
+      </WorktreeFiles>
     </TranscriptAgentContext>
   );
 }

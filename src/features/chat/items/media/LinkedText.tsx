@@ -1,6 +1,6 @@
-import { NO_FILES, splitFileRefs } from "./file-refs";
+import { splitFileRefs } from "./file-refs";
 import { FileLink } from "./FileLink";
-import { useFileIndex, useWorktreeAgent } from "./worktree";
+import { useWorktreeFiles } from "./worktree";
 
 interface LinkedTextProps {
   text: string;
@@ -13,7 +13,7 @@ interface LinkedTextProps {
 
 /** Plain text with paths to worktree files and artifacts turned into links. */
 export function LinkedText({ text, quiet }: LinkedTextProps) {
-  const files = useFileIndex(useWorktreeAgent()) ?? NO_FILES;
+  const files = useWorktreeFiles();
   return splitFileRefs(text, files).map(({ text, ref }, i) =>
     ref ? (
       <FileLink key={i} fileRef={ref} className={quiet ? "no-underline hover:underline" : undefined}>

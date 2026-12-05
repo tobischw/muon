@@ -9,6 +9,7 @@ import { PinnedWidgets } from "@/features/widgets/PinnedWidgets";
 import { DoneBanner } from "./DoneBanner";
 import { FileDropZone } from "./attachments/FileDropZone";
 import { DonePrompt } from "./DonePrompt";
+import { WorktreeFiles } from "./items/media/WorktreeFiles";
 import { SubagentComposer } from "./SubagentComposer";
 import { ThreadComposer } from "./ThreadComposer";
 import { TranscriptAgentContext } from "./transcript-agent";
@@ -33,23 +34,26 @@ const AgentViewOf = memo(function AgentViewOf({ agent, onSent }: { agent: AgentS
   if (isPendingSchedule(agent)) return <SchedulePlan agent={agent} />;
 
   const view = (
-    <main className="relative flex h-full min-h-0 flex-col">
-      <DoneBanner rootId={agent.info.rootId} />
-      <PinnedWidgets agent={agent} />
-      <RunningBar threadId={agent.info.rootId} />
-      <TranscriptAgentContext value={agentId}>
-        <Transcript agent={agent} />
-      </TranscriptAgentContext>
-      <TaskDock agent={agent} />
-      {agent.info.kind === "subagent" ? (
-        <SubagentComposer agent={agent} />
-      ) : (
-        <>
-          <DonePrompt agent={agent} />
-          <ThreadComposer agent={agent} onSent={onSent} />
-        </>
-      )}
-    </main>
+    // Every linked path in the view resolves against the same files.
+    <WorktreeFiles agentId={agentId}>
+      <main className="relative flex h-full min-h-0 flex-col">
+        <DoneBanner rootId={agent.info.rootId} />
+        <PinnedWidgets agent={agent} />
+        <RunningBar threadId={agent.info.rootId} />
+        <TranscriptAgentContext value={agentId}>
+          <Transcript agent={agent} />
+        </TranscriptAgentContext>
+        <TaskDock agent={agent} />
+        {agent.info.kind === "subagent" ? (
+          <SubagentComposer agent={agent} />
+        ) : (
+          <>
+            <DonePrompt agent={agent} />
+            <ThreadComposer agent={agent} onSent={onSent} />
+          </>
+        )}
+      </main>
+    </WorktreeFiles>
   );
   // Files can be attached to messages to threads, not subagents.
   return agent.info.kind === "subagent" ? (
