@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="#tour">Tour</a> &middot; <a href="#how-it-works">How it works</a> &middot; <a href="#get-started">Get started</a> &middot; <a href="#architecture">Architecture</a> &middot; <a href="#docs">Docs</a>
+  <a href="https://github.com/tobischw/muon/releases/latest"><b>Download for macOS</b></a> &middot; <a href="#tour">Tour</a> &middot; <a href="#how-it-works">How it works</a> &middot; <a href="#get-started">Get started</a> &middot; <a href="#architecture">Architecture</a> &middot; <a href="#docs">Docs</a>
 </p>
 
 <p align="center">
@@ -99,7 +99,9 @@ Run threads on your machine or on remote `muon-runner` hosts from the same windo
 
 ## Get started
 
-Install Rust, Node.js, pnpm, and the [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/).
+[Download the latest release](https://github.com/tobischw/muon/releases/latest) for macOS on Apple Silicon. Open the `.dmg` and drag Muon to Applications.
+
+To build from source, install Rust, Node.js, pnpm, and the [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/).
 
 ```sh
 pnpm install
