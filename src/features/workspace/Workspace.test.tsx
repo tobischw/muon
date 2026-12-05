@@ -3,7 +3,10 @@ import { StrictMode } from "react";
 import { render, waitFor } from "@testing-library/react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { mountedDocks } from "./dock-registry";
+import { panelKey, type PanelSpec } from "./panels";
 import { paramsOf, placePanel } from "./placement";
+import { readSidebar, showView, sidebarGroup } from "./sidebar/sidebar-group";
+import { barItems, defaultViews } from "./sidebar/views";
 import { Workspace } from "./Workspace";
 
 // Panel contents are irrelevant here and would reach for Tauri.
@@ -48,5 +51,28 @@ describe("Workspace", () => {
     // A tab dropped ahead of a pinned one goes back behind it.
     a.api.moveTo({ index: 0 });
     await waitFor(() => expect(strip().slice(0, 2)).toEqual([b.id, a.id]));
+  });
+
+  it("gives a panel moved into the sidebar its icon on the activity bar, and takes it away again", async () => {
+    render(<Workspace tab={{ id: "project:p3", kind: "project", projectId: "p3" }} shown />);
+    await waitFor(() => expect(mountedDocks().has("project:p3")).toBe(true));
+    const api = mountedDocks().get("project:p3")!;
+    const icons = () => barItems(defaultViews([]), readSidebar(api).panels).map((item) => item.key);
+    const diff: PanelSpec = { kind: "diff", agentId: "t", path: "a" };
+
+    const panel = placePanel(api, diff, { keep: true });
+    expect(panel.group).not.toBe(sidebarGroup(api));
+    expect(icons()).not.toContain(panelKey(diff));
+
+    // A tab dragged into the sidebar group, as dockview moves it.
+    panel.api.moveTo({ group: sidebarGroup(api)! });
+    expect(icons()).toContain(panelKey(diff));
+
+    // Dragged back out: no icon. Dropped on the bar: in the sidebar again, in front.
+    panel.api.moveTo({ group: api.groups.find((g) => g !== sidebarGroup(api))! });
+    expect(icons()).not.toContain(panelKey(diff));
+    showView(api, diff);
+    expect(panel.group).toBe(sidebarGroup(api));
+    expect(readSidebar(api).front).toBe(panelKey(diff));
   });
 });

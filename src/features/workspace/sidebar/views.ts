@@ -87,6 +87,14 @@ export function reorder(keys: readonly string[], moved: string, target: string):
   return rest;
 }
 
+/** `keys` with `key` put just before `before`, or last without one: a panel dropped on the bar. */
+export function insertBefore(keys: readonly string[], key: string, before: string | null): string[] {
+  const rest = keys.filter((k) => k !== key);
+  const at = before === null ? -1 : rest.indexOf(before);
+  rest.splice(at < 0 ? rest.length : at, 0, key);
+  return rest;
+}
+
 export type BadgeTone = "waiting" | "working" | "idle";
 
 export interface ViewBadge {

@@ -13,12 +13,25 @@ import { useTabs } from "../tabs-store";
 import { inSidebar, isShown, type SidebarState } from "./click";
 import { useActivityOrder } from "./order-store";
 import { PAGE_BUTTONS, type PageButton } from "./page-buttons";
-import { clickView } from "./sidebar-group";
+import { panelKey } from "../panels";
+import { carriesPanel, clickView, droppedPanel, showView } from "./sidebar-group";
 import { useBarItems, useSidebarState, useViewBadges } from "./use-sidebar";
 import type { BarItem, ViewBadge } from "./views";
 
 /** Carries the dragged icon's key, for reordering within the bar. */
 const VIEW_DRAG = "application/x-muon-activity-view";
+/** A drop past the last icon. */
+const END = "";
+
+/**
+ * The line on the side a drag over `key` would land. Reordering: above when moving up, below when
+ * moving down. A panel coming in: above, since it goes before the icon.
+ */
+function markerFor(key: string, over: string | null, dragging: string | null, keys: readonly string[]): "above" | "below" | null {
+  if (over !== key || dragging === key) return null;
+  if (dragging === null) return "above";
+  return keys.indexOf(dragging) > keys.indexOf(key) ? "above" : "below";
+}
 
 /** Every icon of the bar: a small square that hugs the icon, well rounded. */
 const BAR_BUTTON = "relative grid size-8 place-items-center rounded-[10px] transition-colors hover:bg-background/70 hover:text-foreground";
@@ -38,37 +51,64 @@ const BADGE_TONE: Record<ViewBadge["tone"], string> = {
  * The strip of icons at the left of a project's dock: one per panel in the sidebar group, plus the
  * default views that aren't open anywhere. Clicking one shows it in the sidebar, clicking the
  * shown one hides the sidebar. Icons drag to reorder, or onto the dock to move the panel there,
- * which takes its icon off the bar. Extensions and Settings sit fixed at the foot.
+ * which takes its icon off the bar; a panel or tree item dropped on the bar moves into the sidebar,
+ * its icon where it was dropped. Extensions and Settings sit fixed at the foot.
  */
 export function ActivityBar({ dock, projectId }: { dock: DockviewApi | null; projectId: ProjectId }) {
   const state = useSidebarState(dock);
   const views = useBarItems(state);
   const badges = useViewBadges(projectId);
-  const move = useActivityOrder((s) => s.move);
+  const { move, place } = useActivityOrder();
+  /** The bar's own icon being dragged, to reorder. */
   const [dragging, setDragging] = useState<string | null>(null);
+  /** Where a drag would land: before this icon, or (END) after the last. */
   const [over, setOver] = useState<string | null>(null);
   const keys = views.map((v) => v.key);
+  const incoming = (e: DragEvent) => !e.dataTransfer.types.includes(VIEW_DRAG) && carriesPanel(e.dataTransfer);
+
+  const dragOver = (e: DragEvent, target: string) => {
+    if (!e.dataTransfer.types.includes(VIEW_DRAG) && !incoming(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setOver(target);
+  };
 
   const drop = (e: DragEvent, target: string) => {
-    const moved = e.dataTransfer.getData(VIEW_DRAG);
     setOver(null);
-    if (!moved) return;
+    const moved = e.dataTransfer.getData(VIEW_DRAG);
+    if (moved) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (target !== END) move(keys, moved, target);
+      return;
+    }
+    const spec = dock && droppedPanel(dock, e.dataTransfer);
+    if (!dock || !spec) return;
     e.preventDefault();
-    move(keys, moved, target);
+    e.stopPropagation();
+    showView(dock, spec);
+    place(keys, panelKey(spec), target === END ? null : target);
   };
 
   return (
     // Its own provider, so the bar works wherever a dock is mounted.
     <TooltipProvider>
-      <nav aria-label="Views" className="flex h-full w-14 shrink-0 flex-col items-center gap-2.5 py-2.5">
+      <nav
+        aria-label="Views"
+        onDragOver={(e) => dragOver(e, END)}
+        onDragLeave={(e) => {
+          if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setOver(null);
+        }}
+        onDrop={(e) => drop(e, END)}
+        className="flex h-full w-14 shrink-0 flex-col items-center gap-2.5 py-2.5"
+      >
         {views.map((view) => (
           <ViewButton
             key={view.key}
             view={view}
             state={state}
             badge={badges[view.key]}
-            // A line on the side the icon would land: above when moving up, below when moving down.
-            marker={over === view.key && dragging && dragging !== view.key ? (keys.indexOf(dragging) > keys.indexOf(view.key) ? "above" : "below") : null}
+            marker={markerFor(view.key, over, dragging, keys)}
             onClick={() => dock && clickView(dock, view.spec)}
             onDragStart={(e) => {
               startPanelDrag(e, view.spec);
@@ -79,14 +119,11 @@ export function ActivityBar({ dock, projectId }: { dock: DockviewApi | null; pro
               setDragging(null);
               setOver(null);
             }}
-            onDragOver={(e) => {
-              if (!e.dataTransfer.types.includes(VIEW_DRAG)) return;
-              e.preventDefault();
-              setOver(view.key);
-            }}
+            onDragOver={(e) => dragOver(e, view.key)}
             onDrop={(e) => drop(e, view.key)}
           />
         ))}
+        {over === END && dragging === null && <span aria-hidden className="h-0.5 w-6 shrink-0 rounded-full bg-foreground" />}
         <div className="mt-auto flex flex-col items-center gap-2">
           {PAGE_BUTTONS.map((button) => (
             <PageButtonView key={button.tabId} button={button} />

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PanelContribution } from "@/lib/protocol";
 import { panelKey, type PanelSpec } from "../panels";
-import { barItems, defaultViews, orderItems, reorder, viewBadges, type DockPanel } from "./views";
+import { barItems, defaultViews, insertBefore, orderItems, reorder, viewBadges, type DockPanel } from "./views";
 
 const contribution = (id: string, title: string, placement: PanelContribution["placement"]): PanelContribution => ({
   extensionId: "acme.tools",
@@ -99,6 +99,18 @@ describe("reorder", () => {
   it("changes nothing for a drop on itself or an unknown key", () => {
     expect(reorder(order, "b", "b")).toEqual(order);
     expect(reorder(order, "x", "b")).toEqual(order);
+  });
+});
+
+describe("insertBefore", () => {
+  it("puts a dropped panel before the icon it landed on, or last", () => {
+    expect(insertBefore(["a", "b", "c"], "x", "b")).toEqual(["a", "x", "b", "c"]);
+    expect(insertBefore(["a", "b"], "x", null)).toEqual(["a", "b", "x"]);
+    expect(insertBefore(["a", "b"], "x", "gone")).toEqual(["a", "b", "x"]);
+  });
+
+  it("moves a key the bar already has instead of repeating it", () => {
+    expect(insertBefore(["a", "x", "b"], "x", "a")).toEqual(["x", "a", "b"]);
   });
 });
 
