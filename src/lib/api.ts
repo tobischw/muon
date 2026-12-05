@@ -47,6 +47,8 @@ import type {
   ProcessLog,
   Project,
   ProjectId,
+  RunnerId,
+  RunnerSummary,
   ProviderLimits,
   ProviderSummary,
   ScheduleEdit,
@@ -128,7 +130,9 @@ export const api = {
     attachments: AttachmentUpload[] = [],
     shareWith: string[] = [],
     focusFile: string | null = null,
-  ) => invoke<AgentId>("create_thread", { projectId, prompt, options, attachments, shareWith, focusFile }),
+    /** The runner to run on; absent for the default target (`runners.defaultTarget`). */
+    target: RunnerId | null = null,
+  ) => invoke<AgentId>("create_thread", { projectId, prompt, options, attachments, shareWith, focusFile, target }),
   /**
    * Sends a message. While the agent works, `steer` (default) delivers it at its next step and
    * `queue` delivers it as a new turn after the current one; both emit `messageQueued` first.
@@ -195,8 +199,8 @@ export const api = {
 
   // Scheduled threads (docs/scheduled-threads.md). Changes arrive as `scheduled`/`scheduleChanged`/… agent events.
   /** Creates a thread that waits for its trigger before running its prompt. */
-  scheduleThread: (projectId: ProjectId, request: ScheduleRequest) =>
-    invoke<AgentId>("schedule_thread", { projectId, request }),
+  scheduleThread: (projectId: ProjectId, request: ScheduleRequest, target: RunnerId | null = null) =>
+    invoke<AgentId>("schedule_thread", { projectId, request, target }),
   updateSchedule: (threadId: AgentId, edit: ScheduleEdit) => invoke<void>("update_schedule", { threadId, edit }),
   /** Deletes a scheduled thread that hasn't started (a `deleted` event follows). */
   cancelSchedule: (threadId: AgentId) => invoke<void>("cancel_schedule", { threadId }),
@@ -246,6 +250,17 @@ export const api = {
   setPreference: (key: string, value: JsonValue | null) => invoke<Preferences>("set_preference", { key, value }),
   /** Replace the whole file (from the JSON editor). Rejects with a message if it isn't valid JSON. */
   writePreferencesFile: (text: string) => invoke<Preferences>("write_preferences_file", { text }),
+
+  // Runners (docs/remote-runners.md). Status changes arrive as `runnerStatus` engine events.
+  /** Every runner, this computer's first. */
+  listRunners: () => invoke<RunnerSummary[]>("list_runners"),
+  /** Pairs with a runner; `token` is what `muon-runner pair` printed. Fails if it can't be reached or refuses it. */
+  addRunner: (name: string, url: string, token: string) => invoke<RunnerSummary>("add_runner", { name, url, token }),
+  /** Its threads leave this desktop (a `deleted` event each) but keep running there. */
+  removeRunner: (runnerId: RunnerId) => invoke<void>("remove_runner", { runnerId }),
+  runnerStatus: (runnerId: RunnerId) => invoke<RunnerSummary>("runner_status", { runnerId }),
+  /** Where new threads run unless told otherwise; `"local"` for this computer. */
+  setDefaultRunner: (runnerId: RunnerId) => invoke<void>("set_default_runner", { runnerId }),
 
   // Settings
   models: () => invoke<ModelInfo[]>("models"),

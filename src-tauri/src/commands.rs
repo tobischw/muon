@@ -1,17 +1,20 @@
-//! Tauri commands. Each is a thin call into the engine; errors become strings
-//! for the UI. Keep in sync with src/lib/api.ts.
+//! Tauri commands. Thread commands go through the hub to the thread's runner
+//! (docs/remote-runners.md); the rest call the local engine. Errors become
+//! strings for the UI. Keep in sync with src/lib/api.ts.
 
+use muon_core::Engine;
 use muon_core::protocol::{
-    AgentId, AgentOptions, ArtifactFile, AttachmentUpload, AutoGroupResult, ChangedFile,
-    CodeHookRegistration, ExtensionAgentCall, ExtensionCommandOutput, ExtensionDetail,
-    ExtensionList, ExtensionSummary, ExternalAgentSummary, FetchRequest, FetchResponse,
-    FileVersions, HookOutput, InstallPlan, InstallRequest, MarketplaceDetail, MarketplaceQuery,
-    MarketplaceRating, MarketplaceResults, MarketplaceSourceSummary, McpServerStatus, MessageMode,
-    ModelInfo, NewProject, PermissionDecision, Preferences, ProcessInfo, ProcessLog, Project,
-    ProjectContext, ProjectHookFileStatus, ProviderLimits, ProviderSummary, QuestionAnswer,
-    SearchHit, SearchOptions, Settings, Snapshot, StorageOp, TaskOp, ThreadFolder, UiContributions,
+    AgentId, AgentOptions, AttachmentUpload, AutoGroupResult, CodeHookRegistration,
+    ExtensionAgentCall, ExtensionCommandOutput, ExtensionDetail, ExtensionList, ExtensionSummary,
+    ExternalAgentSummary, FetchRequest, FetchResponse, HookOutput, InstallPlan, InstallRequest,
+    MarketplaceDetail, MarketplaceQuery, MarketplaceRating, MarketplaceResults,
+    MarketplaceSourceSummary, McpServerStatus, MessageMode, ModelInfo, NewProject,
+    PermissionDecision, Preferences, Project, ProjectContext, ProjectHookFileStatus,
+    ProviderLimits, ProviderSummary, QuestionAnswer, RunnerSummary, SearchOptions, Settings,
+    Snapshot, StorageOp, TaskOp, ThreadFolder, UiContributions,
 };
-use muon_core::{Engine, NewMessage, NewThread};
+use muon_core::runners::{Command, Hub};
+use serde_json::Value;
 use tauri::{State, Wry};
 
 type Result<T> = std::result::Result<T, String>;
@@ -33,6 +36,11 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         rebuild_project_context,
         update_project_context,
         snapshot,
+        list_runners,
+        add_runner,
+        remove_runner,
+        runner_status,
+        set_default_runner,
         create_thread,
         send_message,
         cancel_queued_message,
@@ -218,126 +226,171 @@ async fn update_project_context(
 }
 
 #[tauri::command]
-fn snapshot(engine: State<Engine>) -> Snapshot {
-    engine.snapshot_for_ui()
+fn snapshot(hub: State<Hub>) -> Snapshot {
+    hub.snapshot()
+}
+
+/// A thread command, run by the hub on the runner the thread is on.
+async fn on_runner(hub: &Hub, command: Command) -> Result<Value> {
+    hub.call(command).await.map_err(ui_error)
+}
+
+// ---- Runners (docs/remote-runners.md) -------------------------------------
+
+#[tauri::command]
+fn list_runners(hub: State<Hub>) -> Vec<RunnerSummary> {
+    hub.runners()
+}
+
+/// Pair with a runner; `token` is what `muon-runner pair` printed.
+#[tauri::command]
+async fn add_runner(
+    hub: State<'_, Hub>,
+    name: String,
+    url: String,
+    token: String,
+) -> Result<RunnerSummary> {
+    hub.add_runner(&name, &url, &token).await.map_err(ui_error)
+}
+
+/// Its threads leave this desktop but keep running there.
+#[tauri::command]
+async fn remove_runner(hub: State<'_, Hub>, runner_id: String) -> Result<()> {
+    hub.remove_runner(&runner_id).await.map_err(ui_error)
 }
 
 #[tauri::command]
+fn runner_status(hub: State<Hub>, runner_id: String) -> Result<RunnerSummary> {
+    hub.runner_status(&runner_id).map_err(ui_error)
+}
+
+/// Where new threads run unless told otherwise; `local` for this computer.
+#[tauri::command]
+fn set_default_runner(hub: State<Hub>, runner_id: String) -> Result<()> {
+    hub.set_default_runner(&runner_id).map_err(ui_error)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn create_thread(
-    engine: State<'_, Engine>,
+    hub: State<'_, Hub>,
     project_id: String,
     prompt: String,
     options: AgentOptions,
     attachments: Option<Vec<AttachmentUpload>>,
     share_with: Option<Vec<String>>,
     focus_file: Option<String>,
-) -> Result<AgentId> {
-    let thread = NewThread {
+    target: Option<String>,
+) -> Result<Value> {
+    let command = Command::CreateThread {
         project_id,
         prompt,
         options,
         attachments: attachments.unwrap_or_default(),
         share_with: share_with.unwrap_or_default(),
         focus_file,
+        base: None,
     };
-    engine.create_thread(thread).await.map_err(ui_error)
+    hub.call_on(target.as_deref(), command)
+        .await
+        .map_err(ui_error)
 }
 
 /// `mode` decides what happens while the agent works: steer (default) or queue.
 /// Async so saving large attachments doesn't block the main thread.
 #[tauri::command]
 async fn send_message(
-    engine: State<'_, Engine>,
+    hub: State<'_, Hub>,
     agent_id: String,
     text: String,
     mode: Option<MessageMode>,
     attachments: Option<Vec<AttachmentUpload>>,
     share_with: Option<Vec<String>>,
     focus_file: Option<String>,
-) -> Result<()> {
-    let message = NewMessage {
+) -> Result<Value> {
+    let command = Command::SendMessage {
+        agent_id,
         text,
         mode: mode.unwrap_or(MessageMode::Steer),
         attachments: attachments.unwrap_or_default(),
         share_with: share_with.unwrap_or_default(),
         focus_file,
     };
-    engine.send_message(&agent_id, message).map_err(ui_error)
+    on_runner(&hub, command).await
 }
 
 #[tauri::command]
-fn cancel_queued_message(
-    engine: State<Engine>,
+async fn cancel_queued_message(
+    hub: State<'_, Hub>,
     agent_id: String,
     message_id: String,
-) -> Result<()> {
-    engine
-        .cancel_queued_message(&agent_id, &message_id)
-        .map_err(ui_error)
+) -> Result<Value> {
+    on_runner(
+        &hub,
+        Command::CancelQueuedMessage {
+            agent_id,
+            message_id,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
-async fn retry_turn(engine: State<'_, Engine>, agent_id: String) -> Result<()> {
-    engine.retry_turn(&agent_id).await.map_err(ui_error)
+async fn retry_turn(hub: State<'_, Hub>, agent_id: String) -> Result<Value> {
+    on_runner(&hub, Command::RetryTurn { agent_id }).await
 }
 
 #[tauri::command]
 async fn configure_agent(
-    engine: State<'_, Engine>,
+    hub: State<'_, Hub>,
     agent_id: String,
     options: AgentOptions,
-) -> Result<()> {
-    engine.configure(&agent_id, options).await.map_err(ui_error)
+) -> Result<Value> {
+    on_runner(&hub, Command::Configure { agent_id, options }).await
 }
 
 #[tauri::command]
-fn cancel_agent(engine: State<Engine>, agent_id: String) -> Result<()> {
-    engine.cancel(&agent_id).map_err(ui_error)
+async fn cancel_agent(hub: State<'_, Hub>, agent_id: String) -> Result<Value> {
+    on_runner(&hub, Command::Cancel { agent_id }).await
 }
 
 #[tauri::command]
-async fn archive_thread(engine: State<'_, Engine>, agent_id: String, archived: bool) -> Result<()> {
-    engine
-        .archive_thread(&agent_id, archived)
-        .await
-        .map_err(ui_error)
+async fn archive_thread(hub: State<'_, Hub>, agent_id: String, archived: bool) -> Result<Value> {
+    on_runner(&hub, Command::Archive { agent_id, archived }).await
 }
 
 #[tauri::command]
-async fn delete_thread(engine: State<'_, Engine>, agent_id: String) -> Result<()> {
-    engine.delete_thread(&agent_id).await.map_err(ui_error)
+async fn delete_thread(hub: State<'_, Hub>, agent_id: String) -> Result<Value> {
+    on_runner(&hub, Command::Delete { agent_id }).await
 }
 
 #[tauri::command]
-fn list_processes(engine: State<Engine>, thread_id: Option<AgentId>) -> Vec<ProcessInfo> {
-    engine.list_processes(thread_id.as_deref())
+async fn list_processes(hub: State<'_, Hub>, thread_id: Option<AgentId>) -> Result<Value> {
+    on_runner(&hub, Command::ListProcesses { thread_id }).await
 }
 
 #[tauri::command]
-fn process_output(engine: State<Engine>, process_id: String) -> Result<ProcessLog> {
-    engine.process_output(&process_id).map_err(ui_error)
+async fn process_output(hub: State<'_, Hub>, process_id: String) -> Result<Value> {
+    on_runner(&hub, Command::ProcessOutput { process_id }).await
 }
 
 #[tauri::command]
-async fn stop_process(engine: State<'_, Engine>, process_id: String) -> Result<()> {
-    engine.stop_process(&process_id).await.map_err(ui_error)
+async fn stop_process(hub: State<'_, Hub>, process_id: String) -> Result<Value> {
+    on_runner(&hub, Command::StopProcess { process_id }).await
 }
 
 #[tauri::command]
 async fn write_process_input(
-    engine: State<'_, Engine>,
+    hub: State<'_, Hub>,
     process_id: String,
     text: String,
-) -> Result<()> {
-    engine
-        .write_process_input(&process_id, &text)
-        .await
-        .map_err(ui_error)
+) -> Result<Value> {
+    on_runner(&hub, Command::WriteProcessInput { process_id, text }).await
 }
 
 #[tauri::command]
-async fn pin_thread(engine: State<'_, Engine>, agent_id: String, pinned: bool) -> Result<()> {
-    engine.pin_thread(&agent_id, pinned).await.map_err(ui_error)
+async fn pin_thread(hub: State<'_, Hub>, agent_id: String, pinned: bool) -> Result<Value> {
+    on_runner(&hub, Command::Pin { agent_id, pinned }).await
 }
 
 #[tauri::command]
@@ -396,14 +449,18 @@ async fn delete_folder(
 
 #[tauri::command]
 async fn move_thread_to_folder(
-    engine: State<'_, Engine>,
+    hub: State<'_, Hub>,
     agent_id: String,
     folder_id: Option<String>,
-) -> Result<()> {
-    engine
-        .move_thread_to_folder(&agent_id, folder_id.as_deref())
-        .await
-        .map_err(ui_error)
+) -> Result<Value> {
+    on_runner(
+        &hub,
+        Command::MoveToFolder {
+            agent_id,
+            folder_id,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
@@ -418,39 +475,46 @@ async fn auto_group_threads(
 }
 
 #[tauri::command]
-async fn rename_thread(engine: State<'_, Engine>, agent_id: String, title: String) -> Result<()> {
-    engine
-        .rename_thread(&agent_id, &title)
-        .await
-        .map_err(ui_error)
+async fn rename_thread(hub: State<'_, Hub>, agent_id: String, title: String) -> Result<Value> {
+    on_runner(&hub, Command::Rename { agent_id, title }).await
 }
 
 #[tauri::command]
-async fn fork_thread(engine: State<'_, Engine>, agent_id: String, turn: u32) -> Result<AgentId> {
-    engine.fork(&agent_id, turn).await.map_err(ui_error)
+async fn fork_thread(hub: State<'_, Hub>, agent_id: String, turn: u32) -> Result<Value> {
+    on_runner(&hub, Command::Fork { agent_id, turn }).await
 }
 
 #[tauri::command]
-fn resolve_permission(
-    engine: State<Engine>,
+async fn resolve_permission(
+    hub: State<'_, Hub>,
     request_id: String,
     decision: PermissionDecision,
-) -> Result<()> {
-    engine
-        .resolve_permission(&request_id, decision)
-        .map_err(ui_error)
+) -> Result<Value> {
+    on_runner(
+        &hub,
+        Command::ResolvePermission {
+            request_id,
+            decision,
+        },
+    )
+    .await
 }
 
 /// `answers: null` skips the questions.
 #[tauri::command]
-fn answer_question(
-    engine: State<Engine>,
+async fn answer_question(
+    hub: State<'_, Hub>,
     request_id: String,
     answers: Option<Vec<QuestionAnswer>>,
-) -> Result<()> {
-    engine
-        .answer_question(&request_id, answers)
-        .map_err(ui_error)
+) -> Result<Value> {
+    on_runner(
+        &hub,
+        Command::AnswerQuestion {
+            request_id,
+            answers,
+        },
+    )
+    .await
 }
 
 // ---- Scheduled threads (docs/scheduled-threads.md) ------------------------
@@ -458,196 +522,200 @@ fn answer_question(
 /// A thread that starts once `request.trigger` is met.
 #[tauri::command]
 async fn schedule_thread(
-    engine: State<'_, Engine>,
+    hub: State<'_, Hub>,
     project_id: String,
     request: muon_core::protocol::ScheduleRequest,
-) -> Result<AgentId> {
-    engine
-        .schedule_thread(&project_id, request)
+    target: Option<String>,
+) -> Result<Value> {
+    let command = Command::ScheduleThread {
+        project_id,
+        request,
+        base: None,
+    };
+    hub.call_on(target.as_deref(), command)
         .await
         .map_err(ui_error)
 }
 
 #[tauri::command]
 async fn update_schedule(
-    engine: State<'_, Engine>,
+    hub: State<'_, Hub>,
     thread_id: String,
     edit: muon_core::protocol::ScheduleEdit,
-) -> Result<()> {
-    engine
-        .update_schedule(&thread_id, edit)
-        .await
-        .map_err(ui_error)
+) -> Result<Value> {
+    on_runner(&hub, Command::UpdateSchedule { thread_id, edit }).await
 }
 
 /// Deletes a scheduled thread that hasn't started.
 #[tauri::command]
-async fn cancel_schedule(engine: State<'_, Engine>, thread_id: String) -> Result<()> {
-    engine.cancel_schedule(&thread_id).await.map_err(ui_error)
+async fn cancel_schedule(hub: State<'_, Hub>, thread_id: String) -> Result<Value> {
+    on_runner(&hub, Command::CancelSchedule { thread_id }).await
 }
 
 /// Starts a scheduled thread now, whatever it waits for.
 #[tauri::command]
-async fn run_now(engine: State<'_, Engine>, thread_id: String) -> Result<()> {
-    engine.run_now(&thread_id).await.map_err(ui_error)
+async fn run_now(hub: State<'_, Hub>, thread_id: String) -> Result<Value> {
+    on_runner(&hub, Command::RunNow { thread_id }).await
 }
 
 /// `edit: null` cancels an agent's proposal; an edit (maybe empty) confirms it.
 #[tauri::command]
 async fn resolve_schedule_proposal(
-    engine: State<'_, Engine>,
+    hub: State<'_, Hub>,
     proposal_id: String,
     edit: Option<muon_core::protocol::ScheduleEdit>,
-) -> Result<Option<AgentId>> {
-    engine
-        .resolve_schedule_proposal(&proposal_id, edit)
-        .await
-        .map_err(ui_error)
+) -> Result<Value> {
+    on_runner(&hub, Command::ResolveScheduleProposal { proposal_id, edit }).await
 }
 
 /// The user edited an agent's task list; the agent hears about it at its next step.
 #[tauri::command]
-fn edit_tasks(engine: State<Engine>, agent_id: String, ops: Vec<TaskOp>) -> Result<()> {
-    engine.edit_tasks(&agent_id, ops).map_err(ui_error)
+async fn edit_tasks(hub: State<'_, Hub>, agent_id: String, ops: Vec<TaskOp>) -> Result<Value> {
+    on_runner(&hub, Command::EditTasks { agent_id, ops }).await
 }
 
 #[tauri::command]
-fn submit_widget(
-    engine: State<Engine>,
+async fn submit_widget(
+    hub: State<'_, Hub>,
     agent_id: String,
     widget_id: String,
-    values: serde_json::Map<String, serde_json::Value>,
-) -> Result<()> {
-    engine
-        .submit_widget(&agent_id, &widget_id, values)
-        .map_err(ui_error)
+    values: serde_json::Map<String, Value>,
+) -> Result<Value> {
+    on_runner(
+        &hub,
+        Command::SubmitWidget {
+            agent_id,
+            widget_id,
+            values,
+        },
+    )
+    .await
 }
 
 /// The user dismissed a pinned widget; its agent hears about it at its next step.
 #[tauri::command]
-fn dismiss_widget(engine: State<Engine>, agent_id: String, widget_id: String) -> Result<()> {
-    engine
-        .dismiss_widget(&agent_id, &widget_id)
-        .map_err(ui_error)
+async fn dismiss_widget(hub: State<'_, Hub>, agent_id: String, widget_id: String) -> Result<Value> {
+    on_runner(
+        &hub,
+        Command::DismissWidget {
+            agent_id,
+            widget_id,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
 async fn run_widget_command(
-    engine: State<'_, Engine>,
+    hub: State<'_, Hub>,
     agent_id: String,
     widget_id: String,
     command: String,
-) -> Result<()> {
-    engine
-        .run_widget_command(&agent_id, &widget_id, &command)
-        .await
-        .map_err(ui_error)
+) -> Result<Value> {
+    on_runner(
+        &hub,
+        Command::RunWidgetCommand {
+            agent_id,
+            widget_id,
+            command,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
-async fn list_changes(engine: State<'_, Engine>, agent_id: String) -> Result<Vec<ChangedFile>> {
-    engine.changes(&agent_id).await.map_err(ui_error)
+async fn list_changes(hub: State<'_, Hub>, agent_id: String) -> Result<Value> {
+    on_runner(&hub, Command::Changes { agent_id }).await
 }
 
 #[tauri::command]
-async fn file_versions(
-    engine: State<'_, Engine>,
-    agent_id: String,
-    path: String,
-) -> Result<FileVersions> {
-    engine
-        .file_versions(&agent_id, &path)
-        .await
-        .map_err(ui_error)
+async fn file_versions(hub: State<'_, Hub>, agent_id: String, path: String) -> Result<Value> {
+    on_runner(&hub, Command::FileVersions { agent_id, path }).await
 }
 
 #[tauri::command]
-async fn turn_changes(
-    engine: State<'_, Engine>,
-    agent_id: String,
-    turn: u32,
-) -> Result<Vec<ChangedFile>> {
-    engine.turn_changes(&agent_id, turn).await.map_err(ui_error)
+async fn turn_changes(hub: State<'_, Hub>, agent_id: String, turn: u32) -> Result<Value> {
+    on_runner(&hub, Command::TurnChanges { agent_id, turn }).await
 }
 
 #[tauri::command]
 async fn turn_file_versions(
-    engine: State<'_, Engine>,
+    hub: State<'_, Hub>,
     agent_id: String,
     turn: u32,
     path: String,
-) -> Result<FileVersions> {
-    engine
-        .turn_file_versions(&agent_id, turn, &path)
-        .await
-        .map_err(ui_error)
+) -> Result<Value> {
+    on_runner(
+        &hub,
+        Command::TurnFileVersions {
+            agent_id,
+            turn,
+            path,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
 async fn discard_file_changes(
-    engine: State<'_, Engine>,
+    hub: State<'_, Hub>,
     agent_id: String,
     path: String,
-) -> Result<()> {
-    engine
-        .discard_file_changes(&agent_id, &path)
-        .await
-        .map_err(ui_error)
+) -> Result<Value> {
+    on_runner(&hub, Command::DiscardFileChanges { agent_id, path }).await
 }
 
 #[tauri::command]
-async fn list_files(engine: State<'_, Engine>, agent_id: String) -> Result<Vec<String>> {
-    engine.list_files(&agent_id).await.map_err(ui_error)
+async fn list_files(hub: State<'_, Hub>, agent_id: String) -> Result<Value> {
+    on_runner(&hub, Command::ListFiles { agent_id }).await
 }
 
 #[tauri::command]
-async fn read_file(engine: State<'_, Engine>, agent_id: String, path: String) -> Result<String> {
-    engine.read_file(&agent_id, &path).await.map_err(ui_error)
+async fn read_file(hub: State<'_, Hub>, agent_id: String, path: String) -> Result<Value> {
+    on_runner(&hub, Command::ReadFile { agent_id, path }).await
 }
 
 #[tauri::command]
 async fn search_code(
-    engine: State<'_, Engine>,
+    hub: State<'_, Hub>,
     agent_id: String,
     query: String,
     options: SearchOptions,
-) -> Result<Vec<SearchHit>> {
-    engine
-        .search_code(&agent_id, &query, options)
-        .await
-        .map_err(ui_error)
+) -> Result<Value> {
+    on_runner(
+        &hub,
+        Command::SearchCode {
+            agent_id,
+            query,
+            options,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
-async fn read_asset(engine: State<'_, Engine>, agent_id: String, path: String) -> Result<String> {
-    engine.read_asset(&agent_id, &path).await.map_err(ui_error)
+async fn read_asset(hub: State<'_, Hub>, agent_id: String, path: String) -> Result<Value> {
+    on_runner(&hub, Command::ReadAsset { agent_id, path }).await
 }
 
 #[tauri::command]
-async fn list_artifacts(engine: State<'_, Engine>, agent_id: String) -> Result<Vec<ArtifactFile>> {
-    engine.list_artifacts(&agent_id).await.map_err(ui_error)
+async fn list_artifacts(hub: State<'_, Hub>, agent_id: String) -> Result<Value> {
+    on_runner(&hub, Command::ListArtifacts { agent_id }).await
 }
 
 #[tauri::command]
-async fn delete_artifact(engine: State<'_, Engine>, agent_id: String, path: String) -> Result<()> {
-    engine
-        .delete_artifact(&agent_id, &path)
-        .await
-        .map_err(ui_error)
+async fn delete_artifact(hub: State<'_, Hub>, agent_id: String, path: String) -> Result<Value> {
+    on_runner(&hub, Command::DeleteArtifact { agent_id, path }).await
 }
 
 #[tauri::command]
-async fn commit_thread(
-    engine: State<'_, Engine>,
-    agent_id: String,
-    message: String,
-) -> Result<String> {
-    engine.commit(&agent_id, &message).await.map_err(ui_error)
+async fn commit_thread(hub: State<'_, Hub>, agent_id: String, message: String) -> Result<Value> {
+    on_runner(&hub, Command::Commit { agent_id, message }).await
 }
 
 #[tauri::command]
-async fn merge_thread(engine: State<'_, Engine>, agent_id: String) -> Result<String> {
-    engine.merge(&agent_id).await.map_err(ui_error)
+async fn merge_thread(hub: State<'_, Hub>, agent_id: String) -> Result<Value> {
+    on_runner(&hub, Command::Merge { agent_id }).await
 }
 
 #[tauri::command]

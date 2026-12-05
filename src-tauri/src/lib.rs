@@ -1,5 +1,5 @@
-//! Tauri shell around `muon-core`: wires engine events to the window and
-//! exposes the engine's methods as commands. No product logic lives here.
+//! Tauri shell around `muon-core`: wires the hub's events to the window and
+//! exposes the hub's and engine's methods as commands. No product logic lives here.
 
 mod commands;
 mod extension_scheme;
@@ -12,7 +12,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use muon_core::protocol::EngineEvent;
-use muon_core::{Engine, Envelope, EventSink, Store};
+use muon_core::runners::Hub;
+use muon_core::{Envelope, EventSink, Store};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// Must match `EVENT_CHANNEL` in src/lib/api.ts.
@@ -72,10 +73,13 @@ pub fn run() {
         .setup(|app| {
             let sink = Arc::new(WindowSink(app.handle().clone()));
             let extensions = bundled_extensions(app);
-            let engine = tauri::async_runtime::block_on(async {
-                Engine::open(Store::default_root(), extensions, sink)
+            // Threads go through the hub to their runner; engine-wide calls
+            // (settings, providers, extensions) go to the local engine.
+            let hub = tauri::async_runtime::block_on(async {
+                Hub::open(Store::default_root(), extensions, sink)
             })?;
-            app.manage(engine);
+            app.manage(hub.local().clone());
+            app.manage(hub);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -98,7 +102,7 @@ pub fn run() {
                     let _ = window.set_focus();
                 }
             }
-            tauri::RunEvent::Exit => app.state::<Engine>().shutdown(),
+            tauri::RunEvent::Exit => app.state::<Hub>().shutdown(),
             _ => {}
         });
 }
