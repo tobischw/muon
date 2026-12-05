@@ -37,6 +37,7 @@ import type {
   McpServerStatus,
   MessageMode,
   ModelInfo,
+  ModelProfileSummary,
   NewProject,
   ProjectContext,
   ProjectHookFileStatus,
@@ -283,6 +284,8 @@ export const api = {
   providersDir: () => invoke<string>("providers_dir"),
   /** An example provider file, for the "Add provider" editor. */
   providerTemplate: () => invoke<string>("provider_template"),
+  /** Every model profile (extensions' and the user's own), with what each tier resolves to now. */
+  modelProfiles: () => invoke<ModelProfileSummary[]>("model_profiles"),
   /** What providers last said about rate limits and credit. Fresh credit arrives as `providerLimitsChanged`. */
   providerLimits: () => invoke<ProviderLimits[]>("provider_limits"),
 

@@ -26,6 +26,7 @@ mod external;
 mod marketplace;
 mod mcp;
 mod mcp_add;
+mod model_profiles;
 mod new_project;
 mod notes;
 mod processes;

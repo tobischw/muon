@@ -8,8 +8,8 @@ use muon_core::protocol::{
     ExtensionAgentCall, ExtensionCommandOutput, ExtensionDetail, ExtensionList, ExtensionSummary,
     ExternalAgentSummary, FetchRequest, FetchResponse, HookOutput, InstallPlan, InstallRequest,
     MarketplaceDetail, MarketplaceQuery, MarketplaceRating, MarketplaceResults,
-    MarketplaceSourceSummary, McpServerStatus, MessageMode, ModelInfo, NewProject,
-    PermissionDecision, Preferences, Project, ProjectContext, ProjectHookFileStatus,
+    MarketplaceSourceSummary, McpServerStatus, MessageMode, ModelInfo, ModelProfileSummary,
+    NewProject, PermissionDecision, Preferences, Project, ProjectContext, ProjectHookFileStatus,
     ProviderLimits, ProviderSummary, QuestionAnswer, RunnerSummary, SearchOptions, Settings,
     Snapshot, StorageOp, TaskOp, ThreadFolder, UiContributions,
 };
@@ -109,6 +109,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         set_preference,
         write_preferences_file,
         providers,
+        model_profiles,
         set_provider_key,
         install_provider,
         remove_provider,
@@ -792,6 +793,12 @@ async fn write_preferences_file(engine: State<'_, Engine>, text: String) -> Resu
 #[tauri::command]
 fn providers(engine: State<Engine>) -> Vec<ProviderSummary> {
     engine.providers()
+}
+
+/// Every model profile, with what each tier resolves to now.
+#[tauri::command]
+async fn model_profiles(engine: State<'_, Engine>) -> Result<Vec<ModelProfileSummary>> {
+    off_main(&engine, |engine| Ok(engine.model_profiles())).await
 }
 
 /// Starts fresh balance requests; they arrive as `providerLimitsChanged`.

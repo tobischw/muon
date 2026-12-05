@@ -32,6 +32,7 @@ mod hooks;
 mod interruptions;
 mod mcp;
 mod mcp_add;
+mod model_profiles;
 mod network_retries;
 mod notes;
 mod processes;

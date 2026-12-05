@@ -108,6 +108,17 @@ export function routedModelLabel(models: ModelInfo[], model: string, threadModel
   return words.slice(shared).join(" ");
 }
 
+/**
+ * The provider of the model an agent ran on, when it isn't its thread's provider (a model profile
+ * can mix them): its name, or its id when the model isn't listed. Null for the same provider.
+ */
+export function routedProvider(models: ModelInfo[], model: string, threadModel: string): string | null {
+  const providerId = (id: string) => findModel(models, id)?.providerId ?? (id.includes(":") ? id.slice(0, id.indexOf(":")) : DEFAULT_PROVIDER_ID);
+  const own = providerId(model);
+  if (own === providerId(threadModel)) return null;
+  return findModel(models, model)?.provider ?? own;
+}
+
 /** Tooltip words for the model an agent ran on, never its raw id: "Ran on Haiku 5.5 · Anthropic". */
 export function ranOnText(models: ModelInfo[], model: string, label: string): string {
   const provider = findModel(models, model)?.provider;

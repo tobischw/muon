@@ -210,6 +210,13 @@ impl Registry {
                     description: s.description.clone(),
                 }));
             additions
+                .model_profiles
+                .extend(m.contributes.model_profiles.iter().map(|p| EnumOption {
+                    value: format!("{}/{}", m.id, p.id),
+                    label: p.title.clone(),
+                    description: p.description.clone(),
+                }));
+            additions
                 .color_themes
                 .extend(m.contributes.themes.iter().map(|t| EnumOption {
                     value: format!("{}/{}", m.id, t.id),

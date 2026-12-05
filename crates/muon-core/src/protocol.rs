@@ -785,6 +785,31 @@ pub struct ProviderSummary {
     pub extension_id: Option<String>,
 }
 
+/// A model profile for the picker, with the model each tier resolves to now
+/// (docs/model-routing.md).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelProfileSummary {
+    /// `<extensionId>/<profileId>`, or `user/<id>` for the user's own: the
+    /// value `agent.modelProfile` takes.
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub frontier: ProfileTierChoice,
+    pub standard: ProfileTierChoice,
+    pub fast: ProfileTierChoice,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileTierChoice {
+    /// Qualified. `None` when none of the tier's entries resolves now, so
+    /// the thread's own provider serves it.
+    pub model: Option<String>,
+    /// Providers the tier names that have no key, when none resolves.
+    pub needs_keys: Vec<String>,
+}
+
 /// One rate limit, as the provider's last reply reported it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

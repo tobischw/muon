@@ -147,7 +147,8 @@ pub(crate) async fn run(
 }
 
 /// The options a new subagent of `parent` runs with: with smart models on,
-/// routed to the tier the work calls for, never above `parent`'s model.
+/// routed to the tier the work calls for (from the chosen model profile or
+/// `parent`'s provider), never above `parent`'s model.
 fn subagent_options(
     inner: &Inner,
     parent: &Agent,
@@ -158,7 +159,7 @@ fn subagent_options(
         let depth = inner.subagent_depth(parent) + 1;
         routing::wanted_tier(input.tier, description, &input.prompt, depth)
     });
-    routing::routed_options(&inner.providers(), &parent.options(), wanted)
+    inner.router().options(&parent.options(), wanted)
 }
 
 /// How one run of a subagent ended.

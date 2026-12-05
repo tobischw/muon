@@ -506,6 +506,24 @@ export interface ProviderSummary {
   extensionId: string | null;
 }
 
+/** A model profile for the picker, with the model each tier resolves to now (docs/model-routing.md). */
+export interface ModelProfileSummary {
+  /** `<extensionId>/<profileId>`, or `user/<id>` for the user's own: the value of `agent.modelProfile`. */
+  id: string;
+  title: string;
+  description: string;
+  frontier: ProfileTierChoice;
+  standard: ProfileTierChoice;
+  fast: ProfileTierChoice;
+}
+
+export interface ProfileTierChoice {
+  /** Qualified. Null when none of the tier's entries resolves now, so the thread's own provider serves it. */
+  model: string | null;
+  /** Providers the tier names that have no key, when none resolves. */
+  needsKeys: string[];
+}
+
 export interface ChangedFile {
   path: string;
   status: "added" | "modified" | "deleted" | "renamed";

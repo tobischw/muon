@@ -144,7 +144,7 @@ pub fn capabilities(manifest: &Manifest, providers: &[String]) -> Vec<Capability
             detail: Some(url),
         });
     }
-    let low: [(&str, bool, &str); 9] = [
+    let low: [(&str, bool, &str); 10] = [
         (
             "skills",
             !c.skills.is_empty(),
@@ -178,6 +178,11 @@ pub fn capabilities(manifest: &Manifest, providers: &[String]) -> Vec<Capability
             "Suggests permission presets you can apply",
         ),
         ("panels", !c.panels.is_empty(), "Adds panels"),
+        (
+            "modelProfiles",
+            !c.model_profiles.is_empty(),
+            "Adds model profiles: which models subagents use, possibly from other providers",
+        ),
     ];
     for (id, present, text) in low {
         if present {
