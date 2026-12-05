@@ -10,28 +10,8 @@
 use std::path::{Component, Path, PathBuf};
 
 use super::{Flag, Word};
+use crate::tools::protected::{SECRET_STORES, SHELL_STARTUP};
 use crate::tools::{Roots, confine_path, resolve_symlinks};
-
-/// Credentials under the home folder. Never read without asking, even when
-/// a root contains them (a project opened at `~`). Matched as text
-/// prefixes, so `config.json.corrupt-…` backups count too.
-const SECRET_STORES: &[&str] = &[
-    ".muon/config.json",
-    ".ssh",
-    ".aws",
-    ".gnupg",
-    ".netrc",
-    ".git-credentials",
-    ".npmrc",
-    ".pypirc",
-    ".docker/config.json",
-    ".kube",
-    ".azure",
-    ".config/gh",
-    ".config/gcloud",
-    ".cargo/credentials",
-    "Library/Keychains",
-];
 
 /// Most directory entries looked at to see where a glob could lead; past
 /// this the command asks.
@@ -107,6 +87,20 @@ impl<'a> PathScope<'a> {
         })
     }
 
+    /// Whether the path-like values of `name=value` words (`--target-dir=…`,
+    /// `CC=…`) stay inside the roots. Checked for commands an "Always allow"
+    /// rule matches, whose other arguments aren't, so an option can't point
+    /// a build or its output somewhere else.
+    pub fn values_stay_inside(&self, words: &[Word]) -> bool {
+        words.iter().all(|word| {
+            let Some((_, value)) = word.text.split_once('=') else {
+                return true;
+            };
+            let path_like = value.contains('/') || value.starts_with(['.', '~']);
+            !path_like || (!expands_home(value) && self.reaches_only_roots(value, word.pattern))
+        })
+    }
+
     /// Whether any word of `command` names a secret store. Checked for
     /// commands an "Always allow" rule matches: the rule covers the command,
     /// not reading credentials with it.
@@ -140,10 +134,16 @@ impl<'a> PathScope<'a> {
         resolve_symlinks(&raw).is_ok_and(|path| self.is_secret(&path))
     }
 
+    /// Credentials, and shell startup files, which a command could write to
+    /// run code later. Never read or written unasked, even when a root
+    /// contains them (a project opened at `~`).
     fn secret_stores(&self) -> impl Iterator<Item = PathBuf> + '_ {
-        self.home
-            .iter()
-            .flat_map(|home| SECRET_STORES.iter().map(|store| home.join(store)))
+        self.home.iter().flat_map(|home| {
+            SECRET_STORES
+                .iter()
+                .chain(SHELL_STARTUP)
+                .map(|store| home.join(store))
+        })
     }
 
     fn is_secret(&self, path: &Path) -> bool {

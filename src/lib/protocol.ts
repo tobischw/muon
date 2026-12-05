@@ -275,6 +275,8 @@ export interface PermissionRequest {
   title: string;
   detail: string | null;
   suggestedRule: string | null;
+  /** The rule allows a build or test, which runs project code the agent can change. */
+  ruleRunsProjectCode?: boolean;
   /** Set when an agent wants to ask an external agent (docs/external-agents.md §9). */
   externalAsk?: ExternalAskRequest;
 }

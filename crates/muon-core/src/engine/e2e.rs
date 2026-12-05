@@ -43,6 +43,7 @@ mod provider_limits;
 mod runners;
 mod schedule;
 mod smart_models;
+mod tool_safety;
 mod web_search;
 mod widget_pins;
 mod workspaces;

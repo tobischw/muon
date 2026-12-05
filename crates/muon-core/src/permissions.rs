@@ -74,6 +74,12 @@ impl Rule {
             Rule::Tool(name) => name,
         }
     }
+
+    /// Whether the commands it allows run code from the project (a build or
+    /// test), which the agent may have changed: the prompt says so.
+    pub fn runs_project_code(&self) -> bool {
+        matches!(self, Rule::Command(pattern) if runs_project_code(pattern))
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -109,11 +115,15 @@ fn evaluate_command(command: &str, roots: &Roots, rules: &ProjectRules) -> Verdi
     let scope = PathScope::new(roots);
     let ruled = || {
         let words = simple_command(command)?;
-        let matched = rules
+        let covered = rules
             .commands
             .iter()
-            .any(|rule| rule_matches(rule, command));
-        Some(matched && !scope.names_secret(&words))
+            .any(|rule| match rule_match(rule, &words) {
+                None => false,
+                Some(Match::Exact) => true,
+                Some(Match::Prefix(len)) => prefix_rule_covers(&words[len..], &scope),
+            });
+        Some(covered && !scope.names_secret(&words))
     };
     if is_read_only(command, &scope) || ruled() == Some(true) {
         Verdict::Allow
@@ -234,8 +244,6 @@ enum Flag {
     Long(&'static str),
     /// `-x`, also inside a cluster such as `-rx`.
     Short(char),
-    /// A find-style word, also matching longer words that start with it.
-    Word(&'static str),
 }
 
 impl Flag {
@@ -248,7 +256,6 @@ impl Flag {
             Flag::Short(letter) => arg
                 .strip_prefix('-')
                 .is_some_and(|rest| !rest.starts_with('-') && rest.contains(letter)),
-            Flag::Word(word) => arg.starts_with(word),
         }
     }
 }
@@ -259,6 +266,68 @@ enum Args {
     Except(&'static [Flag]),
     /// Only these exact arguments.
     Only(&'static [&'static str]),
+    /// Operands, and only these options. For commands that recurse or take
+    /// lists of files, where one obscure flag (following symlinks, reading
+    /// file names from a file) reaches past the paths given: an option not
+    /// listed asks.
+    Options(Options),
+}
+
+/// The options a command may take without asking.
+struct Options {
+    /// Letters that stand alone or cluster (`-rn`). A dash and digits only
+    /// (`-5`) is a number, which none of these commands reads as a path.
+    letters: &'static str,
+    /// Letters that take a value, attached (`-A3`) or as the next word,
+    /// on every platform. The value is never a file.
+    valued: &'static str,
+    /// `--name` or `--name=value`, spelled out in full: an abbreviation
+    /// could stand for an option that isn't listed.
+    long: &'static [&'static str],
+    /// Single-dash words (`find -name`), exactly.
+    words: &'static [&'static str],
+}
+
+impl Options {
+    fn allow(&self, option: &str) -> bool {
+        if self.words.contains(&option) {
+            return true;
+        }
+        if let Some(long) = option.strip_prefix("--") {
+            let name = long.split('=').next().unwrap_or_default();
+            return self.long.contains(&name);
+        }
+        let letters = option.strip_prefix('-').unwrap_or(option);
+        if letters.chars().all(|c| c.is_ascii_digit()) {
+            return true;
+        }
+        for letter in letters.chars() {
+            if self.valued.contains(letter) {
+                // The rest is its value.
+                return true;
+            }
+            if !self.letters.contains(letter) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Whether every option in `args` is listed. After `--` all are operands.
+    fn allow_all(&self, args: &[Word]) -> bool {
+        let mut operands_only = false;
+        args.iter().all(|arg| {
+            let text = arg.text.as_str();
+            if operands_only || text == "-" || !text.starts_with('-') {
+                return true;
+            }
+            if text == "--" {
+                operands_only = true;
+                return true;
+            }
+            self.allow(text)
+        })
+    }
 }
 
 /// A command (with subcommand) that only reads, given acceptable arguments.
@@ -307,73 +376,347 @@ const fn prints(words: &'static [&'static str]) -> ReadOnly {
 const ANY_ARGS: Args = Args::Except(&[]);
 const GIT_OUTPUT: Args = Args::Except(&[Flag::Long("output"), Flag::Short('o')]);
 
-// Flags that follow symlinks while recursing are out: a link in the project
-// could lead anywhere, and only the paths given are checked.
+// Options that follow symlinks while recursing are never listed: a link in
+// the project could lead anywhere, and only the paths given are checked. Nor
+// are those that read file names from a file (`--files0-from`), write
+// (`sort -o`, `tree -o`), or run programs (`rg --pre`, `rg -z`).
+const LS: Options = Options {
+    letters: "1aAbBcCdfFgGhiklmnopqrRsStuUvxX@e",
+    valued: "",
+    long: &[
+        "all",
+        "almost-all",
+        "block-size",
+        "classify",
+        "color",
+        "directory",
+        "file-type",
+        "format",
+        "full-time",
+        "group-directories-first",
+        "human-readable",
+        "ignore-backups",
+        "indicator-style",
+        "inode",
+        "kibibytes",
+        "literal",
+        "no-group",
+        "numeric-uid-gid",
+        "quoting-style",
+        "recursive",
+        "reverse",
+        "si",
+        "size",
+        "sort",
+        "time",
+        "time-style",
+        "width",
+    ],
+    words: &[],
+};
+
+const GREP: Options = Options {
+    letters: "abcEFGhHiIlLnoqrsUvVwxz",
+    valued: "ABCem",
+    long: &[
+        "after-context",
+        "basic-regexp",
+        "before-context",
+        "binary-files",
+        "byte-offset",
+        "color",
+        "colour",
+        "context",
+        "count",
+        "exclude",
+        "exclude-dir",
+        "extended-regexp",
+        "files-with-matches",
+        "files-without-match",
+        "fixed-strings",
+        "ignore-case",
+        "include",
+        "initial-tab",
+        "invert-match",
+        "label",
+        "line-buffered",
+        "line-number",
+        "line-regexp",
+        "max-count",
+        "no-filename",
+        "no-ignore-case",
+        "no-messages",
+        "null",
+        "null-data",
+        "only-matching",
+        "perl-regexp",
+        "quiet",
+        "recursive",
+        "regexp",
+        "silent",
+        "text",
+        "with-filename",
+        "word-regexp",
+    ],
+    words: &[],
+};
+
+const RG: Options = Options {
+    letters: "abcFHiIlnNopPqsSuUvVwx0.",
+    valued: "ABCdeEgjmMrtT",
+    long: &[
+        "after-context",
+        "before-context",
+        "binary",
+        "byte-offset",
+        "case-sensitive",
+        "color",
+        "colors",
+        "column",
+        "context",
+        "context-separator",
+        "count",
+        "count-matches",
+        "crlf",
+        "encoding",
+        "engine",
+        "files",
+        "files-with-matches",
+        "files-without-match",
+        "fixed-strings",
+        "glob",
+        "heading",
+        "hidden",
+        "iglob",
+        "ignore-case",
+        "include-zero",
+        "invert-match",
+        "json",
+        "line-number",
+        "line-regexp",
+        "max-columns",
+        "max-columns-preview",
+        "max-count",
+        "max-depth",
+        "max-filesize",
+        "multiline",
+        "multiline-dotall",
+        "no-binary",
+        "no-config",
+        "no-filename",
+        "no-heading",
+        "no-ignore",
+        "no-ignore-dot",
+        "no-ignore-exclude",
+        "no-ignore-global",
+        "no-ignore-parent",
+        "no-ignore-vcs",
+        "no-line-number",
+        "no-messages",
+        "null",
+        "one-file-system",
+        "only-matching",
+        "passthru",
+        "path-separator",
+        "pcre2",
+        "pretty",
+        "quiet",
+        "regexp",
+        "replace",
+        "smart-case",
+        "sort",
+        "sortr",
+        "stats",
+        "text",
+        "threads",
+        "trim",
+        "type",
+        "type-list",
+        "type-not",
+        "unrestricted",
+        "vimgrep",
+        "with-filename",
+        "word-regexp",
+    ],
+    words: &[],
+};
+
+const FIND: Options = Options {
+    letters: "",
+    valued: "",
+    long: &[],
+    words: &[
+        "-E",
+        "-x",
+        "-s",
+        "-d",
+        "-a",
+        "-and",
+        "-o",
+        "-or",
+        "-not",
+        "-name",
+        "-iname",
+        "-path",
+        "-ipath",
+        "-wholename",
+        "-iwholename",
+        "-regex",
+        "-iregex",
+        "-regextype",
+        "-type",
+        "-maxdepth",
+        "-mindepth",
+        "-depth",
+        "-size",
+        "-empty",
+        "-mtime",
+        "-mmin",
+        "-atime",
+        "-amin",
+        "-ctime",
+        "-cmin",
+        "-newer",
+        "-perm",
+        "-user",
+        "-group",
+        "-uid",
+        "-gid",
+        "-nouser",
+        "-nogroup",
+        "-links",
+        "-inum",
+        "-readable",
+        "-writable",
+        "-executable",
+        "-xdev",
+        "-mount",
+        "-prune",
+        "-print",
+        "-print0",
+        "-printf",
+        "-ls",
+        "-quit",
+        "-true",
+        "-false",
+    ],
+};
+
+const SORT: Options = Options {
+    letters: "bcCdfghiMnrRsuVz",
+    valued: "kSt",
+    long: &[
+        "buffer-size",
+        "check",
+        "dictionary-order",
+        "field-separator",
+        "general-numeric-sort",
+        "human-numeric-sort",
+        "ignore-case",
+        "ignore-leading-blanks",
+        "ignore-nonprinting",
+        "key",
+        "month-sort",
+        "numeric-sort",
+        "parallel",
+        "random-sort",
+        "reverse",
+        "stable",
+        "unique",
+        "version-sort",
+        "zero-terminated",
+    ],
+    words: &[],
+};
+
+const WC: Options = Options {
+    letters: "clmwL",
+    valued: "",
+    long: &[
+        "bytes",
+        "chars",
+        "lines",
+        "max-line-length",
+        "total",
+        "words",
+    ],
+    words: &[],
+};
+
+const DU: Options = Options {
+    letters: "aAbcghklmsx",
+    valued: "BdIt",
+    long: &[
+        "all",
+        "apparent-size",
+        "block-size",
+        "bytes",
+        "count-links",
+        "exclude",
+        "human-readable",
+        "inodes",
+        "max-depth",
+        "null",
+        "one-file-system",
+        "si",
+        "summarize",
+        "threshold",
+        "time",
+        "total",
+    ],
+    words: &[],
+};
+
+const TREE: Options = Options {
+    letters: "aCdDfFghinpqrstuUvxJNQSX",
+    valued: "ILP",
+    long: &[
+        "dirsfirst",
+        "filelimit",
+        "filesfirst",
+        "gitignore",
+        "ignore-case",
+        "matchdirs",
+        "noreport",
+        "prune",
+        "si",
+        "sort",
+    ],
+    words: &[],
+};
+
 const READ_ONLY_COMMANDS: &[ReadOnly] = &[
-    read_only(
-        &["ls"],
-        Args::Except(&[Flag::Short('L'), Flag::Long("dereference")]),
-    ),
+    read_only(&["ls"], Args::Options(LS)),
     prints(&["pwd"]),
     read_only(&["cat"], ANY_ARGS),
     read_only(&["head"], ANY_ARGS),
     read_only(&["tail"], ANY_ARGS),
-    read_only(&["wc"], ANY_ARGS),
+    read_only(&["wc"], Args::Options(WC)),
     prints(&["echo"]),
     prints(&["which"]),
-    search(
-        &["grep"],
-        Args::Except(&[Flag::Short('R'), Flag::Long("dereference-recursive")]),
-    ),
+    search(&["grep"], Args::Options(GREP)),
     read_only(&["stat"], ANY_ARGS),
-    read_only(
-        &["du"],
-        Args::Except(&[Flag::Short('L'), Flag::Long("dereference")]),
-    ),
+    read_only(&["du"], Args::Options(DU)),
     read_only(&["df"], ANY_ARGS),
     prints(&["whoami"]),
-    search(
-        &["rg"],
-        Args::Except(&[
-            Flag::Long("pre"),
-            Flag::Long("pre-glob"),
-            Flag::Long("hostname-bin"),
-            Flag::Short('L'),
-            Flag::Long("follow"),
-        ]),
-    ),
-    read_only(
-        &["tree"],
-        Args::Except(&[Flag::Short('o'), Flag::Short('R'), Flag::Short('l')]),
-    ),
+    search(&["rg"], Args::Options(RG)),
+    read_only(&["tree"], Args::Options(TREE)),
+    // `-f` reads the names to look at from a file.
     read_only(
         &["file"],
-        Args::Except(&[Flag::Short('C'), Flag::Long("compile")]),
+        Args::Except(&[
+            Flag::Short('C'),
+            Flag::Long("compile"),
+            Flag::Short('f'),
+            Flag::Long("files-from"),
+        ]),
     ),
     read_only(
         &["date"],
         Args::Except(&[Flag::Short('s'), Flag::Long("set")]),
     ),
-    read_only(
-        &["sort"],
-        Args::Except(&[
-            Flag::Short('o'),
-            Flag::Long("output"),
-            Flag::Long("compress-program"),
-        ]),
-    ),
-    read_only(
-        &["find"],
-        Args::Except(&[
-            Flag::Word("-exec"),
-            Flag::Word("-ok"),
-            Flag::Word("-delete"),
-            Flag::Word("-fprint"),
-            Flag::Word("-fls"),
-            Flag::Word("-L"),
-            Flag::Word("-follow"),
-        ]),
-    ),
+    read_only(&["sort"], Args::Options(SORT)),
+    read_only(&["find"], Args::Options(FIND)),
     read_only(&["git", "status"], ANY_ARGS),
     read_only(&["git", "diff"], GIT_OUTPUT),
     read_only(&["git", "log"], GIT_OUTPUT),
@@ -414,6 +757,9 @@ impl ReadOnly {
             Args::Only(allowed) => args
                 .iter()
                 .all(|arg| !arg.glob && allowed.contains(&arg.text.as_str())),
+            Args::Options(ref options) => {
+                args.iter().all(|arg| !arg.glob) && options.allow_all(args)
+            }
         };
         named && args_ok && scope.allows(args, self.operands)
     }
@@ -431,20 +777,104 @@ fn is_read_only(command: &str, scope: &PathScope) -> bool {
     })
 }
 
+/// How a rule matched a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Match {
+    /// Word for word, so the user saw every argument when saving it.
+    Exact,
+    /// By a prefix rule, ending at this many words.
+    Prefix(usize),
+}
+
 /// Rules match whole words: exact (`make lint`) or a prefix (`pnpm test *`).
 /// A command with any shell syntax beyond words and quotes never matches.
-fn rule_matches(rule: &str, command: &str) -> bool {
-    let Some(words) = simple_command(command) else {
-        return false;
-    };
+fn rule_match(rule: &str, words: &[Word]) -> Option<Match> {
     let rule: Vec<&str> = rule.split_whitespace().collect();
     let (prefix, exact) = match rule.split_last() {
         Some((&"*", prefix)) => (prefix, false),
         _ => (rule.as_slice(), true),
     };
-    !prefix.is_empty()
+    let fits = !prefix.is_empty()
         && (words.len() == prefix.len() || (!exact && words.len() > prefix.len()))
-        && words.iter().zip(prefix).all(|(word, p)| word.text == *p)
+        && words.iter().zip(prefix).all(|(word, p)| word.text == *p);
+    match (fits, exact) {
+        (false, _) => None,
+        (true, true) => Some(Match::Exact),
+        (true, false) => Some(Match::Prefix(prefix.len())),
+    }
+}
+
+fn rule_matches(rule: &str, command: &str) -> bool {
+    simple_command(command).is_some_and(|words| rule_match(rule, &words).is_some())
+}
+
+/// Whether a prefix rule covers the arguments past its prefix. It covers
+/// the command, not options that turn it into another: writing a file it
+/// names (`git log --output=…`), taking config, code or a directory from
+/// elsewhere (`cargo test --config …`), or running another program. Those,
+/// and path-like values that lead out of the roots, ask.
+fn prefix_rule_covers(rest: &[Word], scope: &PathScope) -> bool {
+    !rest.iter().any(|word| widens_rule(&word.text)) && scope.values_stay_inside(rest)
+}
+
+/// Letters that, as short options, commonly write output (`-o`), take
+/// config or a command (`-c`) or change directory (`-C`).
+const WIDENING_LETTERS: &str = "ocC";
+
+/// Long options that do the same across common tools.
+const WIDENING_OPTIONS: &[&str] = &[
+    "output",
+    "config",
+    "command",
+    "eval",
+    "require",
+    "import",
+    "loader",
+    "shell",
+    "script-shell",
+    "pre",
+    "hostname-bin",
+    "compress-program",
+    "files0-from",
+    "files-from",
+    "git-dir",
+    "work-tree",
+    "upload-pack",
+    "receive-pack",
+    "userconfig",
+    "globalconfig",
+    "prefix",
+    "directory",
+    "manifest-path",
+    "rcfile",
+    "init-file",
+    "pager",
+];
+
+fn widens_rule(arg: &str) -> bool {
+    let (double_dash, option) = match arg.strip_prefix("--") {
+        Some(rest) => (true, rest),
+        None => match arg.strip_prefix('-') {
+            Some(rest) => (false, rest),
+            None => return false,
+        },
+    };
+    let name = option.split('=').next().unwrap_or_default();
+    if name.is_empty() {
+        return false;
+    }
+    // `--exec`, `-execdir`, `-toolexec`, `--exec-path`…
+    if name.contains("exec") {
+        return true;
+    }
+    if double_dash {
+        // git and GNU tools accept any unambiguous abbreviation (`--out`).
+        WIDENING_OPTIONS.iter().any(|known| known.starts_with(name))
+    } else {
+        // A cluster of letters (`-xo`, `-ofile`), or a Go-style long option
+        // with one dash (`-config`).
+        WIDENING_OPTIONS.contains(&name) || name.contains(|c| WIDENING_LETTERS.contains(c))
+    }
 }
 
 /// Shells, interpreters and tools that run other commands, delete, move,
@@ -553,9 +983,86 @@ fn runs_inline_code(arg: &str) -> bool {
             .any(|flag| arg.starts_with(flag))
 }
 
+/// Build tools, test runners and package managers. They run code the
+/// project controls (package scripts, build scripts, tests, config files),
+/// which an agent in Auto-edit can change without asking, so only exact
+/// rules are offered for them, and the prompt says they run project code.
+const RUNS_PROJECT_CODE: &[&str] = &[
+    "npm",
+    "pnpm",
+    "yarn",
+    "bun",
+    "cargo",
+    "go",
+    "uv",
+    "pip",
+    "pip3",
+    "poetry",
+    "bundle",
+    "rails",
+    "rake",
+    "mix",
+    "dotnet",
+    "gradle",
+    "gradlew",
+    "mvn",
+    "mvnw",
+    "swift",
+    "xcodebuild",
+    "make",
+    "just",
+    "docker",
+    "bazel",
+    "cmake",
+    "ninja",
+    "meson",
+    "tsc",
+    "jest",
+    "vitest",
+    "mocha",
+    "playwright",
+    "pytest",
+    "tox",
+    "nox",
+    "rspec",
+    "composer",
+    "phpunit",
+    "sbt",
+    "turbo",
+    "nx",
+    "eslint",
+    "prettier",
+    "vite",
+    "webpack",
+    "next",
+    "rollup",
+];
+
 /// The "Always allow" rule offered for a command, if any is safe to offer.
 fn suggest_rule(command: &str) -> Option<String> {
     let words = simple_command(command)?;
+    let broadest = broadest_rule(&words)?;
+    if runs_project_code(&broadest) {
+        exact_rule(&words)
+    } else {
+        Some(broadest)
+    }
+}
+
+/// Whether the commands `pattern` matches run code from the project.
+fn runs_project_code(pattern: &str) -> bool {
+    let mut words = pattern.split_whitespace();
+    let name = words
+        .next()
+        .and_then(|program| std::path::Path::new(program).file_name())
+        .and_then(|name| name.to_str());
+    name.is_some_and(|name| RUNS_PROJECT_CODE.contains(&name) || runs_packages(name, words.next()))
+}
+
+/// The broadest rule that may cover a command: the most an extension's
+/// permission preset may offer (`pnpm test *`), and what's suggested for
+/// commands that don't run project code.
+fn broadest_rule(words: &[Word]) -> Option<String> {
     let program = words.first().filter(|w| !w.glob && !w.text.contains('='))?;
     let name = std::path::Path::new(&program.text).file_name()?.to_str()?;
     if NEVER_SUGGESTED.contains(&name) || words[1..].iter().any(|w| runs_inline_code(&w.text)) {
@@ -563,13 +1070,13 @@ fn suggest_rule(command: &str) -> Option<String> {
     }
     let subcommand = words.get(1).map(|w| w.text.as_str());
     if runs_packages(name, subcommand) {
-        return exact_rule(&words);
+        return exact_rule(words);
     }
     if !SUBCOMMAND_TOOLS.contains(&name) {
         return Some(format!("{} *", program.text));
     }
     match subcommand {
-        None => exact_rule(&words),
+        None => exact_rule(words),
         // `git -C …`, `cargo +nightly …`: too varied to generalize.
         Some(sub) if sub.starts_with(['-', '+']) => None,
         Some(sub) => Some(format!("{} {sub} *", program.text)),
@@ -607,7 +1114,7 @@ pub fn is_offerable_rule(pattern: &str) -> bool {
         Some(_) => (words.join(" "), None),
         None => return false,
     };
-    let Some(offered) = suggest_rule(&example) else {
+    let Some(offered) = simple_command(&example).and_then(|words| broadest_rule(&words)) else {
         return false;
     };
     match (prefix, offered.strip_suffix(" *")) {
@@ -690,8 +1197,14 @@ mod tests {
         else {
             panic!("expected a prompt with a rule")
         };
-        assert_eq!(rule, Rule::Command("pnpm test *".into()));
+        // pnpm runs the project's scripts, so only the exact command is offered.
+        assert_eq!(rule, Rule::Command("pnpm test cart".into()));
+        assert!(rule.runs_project_code());
         assert!(remember(&mut rules, &rule));
+        assert_eq!(bash(AutoEdit, "pnpm test cart", &rules), Verdict::Allow);
+        assert_ne!(bash(AutoEdit, "pnpm test", &rules), Verdict::Allow);
+        // A preset's prefix rule.
+        assert!(remember(&mut rules, &Rule::Command("pnpm test *".into())));
         assert_eq!(bash(AutoEdit, "pnpm test", &rules), Verdict::Allow);
         assert_eq!(
             bash(AutoEdit, "pnpm test --watch=false", &rules),
@@ -754,7 +1267,9 @@ mod tests {
             "sort -ro f x",
             "sort --output=f x",
             "tree -o f",
+            "tree -R",
             "node --version -e x",
+            "file -f list.txt",
         ] {
             assert_ne!(bash(Ask, command, &rules), Verdict::Allow, "{command}");
         }
@@ -841,6 +1356,92 @@ mod tests {
     }
 
     #[test]
+    fn recursive_and_list_reading_commands_allow_only_known_options() {
+        let rules = ProjectRules::default();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("list.txt"), "x").unwrap();
+        let roots = Roots {
+            cwd: dir.path().to_path_buf(),
+            artifacts: dir.path().join(".artifacts"),
+        };
+        let verdict = |command: &str| {
+            evaluate(
+                Ask,
+                Access::Execute,
+                Subject::Command(command, &roots),
+                &rules,
+            )
+        };
+        for command in [
+            // BSD grep follows every symlink with -S, and -O those named.
+            "grep -rS PRIVATE .",
+            "grep -r -S PRIVATE",
+            "grep -rO x .",
+            "grep -p x .",
+            "grep --dereference-recursive x .",
+            "grep -f list.txt .",
+            // Names of files to read, from a file.
+            "sort --files0-from=list.txt",
+            "wc --files0-from=list.txt",
+            "du --files0-from=list.txt",
+            "sort --files0 list.txt",
+            "sort -T /tmp x",
+            "du -L .",
+            "du -H .",
+            "ls -L",
+            "ls --dereference",
+            "rg -z x",
+            "rg --search-zip x",
+            "rg --ignore-file list.txt x",
+            "find . -follow",
+            "find -L . -name x",
+            "find . -newerXY x",
+            "tree -l",
+            "tree --fromfile list.txt",
+            // An abbreviation could stand for an option that isn't listed.
+            "grep --recur x .",
+            "ls --al",
+        ] {
+            assert_ne!(verdict(command), Verdict::Allow, "{command}");
+        }
+        for command in [
+            "grep -rn TODO .",
+            "grep -rniA3 'fn main' .",
+            "grep -C 2 -e x list.txt",
+            "grep --include='*.rs' -rl x .",
+            "grep -5 x list.txt",
+            "rg -n --hidden -g '*.rs' x",
+            "rg -trust x",
+            "rg --files",
+            "ls -la",
+            "ls -lhtr --color=auto",
+            "find . -name '*.rs' -type f -maxdepth 2",
+            "find . -mtime -7 -print0",
+            "sort -k2 -n -t, list.txt",
+            "sort -u list.txt",
+            "wc -l list.txt",
+            "du -sh .",
+            "du -d 1 -h",
+            "tree -L 2 -a",
+            "cat -- -n",
+        ] {
+            assert_eq!(verdict(command), Verdict::Allow, "{command}");
+        }
+    }
+
+    #[test]
+    fn posix_quoting_is_what_runs() {
+        // fish ends the first word at the second quote, so `; touch …` would
+        // run there. Muon runs agent commands in a POSIX shell, where this is
+        // one harmless echo (processes::tests check the shell side).
+        let rules = ProjectRules::default();
+        assert_eq!(
+            bash(Ask, "echo 'a\\' '; touch PWNED #'", &rules),
+            Verdict::Allow
+        );
+    }
+
+    #[test]
     fn rules_never_cover_reading_secrets() {
         let rules = ProjectRules {
             commands: vec!["cat *".into()],
@@ -902,8 +1503,81 @@ mod tests {
         );
         assert_eq!(
             suggestion("cargo build --release").as_deref(),
-            Some("cargo build *")
+            Some("cargo build --release")
         );
+        assert_eq!(
+            suggestion("pytest tests/test_cart.py").as_deref(),
+            Some("pytest tests/test_cart.py")
+        );
+        assert_eq!(suggestion("touch notes.md").as_deref(), Some("touch *"));
+        assert_eq!(
+            suggestion("git commit -m wip").as_deref(),
+            Some("git commit *")
+        );
+    }
+
+    #[test]
+    fn only_build_and_test_rules_say_they_run_project_code() {
+        for pattern in ["cargo test", "pnpm test *", "./gradlew build", "npx vitest"] {
+            assert!(
+                Rule::Command(pattern.into()).runs_project_code(),
+                "{pattern}"
+            );
+        }
+        for pattern in ["git log *", "touch *"] {
+            assert!(
+                !Rule::Command(pattern.into()).runs_project_code(),
+                "{pattern}"
+            );
+        }
+        assert!(!Rule::Edits.runs_project_code());
+    }
+
+    #[test]
+    fn prefix_rules_never_cover_options_that_widen_them() {
+        let rules = ProjectRules {
+            commands: vec![
+                "git log *".into(),
+                "cargo test *".into(),
+                "pnpm test *".into(),
+                "make lint".into(),
+            ],
+            ..Default::default()
+        };
+        for command in [
+            "git log -1 --output=out.txt",
+            "git log -1 --out=x",
+            "git log -1 -o x",
+            "cargo test --config 'target.x.runner=[\"sh\"]'",
+            "cargo test --conf x",
+            "cargo test -Cdir",
+            "cargo test --manifest-path ../other/Cargo.toml",
+            "cargo test --target-dir=/tmp/elsewhere",
+            "cargo test --target-dir=../elsewhere",
+            "pnpm test --script-shell=/bin/sh",
+            "pnpm test --prefix ../other",
+            "pnpm test -- --exec x",
+            "pnpm test -execdir x",
+            "pnpm test --reporter=~/x",
+        ] {
+            assert_ne!(bash(Ask, command, &rules), Verdict::Allow, "{command}");
+        }
+        for command in [
+            "git log --oneline -5",
+            "cargo test -p muon-core --lib",
+            "cargo test -- --nocapture",
+            "cargo test --target-dir=target/other",
+            "pnpm test --reporter=dot src/cart.test.ts",
+            "make lint",
+        ] {
+            assert_eq!(bash(Ask, command, &rules), Verdict::Allow, "{command}");
+        }
+        // An exact rule was seen in full when saved, so it covers its options.
+        let exact = ProjectRules {
+            commands: vec!["go test -count=1 ./...".into()],
+            ..Default::default()
+        };
+        assert_eq!(bash(Ask, "go test -count=1 ./...", &exact), Verdict::Allow);
     }
 
     #[test]

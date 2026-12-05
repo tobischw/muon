@@ -285,6 +285,7 @@ fn agent_event_samples() -> Vec<AgentEvent> {
                 title: "Run pnpm test".into(),
                 detail: Some("pnpm test".into()),
                 suggested_rule: Some("pnpm test *".into()),
+                rule_runs_project_code: false,
                 external_ask: Some(ExternalAskRequest {
                     participant_id: "acme.reviewer".into(),
                     name: "Reviewer".into(),

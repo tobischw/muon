@@ -18,7 +18,7 @@ use base64::engine::general_purpose::STANDARD;
 use image::codecs::gif::GifEncoder;
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
-use image::{DynamicImage, ImageFormat, ImageReader};
+use image::{DynamicImage, ImageFormat, ImageReader, Limits};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -29,6 +29,11 @@ const MAX_EDGE: u32 = 2576;
 /// the prompt cache and the preserved thinking after them, which is only
 /// worth it for an image the API would reject anyway.
 const MAX_SENDABLE_EDGE: u32 = 3000;
+/// Longest side decoded. A full-page screenshot is at most 12,000 CSS px
+/// tall at scale 2.
+const MAX_DECODED_EDGE: u32 = 32_768;
+/// Most memory a decode may take: a 24,000 × 2,560 RGBA screenshot is 246 MB.
+const MAX_DECODED_BYTES: u64 = 384 * 1024 * 1024;
 const JPEG_QUALITY: u8 = 90;
 /// The `gif` crate's suggested trade-off; its default (1) takes seconds per image.
 const GIF_SPEED: i32 = 10;
@@ -146,9 +151,23 @@ fn base64_dimensions(data: &str) -> Option<(u32, u32)> {
 
 fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     let format = image::guess_format(bytes).ok()?;
-    ImageReader::with_format(Cursor::new(bytes), format)
-        .into_dimensions()
-        .ok()
+    reader(bytes, format).into_dimensions().ok()
+}
+
+/// A decoder with explicit limits. Images come from files an agent can
+/// write and from pages it screenshots, so a small file declaring a huge
+/// size must fail cleanly rather than exhaust memory. Release builds abort
+/// on panic, so a decoder panic would still take the app down: the decoders
+/// (`png`, `zune-jpeg`, `gif`, `image-webp`) are fuzzed and return errors
+/// for malformed input, which is the protection relied on here.
+fn reader(bytes: &[u8], format: ImageFormat) -> ImageReader<Cursor<&[u8]>> {
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_DECODED_EDGE);
+    limits.max_image_height = Some(MAX_DECODED_EDGE);
+    limits.max_alloc = Some(MAX_DECODED_BYTES);
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    reader.limits(limits);
+    reader
 }
 
 /// `bytes` downscaled to [`MAX_EDGE`] if a side is longer than `limit`.
@@ -159,7 +178,7 @@ fn fit_over(bytes: &[u8], limit: u32) -> Option<Vec<u8>> {
         return None;
     }
     let (width, height) = scaled(width, height);
-    let image = image::load_from_memory_with_format(bytes, format).ok()?;
+    let image = reader(bytes, format).decode().ok()?;
     encode(
         &image.resize_exact(width, height, FilterType::Triangle),
         format,
@@ -233,6 +252,29 @@ pub(crate) mod tests {
         assert_eq!(fit(&sample(2576, 1000, ImageFormat::Png)), None);
         assert_eq!(fit(b"not an image"), None);
         assert_eq!(scaled(10_000, 1), (2576, 1));
+    }
+
+    /// A 1 × 1 PNG whose header claims `width` × `height`.
+    fn png_claiming(width: u32, height: u32) -> Vec<u8> {
+        let mut png = sample(1, 1, ImageFormat::Png);
+        png[16..20].copy_from_slice(&width.to_be_bytes());
+        png[20..24].copy_from_slice(&height.to_be_bytes());
+        let mut crc = flate2::Crc::new();
+        crc.update(&png[12..29]);
+        png[29..33].copy_from_slice(&crc.sum().to_be_bytes());
+        png
+    }
+
+    #[test]
+    fn images_declaring_huge_sizes_are_refused_before_decoding() {
+        let refused = |png: &[u8]| {
+            let decoded = reader(png, ImageFormat::Png).decode();
+            matches!(decoded, Err(image::ImageError::Limits(_)))
+        };
+        assert!(refused(&png_claiming(100_000, 10)), "too long a side");
+        // Within the side limit, but 3.6 GB of RGBA.
+        assert!(refused(&png_claiming(30_000, 30_000)), "too much memory");
+        assert_eq!(fit(&png_claiming(30_000, 30_000)), None);
     }
 
     #[tokio::test]
