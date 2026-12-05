@@ -6,7 +6,7 @@ import { DeleteThreadDialog } from "@/features/agents/DeleteThreadDialog";
 import { NeedsYou } from "@/features/agents/NeedsYou";
 import { ScheduledThreads } from "@/features/schedule/ScheduledThreads";
 import { FoldersMenu, ThreadSearchSortBar, ThreadSearchToggle } from "@/features/agents/ThreadControls";
-import { FOLDER_NAME, ROW_FOCUS, rowSurface } from "@/features/agents/tree";
+import { FOLDER_NAME, ROW_FOCUS } from "@/features/agents/tree";
 import { openNewThread } from "../open";
 import { useActiveProject } from "../tabs-store";
 
@@ -20,7 +20,11 @@ export function ThreadsPanel() {
           type="button"
           onClick={openNewThread}
           title="New thread (⌘N)"
-          className={cn("group flex min-w-0 flex-1 items-center gap-2.5 py-1.5 pr-2 pl-2 text-left", rowSurface(false), ROW_FOCUS)}
+          // A faint surface marks it as the one action here, still lined up with the tree's rows.
+          className={cn(
+            "group flex min-w-0 flex-1 items-center gap-2.5 rounded-lg bg-foreground/[0.045] py-1.5 pr-2 pl-2 text-left transition-colors hover:bg-foreground/[0.075]",
+            ROW_FOCUS,
+          )}
         >
           <Plus className="size-3.5 shrink-0" />
           <span className={cn("min-w-0 flex-1 truncate", FOLDER_NAME, "text-foreground")}>New thread</span>
