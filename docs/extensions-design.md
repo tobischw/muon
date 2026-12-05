@@ -1619,6 +1619,10 @@ This amends WP-C. `docs/marketplace-protocol.md` is now `muon-marketplace/1.1`: 
 - **Schema:** `contributes.taskListActions` in `docs/schemas/muon-extension.schema.json`; the mock marketplace's packer checks the same rule.
 - **First use:** `muon.ticket-board` 1.1 ("Board"), which also registers the runtime command "Open board" from its `main` page and uses `ui.openAgent` for its cards.
 
+### Extensions on runners (2026-12-05)
+
+Threads can run on a runner, another `Engine` that may be on another machine (docs/remote-runners.md). A runner loads the bundled extensions and those installed in its own data dir; project extensions come with the repository. What runs in the desktop's webview (panels, frames, and code hooks registered by an extension's `main` page) only reaches threads on this computer for now. Remote runners' MCP servers, manifest hooks, skills and providers are their own. See §13 of that doc.
+
 ## 19. Amendment: more powerful extensions, with clear consent (2026-12-05)
 
 The user wants extensions to be "relatively powerful". The rule changes from "keep risky capabilities out" to "allow them, tell the user exactly what each one can do, and they install at their own risk". This supersedes the "hooks that rewrite messages, tool calls or permission verdicts" exclusion in §6 and the "possible later" hooks line.
