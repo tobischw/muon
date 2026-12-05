@@ -8,10 +8,14 @@ import { openExternal } from "./actions";
 import { useWidget } from "./context";
 import { iframeSandbox, previewHeight, previewUrl } from "./format";
 
+/** The tallest a preview gets in the pinned card, which keeps a capped height of its own. */
+const COMPACT_MAX_HEIGHT = 240;
+
 /** A live view of a page (sandboxed iframe) or of a worktree file or artifact (the file preview). */
 export function PreviewNode({ target, height }: { target: string; height: number | null }) {
+  const { compact } = useWidget();
   const url = previewUrl(target);
-  const px = previewHeight(height);
+  const px = compact ? Math.min(previewHeight(height), COMPACT_MAX_HEIGHT) : previewHeight(height);
   return url ? <PagePreview url={url} height={px} /> : <FileView path={target} height={px} />;
 }
 

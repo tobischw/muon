@@ -141,8 +141,12 @@ async fn complete_turn(
     queue_late_steering(agent);
 }
 
-/// Steering that arrived just as the turn ended becomes the next turn.
+/// Steering that arrived just as the turn ended becomes the next turn. After
+/// "interrupt now", it joins the promoted message's turn at its first step instead.
 fn queue_late_steering(agent: &Agent) {
+    if agent.has_promoted() {
+        return;
+    }
     for (message_id, message) in agent.take_steering() {
         if let Err(e) = agent.queue_message(message, Some(message_id)) {
             tracing::warn!("couldn't queue a late message: {e:#}");

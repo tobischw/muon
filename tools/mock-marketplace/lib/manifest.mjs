@@ -157,6 +157,7 @@ export function computePermissions(manifest, readFile) {
     previews: c.previews,
     presets: c.permissionPresets,
     panels: c.panels,
+    modelProfiles: c.modelProfiles,
   };
   for (const [id, list] of Object.entries(implied)) if (list?.length) ids.add(id);
   return [...ids].sort();

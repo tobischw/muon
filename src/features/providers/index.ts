@@ -1,9 +1,12 @@
 export { KeyField } from "./KeyField";
 export { ModelName, ModelPicker } from "./ModelPicker";
+export { ModelProfileMenu } from "./ModelProfileMenu";
 export { recordModelUse } from "./model-usage";
 export { RoutedModel } from "./RoutedModel";
+export { useModelProfileOptions } from "./use-model-profiles";
 export { useRoutedModel } from "./use-routed-model";
 export { SmartModelsToggle } from "./SmartModelsToggle";
 export { DEFAULT_PROVIDER_ID, findModel, isUsable, preferredModel, PROVIDERS, PROVIDERS_TERMS } from "./model";
+export { chosenProfile, MODEL_PROFILE_SETTING } from "./profiles";
 export { ProvidersSection } from "./ProvidersSection";
 export { followModelChanges, refreshModels, useProviders } from "./store";

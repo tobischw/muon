@@ -1,21 +1,28 @@
-import type { AgentId } from "@/lib/protocol";
+import type { AgentId, AgentStatus } from "@/lib/protocol";
 import type { AgentState, QueuedMessage } from "@/store/agents";
 import { isFresh, sendIn } from "@/lib/motion";
-import { cancelQueued } from "./actions";
+import { cancelQueued, interruptWith } from "./actions";
 import { MessageAttachments } from "./attachments/MessageAttachments";
 import { useDrafts } from "./drafts-store";
 import { MessageText } from "./items/MessageText";
+import { PENDING_ACTION_LABEL, pendingActions, type PendingAction } from "./pending-actions";
 import { MODE_LABEL } from "./send-mode";
 
 /** Messages sent while the agent works, faded until they reach it, at the end of the transcript. */
 export function PendingMessages({ agent }: { agent: AgentState }) {
-  return agent.queued.map((message) => <PendingMessage key={message.id} agentId={agent.info.id} message={message} />);
+  return agent.queued.map((message) => (
+    <PendingMessage key={message.id} agentId={agent.info.id} status={agent.status} message={message} />
+  ));
 }
 
-function PendingMessage({ agentId, message }: { agentId: AgentId; message: QueuedMessage }) {
+function PendingMessage({ agentId, status, message }: { agentId: AgentId; status: AgentStatus; message: QueuedMessage }) {
   const restore = useDrafts((s) => s.restore);
-  const edit = async () => {
-    if (await cancelQueued(agentId, message.id)) restore(agentId, message.text);
+  const run: Record<PendingAction, () => Promise<unknown>> = {
+    interrupt: () => interruptWith(agentId, message.id),
+    edit: async () => {
+      if (await cancelQueued(agentId, message.id)) restore(agentId, message.text);
+    },
+    cancel: () => cancelQueued(agentId, message.id),
   };
 
   return (
@@ -25,15 +32,11 @@ function PendingMessage({ agentId, message }: { agentId: AgentId; message: Queue
         <div className="mb-0.5 flex items-center gap-3 text-xs text-muted-foreground">
           <span className="mr-auto font-medium">{MODE_LABEL[message.mode]}</span>
           <span className="flex gap-2 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
-            {/* Editing puts the text back in the composer; its files are already sent, so it can't take them back. */}
-            {message.attachments.length === 0 && (
-              <button type="button" onClick={() => void edit()} className="hover:text-foreground">
-                Edit
+            {pendingActions(status, message).map((action) => (
+              <button key={action} type="button" onClick={() => void run[action]()} className="hover:text-foreground">
+                {PENDING_ACTION_LABEL[action]}
               </button>
-            )}
-            <button type="button" onClick={() => void cancelQueued(agentId, message.id)} className="hover:text-foreground">
-              Cancel
-            </button>
+            ))}
           </span>
         </div>
         <MessageText text={message.text} />

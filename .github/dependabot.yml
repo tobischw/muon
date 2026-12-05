@@ -1,0 +1,11 @@
+# Actions are pinned to commit SHAs (they run next to the release signing key); this keeps the
+# pins current. Each update is a pull request, so a new commit is reviewed before it runs.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

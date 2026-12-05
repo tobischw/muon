@@ -4,8 +4,8 @@ import type { AgentState } from "@/store/agents";
 import { TaskDock } from "@/features/tasks/TaskDock";
 import { isPendingSchedule } from "@/features/schedule/schedule";
 import { SchedulePlan } from "@/features/schedule/SchedulePlan";
-import { RunningBar } from "@/features/processes/RunningBar";
-import { PinnedWidgets } from "@/features/widgets/PinnedWidgets";
+import { ProcessDock } from "@/features/processes/ProcessDock";
+import { PinnedDock } from "@/features/widgets/PinnedDock";
 import { RunnerNotice } from "@/features/runners/RunnerNotice";
 import { DoneBanner } from "./DoneBanner";
 import { FileDropZone } from "./attachments/FileDropZone";
@@ -39,11 +39,12 @@ const AgentViewOf = memo(function AgentViewOf({ agent, onSent }: { agent: AgentS
     <WorktreeFiles agentId={agentId}>
       <main className="relative flex h-full min-h-0 flex-col">
         <DoneBanner rootId={agent.info.rootId} />
-        <PinnedWidgets agent={agent} />
-        <RunningBar threadId={agent.info.rootId} />
         <TranscriptAgentContext value={agentId}>
           <Transcript agent={agent} />
         </TranscriptAgentContext>
+        {/* The stack above the composer: what stays put on top, the live plan nearest the composer. */}
+        <PinnedDock key={agentId} agent={agent} />
+        <ProcessDock threadId={agent.info.rootId} />
         <TaskDock agent={agent} />
         <RunnerNotice runnerId={agent.info.runner} />
         {agent.info.kind === "subagent" ? (

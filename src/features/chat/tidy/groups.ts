@@ -4,13 +4,17 @@
 // Two sources, merged: runs the agent folded itself with `collapse_steps` (its summary labels the
 // line), and, when enabled, runs found automatically where one file was rewritten over and over
 // in a turn (write, look, rewrite…). Nothing the user must see or act on is ever folded.
+//
+// Outside those, runs of repeated tool calls ("Read 4 files") fold too, when enabled. They never
+// nest: a run inside another fold shows flat when that fold opens.
 import { artifactLabel } from "@/features/artifacts/kind";
 import { exchangeRuns, isAskRow } from "@/features/external/exchanges";
-import type { ToolCall } from "@/lib/protocol";
 import { fileName } from "@/lib/path";
 import type { StepsCollapse, TranscriptItem } from "@/store/agents";
+import { isCollapseCall } from "./collapse-call";
+import { repeatRuns } from "./repeat-groups";
 
-export const COLLAPSE_TOOL = "collapse_steps";
+export { isCollapseCall } from "./collapse-call";
 
 /** Interim prose longer than this reads as an explanation, not churn: automatic folding keeps it. */
 const SHORT_TEXT_CHARS = 280;
@@ -23,14 +27,18 @@ export interface StepGroup {
   label: string;
   /**
    * `agent`: folded by the agent, labeled with its summary. `auto`: found by Muon. `exchange`: the
-   * agent talking with external agents on its own.
+   * agent talking with external agents on its own. `repeat`: adjacent calls of one kind of tool.
    */
-  source: "agent" | "auto" | "exchange";
+  source: "agent" | "auto" | "exchange" | "repeat";
   items: TranscriptItem[];
   /** How many of the items are tool calls. */
   steps: number;
-  /** Shown instead of the step count, e.g. "4 messages". */
+  /** Shown instead of the step count, e.g. "4 messages" or "211 lines". */
   count?: string;
+  /** A repeat group's tool, for its icon. */
+  tool?: string;
+  /** A repeat group's targets, after its label: "panel.html, panel.js". */
+  detail?: string;
 }
 
 export type TranscriptEntry = { kind: "item"; item: TranscriptItem } | { kind: "group"; group: StepGroup };
@@ -43,6 +51,11 @@ export interface TidyOptions {
    * rows (the reply rows say it) and fold runs of its exchanges, naming who they were with.
    */
   externalNames?: (participantId: string) => string;
+  /**
+   * Fold runs of repeated tool calls (the `chat.groupRepeatedTools` setting). `working`: the agent
+   * is running, so the run it's still adding to stays open.
+   */
+  repeats?: { working: boolean };
 }
 
 /** A run of transcript indexes, `start` through `end`. */
@@ -52,10 +65,8 @@ interface Span {
   label: string;
   source: StepGroup["source"];
   count?: string;
-}
-
-export function isCollapseCall(call: ToolCall): boolean {
-  return call.name === COLLAPSE_TOOL;
+  tool?: string;
+  detail?: string;
 }
 
 /** The transcript as it shows: single items, and folded runs in their place. */
@@ -72,7 +83,8 @@ export function tidyTranscript(
         .filter((run) => !folds.some((fold) => overlaps(fold, run)))
         .map((run): Span => ({ ...run, source: "exchange" }))
     : [];
-  const spans = [...folds, ...exchanges].sort((a, b) => a.start - b.start);
+  const outer = [...folds, ...exchanges].sort((a, b) => a.start - b.start);
+  const spans = options.repeats ? withRepeats(items, outer, options.repeats.working) : outer;
   const entries: TranscriptEntry[] = [];
   let next = 0;
   for (const span of spans) {
@@ -99,6 +111,8 @@ function toGroup(items: readonly TranscriptItem[], span: Span): StepGroup {
     label: span.label,
     source: span.source,
     count: span.count,
+    tool: span.tool,
+    detail: span.detail,
     items: folded,
     steps: folded.filter((item) => item.kind === "tool" && !isCollapseCall(item.call)).length,
   };
@@ -262,6 +276,23 @@ function meaningfulLines(text: string): string[] {
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line.length >= 3 && /[\p{L}\p{N}]/u.test(line));
+}
+
+// ---- Repeated calls ----------------------------------------------------------------------------
+
+/** `spans` (sorted, apart) plus the runs of repeated calls in the gaps between them. */
+function withRepeats(items: readonly TranscriptItem[], spans: Span[], working: boolean): Span[] {
+  const gaps: [number, number][] = [];
+  let next = 0;
+  for (const span of spans) {
+    if (span.start > next) gaps.push([next, span.start - 1]);
+    next = span.end + 1;
+  }
+  if (next < items.length) gaps.push([next, items.length - 1]);
+  const repeats = gaps.flatMap(([from, to]) =>
+    repeatRuns(items, from, to, working).map((run): Span => ({ ...run, source: "repeat" })),
+  );
+  return [...spans, ...repeats].sort((a, b) => a.start - b.start);
 }
 
 // ---- Merging -----------------------------------------------------------------------------------

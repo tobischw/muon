@@ -439,7 +439,7 @@ impl ProviderDef {
     }
 }
 
-fn matches(glob: &str, id: &str) -> bool {
+pub(super) fn matches(glob: &str, id: &str) -> bool {
     Glob::new(glob).is_ok_and(|g| g.compile_matcher().is_match(id))
 }
 

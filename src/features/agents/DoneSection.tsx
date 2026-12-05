@@ -7,8 +7,8 @@ import { selectDoneThreads, type AgentState } from "@/store/agents";
 import { useAgents } from "@/store/agents-store";
 import { AgentBranch } from "./AgentBranch";
 import { useDone } from "./done-store";
-import { FOLDER_NAME, ROW_FOCUS, rowSurface, TOP_GLYPH_Y } from "./tree";
-import { TreeChild } from "./TreeGuide";
+import { FOLDER_ICON_Y, FOLDER_NAME, ROW_FOCUS, rowSurface, TOP_GLYPH_Y } from "./tree";
+import { ParentStem, TreeChild } from "./TreeGuide";
 import { sortThreads, type ThreadSort } from "./thread-sort";
 import { useFolderDrop } from "./use-folder-drop";
 
@@ -46,6 +46,7 @@ export function DoneSection({ projectId, folders, sort, threadsOverride, forceOp
   return (
     <div {...drop.handlers} className={cn("flex flex-col gap-px rounded-lg", drop.over && "bg-foreground/[0.06]")}>
       <div className={cn("group relative flex items-center", rowSurface(false))}>
+        {open && threads.length > 0 && <ParentStem level={0} glyphY={FOLDER_ICON_Y} gap={1} />}
         <button
           type="button"
           aria-expanded={open}

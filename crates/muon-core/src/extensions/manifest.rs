@@ -11,6 +11,7 @@ use crate::protocol::{
     Activation, BuiltinPreview, CommandCwd, HookEvent, InstructionRole, PanelScope,
     PreviewPriority, ThemeAppearance,
 };
+use crate::provider::ModelProfile;
 
 pub const FILE_NAME: &str = "muon-extension.json";
 
@@ -108,6 +109,9 @@ pub struct Contributes {
     pub writing_styles: Vec<WritingStyleDecl>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub providers: Vec<String>,
+    /// Which model serves each smart-models tier (docs/model-routing.md).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub model_profiles: Vec<ModelProfile>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub mcp_servers: BTreeMap<String, McpServerDecl>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -144,6 +148,7 @@ impl Contributes {
             && self.instructions.is_empty()
             && self.writing_styles.is_empty()
             && self.providers.is_empty()
+            && self.model_profiles.is_empty()
             && self.mcp_servers.is_empty()
             && self.provider_tools.is_empty()
             && self.commands.is_empty()
@@ -430,6 +435,11 @@ pub struct HookCommandDecl {
     /// Seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<u64>,
+    /// `PreToolUse` only: when the hook can't run, deny the calls whose
+    /// input field (key) matches one of the regexes (value); the rest
+    /// proceed. See [`crate::hooks::FailClosed`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fail_closed: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

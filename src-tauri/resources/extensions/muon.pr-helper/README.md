@@ -19,6 +19,11 @@ Shell commands run only when you pick them; agents can't call them.
 
 ## Pull request panel
 
-⌘K "PR helper: Show pull request" opens a panel that follows the active thread: the branch's pull request, its state and review decision, and each check with a status glyph. Refresh re-runs `gh pr view` in the thread's worktree (the `shell` permission); with no pull request yet, it offers "Open PR".
+⌘K "PR helper: Show pull request" opens a panel that follows the active thread.
+
+- Before a pull request exists, the panel shows the branch route, base branch selector, commit and diff summary, expandable commits and files list, and a Create PR form with Markdown preview, draft mode, direct creation (`git push` + `gh pr create`), and "Open with agent".
+- After a pull request exists, the panel shows its state, review decision, diff summary, description, and clickable status checks.
+
+Refresh re-runs git and `gh` in the thread's worktree (the `shell` permission).
 
 It replaces the `muon-samples.pr-helper` sample. If you installed that, it's turned off; uninstall it from Extensions.

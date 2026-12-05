@@ -196,38 +196,39 @@ function ProjectBadges({ projectId }: { projectId: string }): ReactNode {
   return null;
 }
 
+/**
+ * Running and just-finished counts as one split pill: side by side, a hairline apart, the inner
+ * corners squared, so they read as one thing about the project.
+ */
 function RunningCount({ projectId }: { projectId: string }) {
   const running = useAgents((s) => selectRunningCount(s, projectId));
+  const now = useNow(true, 30_000);
+  const finished = useAgents((s) => justFinished(s, projectId, now));
+  if (running === 0 && finished === 0) return null;
+  const both = running > 0 && finished > 0;
   return (
-    <>
-      {running > 0 && <RunningBadge running={running} />}
-      <FinishedBadge projectId={projectId} />
-    </>
+    <span className="inline-flex shrink-0 items-center gap-px">
+      {running > 0 && <RunningBadge running={running} className={both ? "rounded-l-full rounded-r-[3px]" : "rounded-full"} />}
+      {finished > 0 && <FinishedBadge finished={finished} className={both ? "rounded-l-[3px] rounded-r-full" : "rounded-full"} />}
+    </span>
   );
 }
 
+const BADGE = "inline-flex shrink-0 items-center gap-1 px-1.5 text-[11px] tabular-nums";
+
 /** Threads that finished in the last few minutes, in the done color: worth a look. */
-function FinishedBadge({ projectId }: { projectId: string }) {
-  const now = useNow(true, 30_000);
-  const finished = useAgents((s) => justFinished(s, projectId, now));
-  if (finished === 0) return null;
+function FinishedBadge({ finished, className }: { finished: number; className: string }) {
   return (
-    <span
-      title={`${finished} just finished`}
-      className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-status-done/15 px-1.5 text-[11px] text-status-done tabular-nums"
-    >
+    <span title={`${finished} just finished`} className={cn(BADGE, "bg-status-done/15 text-status-done", className)}>
       <Check aria-hidden className="size-3" />
       {finished}
     </span>
   );
 }
 
-function RunningBadge({ running }: { running: number }) {
+function RunningBadge({ running, className }: { running: number; className: string }) {
   return (
-    <span
-      title={`${running} running`}
-      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-status-working/15 px-1.5 text-[11px] text-status-working tabular-nums"
-    >
+    <span title={`${running} running`} className={cn(BADGE, "bg-status-working/15 text-status-working", className)}>
       <span aria-hidden className="size-1.5 rounded-full bg-current animate-pulse-dot" />
       {running}
     </span>

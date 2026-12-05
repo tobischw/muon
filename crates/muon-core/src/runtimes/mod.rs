@@ -1,18 +1,20 @@
-//! Managed runtimes: programs that extensions need, like `uvx`, which Muon
-//! downloads once into `~/.muon/runtimes/<name>/<version>/` when they aren't
-//! on PATH, so an extension like Web research works without the user
-//! installing anything.
+//! Managed runtimes: programs that extensions need, like `uvx` and `node`,
+//! which Muon downloads once into `~/.muon/runtimes/<name>/<version>/` when
+//! they aren't on PATH, so extensions like Web research and Guardrails work
+//! without the user installing anything.
 //!
 //! - **PATH first.** A user's own copy always wins; Muon's is only for what's
-//!   missing.
+//!   missing. Only PATH's absolute folders count (see
+//!   [`crate::child_env::absolute_entries`]).
 //! - **Pinned and verified.** Each runtime is one pinned release per platform,
 //!   from its project's official downloads, checked against a sha256 recorded
 //!   in code. No install scripts run.
 //! - **Once.** Concurrent first uses share one download.
 //!
-//! uv is the only entry for now; Node would be another [`RuntimeSpec`].
+//! The runtimes are uv and Node; another is one more [`RuntimeSpec`].
 
 mod install;
+mod node;
 #[cfg(test)]
 mod tests;
 mod uv;
@@ -89,9 +91,9 @@ impl Managed {
 }
 
 /// The environment for a program that uses `runtimes`: their folders first
-/// on PATH, then Muon's PATH, and their cache folders.
+/// on PATH, then Muon's PATH (its absolute folders), and their cache folders.
 pub fn env_for(runtimes: &[Managed]) -> Vec<(String, OsString)> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = crate::child_env::absolute_path();
     let dirs = runtimes.iter().map(|m| m.bin_dir.clone());
     let path = std::env::join_paths(dirs.chain(std::env::split_paths(&path))).unwrap_or(path);
     std::iter::once(("PATH".to_owned(), path))
@@ -139,14 +141,16 @@ pub struct Runtimes {
 }
 
 impl Runtimes {
-    /// Muon's runtimes (uv), installed under `root` (`~/.muon/runtimes`).
+    /// Muon's runtimes (uv and Node), installed under `root` (`~/.muon/runtimes`).
     pub fn new(root: PathBuf) -> Self {
-        Self::with_specs(root, vec![uv::spec()])
+        Self::with_specs(root, vec![uv::spec(), node::spec()])
     }
 
-    /// Muon's runtimes with downloads that fail at once, so tests never
-    /// reach the network, and a PATH with nothing on it, so the machine's own
-    /// uv doesn't change what they see.
+    /// uv with downloads that fail at once, so tests never reach the network,
+    /// and a PATH with nothing on it, so the machine's own uv doesn't change
+    /// what they see. Node isn't managed here: engine tests run the bundled
+    /// Guardrails with the machine's own `node`, as before, and test a
+    /// runtime that can't be set up through uv.
     #[cfg(test)]
     pub fn offline(root: PathBuf) -> Self {
         let nowhere = RuntimeSpec {
@@ -297,10 +301,10 @@ impl Runtimes {
     }
 
     fn on_path(&self, binary: &str) -> Option<PathBuf> {
-        let path = self
-            .search_path
-            .clone()
-            .or_else(|| std::env::var_os("PATH"))?;
+        let path = match &self.search_path {
+            Some(path) => crate::child_env::absolute_entries(path),
+            None => crate::child_env::absolute_path(),
+        };
         std::env::split_paths(&path)
             .map(|dir| dir.join(binary))
             .find(|candidate| is_executable(candidate))

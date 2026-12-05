@@ -1,13 +1,13 @@
 //! Runtime state of one agent (a thread, a fork, or a subagent).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
@@ -147,13 +147,26 @@ impl From<&str> for UserMessage {
     }
 }
 
-/// A message waiting in a thread's inbox. `message_id` is set when it was sent
-/// while the agent worked (so the UI showed it as pending until delivered).
-pub(crate) struct Inbound {
-    pub message: UserMessage,
-    pub message_id: Option<String>,
-    /// Not a message: run the last turn's failed step again (`message` is empty).
-    pub retry: bool,
+/// A turn waiting in a thread's inbox.
+pub(crate) enum Inbound {
+    /// A message sent while the thread was idle.
+    Message(UserMessage),
+    /// The turn of a message sent while the agent worked (the UI shows it as
+    /// pending until delivered). The message waits in
+    /// `PendingMessages::queued`, where it can still be withdrawn or promoted.
+    Queued(String),
+    /// Not a message: run the last turn's failed step again.
+    Retry,
+}
+
+/// What a thread's worker runs next (see [`Agent::next_turn`]).
+pub(crate) enum NextTurn {
+    /// A user message; `message_id` is set when the UI showed it as pending.
+    Message {
+        message: UserMessage,
+        message_id: Option<String>,
+    },
+    Retry,
 }
 
 /// Messages the user sent while the agent was working, until delivered.
@@ -161,10 +174,12 @@ pub(crate) struct Inbound {
 struct PendingMessages {
     /// To deliver at the agent's next step, in order.
     steering: Vec<(String, UserMessage)>,
-    /// Queued as new turns, not yet started.
-    queued: HashSet<String>,
-    /// Queued messages the user withdrew; skipped when their turn comes.
-    withdrawn: HashSet<String>,
+    /// Queued as new turns, not yet started. One missing when its turn comes
+    /// up was withdrawn or promoted, and that turn is skipped.
+    queued: HashMap<String, UserMessage>,
+    /// Promoted by "interrupt now": they run next, before the inbox, in the
+    /// order promoted (see [`Agent::interrupt_with`]).
+    promoted: VecDeque<(String, UserMessage)>,
 }
 
 /// Turn bookkeeping, so a stop requested while a message waits in the inbox
@@ -182,6 +197,10 @@ struct Turns {
     started: u64,
     /// Turns up to this number were stopped before they started.
     stopped_through: u64,
+    /// Stops so far, and how many there had been when the worker took the
+    /// promoted message whose turn is about to start (see [`Agent::start_turn`]).
+    stops: u64,
+    promoted: Option<u64>,
 }
 
 pub(crate) struct Agent {
@@ -202,6 +221,8 @@ pub(crate) struct Agent {
     /// When the agent last emitted anything; idle threads move to Done after a while.
     last_activity: AtomicU64,
     pending: Mutex<PendingMessages>,
+    /// Wakes an idle worker when a message is promoted.
+    promoted_ready: Notify,
     /// Cancelled once the agent is deleted: it stops for good, and its
     /// worker ends. Every later turn and side job is a child of it.
     retired: CancellationToken,
@@ -240,12 +261,15 @@ impl Agent {
                 queued: 0,
                 started: 0,
                 stopped_through: 0,
+                stops: 0,
+                promoted: None,
             }),
             inbox,
             running: Mutex::new(Vec::new()),
             status: Mutex::new(AgentStatus::Idle),
             last_activity: AtomicU64::new(now_ms()),
             pending: Mutex::new(PendingMessages::default()),
+            promoted_ready: Notify::new(),
             retired,
             worker: Mutex::new(None),
             reads: Arc::default(),
@@ -299,35 +323,32 @@ impl Agent {
         message: impl Into<UserMessage>,
         message_id: Option<String>,
     ) -> Result<()> {
-        self.enqueue(Inbound {
-            message: message.into(),
-            message_id,
-            retry: false,
-        })
+        let message = message.into();
+        match message_id {
+            Some(id) => self.enqueue(Inbound::Queued(id.clone()), Some((id, message))),
+            None => self.enqueue(Inbound::Message(message), None),
+        }
     }
 
     /// Queue a run of the last turn's failed step, as if it were a message.
     pub fn queue_retry(&self) -> Result<()> {
-        self.enqueue(Inbound {
-            message: UserMessage::default(),
-            message_id: None,
-            retry: true,
-        })
+        self.enqueue(Inbound::Retry, None)
     }
 
-    fn enqueue(&self, inbound: Inbound) -> Result<()> {
+    /// Send `inbound`, holding a queued message's text and files in `pending` until its turn.
+    fn enqueue(&self, inbound: Inbound, pending: Option<(String, UserMessage)>) -> Result<()> {
         let inbox = self
             .inbox
             .as_ref()
             .ok_or_else(|| anyhow!("Subagents only take instructions from their parent"))?;
         // Counted under the lock so a concurrent stop sees this message.
         let mut turns = self.turns.lock().expect("turns lock");
-        if let Some(id) = &inbound.message_id {
+        if let Some((id, message)) = pending {
             self.pending
                 .lock()
                 .expect("pending lock")
                 .queued
-                .insert(id.clone());
+                .insert(id, message);
         }
         inbox
             .send(inbound)
@@ -339,7 +360,10 @@ impl Agent {
     /// Working, or with a turn waiting to start: a new message would have to wait.
     pub fn is_busy(&self) -> bool {
         let turns = self.turns.lock().expect("turns lock");
-        self.status().is_active() || turns.queued > turns.started
+        self.status().is_active()
+            || turns.queued > turns.started
+            || turns.promoted.is_some()
+            || self.has_promoted()
     }
 
     /// Deliver `message` at the agent's next step, without stopping it.
@@ -371,8 +395,11 @@ impl Agent {
             pending.steering.remove(i);
             return true;
         }
-        if pending.queued.remove(message_id) {
-            pending.withdrawn.insert(message_id.to_owned());
+        if pending.queued.remove(message_id).is_some() {
+            return true;
+        }
+        if let Some(i) = pending.promoted.iter().position(|(id, _)| id == message_id) {
+            pending.promoted.remove(i);
             return true;
         }
         false
@@ -382,22 +409,131 @@ impl Agent {
     pub fn withdraw_all(&self) -> Vec<String> {
         let mut pending = self.pending.lock().expect("pending lock");
         let mut ids: Vec<String> = pending.steering.drain(..).map(|(id, _)| id).collect();
-        let queued: Vec<String> = pending.queued.drain().collect();
-        pending.withdrawn.extend(queued.iter().cloned());
-        ids.extend(queued);
+        ids.extend(pending.queued.drain().map(|(id, _)| id));
+        ids.extend(pending.promoted.drain(..).map(|(id, _)| id));
         ids
     }
 
-    /// Called as a queued message's turn comes up: false if it was withdrawn
-    /// (its slot is skipped), true if it should be delivered.
-    pub fn deliver_queued(&self, message_id: &str) -> bool {
-        let mut pending = self.pending.lock().expect("pending lock");
-        pending.queued.remove(message_id);
-        if pending.withdrawn.remove(message_id) {
-            self.turns.lock().expect("turns lock").started += 1;
-            return false;
+    /// "Interrupt now": stop the current turn (and its subagents, tools and
+    /// side work, as [`Self::cancel`] does) and run the waiting message
+    /// `message_id` next, attachments and all. Unlike a stop, the turns
+    /// queued behind it aren't stopped: they run after it, in order.
+    ///
+    /// The inbox is a FIFO channel and can't be reordered, so the message
+    /// moves to `promoted`, which the worker reads before the inbox (see
+    /// [`Self::next_turn`]). A queued message's own turn in the inbox finds
+    /// it gone and is skipped, like a withdrawn one's. Steering waiting
+    /// behind it joins the promoted turn at its first step.
+    pub fn interrupt_with(&self, message_id: &str) -> Result<()> {
+        let mut turns = self.turns.lock().expect("turns lock");
+        {
+            let mut pending = self.pending.lock().expect("pending lock");
+            let steering = pending.steering.iter().position(|(id, _)| id == message_id);
+            let message = match steering {
+                Some(i) => Some(pending.steering.remove(i).1),
+                None => pending.queued.remove(message_id),
+            };
+            match message {
+                Some(message) => pending.promoted.push_back((message_id.to_owned(), message)),
+                // Clicked twice before it started: it's already next.
+                None if pending.promoted.iter().any(|(id, _)| id == message_id) => {}
+                None if !self.status().is_active() => {
+                    return Err(anyhow!("This thread isn't working"));
+                }
+                None => return Err(anyhow!("That message was already delivered")),
+            }
         }
-        true
+        turns.token.cancel();
+        turns.side.cancel();
+        turns.side = self.retired.child_token();
+        drop(turns);
+        self.promoted_ready.notify_one();
+        Ok(())
+    }
+
+    /// A message was promoted and hasn't started yet: the turn it
+    /// interrupted leaves its late steering to it.
+    pub fn has_promoted(&self) -> bool {
+        !self
+            .pending
+            .lock()
+            .expect("pending lock")
+            .promoted
+            .is_empty()
+    }
+
+    /// What the worker runs next: a promoted message, else the next turn in
+    /// the inbox. Waits for one; `None` once the agent is retired.
+    pub async fn next_turn(
+        &self,
+        inbox: &mut mpsc::UnboundedReceiver<Inbound>,
+    ) -> Option<NextTurn> {
+        loop {
+            if self.is_retired() {
+                return None;
+            }
+            if let Some((message_id, message)) = self.take_promoted() {
+                let message_id = Some(message_id);
+                return Some(NextTurn::Message {
+                    message,
+                    message_id,
+                });
+            }
+            let inbound = tokio::select! {
+                biased;
+                () = self.until_retired() => return None,
+                () = self.promoted_ready.notified() => continue,
+                inbound = inbox.recv() => inbound?,
+            };
+            match inbound {
+                Inbound::Message(message) => {
+                    let message_id = None;
+                    return Some(NextTurn::Message {
+                        message,
+                        message_id,
+                    });
+                }
+                Inbound::Retry => return Some(NextTurn::Retry),
+                Inbound::Queued(id) => {
+                    if let Some(message) = self.deliver_queued(&id) {
+                        let message_id = Some(id);
+                        return Some(NextTurn::Message {
+                            message,
+                            message_id,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    /// Take the next promoted message, noting the stops so far: its turn
+    /// isn't in the inbox's numbering (see [`Self::start_turn`]).
+    fn take_promoted(&self) -> Option<(String, UserMessage)> {
+        let mut turns = self.turns.lock().expect("turns lock");
+        let promoted = self
+            .pending
+            .lock()
+            .expect("pending lock")
+            .promoted
+            .pop_front()?;
+        turns.promoted = Some(turns.stops);
+        Some(promoted)
+    }
+
+    /// Called as a queued message's turn comes up: the message, or `None` if
+    /// it was withdrawn or promoted (its turn is skipped).
+    fn deliver_queued(&self, message_id: &str) -> Option<UserMessage> {
+        let message = self
+            .pending
+            .lock()
+            .expect("pending lock")
+            .queued
+            .remove(message_id);
+        if message.is_none() {
+            self.turns.lock().expect("turns lock").started += 1;
+        }
+        message
     }
 
     pub fn turn_token(&self) -> CancellationToken {
@@ -408,9 +544,16 @@ impl Agent {
     /// cancelled if a stop was requested after the message was queued.
     pub fn start_turn(&self) -> CancellationToken {
         let mut turns = self.turns.lock().expect("turns lock");
-        turns.started += 1;
         turns.token = self.retired.child_token();
-        if turns.started <= turns.stopped_through {
+        let stopped = match turns.promoted.take() {
+            // Promoted ahead of the inbox: stopped only by a stop since it was taken.
+            Some(stops) => turns.stops > stops,
+            None => {
+                turns.started += 1;
+                turns.started <= turns.stopped_through
+            }
+        };
+        if stopped {
             turns.token.cancel();
         }
         turns.token.clone()
@@ -421,6 +564,7 @@ impl Agent {
         let mut turns = self.turns.lock().expect("turns lock");
         turns.token.cancel();
         turns.stopped_through = turns.queued;
+        turns.stops += 1;
         turns.side.cancel();
         turns.side = self.retired.child_token();
     }
@@ -607,6 +751,8 @@ fn content_blocks(message: &Value) -> Vec<Value> {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::time::Duration;
+
     use super::*;
     use crate::protocol::{AgentKind, Effort, PermissionMode};
 
@@ -676,6 +822,91 @@ pub(crate) mod tests {
         assert!(agent.start_turn().is_cancelled());
         agent.queue_message("three", None).unwrap();
         assert!(!agent.start_turn().is_cancelled());
+    }
+
+    /// The id of the message the worker would run next (`None` for one sent while idle).
+    async fn next_message(
+        agent: &Agent,
+        inbox: &mut mpsc::UnboundedReceiver<Inbound>,
+    ) -> Option<String> {
+        match agent.next_turn(inbox).await {
+            Some(NextTurn::Message { message_id, .. }) => message_id,
+            _ => panic!("expected a message"),
+        }
+    }
+
+    #[tokio::test]
+    async fn interrupting_runs_the_message_next_and_keeps_the_rest_in_order() {
+        let (agent, mut inbox) = thread_agent();
+        agent.queue_message("current", None).unwrap();
+        assert_eq!(next_message(&agent, &mut inbox).await, None);
+        let current = agent.start_turn();
+        agent.queue_message("A", Some("a".into())).unwrap();
+        agent.queue_message("B", Some("b".into())).unwrap();
+        agent.queue_message("C", Some("c".into())).unwrap();
+
+        agent.interrupt_with("b").unwrap();
+        assert!(current.is_cancelled());
+        for id in ["b", "a", "c"] {
+            assert_eq!(next_message(&agent, &mut inbox).await.as_deref(), Some(id));
+            assert!(!agent.start_turn().is_cancelled(), "{id} runs");
+        }
+        // B's own turn in the inbox is skipped.
+        let more = tokio::time::timeout(Duration::from_millis(50), agent.next_turn(&mut inbox));
+        assert!(more.await.is_err());
+        assert!(!agent.is_busy());
+        assert!(agent.interrupt_with("b").is_err(), "already delivered");
+    }
+
+    #[tokio::test]
+    async fn interrupting_with_steering_promotes_it() {
+        let (agent, mut inbox) = thread_agent();
+        agent.queue_message("current", None).unwrap();
+        next_message(&agent, &mut inbox).await;
+        let current = agent.start_turn();
+        agent.queue_message("A", Some("a".into())).unwrap();
+        agent.steer("s".into(), "S".into());
+        agent.interrupt_with("s").unwrap();
+        assert!(current.is_cancelled());
+        assert!(!agent.has_steering());
+        assert_eq!(next_message(&agent, &mut inbox).await.as_deref(), Some("s"));
+        assert!(!agent.start_turn().is_cancelled());
+        assert_eq!(next_message(&agent, &mut inbox).await.as_deref(), Some("a"));
+    }
+
+    #[tokio::test]
+    async fn a_promoted_message_survives_an_earlier_stop_but_not_a_later_one() {
+        let (agent, mut inbox) = thread_agent();
+        agent.queue_message("current", None).unwrap();
+        next_message(&agent, &mut inbox).await;
+        agent.start_turn();
+        // Stopped with A waiting: A's turn is stopped (and its message withdrawn).
+        agent.queue_message("A", Some("a".into())).unwrap();
+        agent.cancel();
+        assert_eq!(agent.withdraw_all(), ["a"]);
+        agent.queue_message("B", Some("b".into())).unwrap();
+        agent.interrupt_with("b").unwrap();
+        assert_eq!(next_message(&agent, &mut inbox).await.as_deref(), Some("b"));
+        assert!(
+            !agent.start_turn().is_cancelled(),
+            "the earlier stop doesn't stop it"
+        );
+
+        agent.queue_message("C", Some("c".into())).unwrap();
+        agent.interrupt_with("c").unwrap();
+        assert_eq!(next_message(&agent, &mut inbox).await.as_deref(), Some("c"));
+        agent.cancel();
+        assert!(
+            agent.start_turn().is_cancelled(),
+            "a stop as it starts stops it"
+        );
+    }
+
+    #[test]
+    fn interrupting_needs_a_waiting_message() {
+        let (agent, _inbox) = thread_agent();
+        let idle = agent.interrupt_with("m").unwrap_err();
+        assert_eq!(idle.to_string(), "This thread isn't working");
     }
 
     #[test]

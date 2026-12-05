@@ -47,6 +47,7 @@ export function normalizeExtension(extension: ExtensionSummary): ExtensionSummar
     projectOverride: null,
     reloadedAt: null,
     icon: null,
+    guardOff: null,
   });
   return filled.update ? { ...filled, update: withDefaults(filled.update, { newPermissions: [] }) } : filled;
 }

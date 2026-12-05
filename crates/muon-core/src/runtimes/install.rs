@@ -10,9 +10,10 @@ use sha2::{Digest, Sha256};
 
 use super::{Asset, Progress, RuntimeSpec};
 
-/// Far above any runtime's archive (uv's is about 17 MB); guards the disk.
+/// Far above any runtime's archive (uv's is about 17 MB, Node's 58 MB);
+/// guards the disk.
 const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
-/// The same, for one unpacked program.
+/// The same, for one unpacked program (Node's is about 150 MB).
 const MAX_PROGRAM_BYTES: u64 = 256 * 1024 * 1024;
 /// Progress is reported at most this often, by bytes, when the size is unknown.
 const PROGRESS_STEP: u64 = 512 * 1024;
@@ -136,7 +137,8 @@ pub(super) fn sha256_of(path: &Path) -> std::io::Result<String> {
 }
 
 /// Unpack only the regular files named `binaries` from a `.tar.gz`, at the
-/// top level or one folder down (`uv-<target>/uvx`), into `into`, executable.
+/// top level, one folder down (`uv-<target>/uvx`) or in that folder's `bin`
+/// (`node-v<version>-<platform>/bin/node`), into `into`, executable.
 /// Links, devices and every other file are skipped, so the archive can't
 /// write anywhere else; a path that tries to leave it is refused outright.
 pub(super) fn extract(archive: &Path, binaries: &[String], into: &Path) -> Result<(), String> {
@@ -158,8 +160,8 @@ pub(super) fn extract(archive: &Path, binaries: &[String], into: &Path) -> Resul
             continue;
         };
         let wanted = binaries.iter().find(|b| *b == name);
-        let shallow = path.components().count() <= 2;
-        let Some(binary) = wanted.filter(|_| shallow && entry.header().entry_type().is_file())
+        let Some(binary) =
+            wanted.filter(|_| is_program_place(&path) && entry.header().entry_type().is_file())
         else {
             continue;
         };
@@ -172,6 +174,17 @@ pub(super) fn extract(archive: &Path, binaries: &[String], into: &Path) -> Resul
     match binaries.iter().find(|b| !found.contains(&b.as_str())) {
         Some(missing) => Err(refuse(format!("it has no {missing}"))),
         None => Ok(()),
+    }
+}
+
+/// Where an archive keeps its programs: `<name>`, `<folder>/<name>` or
+/// `<folder>/bin/<name>`.
+fn is_program_place(path: &Path) -> bool {
+    let parts: Vec<_> = path.components().collect();
+    match parts.len() {
+        1 | 2 => true,
+        3 => parts[1].as_os_str() == "bin",
+        _ => false,
     }
 }
 

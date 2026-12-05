@@ -6,7 +6,8 @@
 //! [`HookVerdict`]. Hooks run one at a time in a fixed order (built-in, then
 //! extensions by install order, then project); the first `deny` or `block`
 //! wins and stops the rest, and input and prompt rewrites chain. Every run
-//! is reported as `AgentEvent::HookRan`. A hook that fails never blocks.
+//! is reported as `AgentEvent::HookRan`. A hook that fails doesn't block,
+//! except a guard's: see [`FailClosed`].
 
 mod command;
 mod output;
@@ -14,7 +15,7 @@ pub mod project_file;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -55,6 +56,37 @@ pub struct HookSpec {
     /// hooks only this way, never substituted into the command line.
     pub env: Vec<(String, String)>,
     pub timeout: Duration,
+    /// What a `PreToolUse` guard blocks while it can't run.
+    pub fail_closed: Option<FailClosed>,
+}
+
+/// A guard hook's answer for when it can't run (manifest `failClosed`):
+/// deny the tool calls whose input field (the key, e.g. `command` or `path`)
+/// matches one of its regexes, and let the rest through unchecked.
+///
+/// A hook that fails otherwise lets every call through, so one whose program
+/// is missing would silently stop guarding anything. Failing closed on every
+/// call instead would stop all work until it's fixed, for a check that almost
+/// never fires; so a guard names, coarsely, the calls it exists to stop, and
+/// only those wait for it. The engine also shows that the guard is off
+/// ([`HookHost::guard`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FailClosed(pub BTreeMap<String, Vec<String>>);
+
+impl FailClosed {
+    /// Whether `input` is a call the guard must not let through unchecked.
+    pub fn covers(&self, input: &Value) -> bool {
+        self.0.iter().any(|(field, patterns)| {
+            input
+                .get(field)
+                .and_then(Value::as_str)
+                .is_some_and(|text| {
+                    patterns
+                        .iter()
+                        .any(|p| compiled(p).is_some_and(|regex| regex.is_match(text)))
+                })
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -172,6 +204,11 @@ pub trait HookHost: Send + Sync {
 
     /// A hook couldn't run, e.g. its program isn't installed.
     fn problem(&self, origin: &HookOrigin, message: &str, missing_program: bool);
+
+    /// A guard (a hook with [`FailClosed`]) running `command` ran (`Ok`) or
+    /// couldn't (`Err` with why), so the user can be told the guard is off
+    /// until it runs again.
+    fn guard(&self, _origin: &HookOrigin, _command: &str, _ran: Result<(), &str>) {}
 
     /// More environment for a command hook, e.g. PATH to Muon's own uv when
     /// the command runs `uvx` and the user has none. An error (the runtime
@@ -398,6 +435,9 @@ impl Hooks {
                 break;
             }
 
+            if !matches!(outcome, Outcome::Failed { .. }) {
+                self.report_guard(spec, Ok(()));
+            }
             let (ok, mut output) = match outcome {
                 Outcome::Output(output) => (true, output),
                 Outcome::Blocked(stderr) => (
@@ -416,14 +456,9 @@ impl Hooks {
                     missing_program,
                 } => {
                     tracing::warn!("{event:?} hook from {:?} failed: {message}", spec.origin);
+                    self.report_guard(spec, Err(&message));
                     self.host.problem(&spec.origin, &message, missing_program);
-                    (
-                        false,
-                        HookOutput {
-                            reason: Some(message),
-                            ..HookOutput::default()
-                        },
-                    )
+                    (false, failed_output(spec, &input, message))
                 }
             };
             output.decision = output::for_event(event, output.decision);
@@ -452,6 +487,13 @@ impl Hooks {
             }
         }
         verdict
+    }
+
+    /// Tell the host whether a guard ran.
+    fn report_guard(&self, spec: &HookSpec, ran: Result<(), &str>) {
+        if let (Some(_), HookAction::Command { command }) = (&spec.fail_closed, &spec.action) {
+            self.host.guard(&spec.origin, command, ran);
+        }
     }
 
     async fn run_one(&self, spec: &HookSpec, ctx: &HookContext, input: &HookInput) -> Outcome {
@@ -515,11 +557,38 @@ impl Hooks {
     }
 }
 
+/// A failed hook's output: nothing, so the call proceeds, unless it's a
+/// guard and the call is one it fails closed on.
+fn failed_output(spec: &HookSpec, input: &HookInput, message: String) -> HookOutput {
+    let guarded = match (&spec.fail_closed, &input.event) {
+        (Some(fail_closed), HookEventInput::PreToolUse { tool_input, .. }) => {
+            fail_closed.covers(tool_input)
+        }
+        _ => false,
+    };
+    if !guarded {
+        return HookOutput {
+            reason: Some(message),
+            ..HookOutput::default()
+        };
+    }
+    HookOutput {
+        decision: Some(HookDecision::Deny),
+        reason: Some(format!(
+            "it couldn't run ({message}) and this is a call it checks. Tell the user; they \
+             can fix it from the notice at the top of Muon or run the command themselves."
+        )),
+        ..HookOutput::default()
+    }
+}
+
 /// What a command hook gets on top of Muon's environment. The project
-/// directory is the agent's worktree, where its files are.
+/// directory is the agent's worktree, where its files are. PATH keeps only
+/// absolute folders, so the worktree can't supply the hook's programs.
 fn command_env(ctx: &HookContext, spec: &HookSpec) -> Vec<(&'static str, OsString)> {
     let dir = ctx.cwd.clone().into_os_string();
     let mut env = vec![
+        ("PATH", crate::child_env::absolute_path()),
         ("MUON_PROJECT_DIR", dir.clone()),
         ("CLAUDE_PROJECT_DIR", dir),
     ];
@@ -554,10 +623,11 @@ pub fn matches(matcher: Option<&str>, subject: Option<&str>) -> bool {
     compiled(matcher).is_some_and(|regex| regex.is_match(subject))
 }
 
-/// Matchers seen so far, compiled once: hooks are matched on every tool
-/// call. `None` for one that isn't a valid regex (warned about once).
+/// Matchers and [`FailClosed`] patterns seen so far, compiled once: hooks
+/// are matched on every tool call. `None` for one that isn't a valid regex
+/// (warned about once).
 static MATCHERS: LazyLock<Mutex<HashMap<String, Option<Regex>>>> = LazyLock::new(Mutex::default);
-/// Matchers come from manifests and approved project files, so few exist;
+/// They come from manifests and approved project files, so few exist;
 /// past this many the cache starts over rather than grow.
 const MAX_CACHED_MATCHERS: usize = 512;
 

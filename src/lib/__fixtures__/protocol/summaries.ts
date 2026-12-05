@@ -115,7 +115,11 @@ export const extensionSummary = {
   "contributes": [
     "mcpServers",
     "themes"
-  ]
+  ],
+  "guardOff": {
+    "reason": "node isn't installed",
+    "runtime": "node"
+  }
 } satisfies ExtensionSummary;
 
 export const extensionList = {
@@ -163,7 +167,11 @@ export const extensionList = {
       "contributes": [
         "mcpServers",
         "themes"
-      ]
+      ],
+      "guardOff": {
+        "reason": "node isn't installed",
+        "runtime": "node"
+      }
     }
   ],
   "recommended": [

@@ -59,6 +59,8 @@ impl Registry {
             contributes: package
                 .map(|p| contribution_kinds(&p.manifest.contributes))
                 .unwrap_or_default(),
+            // The engine's, like `runtime_problems`.
+            guard_off: None,
         }
     }
 

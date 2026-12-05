@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import { Markdown } from "@/features/chat/items/Markdown";
 import { LinkedText } from "@/features/chat/items/media/LinkedText";
 import { CopyButton } from "@/components/CopyButton";
+import { useWidget } from "./context";
 import { changeDirection, progressPercent, type ChangeDirection } from "./format";
 
 type NodeOf<T extends WidgetNode["type"]> = Extract<WidgetNode, { type: T }>;
@@ -12,6 +13,11 @@ const TEXT_SIZE: Record<WidgetSize, string> = {
   sm: "[&_.markdown]:text-sm",
   md: "",
   lg: "[&_.markdown]:text-lg [&_.markdown]:font-medium [&_.markdown]:tracking-tight",
+};
+const COMPACT_TEXT_SIZE: Record<WidgetSize, string> = {
+  sm: "[&_.markdown]:text-xs",
+  md: "[&_.markdown]:text-[13px]",
+  lg: "[&_.markdown]:text-sm [&_.markdown]:font-medium",
 };
 
 const TONE_TEXT: Record<WidgetTone, string> = {
@@ -23,8 +29,9 @@ const TONE_TEXT: Record<WidgetTone, string> = {
 };
 
 export function TextNode({ text, size, tone }: NodeOf<"text">) {
+  const { compact } = useWidget();
   return (
-    <div className={cn("min-w-0", TEXT_SIZE[size ?? "md"], TONE_TEXT[tone ?? "default"])}>
+    <div className={cn("min-w-0", (compact ? COMPACT_TEXT_SIZE : TEXT_SIZE)[size ?? "md"], TONE_TEXT[tone ?? "default"])}>
       <Markdown text={text} />
     </div>
   );
@@ -37,11 +44,12 @@ const CHANGE_TONE: Record<ChangeDirection, string> = {
 };
 
 export function StatNode({ label, value, change }: NodeOf<"stat">) {
+  const { compact } = useWidget();
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
       <span className="truncate text-xs text-muted-foreground">{label}</span>
       <span className="selectable flex items-baseline gap-2">
-        <span className="text-2xl font-semibold tracking-tight tabular-nums">{value}</span>
+        <span className={cn("font-semibold tracking-tight tabular-nums", compact ? "text-lg" : "text-2xl")}>{value}</span>
         {change && <span className={cn("text-xs tabular-nums", CHANGE_TONE[changeDirection(change)])}>{change}</span>}
       </span>
     </div>
@@ -57,17 +65,31 @@ const BADGE_TONE: Record<WidgetTone, string> = {
 };
 
 export function BadgeNode({ text, tone }: NodeOf<"badge">) {
+  const { compact } = useWidget();
   return (
-    <span className={cn("inline-flex h-5 w-fit items-center rounded-full border px-2 text-xs font-medium whitespace-nowrap", BADGE_TONE[tone ?? "default"])}>
+    <span
+      className={cn(
+        "inline-flex w-fit items-center rounded-full border font-medium whitespace-nowrap",
+        compact ? "h-4 px-1.5 text-[11px]" : "h-5 px-2 text-xs",
+        BADGE_TONE[tone ?? "default"],
+      )}
+    >
       {text}
     </span>
   );
 }
 
 export function ListNode({ items, ordered }: NodeOf<"list">) {
+  const { compact } = useWidget();
   const List = ordered ? "ol" : "ul";
   return (
-    <List className={cn("selectable flex min-w-0 flex-col gap-1 pl-5", ordered ? "list-decimal" : "list-disc")}>
+    <List
+      className={cn(
+        "selectable flex min-w-0 flex-col",
+        compact ? "gap-0.5 pl-4 text-[13px]" : "gap-1 pl-5",
+        ordered ? "list-decimal" : "list-disc",
+      )}
+    >
       {items.map((text, i) => (
         <li key={i}>
           <LinkedText text={text} />
@@ -77,10 +99,14 @@ export function ListNode({ items, ordered }: NodeOf<"list">) {
   );
 }
 
+/** Smaller type and cells than the markdown table's. */
+const COMPACT_TABLE = "[&_table]:text-xs [&_td]:px-2 [&_td]:py-1 [&_th]:px-2 [&_th]:py-1";
+
 /** Looks like a markdown table in the transcript. */
 export function TableNode({ columns, rows }: NodeOf<"table">) {
+  const { compact } = useWidget();
   return (
-    <div className="markdown selectable min-w-0">
+    <div className={cn("markdown selectable min-w-0", compact && COMPACT_TABLE)}>
       <div className="markdown-table">
         <table>
           <thead>
@@ -108,11 +134,15 @@ export function TableNode({ columns, rows }: NodeOf<"table">) {
 }
 
 export function CodeNode({ text, language }: NodeOf<"code">) {
+  const { compact } = useWidget();
   return (
     <div className="relative min-w-0">
       <pre
         data-language={language ?? undefined}
-        className="selectable overflow-x-auto rounded-lg border bg-muted/50 p-3 pr-10 font-mono text-[13px] leading-relaxed"
+        className={cn(
+          "selectable overflow-x-auto rounded-lg border bg-muted/50 pr-10 font-mono leading-relaxed",
+          compact ? "p-2 text-xs" : "p-3 text-[13px]",
+        )}
       >
         <code>{text}</code>
       </pre>
@@ -124,9 +154,10 @@ export function CodeNode({ text, language }: NodeOf<"code">) {
 }
 
 export function ProgressNode({ value, label }: NodeOf<"progress">) {
+  const { compact } = useWidget();
   const percent = progressPercent(value);
   return (
-    <div className="flex min-w-0 flex-col gap-1.5">
+    <div className={cn("flex min-w-0 flex-col", compact ? "gap-1" : "gap-1.5")}>
       <div className="flex items-baseline justify-between gap-3 text-xs text-muted-foreground">
         <span className="truncate">{label}</span>
         <span className="tabular-nums">{percent}%</span>

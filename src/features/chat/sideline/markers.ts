@@ -89,7 +89,8 @@ function foldedMarker(group: StepGroup): SidelineMarker {
     kind: "folded",
     tone: "neutral",
     title: group.label,
-    detail: `${group.steps} ${group.steps === 1 ? "step" : "steps"}`,
+    // A repeat group's label already counts its steps; its targets say more.
+    detail: group.detail ?? `${group.steps} ${group.steps === 1 ? "step" : "steps"}`,
     durationMs: end - first.at,
     turn: null,
     childId: null,

@@ -18,7 +18,6 @@ use tokio_util::sync::CancellationToken;
 use super::Inner;
 use super::agent::{Agent, Conversation};
 use super::delegate::{self, RunEnd};
-use super::routing;
 use super::runner::{PendingCall, finish_call};
 use crate::preferences::{Prefs, keys};
 use crate::prompt::{self, PromptInputs, Role};
@@ -31,12 +30,14 @@ pub(crate) const TOOL_NAME: &str = "scout";
 /// The longest topic shown in a scout's title.
 const MAX_TOPIC_CHARS: usize = 40;
 
-/// What a scout of `parent` runs with: the fast tier of its provider,
-/// under its model. `None` when the provider has no fast model to give.
+/// What a scout of `parent` runs with: the fast tier (of the chosen model
+/// profile, else its provider), under its model. `None` when there's no
+/// fast model to give.
 fn fast_options(inner: &Inner, parent: &Agent) -> Option<AgentOptions> {
-    let registry = inner.providers();
-    let options = routing::routed_options(&registry, &parent.options(), Some(Tier::Fast));
-    (registry.model_tier(&options.model) == Some(Tier::Fast)).then_some(options)
+    match inner.router().route(&parent.options(), Tier::Fast)? {
+        (Tier::Fast, options) => Some(options),
+        _ => None,
+    }
 }
 
 /// Whether `agent` gets the `scout` tool.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ModelInfo, ProviderSummary } from "@/lib/protocol";
-import { findModel, groupByProvider, isModel, keyStatusLabel, preferredModel, ranOnText, routedModelLabel } from "./model";
+import { findModel, groupByProvider, isModel, keyStatusLabel, preferredModel, ranOnText, routedModelLabel, routedProvider } from "./model";
 
 function model(providerId: string, id: string, note = "", provider = providerId): ModelInfo {
   return { id: `${providerId}:${id}`, label: id, provider, providerId, note, available: true, contextWindow: null, pricing: null };
@@ -87,6 +87,23 @@ describe("routedModelLabel", () => {
 
   it("falls back to the model id when it isn't listed", () => {
     expect(routedModelLabel(models, "anthropic:claude-haiku-4", "anthropic:claude-opus-5-5")).toBe("claude-haiku-4");
+  });
+});
+
+describe("routedProvider", () => {
+  const models = [
+    { ...model("anthropic", "claude-sonnet-5-5"), provider: "Anthropic" },
+    { ...model("gemini", "gemini-4-carbon"), provider: "Google Gemini" },
+  ];
+
+  it("names another provider than the thread's", () => {
+    expect(routedProvider(models, "anthropic:claude-sonnet-5-5", "gemini:gemini-4-carbon")).toBe("Anthropic");
+    expect(routedProvider(models, "local:qwen3", "gemini:gemini-4-carbon")).toBe("local");
+  });
+
+  it("is null for the thread's own provider, bare ids included", () => {
+    expect(routedProvider(models, "anthropic:claude-sonnet-5-5", "claude-opus-5-5")).toBeNull();
+    expect(routedProvider(models, "gemini:gemini-3.5-flash-lite", "gemini:gemini-4-carbon")).toBeNull();
   });
 });
 

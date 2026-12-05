@@ -72,6 +72,10 @@ async fn run(engine: &Engine, command: Command) -> Result<Value> {
             agent_id,
             message_id,
         } => json(engine.cancel_queued_message(&agent_id, &message_id)?),
+        InterruptWith {
+            agent_id,
+            message_id,
+        } => json(engine.interrupt_with(&agent_id, &message_id)?),
         RetryTurn { agent_id } => json(engine.retry_turn(&agent_id).await?),
         ResumeTurn { agent_id } => json(engine.resume_turn(&agent_id).await?),
         Configure { agent_id, options } => json(engine.configure(&agent_id, options).await?),

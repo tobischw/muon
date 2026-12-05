@@ -9,19 +9,20 @@ import { useLazyAsset } from "@/features/chat/items/media/use-asset";
 import { useWidget } from "./context";
 import { isWebUrl } from "./format";
 
-const IMAGE = "fade-on-load block max-h-80 max-w-full rounded-md border object-contain";
+const IMAGE = "fade-on-load block max-w-full rounded-md border object-contain";
 
 /** An image from the web, the worktree or an artifact. Worktree and artifact images open in the lightbox. */
 export function ImageNode({ src, alt }: { src: string; alt: string | null }) {
-  const { agentId } = useWidget();
+  const { agentId, compact } = useWidget();
+  const image = cn(IMAGE, compact ? "max-h-40" : "max-h-80");
   return isWebUrl(src) ? (
-    <img src={src} alt={alt ?? ""} draggable={false} onLoad={revealImage} className={cn(IMAGE, "w-fit")} />
+    <img src={src} alt={alt ?? ""} draggable={false} onLoad={revealImage} className={cn(image, "w-fit")} />
   ) : (
-    <AssetImage agentId={agentId} path={src} alt={alt ?? artifactLabel(src)} />
+    <AssetImage agentId={agentId} path={src} alt={alt ?? artifactLabel(src)} image={image} />
   );
 }
 
-function AssetImage({ agentId, path, alt }: { agentId: AgentId; path: string; alt: string }) {
+function AssetImage({ agentId, path, alt, image }: { agentId: AgentId; path: string; alt: string; image: string }) {
   const [ref, asset] = useLazyAsset<HTMLDivElement>(agentId, path);
   const [broken, setBroken] = useState(false);
   const [open, setOpen] = useState(false);
@@ -43,7 +44,7 @@ function AssetImage({ agentId, path, alt }: { agentId: AgentId; path: string; al
             draggable={false}
             onLoad={revealImage}
             onError={() => setBroken(true)}
-            className={cn(IMAGE, isArtifactPath(path) && "border-dashed")}
+            className={cn(image, isArtifactPath(path) && "border-dashed")}
           />
         </button>
       )}

@@ -48,9 +48,10 @@ interface ActionButtonProps {
 }
 
 function ActionButton({ label, style, icon, onClick, busy = false, disabled = false, done = false }: ActionButtonProps) {
+  const { compact } = useWidget();
   const Icon = widgetIcon(icon);
   return (
-    <Button size="sm" variant={VARIANT[style ?? "secondary"]} onClick={onClick} disabled={busy || disabled} className="w-fit">
+    <Button size={compact ? "xs" : "sm"} variant={VARIANT[style ?? "secondary"]} onClick={onClick} disabled={busy || disabled} className="w-fit">
       {busy ? <Loader2 className="animate-spin" /> : done ? <Check /> : Icon && <Icon />}
       {label}
     </Button>

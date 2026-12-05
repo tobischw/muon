@@ -119,7 +119,7 @@
   }
 }
 @utility animate-in {
-  animation: enter var(--tw-duration, var(--motion-base)) var(--tw-ease, var(--motion-ease));
+  animation: enter var(--tw-duration, var(--motion-pop)) var(--tw-ease, var(--motion-ease));
 }
 @utility fade-in-* {
   --tw-enter-opacity: calc(--value(number) / 100);

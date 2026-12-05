@@ -48,6 +48,7 @@ function summary(overrides: Partial<ExtensionSummary> = {}): ExtensionSummary {
     reloadedAt: null,
     pendingPermissions: [],
     contributes: [],
+    guardOff: null,
     ...overrides,
   };
 }

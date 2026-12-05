@@ -242,6 +242,7 @@ impl Checker<'_> {
         let editor_themes = self.editor_themes(&manifest);
         self.previews(&manifest);
         self.presets(&manifest);
+        self.model_profiles(&manifest);
         self.hooks(&manifest);
         self.chrome(&manifest);
         self.panels(&manifest);
@@ -905,6 +906,20 @@ impl Checker<'_> {
         }
     }
 
+    fn model_profiles(&mut self, m: &Manifest) {
+        let mut seen = HashSet::new();
+        for (i, profile) in m.contributes.model_profiles.iter().enumerate() {
+            let field = format!("contributes.modelProfiles[{i}]");
+            self.local_id(&format!("{field}.id"), &profile.id);
+            if !seen.insert(profile.id.as_str()) {
+                self.problem(&format!("{field}.id"), "used twice");
+            }
+            for (inner, problem) in profile.problems() {
+                self.problem(&format!("{field}.{inner}"), problem);
+            }
+        }
+    }
+
     fn hooks(&mut self, m: &Manifest) {
         for (event, groups) in &m.contributes.hooks {
             for (i, group) in groups.iter().enumerate() {
@@ -935,6 +950,31 @@ impl Checker<'_> {
                         self.problem(&format!("{at}.timeout"), "must be 1 to 600 seconds");
                     }
                     self.shell_text(&format!("{at}.command"), &hook.command);
+                    self.fail_closed(&at, *event, &hook.fail_closed);
+                }
+            }
+        }
+    }
+
+    /// A guard's `failClosed`: `PreToolUse` only, with valid regexes.
+    fn fail_closed(&mut self, at: &str, event: HookEvent, fields: &BTreeMap<String, Vec<String>>) {
+        if fields.is_empty() {
+            return;
+        }
+        let field = format!("{at}.failClosed");
+        if event != HookEvent::PreToolUse {
+            self.problem(&field, "only PreToolUse hooks can fail closed");
+        }
+        for (input, patterns) in fields {
+            if patterns.is_empty() {
+                self.problem(&format!("{field}.{input}"), "list at least one");
+            }
+            for (k, pattern) in patterns.iter().enumerate() {
+                if let Err(e) = Regex::new(pattern) {
+                    self.problem(
+                        &format!("{field}.{input}[{k}]"),
+                        format!("isn't a valid regex: {e}"),
+                    );
                 }
             }
         }
@@ -1255,6 +1295,7 @@ mod tests {
                 "composerActions": [{ "command": "review" }],
                 "previews": [{ "extensions": ["mdc"], "as": "markdown" }],
                 "permissionPresets": [{ "id": "pnpm", "title": "pnpm", "description": "", "commands": ["pnpm test *"] }],
+                "modelProfiles": [{ "id": "mixed", "title": "Mixed", "tiers": { "standard": "anthropic:claude-sonnet-*", "fast": ["gemini:gemini-*-flash-lite*"] } }],
                 "hooks": { "PreToolUse": [{ "matcher": "bash", "hooks": [{ "type": "command", "command": "./guard.sh" }] }] },
                 "mcpServers": { "fetch": { "command": "uvx", "args": ["mcp-server-fetch"] } },
                 "themes": [{ "id": "paper", "title": "Paper", "light": { "colors": { "background": "#fffdf7" } } }]
@@ -1632,6 +1673,40 @@ mod tests {
                     json!("bash *"),
                 ),
                 "broader",
+            ),
+            (
+                "model profile without a provider",
+                set(
+                    "/contributes/modelProfiles/0/tiers/fast/0",
+                    json!("gemini-flash"),
+                ),
+                "modelProfiles[0].tiers.fast[0]: \"gemini-flash\" must be <providerId>:<model glob>",
+            ),
+            (
+                "model profile with a bad glob",
+                set(
+                    "/contributes/modelProfiles/0/tiers/standard",
+                    json!("anthropic:["),
+                ),
+                "modelProfiles[0].tiers.standard[0]:",
+            ),
+            (
+                "model profile naming no model",
+                set("/contributes/modelProfiles/0/tiers", json!({})),
+                "modelProfiles[0].tiers: name a model for at least one tier",
+            ),
+            (
+                "model profile id",
+                set("/contributes/modelProfiles/0/id", json!("Mixed Up")),
+                "modelProfiles[0].id:",
+            ),
+            (
+                "model profile twice",
+                Box::new(|m: &mut Value, _: &Path| {
+                    let first = m["contributes"]["modelProfiles"][0].clone();
+                    m["contributes"]["modelProfiles"] = json!([first.clone(), first]);
+                }),
+                "modelProfiles[1].id: used twice",
             ),
             (
                 "bad matcher",

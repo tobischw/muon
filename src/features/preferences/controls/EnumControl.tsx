@@ -49,7 +49,7 @@ function Segmented({ labelId, describedBy, value, onChange, options }: EnumProps
 function Menu({ id, describedBy, value, onChange, options, onPreview }: EnumProps) {
   const selected = options.find((o) => o.value === value);
   return (
-    <DropdownMenu.Root onOpenChange={(open) => !open && onPreview?.(null)}>
+    <DropdownMenu.Root modal={false} onOpenChange={(open) => !open && onPreview?.(null)}>
       <DropdownMenu.Trigger asChild>
         <Button id={id} variant="outline" size="sm" aria-describedby={describedBy} className="min-w-40 justify-between font-normal">
           {selected?.label ?? value}

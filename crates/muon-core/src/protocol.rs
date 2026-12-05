@@ -785,6 +785,31 @@ pub struct ProviderSummary {
     pub extension_id: Option<String>,
 }
 
+/// A model profile for the picker, with the model each tier resolves to now
+/// (docs/model-routing.md).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelProfileSummary {
+    /// `<extensionId>/<profileId>`, or `user/<id>` for the user's own: the
+    /// value `agent.modelProfile` takes.
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub frontier: ProfileTierChoice,
+    pub standard: ProfileTierChoice,
+    pub fast: ProfileTierChoice,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileTierChoice {
+    /// Qualified. `None` when none of the tier's entries resolves now, so
+    /// the thread's own provider serves it.
+    pub model: Option<String>,
+    /// Providers the tier names that have no key, when none resolves.
+    pub needs_keys: Vec<String>,
+}
+
 /// One rate limit, as the provider's last reply reported it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1567,6 +1592,20 @@ pub struct ExtensionSummary {
     /// The kinds of contribution it makes, by their manifest `contributes`
     /// keys (`externalAgents`, `themes`, …), for the Contributes filter.
     pub contributes: Vec<String>,
+    /// Set while one of its guard hooks can't run, until one runs again.
+    #[serde(default)]
+    pub guard_off: Option<GuardOff>,
+}
+
+/// Why an extension's guard hooks (hooks with `failClosed`) can't run.
+/// Meanwhile the calls they guard are blocked and the rest run unchecked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuardOff {
+    /// Short, for a one-line notice: "node isn't installed".
+    pub reason: String,
+    /// The managed runtime that would fix it (`setup_runtime`), if any.
+    pub runtime: Option<String>,
 }
 
 /// Everything the Extensions view lists, for one project or none.

@@ -24,6 +24,21 @@ Bedrock can also sign requests with the AWS credentials that the AWS CLI uses. T
 
 Model ids have the form `<providerId>:<model>`, for example `openai:gpt-6.2-sol` or `bedrock:us.anthropic.claude-opus-5-5`. An id without a provider goes to Anthropic.
 
+## Model profiles
+
+With smart models on, subagents doing everyday or quick work run on a smaller model. A model profile says which model that is for each tier, and it can mix providers. This extension adds four:
+
+| Profile | Hard work | Everyday | Quick |
+|---|---|---|---|
+| Claude | Claude Opus | Claude Sonnet | Claude Haiku |
+| Gemini | Gemini Carbon | Gemini Neon | Gemini Flash-Lite, else Hydrogen |
+| OpenAI | GPT Astra | GPT Sol | GPT Luna, else Terra |
+| Claude, Gemini for quick work | Claude Opus | Claude Sonnet | Gemini Flash-Lite |
+
+The Claude profile uses Bedrock when Anthropic has no key. Each entry is a glob such as `anthropic:claude-sonnet-*`, and the newest listed match is used, so new versions are picked up without an update.
+
+Choose a profile in the model picker, under Smart, or in Settings → Agents + Models. The default, Follow the thread's provider, uses the thread's own provider. To add your own, edit `agent.modelProfiles` in `settings.json`.
+
 ## Change a built-in provider
 
 To change a built-in provider, put a file with the same `id` in `~/.muon/providers/<id>.json`. For example, use this to send Anthropic requests through a proxy. Your file replaces the built-in file completely. If you delete your file, the built-in provider comes back.

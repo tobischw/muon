@@ -27,7 +27,7 @@ mod validate;
 mod watch;
 
 pub use claude_plugin::muon_matcher as claude_matcher;
-pub use effective::{ExtensionProvider, ExtensionSkillRoot};
+pub use effective::{EffectiveSet, ExtensionProvider, ExtensionSkillRoot};
 pub use registry::{Extension, Registry};
 pub use state::{DevLink, Installed, Overrides, State, Toggle, recommendations};
 pub use user_mcp::ID as USER_MCP;

@@ -22,6 +22,8 @@ It's on by default and only catches what is almost never intended:
 
 ## How it works
 
-Two `PreToolUse` command hooks run `hooks/guard.mjs` with Node: one for `bash`, one for `edit_file` and `write_file`. The script reads the hook input on stdin and exits 2 with the reason on stderr to block; otherwise it exits 0 and the call runs. If the script fails, the call runs. Without Node on your PATH, the extension shows a problem and blocks nothing.
+Two `PreToolUse` command hooks run `hooks/guard.mjs` with Node: one for `bash`, one for `edit_file` and `write_file`. The script reads the hook input on stdin and exits 2 with the reason on stderr to block; otherwise it exits 0 and the call runs. Without Node on your PATH, Muon downloads its own copy.
+
+If the hooks can't run, Muon shows a notice at the top of the window, and the hooks' `failClosed` patterns block the commands and files in the table above until they can (any force push and any `.env*` file, to be safe). Everything else runs unchecked. `guardrails.strict` and the extra commands and paths need the hooks to run.
 
 Guardrails is a seatbelt, not a sandbox: an agent can still write a script that does the same thing. Use Ask mode for work you don't trust.

@@ -16,7 +16,8 @@ describe("hookAction", () => {
     expect(hookAction(run({ event: "UserPromptSubmit", rewrote: true }))).toBe("rewrote the message");
   });
 
-  it("reports failures, which never block", () => {
-    expect(hookAction(run({ ok: false, decision: "deny" }))).toBe("hook failed");
+  it("reports failures, and a guard that blocked anyway", () => {
+    expect(hookAction(run({ ok: false }))).toBe("hook failed");
+    expect(hookAction(run({ ok: false, decision: "deny" }))).toBe("couldn't run and blocked a tool call");
   });
 });

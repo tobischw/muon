@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use super::aws::{self, CredentialSource};
 use super::definition::{self, DEFAULT_PROVIDER, ModelDef, ModelList, ProviderDef, Tier};
+use super::profile;
 use super::{ListedModel, Provider, ProviderError, connect};
 use crate::extensions::ExtensionProvider;
 use crate::protocol::{KeyStatus, ModelInfo, ModelPricing, ProviderApi, ProviderSummary};
@@ -196,6 +197,25 @@ impl Registry {
             .map(|id| format!("{}:{id}", entry.id))
     }
 
+    /// What an entry of a model profile (`provider:glob`) names now: the
+    /// newest listed match, qualified, when its provider can be used.
+    pub fn profile_pick(&self, entry: &str) -> ProfilePick {
+        let Some((provider, glob)) = profile::split_entry(entry) else {
+            return ProfilePick::Nothing;
+        };
+        let Some(found) = self.entries.iter().find(|e| e.id == provider) else {
+            return ProfilePick::Nothing;
+        };
+        if !found.usable() {
+            return ProfilePick::NeedsKey(found.id.clone());
+        }
+        found
+            .newest(|id| definition::matches(glob, id).then_some(0))
+            .map_or(ProfilePick::Nothing, |id| {
+                ProfilePick::Model(format!("{}:{id}", found.id))
+            })
+    }
+
     /// The tier `model` belongs to, from its provider's `tiers`.
     pub fn model_tier(&self, model: &str) -> Option<Tier> {
         let (entry, local) = self.resolve(model)?;
@@ -312,6 +332,17 @@ impl Registry {
             .or_else(|| self.entries.iter().find(|e| e.id == DEFAULT_PROVIDER))?;
         Some((entry, model))
     }
+}
+
+/// What a model profile's entry resolves to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProfilePick {
+    /// A listed model, qualified.
+    Model(String),
+    /// The provider exists but has no key.
+    NeedsKey(String),
+    /// No such provider, or none of its listed models match.
+    Nothing,
 }
 
 /// The vendor part of a model id such as OpenRouter's `vendor/model`;
@@ -435,10 +466,14 @@ impl Entry {
     /// first, so the version in the id breaks ties; then the list's order.
     fn tier_match(&self, tier: Tier, keep: impl Fn(&str) -> bool) -> Option<&str> {
         let def = self.def.as_ref()?;
+        self.newest(|id| keep(id).then(|| def.tier_preference(tier, id)).flatten())
+    }
+
+    /// The newest model among those `rank` ranks, best (lowest) rank first.
+    fn newest(&self, rank: impl Fn(&str) -> Option<usize>) -> Option<&str> {
         self.models
             .iter()
-            .filter(|m| keep(&m.id))
-            .filter_map(|m| Some((def.tier_preference(tier, &m.id)?, m)))
+            .filter_map(|m| Some((rank(&m.id)?, m)))
             .min_by_key(|(rank, m)| (*rank, Reverse(m.created), Reverse(version(&m.id))))
             .map(|(_, m)| m.id.as_str())
     }
