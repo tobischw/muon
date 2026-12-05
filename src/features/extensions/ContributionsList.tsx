@@ -131,6 +131,11 @@ export function ContributionsList({ extensionId, contributions }: { extensionId:
           <Item key={a.command} title={a.command} />
         ))}
       </Group>
+      <Group title="Task list buttons" count={c.taskListActions.length}>
+        {c.taskListActions.map((a) => (
+          <Item key={a.command} title={a.title} detail={a.command} />
+        ))}
+      </Group>
       {c.main && (
         <Group title="Background page" count={1}>
           <Item title={c.main.activation === "startup" ? "Starts with Muon" : "Starts when first used"} />

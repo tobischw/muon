@@ -1,7 +1,7 @@
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { isArtifactPath } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
-import { ARTIFACT_HINT } from "@/features/artifacts/ArtifactBadge";
+import { ARTIFACT_HINT } from "@/features/artifacts/kind";
 import type { FileRef } from "./file-refs";
 import { openFileRef } from "./open-file-ref";
 import { useWorktreeAgent } from "./worktree";

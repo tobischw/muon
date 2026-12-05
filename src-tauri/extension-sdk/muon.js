@@ -197,6 +197,7 @@ export const muon = {
     toast: (message, opts = {}) => call("ui.toast", { message, ...opts }),
     openPanel: (panelId, params) => call("ui.openPanel", { panelId, params }),
     openFile: (threadId, path, line) => call("ui.openFile", { threadId, path, line }),
+    openAgent: (agentId, opts = {}) => call("ui.openAgent", { agentId, ...opts }),
     openUrl: (url) => call("ui.openUrl", { url }),
     setTitle: (title) => call("ui.setTitle", { title }),
     setStatus: (itemId, text) => call("ui.setStatus", { itemId, text }),

@@ -4,8 +4,13 @@ import { isActive, isWithin, type AgentState } from "@/store/agents";
 import { useAgents } from "@/store/agents-store";
 import { useSelectedAgentId } from "@/features/workspace/tabs-store";
 import { AgentRow } from "./AgentRow";
+import { TreeGuide } from "./TreeGuide";
 
-/** An agent's row with its subagents and forks nested below, collapsible. `indent`: see AgentRow. */
+/**
+ * An agent's row with its subagents and forks nested below, collapsible, joined by a faint guide line.
+ * The group is one block, so lists can space groups further apart than the rows within them.
+ * `indent`: see AgentRow.
+ */
 export function AgentBranch({
   agent,
   depth,
@@ -29,7 +34,7 @@ export function AgentBranch({
   const expanded = manual ?? auto;
 
   return (
-    <>
+    <div className="flex flex-col gap-px">
       <AgentRow
         agent={agent}
         depth={depth}
@@ -39,7 +44,14 @@ export function AgentBranch({
         matchHint={matchHint}
         projectLabel={projectLabel}
       />
-      {expanded && children.map((child) => <AgentBranch key={child.info.id} agent={child} depth={depth + 1} indent={indent} />)}
-    </>
+      {expanded && children.length > 0 && (
+        <div className="relative flex flex-col gap-px">
+          <TreeGuide level={depth + indent} />
+          {children.map((child) => (
+            <AgentBranch key={child.info.id} agent={child} depth={depth + 1} indent={indent} />
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

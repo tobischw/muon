@@ -6,7 +6,7 @@ import type { AgentId, ProjectContext, ProjectId } from "@/lib/protocol";
 import { isActive } from "@/store/agents";
 import { useAgents } from "@/store/agents-store";
 import { useWorkspace } from "@/store/workspace";
-import { formatRelative } from "@/features/artifacts/format";
+import { formatRelative } from "@/lib/format";
 import { Loaded } from "@/features/artifacts/Loaded";
 import { Markdown } from "@/features/chat/items/Markdown";
 import { PanelMessage } from "@/features/inspector/PanelMessage";

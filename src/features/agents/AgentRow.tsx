@@ -1,26 +1,32 @@
 import { BookOpen, ChevronRight, GitFork, Pin } from "lucide-react";
-import type { AgentState } from "@/store/agents";
 import { fadeUp, isFresh } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { ContextMenuFor } from "@/components/ContextMenuFor";
-import { RelativeTime } from "@/features/artifacts/RelativeTime";
+import { RelativeTime } from "@/components/RelativeTime";
 import { contextLine, contextProgress } from "@/features/project/context-progress";
 import { openAgent } from "@/features/workspace/open";
 import { useSelectedAgentId } from "@/features/workspace/tabs-store";
+import { useAgents } from "@/store/agents-store";
+import { isWithin, type AgentState } from "@/store/agents";
 import { DoneSince } from "./DoneSince";
-import { RoutedModel } from "@/features/providers";
+import { useRoutedModel } from "@/features/providers";
 import { TaskProgress } from "@/features/tasks/TaskProgress";
 import { Elapsed } from "./Elapsed";
+import { ContextDot } from "./ContextDot";
 import { StatusGlyph } from "./StatusGlyph";
-import { activityLine } from "./activity";
+import { isPendingSchedule } from "@/features/schedule/schedule";
+import { ScheduleGlyph } from "@/features/schedule/ScheduleGlyph";
+import { ScheduleLine } from "@/features/schedule/ScheduleLine";
+import { activityLine, showsActivity } from "./activity";
 import { agentMenu } from "./agent-menu";
 import { endFolderDrag, startAgentDrag } from "./folder-drag";
 import { FadingTitle } from "./FadingTitle";
 import { RenameField } from "./RenameField";
 import { requestRename, useRenameRequest } from "./rename-thread";
 import { isRunning } from "./status";
+import { ROW_FOCUS, rowSurface, TREE_INDENT } from "./tree";
 
-const ROW_BODY = "flex min-w-0 flex-1 items-start gap-2.5 py-1.5 pr-2 pl-2 text-left";
+const ROW_BODY = "flex min-w-0 flex-1 items-start gap-2.5 pr-2 pl-2 text-left";
 
 interface AgentRowProps {
   agent: AgentState;
@@ -41,23 +47,36 @@ interface AgentRowProps {
  * Done). A just-spawned agent's row eases in.
  */
 export function AgentRow({ agent, depth, indent = 0, expanded, onToggle, matchHint, projectLabel }: AgentRowProps) {
-  const selected = useSelectedAgentId() === agent.info.id;
+  const selectedId = useSelectedAgentId();
+  const selected = selectedId === agent.info.id;
+  // The thread this agent belongs to is the one open: its finished subagents' answers show.
+  const threadOpen = useAgents((s) => selectedId !== null && isWithin(s, agent.info.rootId, selectedId));
+  const routed = useRoutedModel(agent.info);
   const renaming = useRenameRequest((s) => s.agentId === agent.info.id);
   if (agent.info.kind === "context") return <ContextRow agent={agent} level={depth + indent} selected={selected} />;
-  const needsYou = agent.status === "waiting";
+  const scheduled = isPendingSchedule(agent) ? agent.schedule : null;
+  const needsYou = agent.status === "waiting" || scheduled?.state === "blocked";
   const running = !agent.archived && isRunning(agent.status);
-  const titleSize = depth === 0 ? "text-[15px]" : "text-sm";
+  // Threads lead; what runs under them (subagents, forks) is a size smaller and quieter.
+  const top = depth === 0;
+  const titleSize = top ? "text-[15px]" : "text-[13px]";
+  const titleTone = top ? "font-medium" : selected ? "text-foreground" : "text-foreground/80";
   // Threads and forks, not subagents: their titles come from their tasks.
   const renamable = agent.info.kind !== "subagent";
+  const secondLine = Boolean(matchHint) || agent.archived || scheduled !== null || showsActivity(agent, threadOpen);
 
   const body = (
     <>
-      <StatusGlyph status={agent.status} agentColor={agent.info.color} className="mt-[3px]" />
+      {scheduled ? (
+        <ScheduleGlyph agent={agent} className="mt-[3px]" />
+      ) : (
+        <StatusGlyph status={agent.status} className="mt-[3px]" />
+      )}
       <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-2">
-          {agent.info.kind === "fork" && <GitFork className="size-3 shrink-0 text-muted-foreground" />}
+        <span className="flex items-baseline gap-2">
+          {agent.info.kind === "fork" && <GitFork className="size-3 shrink-0 self-center text-muted-foreground" />}
           {renaming ? (
-            <RenameField agentId={agent.info.id} title={agent.info.title} className={titleSize} />
+            <RenameField agentId={agent.info.id} title={agent.info.title} className={cn("leading-5", titleSize)} />
           ) : (
             <FadingTitle
               title={agent.info.title}
@@ -66,17 +85,29 @@ export function AgentRow({ agent, depth, indent = 0, expanded, onToggle, matchHi
                 e.stopPropagation();
                 requestRename(agent.info.id);
               }}
-              className={cn("truncate", titleSize, needsYou && "font-semibold")}
+              className={cn("min-w-0 truncate leading-5", titleSize, needsYou ? "font-semibold" : titleTone)}
             />
           )}
-          {agent.pinned && <Pin aria-label="Pinned" className="size-3 shrink-0 fill-current text-muted-foreground" />}
+          {agent.pinned && <Pin aria-label="Pinned" className="size-3 shrink-0 self-center fill-current text-muted-foreground" />}
+          <span className="ml-auto flex shrink-0 items-baseline gap-2 pl-1 text-xs text-muted-foreground tabular-nums">
+            {projectLabel ? (
+              <span className="max-w-24 truncate">{projectLabel}</span>
+            ) : (
+              !agent.archived && (
+                <>
+                  {agent.info.kind !== "subagent" && <ContextDot context={agent.context} />}
+                  <TaskProgress tasks={agent.tasks} />
+                  <Elapsed agent={agent} />
+                </>
+              )
+            )}
+          </span>
         </span>
-        <span
-          className={cn(
-            "mt-0.5 block w-fit max-w-full truncate text-xs",
-            matchHint
-              ? "text-muted-foreground"
-              : agent.archived
+        {secondLine && (
+          <span
+            className={cn(
+              "mt-0.5 block w-fit max-w-full truncate text-xs leading-4",
+              matchHint || agent.archived
                 ? "text-muted-foreground"
                 : needsYou
                   ? "text-foreground/80"
@@ -85,48 +116,45 @@ export function AgentRow({ agent, depth, indent = 0, expanded, onToggle, matchHi
                     : running
                       ? "shimmer-text"
                       : "text-muted-foreground",
-          )}
-        >
-          {matchHint ? matchHint : agent.archived ? <DoneSince agent={agent} /> : activityLine(agent)}
-        </span>
-      </span>
-      {projectLabel ? (
-        <span className="mt-0.5 max-w-24 shrink-0 truncate text-xs text-muted-foreground">{projectLabel}</span>
-      ) : (
-        !agent.archived && (
-          <span className="mt-0.5 flex shrink-0 gap-2 text-xs text-muted-foreground">
-            {agent.info.kind === "subagent" && <RoutedModel info={agent.info} />}
-            <TaskProgress tasks={agent.tasks} />
-            <Elapsed agent={agent} />
+            )}
+          >
+            {matchHint ? (
+              matchHint
+            ) : agent.archived ? (
+              <DoneSince agent={agent} />
+            ) : scheduled ? (
+              <ScheduleLine schedule={scheduled} />
+            ) : (
+              activityLine(agent)
+            )}
           </span>
-        )
-      )}
+        )}
+      </span>
     </>
   );
 
+  const rowBody = cn(ROW_BODY, top ? "py-2" : "py-1.5");
   return (
     <ContextMenuFor items={() => agentMenu(agent)}>
       <div
         ref={isFresh(agent.startedAt) ? fadeUp : undefined}
-        className={cn(
-          "group relative flex items-start rounded-md transition-colors",
-          selected ? "bg-accent" : "hover:bg-accent/60 data-[state=open]:bg-accent/60",
-        )}
-        style={{ paddingLeft: (depth + indent) * 18 }}
+        className={cn("group relative flex items-start", rowSurface(selected))}
+        style={{ paddingLeft: (depth + indent) * TREE_INDENT }}
       >
-        {depth + indent > 0 && <TreeConnector depth={depth + indent} />}
         {/* An input can't sit inside a button, so the row stops being one while it's renamed. */}
         {renaming ? (
-          <div className={ROW_BODY}>{body}</div>
+          <div className={rowBody}>{body}</div>
         ) : (
           <button
             type="button"
+            // Which model smart models chose, in words; the row doesn't repeat it on every subagent.
+            title={routed?.tooltip}
             onClick={() => openAgent(agent.info.id)}
             onDoubleClick={() => openAgent(agent.info.id, { keep: true })}
             draggable
             onDragStart={(e) => startAgentDrag(e, agent)}
             onDragEnd={endFolderDrag}
-            className={ROW_BODY}
+            className={cn(rowBody, ROW_FOCUS)}
           >
             {body}
           </button>
@@ -136,7 +164,12 @@ export function AgentRow({ agent, depth, indent = 0, expanded, onToggle, matchHi
             type="button"
             aria-label={expanded ? "Collapse" : "Expand"}
             onClick={onToggle}
-            className="mt-1.5 mr-1 grid size-5 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+            className={cn(
+              "mr-1 grid size-5 shrink-0 place-items-center rounded-md text-muted-foreground/70 outline-none transition-opacity hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60",
+              top ? "mt-2" : "mt-1.5",
+              // Collapsed, it shows on hover or focus; open, it stays to say so.
+              !expanded && "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+            )}
           >
             <ChevronRight className={cn("size-3.5 transition-transform", expanded && "rotate-90")} />
           </button>
@@ -155,13 +188,9 @@ function ContextRow({ agent, level, selected }: { agent: AgentState; level: numb
     <ContextMenuFor items={() => agentMenu(agent)}>
       <div
         ref={isFresh(agent.startedAt) ? fadeUp : undefined}
-        className={cn(
-          "relative rounded-md transition-colors",
-          selected ? "bg-accent" : "hover:bg-accent/60 data-[state=open]:bg-accent/60",
-        )}
-        style={{ paddingLeft: level * 18 }}
+        className={cn("relative", rowSurface(selected))}
+        style={{ paddingLeft: level * TREE_INDENT }}
       >
-        {level > 0 && <TreeConnector depth={level} />}
         <button
           type="button"
           onClick={() => openAgent(agent.info.id)}
@@ -169,14 +198,17 @@ function ContextRow({ agent, level, selected }: { agent: AgentState; level: numb
           draggable
           onDragStart={(e) => startAgentDrag(e, agent)}
           onDragEnd={endFolderDrag}
-          className="flex w-full min-w-0 items-center gap-2 px-2 py-1 text-left text-xs text-muted-foreground hover:text-foreground"
+          className={cn(
+            "flex w-full min-w-0 items-center gap-2.5 px-2 py-1.5 text-left text-[13px] leading-5 text-muted-foreground hover:text-foreground",
+            ROW_FOCUS,
+          )}
         >
           <BookOpen className="size-3.5 shrink-0" />
           <span className="shrink-0">{agent.info.title}</span>
           {agent.pinned && <Pin aria-label="Pinned" className="size-3 shrink-0 fill-current" />}
           <span
             className={cn(
-              "ml-auto min-w-0 truncate tabular-nums",
+              "ml-auto min-w-0 truncate text-xs tabular-nums",
               !agent.archived && (needsYou ? "text-foreground/80" : failed && "text-status-failed"),
             )}
           >
@@ -195,16 +227,5 @@ function ContextRow({ agent, level, selected }: { agent: AgentState; level: numb
         </button>
       </div>
     </ContextMenuFor>
-  );
-}
-
-/** The "└" hook joining a child row to its parent. */
-export function TreeConnector({ depth }: { depth: number }) {
-  return (
-    <span
-      aria-hidden
-      className="pointer-events-none absolute top-0 h-[15px] w-2 rounded-bl-[5px] border-b border-l border-border"
-      style={{ left: depth * 18 - 6 }}
-    />
   );
 }

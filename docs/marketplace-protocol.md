@@ -4,14 +4,14 @@ Status: version 1.1, 2026-12-05. This document is for anyone who wants to host e
 
 A conforming marketplace is **a folder of static files**: one `index.json` plus the files it points to. Any static host works, including GitHub Pages, an S3 bucket or a git repository's raw files. Muon downloads the index and searches it locally, so a source needs no server code.
 
-A source with many extensions MAY also run the **server API** (§6, new in 1.1): search and pagination on the server, and one document per extension. It is optional and backward compatible. A 1.1 server still serves the static `index.json`, so 1.0 clients and tools keep working, and a 1.1 client falls back to the index whenever a source doesn't advertise the API.
+A source with many extensions MAY also run the **server API** (§6, new in 1.1): search and pagination on the server, one document per extension, and optionally star ratings (§6.8). It is optional and backward compatible. A 1.1 server still serves the static `index.json`, so 1.0 clients and tools keep working, and a 1.1 client falls back to the index whenever a source doesn't advertise the API.
 
 The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 
 Reference material:
 - The JSON Schemas: [`schemas/marketplace-index.schema.json`](schemas/marketplace-index.schema.json) (the index), [`schemas/marketplace-api.schema.json`](schemas/marketplace-api.schema.json) (the server API's responses) and [`schemas/muon-extension.schema.json`](schemas/muon-extension.schema.json) (the manifest inside each package).
 - The static reference implementation: [`tools/mock-marketplace/`](../tools/mock-marketplace/). It has a static server, a `pack` tool that turns an extension folder into a package plus its index entry, and a `validate` tool that checks a marketplace, a package or a folder against this document.
-- The server reference implementation: [`tools/marketplace/`](../tools/marketplace/), a marketplace with the server API, publishing and yanking.
+- The server reference implementation: [`tools/marketplace/`](../tools/marketplace/), a marketplace with the server API, ratings, publishing and yanking.
 
 ---
 
@@ -86,6 +86,7 @@ A *resource* is a string in the index that names a file:
 | `icon` | string | no | `lucide:<name>`, or a resource that is an `.svg` or `.png` file of at most 256 KB. |
 | `downloads` | integer | no | For sorting; default 0. |
 | `updatedAt` | string | no | RFC 3339; usually the newest version's `publishedAt`. |
+| `rating` | object | no | *1.1.* The source's star rating summary (§6.8): `average`, a number from 1 to 5 rounded to one decimal, and `count`, the number of ratings (at least 1). Left out when the extension has no ratings, and always by sources that don't take ratings. Clients ignore a `rating` that breaks these rules, not the entry. |
 | `versions` | version[] | yes | At least one, **newest first**, no duplicates (§3.3). |
 
 ### 3.3 Versions
@@ -197,13 +198,15 @@ Before extracting anything, a client:
 
 The integrity of a package rests on the index's `sha256`, and the index's integrity rests on https. Signed indexes and packages are planned for a later version of the protocol.
 
+> **TODO (before a public marketplace): signing.** Packages and indexes carry no signature today, so a source that is compromised (or a plain-http loopback source during development) can serve any package with a matching `sha256`. Per the extensions design §16, answer 4, signing (minisign or sigstore, as Open VSX does) must land before Muon ships with a public marketplace as a default source. Until then, release builds ship with **no** default source (§7), and only https sources (or loopback, added by hand) can be added. The design to settle: what is signed (the index, each version entry, or the package bytes), where publisher keys come from and how they're pinned per source, and what the trust prompt shows.
+
 ### 5.3 The published manifest
 
 Each version's `manifest` resource is the exact `muon-extension.json` inside its package. Clients fetch it before downloading to show the install consent dialog, including exact command lines, hook matchers and network origins. Because of step 4 above, an archive whose manifest differs from the published one is refused, so consent always covers what actually installs.
 
 ## 6. The server API (1.1, optional)
 
-A source whose index grows past what a client should download whole MAY answer searches and pages itself. Every API endpoint is a plain `GET` returning JSON (`Content-Type: application/json`). Everything in §1–§5 still applies: the API adds endpoints and changes nothing about packages, manifests, READMEs, changelogs, icons or their URLs.
+A source whose index grows past what a client should download whole MAY answer searches and pages itself. Every API endpoint is a plain `GET` returning JSON (`Content-Type: application/json`), except posting a rating (§6.8). Everything in §1–§5 still applies: the API adds endpoints and changes nothing about packages, manifests, READMEs, changelogs, icons or their URLs.
 
 ### 6.1 Discovery
 
@@ -221,7 +224,8 @@ A source advertises the API with a **root document** at `GET <base>/` (the base 
   "capabilities": {
     "search": "search",
     "extension": "extensions/{id}",
-    "categories": "categories"
+    "categories": "categories",
+    "ratings": "extensions/{id}/ratings"
   }
 }
 ```
@@ -236,6 +240,7 @@ A source advertises the API with a **root document** at `GET <base>/` (the base 
 | `capabilities.search` | resource | yes | The search endpoint (§6.2). |
 | `capabilities.extension` | string | yes | The extension document (§6.3): a resource template in which `{id}` is replaced by the extension id. |
 | `capabilities.categories` | resource | no | Category counts (§6.4). |
+| `capabilities.ratings` | string | no | Star ratings (§6.8): a resource template with `{id}`, like `extension`. Only sources that take ratings list it. |
 
 Capability values are resources (§2): relative paths resolve against the base URL, and absolute https URLs are allowed, so the API can live on another host than the files.
 
@@ -259,7 +264,7 @@ Static sources do nothing: they don't advertise, and clients fall back to the fu
 | `publisher` | none | Only entries whose `publisher.id` is this. |
 | `contributes` | none | Contribution kinds (§3.4), comma-separated: `externalAgents,themes`. Only entries whose *offered version* counts at least one of them in its `contributes`. The offered version is the newest one that isn't yanked; with `muon`, the newest one that isn't yanked and runs on that version. A kind the server doesn't know matches nothing; it is not an error. Empty: no filter. |
 | `muon` | none | A Muon version (`0.3.1`). Only entries that have a non-yanked version whose `engines.muon` includes it. |
-| `sort` | `relevance` | `relevance`, `downloads` (most first), `updated` (newest `updatedAt` first) or `name` (by `displayName`, case-insensitive). Ties fall back to `name`, then `id`, so the order is total and pages never overlap. With an empty `q`, `relevance` means browse order: `featured` ids first in their listed order, then by downloads. |
+| `sort` | `relevance` | `relevance`, `downloads` (most first), `updated` (newest `updatedAt` first), `name` (by `displayName`, case-insensitive) or, on sources with `capabilities.ratings`, `rating` (best rated first, below). Ties fall back to `name`, then `id`, so the order is total and pages never overlap. With an empty `q`, `relevance` means browse order: `featured` ids first in their listed order, then by downloads. |
 | `page` | `1` | 1-based page number. |
 | `pageSize` | `20` | Entries per page. Values above **50** are treated as 50. |
 
@@ -275,6 +280,14 @@ The response:
 | `total` | integer | Matching entries across all pages. |
 | `page`, `pageSize` | integer | The page served and the page size used (after the cap). |
 | `nextPage` | integer | The next page number. Present only when there are more results. |
+
+**`sort=rating`** ranks by a Bayesian average, so a few high ratings don't beat many good ones. Each rated entry scores
+
+```text
+score = (C × m + Σ stars) / (C + n)        C = 5, m = 3.5
+```
+
+where `n` is its number of ratings and `Σ stars` their sum: its average pulled toward 3.5 stars as if it had 5 more ratings of 3.5. One rating of 5 stars scores 3.75, and 200 ratings averaging 4.6 score 4.57, so the second ranks first. Higher scores come first, ties go to more ratings, then `name` and `id`. Entries without ratings come after every rated one, by `name` and `id`. Servers MUST use these constants, so that clients merging several sources (§7) compare scores on one scale; a client that has only the rounded `average` computes `Σ stars` as `average × count`. A server without ratings doesn't have to accept `rating`, and clients don't send it there.
 
 A parameter that isn't a known value (a `sort` it doesn't know, a `page` below 1, a `pageSize` below 1, a `muon` that isn't a version) gets a `400` with code `bad_request`. Unknown parameters are ignored, so later versions can add filters.
 
@@ -308,23 +321,60 @@ Errors use the shape in §4, `{"error": {"code", "message"}}`, with these codes:
 
 | Status | Code | When |
 |---|---|---|
-| 400 | `bad_request` | A parameter has a value the server can't use. |
-| 404 | `not_found` | No such extension or path. |
-| 405 | `method_not_allowed` | Not `GET` or `HEAD`. Carries `Allow`. |
+| 400 | `bad_request` | A parameter (or a rating's body, §6.8) has a value the server can't use. |
+| 404 | `not_found` | No such extension, version or path. |
+| 405 | `method_not_allowed` | A method the path doesn't take (`POST` to a search, `GET` to a ratings resource). Carries `Allow`. |
+| 413 | `payload_too_large` | A rating's body over 4 KB. |
 | 429 | `rate_limited` | Too many requests. Carries `Retry-After` (seconds). |
 | 5xx | `internal`, `unavailable` | Server trouble. |
 
-A server MAY limit how often a client calls the API. It SHOULD NOT limit plain file downloads more strictly than an ordinary static host would. A client that gets a `429` MUST NOT call that source's API again before `Retry-After` has passed, and shows the source's last results or its error meanwhile. A client SHOULD debounce searches typed by a person (Muon waits 200 ms).
+A server MAY limit how often a client calls the API, and SHOULD limit posted ratings more strictly than reads (the reference server allows 30 a minute per IP address, besides its 600 API requests). It SHOULD NOT limit plain file downloads more strictly than an ordinary static host would. A client that gets a `429` MUST NOT call that source's API again before `Retry-After` has passed, and shows the source's last results or its error meanwhile. A client SHOULD debounce searches typed by a person (Muon waits 200 ms).
 
 ### 6.7 Publishing (informative)
 
 How extensions get into a source is up to the source. The reference server ([`tools/marketplace/`](../tools/marketplace/)) accepts `POST <base>/publish` with a `.tgz` body and a publisher token (`Authorization: Bearer <token>`). It checks the package with the same rules as `validate` (§5), refuses a version that already exists (`409`, `conflict`), and yanks with `POST <base>/extensions/<id>/<version>/yank` (`unyank` reverses it). Its README has the details.
+
+### 6.8 Ratings (1.1, optional)
+
+A source MAY take star ratings. It advertises them with `capabilities.ratings` (§6.1), a resource template such as `extensions/{id}/ratings`, and lists each extension's summary as `rating` in index entries, search items and extension documents (§3.2). A source without it never shows ratings, and clients show nothing for its entries: no empty stars.
+
+**Rating.** `POST <ratings>` with `Content-Type: application/json` and a body of at most 4 KB:
+
+```json
+{ "stars": 4, "version": "1.1.0", "client": "3f1c9a52-7d0e-4b8a-9c61-2f5e8d4a7b10" }
+```
+
+| Field | Rules |
+|---|---|
+| `stars` | An integer from 1 to 5. |
+| `version` | A published version of the extension, the one the user runs. Yanked versions are allowed: installed copies keep working (§3.6). |
+| `client` | An opaque install id, `^[A-Za-z0-9-]{8,64}$`. Muon sends a random v4 UUID. |
+
+The server answers `200` with the extension's new summary and this client's stars, `Cache-Control: no-store`:
+
+```json
+{ "rating": { "average": 4.6, "count": 129 }, "stars": 4 }
+```
+
+A rating is **idempotent per client**: rating again replaces that client's earlier rating, so the count doesn't change. The summary covers every client's latest rating, across versions. Errors use §6.6: `400 bad_request` for a body that isn't valid JSON or breaks the rules above, `404 not_found` for an unknown extension or version, `413 payload_too_large`, `429 rate_limited`, and `405` for methods other than `POST`. Ratings need no account or token; a server that wants one MAY refuse with `401` and its own scheme, which Muon shows as an error.
+
+**Reading your own rating** (optional). `GET <ratings>/mine?client=<id>` answers `200` with `{"stars": 4}`, or `{"stars": null}` when that client hasn't rated the extension, with `Cache-Control: no-store`. A missing or invalid `client` gets `400`, an unknown extension `404`. A server without it answers `404`, and clients fall back to what they sent themselves.
+
+**Search.** `sort=rating` ranks by the Bayesian average in §6.2.
+
+**Privacy.** The `client` id exists so a re-rating replaces the earlier one instead of counting twice. It identifies an installation, never a person:
+
+- Muon makes it on the user's first rating: a random UUID in `~/.muon/install-id`, not derived from the user's email, account, machine or anything else. Before that rating there is no id, and Muon sends nothing.
+- Muon sends it only to sources that advertise `ratings`, and only when the user rates, or when the detail page of an extension asks that source for this install's own stars (`mine`). The rating control's tooltip says so: "Your rating is sent to <source> with a random install id".
+- Muon rates an extension only when it was installed from that source, or to change a rating it gave there before.
+- Sources SHOULD treat the id as a pseudonym: keep it only to replace re-ratings, never publish it, and not combine it with request logs to identify people. Deleting `~/.muon/install-id` starts a new pseudonym; earlier ratings stay counted under the old one.
 
 ## 7. Client behavior (informative)
 
 This is how Muon uses sources. It isn't required for conformance, but it explains the design.
 
 - **Several sources.** Settings hold a list of sources (`extensions.marketplaces`). The browse list merges every enabled source, and each entry shows the source it comes from.
+- **Default sources.** Release builds ship with none until the public https marketplace exists (and signing, §5.2). Dev builds (`debug_assertions`) default to the local development servers: the local marketplace at `http://127.0.0.1:7338/v1` (`pnpm marketplace`), on, and the static mock at `http://127.0.0.1:7337/v1`, off (`preferences::default_marketplaces`). A release build can still add either by hand.
 - **Adding a source.** Muon fetches and checks the index first, then shows a one-time trust prompt with the source's `displayName`, URL and extension count. The new source stays off until the user trusts it.
 - **Identity.** An extension is identified by its `id` and its source. The same id in two sources is two entries. An installed extension records its source and is updated **only from that source**; Muon never switches sources silently.
 - **Version choice.** The newest version that isn't yanked and whose `engines.muon` range includes the running Muon.
@@ -332,6 +382,7 @@ This is how Muon uses sources. It isn't required for conformance, but it explain
 - **Filtering by contribution.** The Extensions sidebar has a Contributes filter (External agents first, then themes, editor themes, MCP servers, providers, skills, commands, hooks, panels, previews and settings). Muon passes it to servers as `contributes`, checks every result against the version it would offer (so an older server that ignores the parameter shows fewer results, not wrong ones), and applies the same rule to static sources' indexes and to installed extensions' manifests.
 - **Sources with the server API** are searched on the server, 50 entries a page, with `muon` set to the running version when the list shows only compatible extensions. Details, install plans and update checks use the extension document. Muon never downloads their `index.json`.
 - **Paging across sources.** The list is one stream merged from every enabled source. Each source keeps its own order (the server's, or the local search's), and the merge is a k-way merge of the sources' heads: for each slot it takes the best head by the list's sort. For `relevance` with text, heads are compared by the local score above, so scores from different servers never need to agree; when browsing, by `featured` position and then downloads; for the other sorts, by their field. Ties go to the source listed first. The cursor for "load more" is how many entries have been taken from each source so far. Filling a page of 50 never needs more than the next 50 entries of any one source, which is at most two server pages, and the second one usually comes from the in-memory cache. Results are correct and in order whatever page size the servers use, and nothing is skipped or repeated as long as the sources don't change between requests. A source that fails is left out of that page and shows its error.
+- **Ratings.** Each entry shows its own source's rating, "★ 4.6 (128)", since sources rate independently; the detail page also lists other sources' ratings of the same id, each labelled by source. With "Top rated", Muon sends `sort=rating` to sources with `ratings` and `sort=name` to others (their entries are all unrated), sorts static indexes the same way, and merges heads by the §6.2 score computed from `average × count`. "Your rating" appears for an extension installed from a source that takes ratings, or rated there before; a rating goes to the install's source with the installed version (§6.8, Privacy).
 - **Updates.** Muon refetches the index of each source it has installed from, and offers an update when a newer compatible version is listed. If the update's `permissions` include ids the user hasn't granted, it asks again, highlighting the new ones.
 
 ## 8. Tools
@@ -399,7 +450,16 @@ There are two levels. A **static source** conforms when every item under *Hostin
 - [ ] API responses carry a strong `ETag` and answer `If-None-Match` with `304`.
 - [ ] Rate limits answer `429` with `Retry-After`. *(manual)*
 
+**Ratings (1.1, optional)**: only for sources that advertise `capabilities.ratings`.
+- [ ] `capabilities.ratings` contains `{id}` and resolves under the rules of §2.
+- [ ] Every `rating` has an `average` from 1 to 5 with one decimal and a `count` of at least 1, and is left out for extensions without ratings; index entries, search items and documents agree.
+- [ ] `POST <ratings>` with a valid body answers `200` with `rating` and `stars`; posting again from the same `client` replaces the rating and leaves `count` unchanged. *(manual: `validate.mjs` never posts)*
+- [ ] Bodies with `stars` outside 1–5 or not an integer, a bad `client`, or invalid JSON get `400 bad_request`; an unknown extension or version gets `404 not_found`; other methods get `405`. *(manual)*
+- [ ] `sort=rating` orders rated entries by the §6.2 score, then unrated ones, as a total order.
+- [ ] If `<ratings>/mine` is served, it answers `{"stars": n}` or `{"stars": null}` with `Cache-Control: no-store`. *(manual)*
+- [ ] Posted ratings are rate-limited, with `429` and `Retry-After`. *(manual)*
+
 ## 10. Changes
 
-- **1.1** (2026-12-05): the optional server API (§6): discovery through a root document or `capabilities` in the index, server-side search with page numbers, extension documents, category counts, its caching, errors and rate limits. The `contributes` search filter, over the counts versions already carry (no new index field). Yanked versions (§3.6). A server conformance level. Backward compatible: `schemaVersion` stays `1`, and 1.0 clients keep using `index.json`.
+- **1.1** (2026-12-05): optional star ratings (§6.8): `rating` on entries, the `ratings` capability, `sort=rating` with a Bayesian average, and the install-id privacy rules. The optional server API (§6): discovery through a root document or `capabilities` in the index, server-side search with page numbers, extension documents, category counts, its caching, errors and rate limits. The `contributes` search filter, over the counts versions already carry (no new index field). Yanked versions (§3.6). A server conformance level. Backward compatible: `schemaVersion` stays `1`, and 1.0 clients keep using `index.json`.
 - **1** (2026-12-05): the first version.

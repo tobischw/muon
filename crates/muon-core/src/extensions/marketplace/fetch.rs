@@ -7,12 +7,15 @@ use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
 use futures::StreamExt;
-use reqwest::header::{ACCEPT, CONTENT_LENGTH, ETAG, IF_NONE_MATCH, RETRY_AFTER};
+use reqwest::header::{ACCEPT, CONTENT_LENGTH, CONTENT_TYPE, ETAG, IF_NONE_MATCH, RETRY_AFTER};
 use reqwest::{StatusCode, Url, redirect};
+
+use crate::net::{self, Failure, Retries, RetryPolicy};
+
+use crate::extensions::MAX_REDIRECTS;
 
 const FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(15);
 const STALL_TIMEOUT: Duration = Duration::from_secs(30);
-const MAX_REDIRECTS: usize = 5;
 
 /// Refuse URLs a source may not use.
 pub fn check_url(url: &Url) -> Result<()> {
@@ -129,7 +132,7 @@ impl Fetcher {
         etag: Option<&str>,
         max_bytes: u64,
         accept: Option<&str>,
-        mut progress: impl FnMut(u64, u64),
+        progress: impl FnMut(u64, u64),
     ) -> Result<Fetched> {
         check_url(url)?;
         let mut request = self.client.get(url.clone());
@@ -139,69 +142,31 @@ impl Fetcher {
         if let Some(accept) = accept {
             request = request.header(ACCEPT, accept);
         }
-        let response = tokio::time::timeout(FIRST_BYTE_TIMEOUT, request.send())
-            .await
-            .map_err(|_| {
-                anyhow!(
-                    "{url} didn't answer within {}s",
-                    FIRST_BYTE_TIMEOUT.as_secs()
-                )
-            })?
-            .map_err(|e| anyhow!("Couldn't reach {url}: {}", error_chain(&e)))?;
-        let status = response.status();
-        if status == StatusCode::NOT_MODIFIED && etag.is_some() {
-            return Ok(Fetched::NotModified);
-        }
-        if !status.is_success() {
-            let retry_after = response
-                .headers()
-                .get(RETRY_AFTER)
-                .and_then(|v| v.to_str().ok()?.trim().parse::<u64>().ok())
-                .map(Duration::from_secs);
-            return Err(HttpStatus {
-                url: url.clone(),
-                status: status.as_u16(),
-                retry_after,
-            }
-            .into());
-        }
-        let headers = response.headers();
-        let total = headers
-            .get(CONTENT_LENGTH)
-            .and_then(|v| v.to_str().ok()?.parse::<u64>().ok())
-            .unwrap_or(0);
-        if total > max_bytes {
-            bail!("{url} is {total} bytes; the limit is {max_bytes}");
-        }
-        let etag = headers
-            .get(ETAG)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned);
-        let max_age = headers
-            .get(reqwest::header::CACHE_CONTROL)
-            .and_then(|v| v.to_str().ok())
-            .and_then(max_age);
+        let response = send(request, url).await?;
+        receive(response, url, etag, max_bytes, progress).await
+    }
 
-        let mut bytes = Vec::with_capacity(total as usize);
-        let mut stream = response.bytes_stream();
-        progress(0, total);
-        loop {
-            let chunk = tokio::time::timeout(STALL_TIMEOUT, stream.next())
-                .await
-                .map_err(|_| anyhow!("{url} stalled for {}s", STALL_TIMEOUT.as_secs()))?;
-            let Some(chunk) = chunk else { break };
-            let chunk = chunk.map_err(|e| anyhow!("Reading {url} failed: {}", error_chain(&e)))?;
-            if (bytes.len() + chunk.len()) as u64 > max_bytes {
-                bail!("{url} is larger than {max_bytes} bytes");
-            }
-            bytes.extend_from_slice(&chunk);
-            progress(bytes.len() as u64, total);
+    /// POST a JSON body to the server API and read its JSON answer. Only
+    /// for idempotent requests (a rating), since a failing gateway gets
+    /// another try.
+    pub async fn post_json(
+        &self,
+        url: &Url,
+        body: &serde_json::Value,
+        max_bytes: u64,
+    ) -> Result<Vec<u8>> {
+        check_url(url)?;
+        let request = self
+            .client
+            .post(url.clone())
+            .header(ACCEPT, "application/json")
+            .header(CONTENT_TYPE, "application/json")
+            .body(body.to_string());
+        let response = send(request, url).await?;
+        match receive(response, url, None, max_bytes, |_, _| {}).await? {
+            Fetched::Body { bytes, .. } => Ok(bytes),
+            Fetched::NotModified => unreachable!("no ETag was sent"),
         }
-        Ok(Fetched::Body {
-            bytes,
-            etag,
-            max_age,
-        })
     }
 
     /// GET a whole body; `NotModified` can't happen without an ETag.
@@ -209,6 +174,101 @@ impl Fetcher {
         match self.get(url, None, max_bytes, |_, _| {}).await? {
             Fetched::Body { bytes, .. } => Ok(bytes),
             Fetched::NotModified => unreachable!("no ETag was sent"),
+        }
+    }
+}
+
+/// A response's body, at most `max_bytes`, or its status as an
+/// [`HttpStatus`] error.
+async fn receive(
+    response: reqwest::Response,
+    url: &Url,
+    etag: Option<&str>,
+    max_bytes: u64,
+    mut progress: impl FnMut(u64, u64),
+) -> Result<Fetched> {
+    let status = response.status();
+    if status == StatusCode::NOT_MODIFIED && etag.is_some() {
+        return Ok(Fetched::NotModified);
+    }
+    if !status.is_success() {
+        let retry_after = response
+            .headers()
+            .get(RETRY_AFTER)
+            .and_then(|v| v.to_str().ok()?.trim().parse::<u64>().ok())
+            .map(Duration::from_secs);
+        return Err(HttpStatus {
+            url: url.clone(),
+            status: status.as_u16(),
+            retry_after,
+        }
+        .into());
+    }
+    let headers = response.headers();
+    let total = headers
+        .get(CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok()?.parse::<u64>().ok())
+        .unwrap_or(0);
+    if total > max_bytes {
+        bail!("{url} is {total} bytes; the limit is {max_bytes}");
+    }
+    let etag = headers
+        .get(ETAG)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let max_age = headers
+        .get(reqwest::header::CACHE_CONTROL)
+        .and_then(|v| v.to_str().ok())
+        .and_then(max_age);
+
+    let mut bytes = Vec::with_capacity(total as usize);
+    let mut stream = response.bytes_stream();
+    progress(0, total);
+    loop {
+        let chunk = tokio::time::timeout(STALL_TIMEOUT, stream.next())
+            .await
+            .map_err(|_| anyhow!("{url} stalled for {}s", STALL_TIMEOUT.as_secs()))?;
+        let Some(chunk) = chunk else { break };
+        let chunk = chunk.map_err(|e| anyhow!("Reading {url} failed: {}", error_chain(&e)))?;
+        if (bytes.len() + chunk.len()) as u64 > max_bytes {
+            bail!("{url} is larger than {max_bytes} bytes");
+        }
+        bytes.extend_from_slice(&chunk);
+        progress(bytes.len() as u64, total);
+    }
+    Ok(Fetched::Body {
+        bytes,
+        etag,
+        max_age,
+    })
+}
+
+/// Send a request, trying again once or twice when a gateway fails or the
+/// connection breaks. A network that's down isn't waited for (the cached copy
+/// stays in use), and a 429 is left to the caller, which pauses the source.
+async fn send(request: reqwest::RequestBuilder, url: &Url) -> Result<reqwest::Response> {
+    let mut retries = Retries::new(RetryPolicy::STANDARD.quick());
+    loop {
+        let attempt = request
+            .try_clone()
+            .expect("requests without streamed bodies can be cloned");
+        let sent = tokio::time::timeout(FIRST_BYTE_TIMEOUT, attempt.send())
+            .await
+            .map_err(|_| {
+                anyhow!(
+                    "{url} didn't answer within {}s",
+                    FIRST_BYTE_TIMEOUT.as_secs()
+                )
+            })?;
+        let failure = match &sent {
+            Ok(response) if !matches!(response.status().as_u16(), 502..=504) => None,
+            Ok(_) => Some(Failure::Transient),
+            Err(e) if net::is_offline(e) => Some(Failure::Offline),
+            Err(_) => Some(Failure::Transient),
+        };
+        match failure.and_then(|failure| retries.next(failure, None)) {
+            Some(wait) => tokio::time::sleep(wait.delay).await,
+            None => return sent.map_err(|e| anyhow!("Couldn't reach {url}: {}", error_chain(&e))),
         }
     }
 }
@@ -259,5 +319,42 @@ mod tests {
             Some(Duration::from_secs(300))
         );
         assert_eq!(max_age("no-cache"), None);
+    }
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+    use crate::extensions::marketplace::test_server::{Reply, TestServer};
+
+    #[tokio::test]
+    async fn a_failing_gateway_gets_another_try_but_a_rate_limit_does_not() {
+        let server = TestServer::start().await;
+        let seen = Arc::new(AtomicUsize::new(0));
+        let counter = seen.clone();
+        server.route(move |path, _| match path {
+            "/flaky" if counter.fetch_add(1, Ordering::SeqCst) == 0 => Some(Reply::status(503)),
+            "/flaky" => Some(Reply::json(&serde_json::json!({ "ok": true }))),
+            "/limited" => Some(Reply::status(429)),
+            _ => None,
+        });
+        let fetcher = Fetcher::default();
+
+        let url = Url::parse(&server.url("flaky")).unwrap();
+        assert!(fetcher.get_bytes(&url, 1024).await.is_ok());
+        assert_eq!(seen.load(Ordering::SeqCst), 2);
+
+        let url = Url::parse(&server.url("limited")).unwrap();
+        let error = fetcher.get_bytes(&url, 1024).await.unwrap_err();
+        assert_eq!(http_status(&error).map(|s| s.status), Some(429));
+        let limited = server
+            .requests()
+            .iter()
+            .filter(|r| r.contains("limited"))
+            .count();
+        assert_eq!(limited, 1, "the source is paused instead");
     }
 }

@@ -6,7 +6,7 @@ import { isArtifactPath, type AgentId } from "@/lib/protocol";
 import { revealImage } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { artifactLabel } from "@/features/artifacts/kind";
-import { RelativeTime } from "@/features/artifacts/RelativeTime";
+import { RelativeTime } from "@/components/RelativeTime";
 import { openFileRef } from "./open-file-ref";
 import { prefetchAsset, useAsset } from "./use-asset";
 

@@ -4,8 +4,9 @@
 import { contributesAny, parseKinds, runsOn } from "../../mock-marketplace/lib/contributes.mjs";
 import { parseVersion } from "../../mock-marketplace/lib/semver.mjs";
 import { ApiError } from "./http.mjs";
+import { bayesianScore } from "./ratings.mjs";
 
-const SORTS = ["relevance", "downloads", "updated", "name"];
+const SORTS = ["relevance", "downloads", "updated", "name", "rating"];
 const PAGE_SIZE = { default: 20, max: 50 };
 
 /**
@@ -44,14 +45,15 @@ export function parseSearchParams(params) {
  * One page of results over index entries.
  * @param {object[]} entries what index.json lists
  * @param {string[]} featured ids listed first when browsing
+ * @param {Map<string, {count: number, sum: number}>} ratings rated extensions' summaries, for `sort=rating`
  */
-export function search(entries, featured, query) {
+export function search(entries, featured, query, ratings = new Map()) {
   const terms = query.q.toLowerCase().split(/\s+/).filter(Boolean);
   const scored = entries
     .filter((entry) => passesFilters(entry, query))
     .map((entry) => ({ entry, score: terms.length > 0 ? relevance(entry, terms) : 0 }))
     .filter(({ score }) => terms.length === 0 || score > 0);
-  scored.sort(comparator(query.sort, terms.length > 0, featured));
+  scored.sort(comparator(query.sort, terms.length > 0, featured, ratings));
   const start = (query.page - 1) * query.pageSize;
   const result = {
     items: scored.slice(start, start + query.pageSize).map(({ entry }) => entry),
@@ -128,7 +130,7 @@ function passesFilters(entry, { category, publisher, contributes, muon }) {
 }
 
 /** Each sort's order, falling back to name and then id so it is total and pages never overlap. */
-function comparator(sort, hasTerms, featured) {
+function comparator(sort, hasTerms, featured, ratings) {
   const byName = (a, b) => compareText(a.entry.displayName.toLowerCase(), b.entry.displayName.toLowerCase()) || compareText(a.entry.id, b.entry.id);
   const byDownloads = (a, b) => (b.entry.downloads ?? 0) - (a.entry.downloads ?? 0);
   switch (sort) {
@@ -138,6 +140,13 @@ function comparator(sort, hasTerms, featured) {
       return (a, b) => timeOf(b.entry.updatedAt) - timeOf(a.entry.updatedAt) || byName(a, b);
     case "name":
       return byName;
+    case "rating":
+      // Rated entries first, by Bayesian score, then by more ratings; unrated ones after them.
+      return (a, b) => {
+        const [x, y] = [ratings.get(a.entry.id), ratings.get(b.entry.id)];
+        if (!x || !y) return (x ? -1 : y ? 1 : 0) || byName(a, b);
+        return bayesianScore(y) - bayesianScore(x) || y.count - x.count || byName(a, b);
+      };
     default: {
       if (hasTerms) return (a, b) => b.score - a.score || byDownloads(a, b) || byName(a, b);
       // Browse order: featured ids first in their listed order, then by downloads.

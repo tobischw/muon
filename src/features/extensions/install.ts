@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 import type { InstallPlan, InstallRequest } from "@/lib/protocol";
 import { useUi } from "@/store/ui";
 import { selectColorTheme } from "./contributions/color-theme";
-import { needsConsent, publisherOf, withUpdates } from "./model";
+import { devConsentKey, devLinksAwaitingConsent, needsConsent, publisherOf, withUpdates } from "./model";
 import { errorMessage, refreshExtensions, useExtensions, type InstallProgress } from "./store";
 import { showExtension } from "./view";
 
@@ -55,7 +55,8 @@ export async function installExtension(request: InstallRequest, publisher?: stri
   try {
     const installed = await api.extensionInstall(plan.planId);
     await refreshExtensions();
-    announceInstalled(installed.id, installed.displayName, plan.replaces !== null);
+    if (request.kind === "dev") toast.success(`Linked ${installed.displayName}`);
+    else announceInstalled(installed.id, installed.displayName, plan.replaces !== null);
     return true;
   } catch (err) {
     toast.error(`Couldn't install ${plan.displayName}`, { description: errorMessage(err) });
@@ -91,4 +92,20 @@ export async function updateAll(): Promise<void> {
   for (const extension of pending) {
     await installExtension({ kind: "marketplace", id: extension.id, source: null, version: null });
   }
+}
+
+/** Sets of dev capabilities already asked about this session, so a Cancel isn't asked again. */
+const askedDev = new Set<string>();
+
+/**
+ * Asks again when a linked dev folder's reload adds capabilities: they stay off until approved.
+ * Resolves to the function that stops following.
+ */
+export function followDevConsent(): () => void {
+  return useExtensions.subscribe((state) => {
+    for (const extension of devLinksAwaitingConsent(state.list?.extensions ?? [], askedDev)) {
+      askedDev.add(devConsentKey(extension));
+      void installExtension({ kind: "dev", path: extension.source.path });
+    }
+  });
 }

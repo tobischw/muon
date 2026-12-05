@@ -473,8 +473,11 @@ impl Tool for EditFile {
                 }
                 let relative = ctx.display(&path);
                 let (before, after) = shown_change(&replacements);
-                ToolOutput::ok(format!("Edited {relative}"), line_delta(&text, &applied.text))
-                    .with_patch(patch(relative, &before, &after))
+                ToolOutput::ok(
+                    format!("Edited {relative}"),
+                    line_delta(&text, &applied.text),
+                )
+                .with_patch(patch(relative, &before, &after))
             }
             Err(e) => ToolOutput::error(format!("Cannot write {raw_path}: {e}")),
         }
@@ -539,7 +542,7 @@ mod tests {
     #[tokio::test]
     async fn reading_an_image_shows_it_to_the_model() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("shot.png"), [0x89, b'P', b'N', b'G', 0]).unwrap();
+        std::fs::write(dir.path().join("shot.png"), b"\x89PNG\r\n\x1a\n\0").unwrap();
         let out = ReadFile
             .run(json!({"path": "shot.png"}), &ctx(dir.path()))
             .await;
@@ -631,6 +634,122 @@ mod tests {
             .await;
         assert!(!out.ok);
         assert!(out.image_for_model.is_none());
+    }
+
+    /// A context with efficient reads on.
+    fn efficient(dir: &std::path::Path) -> ToolContext {
+        let mut ctx = ToolContext::in_dir(dir);
+        ctx.reads = Some(Arc::default());
+        ctx
+    }
+
+    #[tokio::test]
+    async fn edits_use_the_occurrence_the_agent_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let text: String = (1..=600)
+            .map(|n| {
+                if [10, 300, 500].contains(&n) {
+                    "x = 1\n".to_owned()
+                } else {
+                    format!("line {n}\n")
+                }
+            })
+            .collect();
+        std::fs::write(dir.path().join("f.txt"), text).unwrap();
+        let ctx = efficient(dir.path());
+        let edit = json!({"path": "f.txt", "old_string": "x = 1", "new_string": "x = 2"});
+
+        let read = ReadFile
+            .run(json!({"path": "f.txt", "offset": 490, "limit": 20}), &ctx)
+            .await;
+        assert_eq!(read.summary, "lines 490–509");
+        let out = EditFile.run(edit.clone(), &ctx).await;
+        assert!(out.ok, "{}", out.content);
+        let lines: Vec<String> = std::fs::read_to_string(dir.path().join("f.txt"))
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(
+            (&*lines[9], &*lines[299], &*lines[499]),
+            ("x = 1", "x = 1", "x = 2")
+        );
+
+        // Neither remaining match was read.
+        let out = EditFile.run(edit, &ctx).await;
+        assert!(!out.ok);
+        assert!(
+            out.content
+                .contains("matches 2 times in f.txt (lines 10, 300)"),
+            "{}",
+            out.content
+        );
+    }
+
+    #[tokio::test]
+    async fn several_edits_apply_together_or_not_at_all() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("f.txt"), "one\ntwo\nthree\n").unwrap();
+        let ctx = efficient(dir.path());
+        let failing = json!({"path": "f.txt", "edits": [
+            {"old_string": "one", "new_string": "1"},
+            {"old_string": "four", "new_string": "4"}
+        ]});
+        let out = EditFile.run(failing, &ctx).await;
+        assert!(!out.ok);
+        assert!(
+            out.content
+                .starts_with("Edit 2 of 2: old_string was not found")
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("f.txt")).unwrap(),
+            "one\ntwo\nthree\n"
+        );
+
+        let both = json!({"path": "f.txt", "edits": [
+            {"old_string": "one", "new_string": "1"},
+            {"old_string": "three", "new_string": "3"}
+        ]});
+        let out = EditFile.run(both, &ctx).await;
+        assert!(out.ok, "{}", out.content);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("f.txt")).unwrap(),
+            "1\ntwo\n3\n"
+        );
+        let patch = out.patch.unwrap();
+        assert_eq!(
+            (patch.before.as_str(), patch.after.as_str()),
+            ("one\n⋯\nthree", "1\n⋯\n3")
+        );
+
+        let neither = json!({"path": "f.txt"});
+        assert!(!EditFile.run(neither, &ctx).await.ok);
+    }
+
+    #[tokio::test]
+    async fn a_path_can_name_a_symbol() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("lib.rs"),
+            "fn alpha() {\n    1\n}\n\nfn beta() {}\n",
+        )
+        .unwrap();
+        let ctx = efficient(dir.path());
+        let out = ReadFile.run(json!({"path": "lib.rs#alpha"}), &ctx).await;
+        assert!(
+            out.content
+                .starts_with("fn alpha (1-3) in lib.rs, lines 1-5:"),
+            "{}",
+            out.content
+        );
+        // Without efficient reads, `#` is part of the name.
+        let plain = ReadFile
+            .run(
+                json!({"path": "lib.rs#alpha"}),
+                &ToolContext::in_dir(dir.path()),
+            )
+            .await;
+        assert!(!plain.ok);
     }
 
     #[tokio::test]

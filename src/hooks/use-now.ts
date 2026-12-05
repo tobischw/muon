@@ -1,13 +1,12 @@
-import { useEffect, useState } from "react";
+import { useCallback, useSyncExternalStore } from "react";
+import { clockNow, subscribeClock } from "@/lib/clock";
 
-/** Current time, re-rendering every `everyMs` (a second by default) while `ticking` is true. */
+/**
+ * Current time, re-rendering every `everyMs` (a second by default) while `ticking` is true.
+ * Every caller with the same interval shares one timer (`lib/clock.ts`).
+ */
 export function useNow(ticking: boolean, everyMs = 1000): number {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!ticking) return;
-    setNow(Date.now());
-    const id = setInterval(() => setNow(Date.now()), everyMs);
-    return () => clearInterval(id);
-  }, [ticking, everyMs]);
-  return now;
+  const subscribe = useCallback((onTick: () => void) => (ticking ? subscribeClock(everyMs, onTick) : () => {}), [ticking, everyMs]);
+  const snapshot = useCallback(() => clockNow(everyMs), [everyMs]);
+  return useSyncExternalStore(subscribe, snapshot);
 }

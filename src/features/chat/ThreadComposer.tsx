@@ -1,10 +1,11 @@
 import { useMemo } from "react";
 import { toast } from "sonner";
+import { useDone } from "@/features/agents/done-store";
 import { useMentionableAgents } from "@/features/external/store";
 import { offerProjectModel } from "@/features/project/actions";
 import { api } from "@/lib/api";
 import type { AgentOptions } from "@/lib/protocol";
-import { isActive, type AgentState } from "@/store/agents";
+import { finishedTurn, isActive, type AgentState } from "@/store/agents";
 import { sendFromComposer } from "./actions";
 import { Composer } from "./Composer";
 import { useDrafts } from "./drafts-store";
@@ -33,7 +34,11 @@ export function ThreadComposer({ agent, onSent }: { agent: AgentState; onSent?: 
     <Composer
       options={agent.info.options}
       onOptionsChange={configure}
+      context={agent.context}
       onSend={async (text, action, attachments, shareWith, focusFile) => {
+        // Replying answers "Done with this thread?": not yet.
+        const turn = finishedTurn(agent);
+        if (turn !== null) useDone.getState().dismiss(id, turn);
         await sendFromComposer(id, text, action, attachments, shareWith, focusFile);
         onSent?.();
       }}

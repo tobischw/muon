@@ -7,7 +7,6 @@
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
-use tokio_util::sync::CancellationToken;
 
 use super::Inner;
 use super::delegate::{RunEnd, run_subagent};
@@ -23,8 +22,10 @@ impl Inner {
             .store
             .subagent(&root, id)
             .ok_or_else(|| anyhow!("No saved conversation for {id}"))?;
+        // Stopping or deleting the thread stops this chat too.
+        let cancel = self.agent(&root)?.side_token();
         let parent = record.info.parent_id.clone();
-        let child = self.revive_subagent(record, CancellationToken::new());
+        let child = self.revive_subagent(record, cancel);
         if let Some(parent) = &parent {
             let message = format!(
                 "You messaged {} directly. This agent will hear about it at its next step.",

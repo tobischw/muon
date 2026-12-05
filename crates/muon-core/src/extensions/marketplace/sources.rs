@@ -46,8 +46,8 @@ pub fn read(settings_text: &str) -> Vec<MarketplaceSource> {
 /// installed from "muon" keep updating from the default source. The mock
 /// stays as the second, disabled source. Saving the list makes it stick.
 fn migrate(sources: &mut Vec<MarketplaceSource>) {
-    let defaults = default_sources();
-    let (new_default, mock) = (&defaults[0], &defaults[1]);
+    let dev = preferences::dev_marketplaces();
+    let (new_default, mock) = (&dev[0], &dev[1]);
     let Some(old) = sources
         .iter_mut()
         .find(|s| s.id == new_default.id && s.url == OLD_DEFAULT_URL)

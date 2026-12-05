@@ -1,67 +1,66 @@
-//! Client-side compaction, for models without Anthropic's server-side
-//! compaction (every model that isn't Claude, and Claude where the API
-//! doesn't offer it).
+//! Keeping an agent's context within its model's window, for every provider.
 //!
-//! Before each request the prompt's size is estimated: what the last reply
-//! reported, plus a character-based estimate of what was appended since.
-//! Past `context.compactAtTokens` (capped by the model's context window),
-//! everything before the last few turns is summarized, by the provider's
-//! fast model when smart models are on. History stays append-only: a
-//! `compaction` marker holding the summary is appended, then copies of the
-//! kept turns, so every translator sends "summary + what follows", as after
-//! a server-side compaction. Nothing is removed from storage.
+//! Claude compacts on the server and clears old tool outputs there (context
+//! editing); Muon picks the trigger for each request. Other models (and
+//! Claude where the API doesn't offer it) are handled here, before each
+//! request, from an estimate of the prompt's size: what the last reply
+//! reported, plus a character-based estimate of what was added since.
+//!
+//! Past the trigger ([`policy`]), old tool outputs are cleared first
+//! ([`clearing`]); if that isn't enough, everything before the last few
+//! turns is summarized ([`summary`]), by the provider's fast model when
+//! smart models are on. History stays append-only: a `compaction` marker
+//! holding the summary is appended, then copies of the kept turns, so every
+//! translator sends "summary + what follows", as after a server-side
+//! compaction. Nothing is removed from storage.
 
+mod clearing;
 mod history;
+mod policy;
+mod summary;
+
+#[cfg(test)]
+pub(crate) use summary::SYSTEM;
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::Inner;
 use super::agent::Agent;
-use super::routing;
 use super::runner::LoopError;
+use super::tasks::render;
 use crate::preferences::keys;
-use crate::protocol::{AgentEvent, AgentOptions, AgentStatus, Effort, ModelPricing, Usage};
-use crate::provider::{ModelRequest, ProviderError, Tier, client_compaction, visible_start};
+use crate::protocol::{AgentEvent, AgentStatus, CompactionReason, ContextUsage, TaskStatus};
+use crate::provider::{
+    ClearToolOutputs, ModelResponse, cleared_ids, cleared_outputs, client_compaction, visible_start,
+};
 
 /// The kept recent turns may use this share of the threshold (1/5).
 const KEEP_DIVISOR: u64 = 5;
-/// The summarizer reads at most this share of its context window (7/10),
-/// leaving room for the instructions and the summary.
-const TRANSCRIPT_WINDOW_SHARE: (u64, u64) = (7, 10);
-/// The summarizer's input when its context window isn't known.
-const DEFAULT_TRANSCRIPT_TOKENS: u64 = 100_000;
-const MAX_SUMMARY_TOKENS: u32 = 8_000;
+/// The Anthropic API's smallest compaction trigger.
+const SERVER_MIN_TRIGGER: u64 = 50_000;
 
-pub(crate) const SYSTEM: &str = "You summarize a coding agent's conversation so that the agent \
-can continue the work from your summary alone.";
-
-/// What the summary must keep, as the server-side compaction's instructions
-/// ask (`provider/anthropic.rs`). Losing plans and failed approaches is what
-/// makes long sessions go wrong, so they're named explicitly.
-const INSTRUCTIONS: &str = "Summarize the conversation below. The agent will continue from your \
-summary; its most recent messages are kept as they are and follow the summary. Keep: the user's \
-goals, instructions and preferences, in their words; the current plan, what is done and the open \
-tasks; decisions made and why; approaches that failed and why; files created or changed, why, and \
-their current state; important findings from tools (errors, test results, what searches found); \
-commands that build, test or run the project. Refer to images and documents by their path or \
-title. Be specific: paths, names, numbers, error messages. Reply with the summary only.";
-
-/// How big the prompt was at the last reply, to estimate the next one.
+/// An agent's context across its turns.
 #[derive(Default)]
-pub(crate) struct PromptSize {
-    /// The number of messages sent, and the prompt tokens the reply reported.
+pub(crate) struct ContextState {
+    /// The number of messages last sent, and the prompt tokens the reply reported.
     reported: Option<(usize, u64)>,
+    /// Of the last reply's prompt, read from the cache.
+    cached: u64,
+    /// Output tokens of the current turn.
+    turn_output: u64,
+    last_reply_at: Option<Instant>,
+    /// Finished tasks at the last compaction.
+    tasks_done_at_compaction: usize,
+    /// Outputs the server last said it cleared; it clears again on every
+    /// request, so only a rise is news.
+    server_cleared: u32,
 }
 
-impl PromptSize {
-    pub fn record(&mut self, messages_sent: usize, usage: &Usage) {
-        let prompt = usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens;
-        self.reported = (prompt > 0).then_some((messages_sent, prompt));
-    }
-
+impl ContextState {
     /// Reported tokens plus an estimate of what came after them, or an
     /// estimate of the whole visible history (plus `fixed`, the system
     /// prompt and tools) when nothing usable was reported.
@@ -76,45 +75,128 @@ impl PromptSize {
     }
 }
 
-/// Compact the agent's history first if the next request would pass the
-/// threshold and its model has no server-side compaction. Runs only
-/// between rounds, when the history ends with a user message (never
-/// between a tool call and its result). Only cancellation is an error: a
-/// failed summary falls back to dropping the oldest turns.
+/// What the next request carries for its context, decided before it.
+pub(crate) struct RequestPlan {
+    /// The server-side compaction trigger (Claude).
+    pub compact_at_tokens: Option<u64>,
+    /// Server-side clearing of old tool outputs (Claude).
+    pub clear_tool_outputs: Option<ClearToolOutputs>,
+    reason: CompactionReason,
+    /// The system prompt and tools, estimated.
+    fixed: u64,
+    compact_at: u64,
+}
+
+/// Decide the request's context management, compacting first when the
+/// model has no server-side compaction and the prompt is past the trigger.
+/// Runs only between rounds, when the history ends with a user message
+/// (never between a tool call and its result). Only cancellation is an
+/// error: a failed summary falls back to dropping the oldest turns.
 pub(crate) async fn before_request(
     inner: &Arc<Inner>,
     agent: &Agent,
-    size: &mut PromptSize,
     tools: &[Value],
+    turn_start: bool,
+    cancel: &CancellationToken,
+) -> Result<RequestPlan, LoopError> {
+    let prefs = inner.prefs();
+    let smart = prefs.bool(keys::SMART_COMPACTION);
+    let options = agent.options();
+    let model = inner.providers().model_def(&options.model);
+    let window = model.as_ref().and_then(|m| m.context_window);
+    let limit = history::threshold(prefs.u64(keys::COMPACT_AT_TOKENS), window);
+    let tasks_done = tasks_done(inner, agent);
+    let moment = {
+        let mut state = agent.context.lock().expect("context lock");
+        if turn_start {
+            state.turn_output = 0;
+        }
+        policy::Moment {
+            turn_start,
+            idle: state.last_reply_at.map(|at| at.elapsed()),
+            cache_ttl: policy::cache_ttl(&prefs.str(keys::CACHE_DURATION)),
+            tasks_done: tasks_done.saturating_sub(state.tasks_done_at_compaction),
+        }
+    };
+    let (at, reason) = policy::trigger(limit, smart, &moment);
+    let fixed = history::text_tokens(&agent.system_prompt)
+        + tools.iter().map(history::json_tokens).sum::<u64>();
+    let mut plan = RequestPlan {
+        compact_at_tokens: None,
+        clear_tool_outputs: None,
+        reason,
+        fixed,
+        compact_at: limit,
+    };
+    if model.as_ref().is_none_or(|m| m.compaction) {
+        plan.compact_at_tokens = Some(at.max(SERVER_MIN_TRIGGER));
+        plan.clear_tool_outputs = smart.then(|| clearing::server_policy(limit));
+        return Ok(plan);
+    }
+    compact_locally(inner, agent, &plan, at, smart, tasks_done, cancel).await?;
+    Ok(plan)
+}
+
+fn tasks_done(inner: &Inner, agent: &Agent) -> usize {
+    inner
+        .tasks
+        .get(&inner.emitter, &agent.info.id)
+        .iter()
+        .filter(|t| t.status == TaskStatus::Done)
+        .count()
+}
+
+/// Muon's own clearing and compaction, past `at` tokens.
+async fn compact_locally(
+    inner: &Arc<Inner>,
+    agent: &Agent,
+    plan: &RequestPlan,
+    at: u64,
+    smart: bool,
+    tasks_done: usize,
     cancel: &CancellationToken,
 ) -> Result<(), LoopError> {
-    let options = agent.options();
-    let Some(model) = inner.providers().model_def(&options.model) else {
-        return Ok(());
-    };
-    if model.compaction {
-        return Ok(());
-    }
-    let limit = history::threshold(
-        inner.prefs().u64(keys::COMPACT_AT_TOKENS),
-        model.context_window,
-    );
-    let (messages, keep) = {
-        let conversation = agent.conversation.lock().await;
-        let messages = &conversation.messages;
+    let (before, summarized, keep, cleared) = {
+        let mut conversation = agent.conversation.lock().await;
+        let messages = &mut conversation.messages;
         if messages.last().is_none_or(|m| m["role"] != "user") {
             return Ok(());
         }
-        let fixed = history::text_tokens(&agent.system_prompt)
-            + tools.iter().map(history::json_tokens).sum::<u64>();
-        if size.estimate(messages, fixed) < limit {
+        let before = agent
+            .context
+            .lock()
+            .expect("context lock")
+            .estimate(messages, plan.fixed);
+        if before < at {
             return Ok(());
         }
         let start = visible_start(messages);
-        let Some(keep) = history::keep_from(messages, start, limit / KEEP_DIVISOR) else {
-            return Ok(());
+        // Old tool outputs go first: their stubs are recorded in the unsent last message.
+        let batch = smart
+            .then(|| clearing::choose(&messages[start..], &cleared_ids(&messages[start..])))
+            .flatten();
+        let cleared = match batch {
+            Some(batch) => {
+                let marker = cleared_outputs(&batch.ids);
+                append_block(messages.last_mut().expect("checked above"), marker);
+                agent.context.lock().expect("context lock").reported = None;
+                agent.reads.reset();
+                (batch.ids.len() as u32, batch.tokens)
+            }
+            None => (0, 0),
         };
-        (messages[start..keep].to_vec(), keep)
+        let keep = history::keep_from(messages, start, plan.compact_at / KEEP_DIVISOR);
+        let needs_summary = before.saturating_sub(cleared.1) >= at;
+        match keep.filter(|_| needs_summary) {
+            Some(keep) => (before, messages[start..keep].to_vec(), keep, cleared),
+            None => {
+                drop(conversation);
+                if cleared.0 > 0 {
+                    report(inner, agent, None, plan, cleared, before).await;
+                }
+                return Ok(());
+            }
+        }
     };
 
     agent.set_status(
@@ -122,29 +204,35 @@ pub(crate) async fn before_request(
         AgentStatus::Thinking,
         Some("Compacting context".into()),
     );
-    let summary = match summarize(inner, agent, &options, &messages, cancel).await? {
+    let options = agent.options();
+    let mut text = match summary::write(inner, agent, &options, &summarized, cancel).await? {
         Some(summary) => summary,
         None => {
             let message = "Couldn't summarize the earlier context, so the oldest turns were \
                            dropped to stay within the context window."
                 .to_owned();
             agent.emit(&inner.emitter, AgentEvent::Notice { message });
-            history::trimmed_notice(&messages)
+            history::trimmed_notice(&summarized)
         }
     };
+    // The task list goes in as it is, so no summary can lose it.
+    let tasks = inner.tasks.get(&inner.emitter, &agent.info.id);
+    if !tasks.is_empty() {
+        text.push_str(&format!("\n\n## Task list\n{}", render::for_model(&tasks)));
+    }
     {
         let mut conversation = agent.conversation.lock().await;
         // Copies the live tail: anything appended meanwhile stays after the summary.
-        let appended = history::compacted(client_compaction(&summary), &conversation.messages[keep..]);
+        let appended = history::compacted(client_compaction(&text), &conversation.messages[keep..]);
         conversation.messages.extend(appended);
     }
-    agent.emit(
-        &inner.emitter,
-        AgentEvent::Compacted {
-            summary: Some(summary),
-        },
-    );
-    *size = PromptSize::default();
+    {
+        let mut state = agent.context.lock().expect("context lock");
+        state.reported = None;
+        state.tasks_done_at_compaction = tasks_done;
+    }
+    agent.reads.reset();
+    report(inner, agent, Some(text), plan, cleared, before).await;
     agent.set_status(
         &inner.emitter,
         AgentStatus::Thinking,
@@ -153,144 +241,156 @@ pub(crate) async fn before_request(
     Ok(())
 }
 
-/// The summary of `messages`, from the summary model, then (once) from the
-/// agent's own model if that's another one, else from the same model again.
-/// `None` when both attempts failed or came back empty.
-async fn summarize(
-    inner: &Inner,
-    agent: &Agent,
-    options: &AgentOptions,
-    messages: &[Value],
-    cancel: &CancellationToken,
-) -> Result<Option<String>, LoopError> {
-    let first = summary_model(inner, options);
-    let retry = options.model.clone();
-    for model in [first, retry] {
-        match ask(inner, agent, &model, messages, cancel).await {
-            Ok(Some(summary)) => return Ok(Some(summary)),
-            Ok(None) => tracing::info!("empty summary from {model} for {}", agent.info.id),
-            Err(ProviderError::Cancelled) => return Err(LoopError::Cancelled),
-            Err(e) => tracing::info!("summary by {model} for {} failed: {e}", agent.info.id),
-        }
-        if cancel.is_cancelled() {
-            return Err(LoopError::Cancelled);
-        }
+fn append_block(message: &mut Value, block: Value) {
+    if let Some(text) = message["content"].as_str().map(str::to_owned) {
+        message["content"] = json!([{ "type": "text", "text": text }]);
     }
-    Ok(None)
-}
-
-/// The provider's fast model under the agent's model (the ceiling), when
-/// smart models are on; otherwise, or without a fast model, the agent's own.
-fn summary_model(inner: &Inner, options: &AgentOptions) -> String {
-    if !inner.prefs().bool(keys::SMART_MODELS) {
-        return options.model.clone();
-    }
-    let registry = inner.providers();
-    let routed = routing::routed_options(&registry, options, Some(Tier::Fast)).model;
-    if registry.model_tier(&routed) == Some(Tier::Fast) {
-        routed
-    } else {
-        options.model.clone()
+    if let Some(blocks) = message["content"].as_array_mut() {
+        blocks.push(block);
     }
 }
 
-/// One summary call to `model`; its tokens count toward the agent's usage.
-async fn ask(
+/// Announce a compaction or a clearing (`cleared`: outputs and their
+/// tokens), with what it saved, and the new size.
+async fn report(
     inner: &Inner,
     agent: &Agent,
-    model: &str,
-    messages: &[Value],
-    cancel: &CancellationToken,
-) -> Result<Option<String>, ProviderError> {
-    let registry = inner.providers();
-    let (provider, local) = registry.route(model)?;
-    let window = registry.model_def(model).and_then(|m| m.context_window);
-    let (share, of) = TRANSCRIPT_WINDOW_SHARE;
-    let transcript_tokens = window.map_or(DEFAULT_TRANSCRIPT_TOKENS, |w| w * share / of);
-    let transcript = history::transcript(messages, (transcript_tokens * 4) as usize);
-    let prompt = format!("{INSTRUCTIONS}\n\n<conversation>\n{transcript}\n</conversation>");
-    let request = ModelRequest {
-        model: local,
-        system: SYSTEM.into(),
-        messages: vec![json!({ "role": "user", "content": [{ "type": "text", "text": prompt }] })],
-        tools: Vec::new(),
-        effort: Effort::Low,
-        compact_at_tokens: None,
-        long_cache: false,
-        cache_key: None,
-        max_tokens: Some(MAX_SUMMARY_TOKENS),
+    summary: Option<String>,
+    plan: &RequestPlan,
+    (cleared_outputs, cleared_tokens): (u32, u64),
+    before: u64,
+) {
+    let after = {
+        let conversation = agent.conversation.lock().await;
+        agent
+            .context
+            .lock()
+            .expect("context lock")
+            .estimate(&conversation.messages, plan.fixed)
     };
-    let mut ignore_stream = |_| {};
-    let response = provider.stream(&request, &mut ignore_stream, cancel).await?;
-    let own = agent.options().model;
-    let usage = priced_as(
-        &response.usage,
-        registry.pricing(model),
-        registry.pricing(&own),
+    // Without a summary the estimate before was the reported size and the
+    // one after a character count; the cleared outputs' size is the better number.
+    let saved = match summary {
+        Some(_) => before.saturating_sub(after),
+        None => cleared_tokens,
+    };
+    agent.emit(
+        &inner.emitter,
+        AgentEvent::Compacted {
+            summary,
+            reason: Some(plan.reason),
+            cleared_outputs,
+            saved_tokens: Some(saved),
+        },
     );
-    agent.add_usage(&inner.emitter, &usage);
-    let text: Vec<&str> = response
+    emit_context(inner, agent, plan, after);
+}
+
+/// After a reply (already appended to the history): remember its size,
+/// announce what the server compacted or cleared, and how full the
+/// context is now. `server_cleared` is what the server's context editing
+/// reported clearing for this request.
+pub(crate) async fn after_response(
+    inner: &Inner,
+    agent: &Agent,
+    plan: &RequestPlan,
+    messages_sent: usize,
+    response: &ModelResponse,
+    server_cleared: Option<(u32, u64)>,
+) {
+    let usage = &response.usage;
+    let summaries: Vec<Option<String>> = response
         .content
         .iter()
-        .filter(|b| b["type"] == "text")
-        .filter_map(|b| b["text"].as_str())
+        .filter(|b| b["type"] == "compaction")
+        .map(|b| b["content"].as_str().map(str::to_owned))
         .collect();
-    let text = text.join("\n");
-    let summary = text
-        .trim()
-        .trim_start_matches("<summary>")
-        .trim_end_matches("</summary>")
-        .trim();
-    Ok(Some(summary.to_owned()).filter(|s| !s.is_empty()))
+    let newly_cleared = {
+        let mut state = agent.context.lock().expect("context lock");
+        let prompt = usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens;
+        // A compacting reply bills the summary pass too; its size says
+        // nothing about the prompt from here on.
+        state.reported = (prompt > 0 && summaries.is_empty()).then_some((messages_sent, prompt));
+        state.cached = usage.cache_read_tokens;
+        state.turn_output += usage.output_tokens;
+        state.last_reply_at = Some(Instant::now());
+        let (outputs, tokens) = server_cleared.unwrap_or_default();
+        let news = outputs > state.server_cleared;
+        state.server_cleared = outputs;
+        news.then_some((outputs, tokens))
+    };
+    for summary in summaries.iter().cloned() {
+        agent.emit(
+            &inner.emitter,
+            AgentEvent::Compacted {
+                summary,
+                reason: Some(plan.reason),
+                cleared_outputs: 0,
+                saved_tokens: None,
+            },
+        );
+    }
+    if !summaries.is_empty() {
+        let tasks_done = tasks_done(inner, agent);
+        let mut state = agent.context.lock().expect("context lock");
+        state.tasks_done_at_compaction = tasks_done;
+        state.server_cleared = 0;
+    }
+    if let Some((outputs, tokens)) = newly_cleared {
+        agent.emit(
+            &inner.emitter,
+            AgentEvent::Compacted {
+                summary: None,
+                reason: None,
+                cleared_outputs: outputs,
+                saved_tokens: Some(tokens),
+            },
+        );
+    }
+    // The model no longer sees what was compacted or cleared.
+    if !summaries.is_empty() || newly_cleared.is_some() {
+        agent.reads.reset();
+    }
+    let prompt = {
+        let conversation = agent.conversation.lock().await;
+        agent
+            .context
+            .lock()
+            .expect("context lock")
+            .estimate(&conversation.messages, plan.fixed)
+    };
+    emit_context(inner, agent, plan, prompt);
 }
 
-/// Usage carries only token counts, which are priced at the agent's own
-/// model. A call to another model is counted as the tokens that cost the
-/// same at the agent's model, so the agent's cost is right; a price that
-/// isn't known on both sides leaves that count as it is.
-fn priced_as(usage: &Usage, used: Option<ModelPricing>, own: Option<ModelPricing>) -> Usage {
-    let scale = |tokens: u64, price: fn(&ModelPricing) -> Option<f64>| {
-        match (used.as_ref().and_then(price), own.as_ref().and_then(price)) {
-            (Some(used), Some(own)) if own > 0.0 => (tokens as f64 * used / own).round() as u64,
-            _ => tokens,
-        }
+fn emit_context(inner: &Inner, agent: &Agent, plan: &RequestPlan, prompt_tokens: u64) {
+    let model = agent.options().model;
+    let def = inner.providers().model_def(&model);
+    let (cached, turn_output) = {
+        let state = agent.context.lock().expect("context lock");
+        (state.cached, state.turn_output)
     };
-    Usage {
-        input_tokens: scale(usage.input_tokens, |p| p.input),
-        output_tokens: scale(usage.output_tokens, |p| p.output),
-        cache_read_tokens: scale(usage.cache_read_tokens, |p| p.cache_read),
-        cache_write_tokens: scale(usage.cache_write_tokens, |p| p.cache_write),
-    }
+    let context = ContextUsage {
+        model,
+        prompt_tokens,
+        cached_tokens: cached,
+        turn_output_tokens: turn_output,
+        context_window: def.as_ref().and_then(|m| m.context_window),
+        max_output_tokens: def.as_ref().and_then(|m| m.max_output_tokens),
+        compact_at: plan.compact_at,
+    };
+    agent.emit(&inner.emitter, AgentEvent::ContextUsed { context });
+}
+
+/// Make `agent` look idle since its last reply for `idle`.
+#[cfg(test)]
+pub(crate) fn pretend_idle(agent: &Agent, idle: std::time::Duration) {
+    let mut state = agent.context.lock().expect("context lock");
+    state.last_reply_at = Some(Instant::now() - idle);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn pricing(input: f64, output: f64) -> ModelPricing {
-        ModelPricing {
-            input: Some(input),
-            output: Some(output),
-            cache_read: None,
-            cache_write: None,
-        }
-    }
-
-    #[test]
-    fn another_models_tokens_are_counted_at_its_price() {
-        let usage = Usage {
-            input_tokens: 100_000,
-            output_tokens: 2_000,
-            cache_read_tokens: 50,
-            ..Usage::default()
-        };
-        let priced = priced_as(&usage, Some(pricing(0.1, 0.5)), Some(pricing(8.0, 40.0)));
-        assert_eq!(priced.input_tokens, 1_250);
-        assert_eq!(priced.output_tokens, 25);
-        assert_eq!(priced.cache_read_tokens, 50, "unknown prices count as is");
-        let unpriced = priced_as(&usage, None, Some(pricing(8.0, 40.0)));
-        assert_eq!(unpriced.input_tokens, 100_000);
-    }
 
     #[test]
     fn the_estimate_starts_from_the_last_reported_size() {
@@ -299,19 +399,12 @@ mod tests {
             json!({ "role": "assistant", "content": "b".repeat(400) }),
             json!({ "role": "user", "content": "c".repeat(4_000) }),
         ];
-        let mut size = PromptSize::default();
-        let whole = size.estimate(&messages, 10);
+        let mut state = ContextState::default();
+        let whole = state.estimate(&messages, 10);
         assert_eq!(whole, 10 + history::messages_tokens(&messages));
-        size.record(
-            1,
-            &Usage {
-                input_tokens: 500,
-                cache_read_tokens: 20_000,
-                ..Usage::default()
-            },
-        );
+        state.reported = Some((1, 20_500));
         assert_eq!(
-            size.estimate(&messages, 10),
+            state.estimate(&messages, 10),
             20_500 + history::messages_tokens(&messages[1..])
         );
         // A report from before the last compaction says nothing about now.
@@ -319,7 +412,7 @@ mod tests {
         compacted.push(json!({ "role": "assistant", "content": [client_compaction("S")] }));
         compacted.push(json!({ "role": "user", "content": "next" }));
         assert_eq!(
-            size.estimate(&compacted, 10),
+            state.estimate(&compacted, 10),
             10 + history::messages_tokens(&compacted[3..])
         );
     }

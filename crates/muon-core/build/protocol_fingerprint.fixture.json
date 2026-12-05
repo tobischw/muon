@@ -1,0 +1,13 @@
+{
+  "files": [
+    {
+      "path": "protocol/agent.rs",
+      "contents": "/// Ünïcode in a doc comment: “quotes” and an emoji 🦀.\npub struct Agent { pub id: String }\n"
+    },
+    {
+      "path": "protocol.rs",
+      "contents": "//! Wire types.\nmod agent;\n\npub struct Envelope {\n    pub seq: u64,\n}\n"
+    }
+  ],
+  "fingerprint": "98cd397ad98f"
+}

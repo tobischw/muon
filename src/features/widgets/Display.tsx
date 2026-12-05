@@ -3,7 +3,7 @@ import type { WidgetNode, WidgetSize, WidgetTone } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
 import { Markdown } from "@/features/chat/items/Markdown";
 import { LinkedText } from "@/features/chat/items/media/LinkedText";
-import { CopyButton } from "@/features/preferences/CopyButton";
+import { CopyButton } from "@/components/CopyButton";
 import { changeDirection, progressPercent, type ChangeDirection } from "./format";
 
 type NodeOf<T extends WidgetNode["type"]> = Extract<WidgetNode, { type: T }>;
@@ -51,9 +51,9 @@ export function StatNode({ label, value, change }: NodeOf<"stat">) {
 const BADGE_TONE: Record<WidgetTone, string> = {
   default: "border-border text-foreground",
   muted: "border-transparent bg-muted text-muted-foreground",
-  success: "border-status-done/40 bg-status-done/10 text-status-done",
-  warning: "border-status-waiting/40 bg-status-waiting/10 text-status-waiting",
-  danger: "border-status-failed/40 bg-status-failed/10 text-status-failed",
+  success: "border-border text-status-done",
+  warning: "border-border text-status-waiting",
+  danger: "border-border text-status-failed",
 };
 
 export function BadgeNode({ text, tone }: NodeOf<"badge">) {

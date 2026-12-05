@@ -41,11 +41,25 @@ test("built in: Web research, PR helper and Cost guard ship with Muon and supers
   }
 });
 
-test("web-research: the pinned fetch MCP server and a skill with frontmatter", () => {
-  const { mcpServers, skills } = readBundledManifest("web-research").contributes;
+test("web-research: provider web search and fetch, the pinned fetch MCP server where they're missing, and a skill", () => {
+  const { mcpServers, providerTools, settings, skills } = readBundledManifest("web-research").contributes;
   assert.deepEqual(skills, ["skills/web-research"]);
+  assert.deepEqual(
+    providerTools.map((tool) => tool.name),
+    ["webSearch", "webFetch"],
+  );
+  const keys = new Set(settings.map((s) => s.key));
+  for (const tool of providerTools) {
+    for (const key of [tool.maxUses, tool.allowedDomains, tool.blockedDomains]) assert.ok(keys.has(key), key);
+  }
   const { args, ...fetch } = mcpServers.fetch;
-  assert.deepEqual(fetch, { command: "uvx", requires: ["uvx"], readOnlyTools: ["fetch"], timeoutSeconds: 60 });
+  assert.deepEqual(fetch, {
+    command: "uvx",
+    requires: ["uvx"],
+    readOnlyTools: ["fetch"],
+    timeoutSeconds: 60,
+    unlessProviderTool: "webFetch",
+  });
   assert.match(args[0], /^mcp-server-fetch@\d{4}\.\d+\.\d+$/, "a pinned release");
   const meta = frontmatter(path.join(bundledDir("web-research"), "skills/web-research/SKILL.md"));
   assert.equal(meta.name, "web-research");

@@ -4,18 +4,8 @@ import { cn } from "@/lib/utils";
 import { DefaultsStep } from "./DefaultsStep";
 import { FolderStep } from "./FolderStep";
 import { KeyStep } from "./KeyStep";
+import { planSteps } from "./steps";
 import { WelcomeStep } from "./WelcomeStep";
-
-type Step = "welcome" | "key" | "defaults" | "folder";
-
-/** Steps are planned once, so saving the key doesn't shift the ones after it. */
-function planSteps(hasKey: boolean, hasProjects: boolean): Step[] {
-  const steps: Step[] = ["welcome"];
-  if (!hasKey) steps.push("key");
-  steps.push("defaults");
-  if (!hasProjects) steps.push("folder");
-  return steps;
-}
 
 interface OnboardingFlowProps {
   settings: Settings;

@@ -14,8 +14,8 @@ use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
 
-use super::Engine;
 use super::agent::Agent;
+use super::{Engine, NewMessage, NewThread};
 use crate::permissions::{self, ProjectRules, Rule};
 use crate::preferences::keys;
 use crate::protocol::{
@@ -60,14 +60,14 @@ impl Engine {
             (CommandCwd::Project, _) => project.path.clone().into(),
         };
         let worktree = thread_cwd.unwrap_or_else(|| project.path.clone().into());
-        let extension_path = self
+        // `MUON_EXTENSION_PATH` and the extension's `MUON_SETTING_*` values.
+        let extension_env = self
             .inner
             .extensions()
             .extension(id)
-            .map(|e| e.dir.clone())
+            .map(|e| e.shell_env(self.inner.prefs().values()))
             .unwrap_or_default();
-        let (worktree, extension_path) =
-            (worktree.to_string_lossy(), extension_path.to_string_lossy());
+        let worktree = worktree.to_string_lossy();
         let env = [
             ("MUON_PROJECT", project.path.as_str()),
             ("MUON_WORKTREE", worktree.as_ref()),
@@ -75,7 +75,6 @@ impl Engine {
                 "MUON_THREAD",
                 thread.as_ref().map_or("", |t| t.info.id.as_str()),
             ),
-            ("MUON_EXTENSION_PATH", extension_path.as_ref()),
         ];
         // A command that runs `uvx` gets Muon's copy when the user has none.
         let runtimes: Vec<(String, String)> = self
@@ -88,6 +87,7 @@ impl Engine {
             .collect();
         let env: Vec<(&str, &str)> = env
             .into_iter()
+            .chain(extension_env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
             .chain(runtimes.iter().map(|(k, v)| (k.as_str(), v.as_str())))
             .collect();
         let timeout = Duration::from_secs(self.inner.prefs().u64(keys::COMMAND_TIMEOUT));
@@ -111,12 +111,13 @@ impl Engine {
         };
         match thread {
             Some(thread) => {
-                self.send_message(&thread.info.id, text, MessageMode::Queue)?;
+                self.send_message(&thread.info.id, NewMessage::new(text, MessageMode::Queue))?;
                 Ok(thread.info.id.clone())
             }
             None => {
                 let options = self.inner.project_options(&project);
-                self.create_thread(&project.id, text, options).await
+                self.create_thread(NewThread::new(&project.id, text, options))
+                    .await
             }
         }
     }

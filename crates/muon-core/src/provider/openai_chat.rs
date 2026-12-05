@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use reqwest::Method;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::content::{self, Block, Role, Turn, data_url, state_block};
@@ -237,12 +237,12 @@ impl<'a> Decoder<'a> {
 fn merge_detail(details: &mut Vec<Value>, piece: &Value) {
     let existing = details
         .iter_mut()
-        .find(|d| d["index"] == piece["index"] && d["type"] == piece["type"]);
-    let (Some(existing), Some(fields)) = (existing, piece.as_object()) else {
+        .filter_map(Value::as_object_mut)
+        .find(|d| d.get("index") == piece.get("index") && d.get("type") == piece.get("type"));
+    let (Some(target), Some(fields)) = (existing, piece.as_object()) else {
         details.push(piece.clone());
         return;
     };
-    let target: &mut Map<String, Value> = existing.as_object_mut().expect("details are objects");
     for (key, value) in fields {
         match (key.as_str(), target.get_mut(key), value.as_str()) {
             ("text" | "summary" | "data", Some(Value::String(text)), Some(more)) => {
@@ -274,7 +274,12 @@ impl StreamDecoder for Decoder<'_> {
                 .as_str()
                 .or(error.as_str())
                 .unwrap_or("unknown");
-            return Err(format!("API error: {message}"));
+            // The type or code is what tells a retryable error from a fatal one.
+            let kind = error["type"].as_str().or(error["code"].as_str());
+            return Err(match kind {
+                Some(kind) => format!("API error ({kind}): {message}"),
+                None => format!("API error: {message}"),
+            });
         }
         if !data["usage"].is_null() {
             self.usage = usage(&data["usage"]);
@@ -366,9 +371,11 @@ mod tests {
             )],
             effort: Effort::High,
             compact_at_tokens: Some(1000),
+            clear_tool_outputs: None,
             long_cache: false,
             cache_key: Some("t".into()),
             max_tokens: None,
+            server_tools: Vec::new(),
         }
     }
 
@@ -529,5 +536,44 @@ data: [DONE]
         let body = request_body("openrouter", &capable_model(), &request(history));
         content::assert_summary_and_tail(&body);
         assert_eq!(body["messages"][1]["role"], "user");
+    }
+
+    #[test]
+    fn cleared_outputs_keep_the_request_prefix_stable() {
+        let round = |id: &str, output: &str| {
+            [
+                json!({"role": "assistant", "content": [
+                    {"type": "tool_use", "id": id, "name": "read_file", "input": {"path": "big.rs"}},
+                ]}),
+                json!({"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": id, "content": output},
+                ]}),
+            ]
+        };
+        let mut history = vec![json!({"role": "user", "content": "Go"})];
+        history.extend(round("r1", &"x".repeat(5_000)));
+        history.extend(round("r2", "y"));
+        // Muon clears r1 in the batch it records with the newest message.
+        history.last_mut().unwrap()["content"]
+            .as_array_mut()
+            .unwrap()
+            .push(content::cleared_outputs(&["r1".to_owned()]));
+        let first = request_body("local", &capable_model(), &request(history.clone()));
+        history.extend(round("r3", "z"));
+        let second = request_body("local", &capable_model(), &request(history));
+
+        let first = first["messages"].as_array().unwrap();
+        let second = second["messages"].as_array().unwrap();
+        assert_eq!(
+            &second[..first.len()],
+            first.as_slice(),
+            "the next request extends this one"
+        );
+        assert!(
+            first[3]["content"]
+                .as_str()
+                .unwrap()
+                .starts_with("[Output cleared")
+        );
     }
 }

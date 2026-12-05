@@ -5,6 +5,8 @@ import { ContextMenuFor } from "@/components/ContextMenuFor";
 import { useSeenKeys } from "@/hooks/use-seen-keys";
 import { useStickToBottom } from "@/hooks/use-stick-to-bottom";
 import { isActive, type AgentState, type TranscriptItem } from "@/store/agents";
+import { failedNoticeKey } from "@/store/retries";
+import type { Citation } from "@/store/citations";
 import { useFocus } from "@/store/focus";
 import { arrive, fadeIn, sendIn } from "@/lib/motion";
 import { copyText } from "@/lib/os";
@@ -19,11 +21,12 @@ import { participantOf } from "@/features/external/reply";
 import { useLiveReply } from "@/features/external/store";
 import { DiffOriginContext } from "@/features/diffs/origin";
 import { FocusRow } from "@/features/file-chat/FocusRow";
-import { forkAt, stopAgent } from "./actions";
+import { forkAt, retryTurn, stopAgent } from "./actions";
 import { timeLabel } from "./sent-at";
 import { arrivalOf, type Arrival } from "./arrival";
 import { finalAnswers } from "./final-answer";
 import { CheckpointDivider } from "./items/CheckpointDivider";
+import { citedMarkdown } from "./items/citations";
 import { CompactedDivider } from "./items/CompactedDivider";
 import { HookRow } from "./items/HookRow";
 import { Markdown } from "./items/Markdown";
@@ -31,6 +34,9 @@ import { NoticeRow } from "./items/NoticeRow";
 import { OutcomeRow } from "./items/OutcomeRow";
 import { PermissionCard } from "./items/PermissionCard";
 import { QuestionCard } from "./items/QuestionCard";
+import { isScheduleCall } from "@/features/schedule/schedule";
+import { ScheduleFiredRow } from "@/features/schedule/ScheduleFiredRow";
+import { ScheduleProposalCard } from "@/features/schedule/ScheduleProposalCard";
 import { isAskUserCall } from "./items/questions";
 import { SubagentCard } from "./items/SubagentCard";
 import { ThinkingRow } from "./items/ThinkingRow";
@@ -55,6 +61,8 @@ export function Transcript({ agent }: { agent: AgentState }) {
   const scrollRef = useStickToBottom<HTMLDivElement>(
     `${agent.transcript.length}:${lengthOf(last)}:${liveReply.length}:${agent.status}:${agent.queued.length}`,
     agent.info.id,
+    // Sending (a message, a mention, or one queued while it works) docks at the bottom.
+    `${sentCount(agent.transcript)}:${agent.queued.length}`,
   );
   const checkpointTurns = new Set(agent.transcript.flatMap((i) => (i.kind === "checkpoint" ? [i.turn] : [])));
   const answers = useMemo(() => finalAnswers(agent.transcript), [agent.transcript]);
@@ -203,7 +211,7 @@ function Item({ item, agent, isFirst, checkpointTurns, answers }: ItemProps) {
           question={answers.get(item.key) ?? null}
         >
           <DiffOriginContext value={{ itemKey: item.key, text: item.text }}>
-            <AssistantText text={item.text} at={item.at} />
+            <AssistantText text={item.text} citations={item.citations} at={item.at} />
           </DiffOriginContext>
         </AnswerFrame>
       );
@@ -248,9 +256,24 @@ function Item({ item, agent, isFirst, checkpointTurns, answers }: ItemProps) {
     case "discarded":
       return <FocusRow threadId={agent.info.rootId} path={item.path} discarded={item.kind === "discarded"} />;
     case "compacted":
-      return <CompactedDivider summary={item.summary} />;
+      return (
+        <CompactedDivider
+          summary={item.summary}
+          reason={item.reason}
+          clearedOutputs={item.clearedOutputs}
+          savedTokens={item.savedTokens}
+        />
+      );
     case "notice":
-      return <NoticeRow message={item.message} approvalsIn={item.approvals ? agent.info.projectId : undefined} />;
+      return (
+        <NoticeRow
+          message={item.message}
+          approvalsIn={item.approvals ? agent.info.projectId : undefined}
+          // Counts down only while the step is still waiting on it.
+          retryAt={item.retryAt !== undefined && isActive(agent.status) && item.key === agent.transcript.at(-1)?.key ? item.retryAt : undefined}
+          onRetry={item.key === failedNoticeKey(agent) ? () => void retryTurn(id) : undefined}
+        />
+      );
     case "hook":
       return <HookRow run={item} />;
     case "turnEnd":
@@ -262,6 +285,10 @@ function Item({ item, agent, isFirst, checkpointTurns, answers }: ItemProps) {
       );
     case "outcome":
       return <OutcomeRow outcome={item.outcome} />;
+    case "scheduleProposal":
+      return <ScheduleProposalCard projectId={agent.info.projectId} proposal={item.proposal} state={item.state} threadId={item.threadId} />;
+    case "scheduleFired":
+      return <ScheduleFiredRow reason={item.reason} />;
     case "widget":
       return <WidgetView agentId={id} item={item} />;
     case "mention": {
@@ -333,8 +360,9 @@ function firstLine(text: string): string {
   return text.trim().split("\n")[0] || "Your message";
 }
 
-/** The agent's prose: copyable as it reads, or as the Markdown it was written in. */
-function AssistantText({ text, at }: { text: string; at: number }) {
+/** The agent's prose, with what it cites: copyable as it reads, or as the Markdown it was written in. */
+function AssistantText({ text, citations, at }: { text: string; citations?: Citation[]; at: number }) {
+  const shown = useMemo(() => citedMarkdown(text, citations), [text, citations]);
   const menu = (el: HTMLElement) => {
     const plain = el.innerText;
     return [
@@ -348,7 +376,7 @@ function AssistantText({ text, at }: { text: string; at: number }) {
   return (
     <ContextMenuFor items={menu}>
       <div className="min-w-0">
-        <Markdown text={text} />
+        <Markdown text={shown} />
       </div>
     </ContextMenuFor>
   );
@@ -407,10 +435,17 @@ function flash(container: HTMLElement | null, key: string): (() => void) | undef
  */
 function isShown(item: TranscriptItem): boolean {
   if (isPinnedWidget(item) || isShownAsWidget(item)) return false;
-  return item.kind !== "tool" || !(isAskUserCall(item.call) || isCollapseCall(item.call));
+  return item.kind !== "tool" || !(isAskUserCall(item.call) || isCollapseCall(item.call) || isScheduleCall(item.call));
 }
 
 /** Streaming grows the last item without adding new ones; include its size in the scroll key. */
 function lengthOf(item: TranscriptItem | undefined): number {
   return item && (item.kind === "text" || item.kind === "thinking") ? item.text.length : 0;
+}
+
+/** How many messages the user has sent in this transcript. */
+function sentCount(items: readonly TranscriptItem[]): number {
+  let n = 0;
+  for (const item of items) if (item.kind === "user" || item.kind === "mention") n++;
+  return n;
 }

@@ -53,13 +53,19 @@ pub fn apply(
             return Err(format!("{label}old_string is empty.{unchanged}"));
         }
         if old == replacement.new_string {
-            return Err(format!("{label}old_string and new_string are identical.{unchanged}"));
+            return Err(format!(
+                "{label}old_string and new_string are identical.{unchanged}"
+            ));
         }
         let matches: Vec<usize> = text.match_indices(old).map(|(at, _)| at).collect();
         // The last line a match touches, counted from its first.
         let reach = Hunk::new(1, old, "").old_end - 1;
         let chosen = match matches.len() {
-            0 => return Err(format!("{label}old_string was not found in {shown}.{unchanged}")),
+            0 => {
+                return Err(format!(
+                    "{label}old_string was not found in {shown}.{unchanged}"
+                ));
+            }
             1 => matches,
             _ if replacement.replace_all => matches,
             count => {
@@ -137,19 +143,29 @@ mod tests {
             replace_all: true,
             ..replace("x = 1", "x = 2")
         };
-        assert_eq!(apply(TEXT, &[all], vec![], "f").unwrap().text, "a\nx = 2\nb\nx = 2\nc\n");
+        assert_eq!(
+            apply(TEXT, &[all], vec![], "f").unwrap().text,
+            "a\nx = 2\nb\nx = 2\nc\n"
+        );
     }
 
     #[test]
     fn several_edits_apply_in_order_or_not_at_all() {
-        let edits = [replace("a\n", "a\nA1\nA2\n"), replace("c", "C"), replace("b", "B")];
+        let edits = [
+            replace("a\n", "a\nA1\nA2\n"),
+            replace("c", "C"),
+            replace("b", "B"),
+        ];
         let applied = apply(TEXT, &edits, vec![], "f").unwrap();
         assert_eq!(applied.text, "a\nA1\nA2\nx = 1\nB\nx = 1\nC\n");
         assert_eq!(applied.hunks.len(), 3);
 
         let failing = [replace("c", "C"), replace("missing", "y")];
         let error = apply(TEXT, &failing, vec![], "f").unwrap_err();
-        assert_eq!(error, "Edit 2 of 2: old_string was not found in f. Nothing was changed.");
+        assert_eq!(
+            error,
+            "Edit 2 of 2: old_string was not found in f. Nothing was changed."
+        );
     }
 
     #[test]

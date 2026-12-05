@@ -1,11 +1,9 @@
 import { Camera, Check } from "lucide-react";
 import type { CSSProperties } from "react";
-import { agentColor } from "@/features/agents/status";
 import { cn } from "@/lib/utils";
+import { LINE_X } from "./layout";
 import type { MarkerTone, SidelineMarker } from "./markers";
 
-/** x of the rail's vertical line inside the 24px rail. */
-export const LINE_X = 12;
 const STUB_W = 5;
 
 const TICK_TONE: Record<MarkerTone, string> = {
@@ -22,6 +20,15 @@ const ICON_TONE: Record<MarkerTone, string> = {
   running: "text-status-working animate-pulse-dot",
   waiting: "text-status-waiting animate-pulse-dot",
   failed: "text-status-failed",
+};
+
+/** A subagent's mark: its status color, the same for every subagent (done is green). */
+const SUBAGENT_TONE: Record<MarkerTone, string> = {
+  neutral: "var(--muted-foreground)",
+  done: "var(--status-done)",
+  running: "var(--status-working)",
+  waiting: "var(--status-waiting)",
+  failed: "var(--status-failed)",
 };
 
 const CAP_TONE: Record<MarkerTone, string> = {
@@ -62,7 +69,7 @@ export function MarkerGlyph({ marker }: { marker: SidelineMarker }) {
         </span>
       );
     case "subagent": {
-      const color = marker.color === null ? "var(--muted-foreground)" : agentColor(marker.color);
+      const color = SUBAGENT_TONE[marker.tone];
       const live = marker.tone === "running" || marker.tone === "waiting";
       return (
         <>
@@ -74,7 +81,6 @@ export function MarkerGlyph({ marker }: { marker: SidelineMarker }) {
             className={cn(
               "absolute size-[5px] rounded-full",
               marker.tone === "waiting" && "animate-pulse-dot",
-              marker.tone === "failed" && "ring-1 ring-status-failed",
             )}
             style={{ ...centered(LINE_X + STUB_W + 2.5), background: color }}
           />

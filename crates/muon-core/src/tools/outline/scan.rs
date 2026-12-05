@@ -113,7 +113,7 @@ pub(super) fn mask(text: &str, syntax: Syntax) -> Vec<String> {
                         state = State::RawString(hashes);
                         i += prefix;
                         continue;
-                    } else if c == '/' && syntax.regex_literals && starts_regex(previous) {
+                    } else if c == '/' && syntax.regex_literals && starts_regex(previous, next) {
                         state = State::Regex { in_class: false };
                         blank(&mut masked, c);
                     } else if in_expression && c == '{' {
@@ -284,11 +284,15 @@ fn raw_string_start(chars: &[char], i: usize) -> Option<usize> {
     (chars.get(j + hashes) == Some(&'"')).then_some(hashes)
 }
 
-/// Whether a `/` after `previous` starts a regex rather than dividing.
-fn starts_regex(previous: Option<char>) -> bool {
+/// Whether a `/` between `previous` and `next` starts a regex rather than
+/// dividing. JSX's `/>` and `</` are tags, not regexes.
+fn starts_regex(previous: Option<char>, next: Option<char>) -> bool {
+    if next == Some('>') || previous == Some('<') {
+        return false;
+    }
     match previous {
         None => true,
-        Some(c) => "(,=:[!&|?{};+-*%<>~^".contains(c),
+        Some(c) => "(,=:[!&|?{};+-*%>~^".contains(c),
     }
 }
 
@@ -360,7 +364,11 @@ fn continues(lines: &[String], j: usize) -> bool {
     {
         return true;
     }
-    let Some(next) = lines[j + 1..].iter().map(|l| l.trim()).find(|l| !l.is_empty()) else {
+    let Some(next) = lines[j + 1..]
+        .iter()
+        .map(|l| l.trim())
+        .find(|l| !l.is_empty())
+    else {
         return false;
     };
     next.starts_with(|c: char| "{.)]?:=|&+-*/,<>".contains(c))
@@ -393,7 +401,10 @@ mod tests {
         assert_eq!(depths(&lines), vec![0, 0, 0]);
         assert!(lines[2].contains("fn x() {}"));
         assert!(lines[1].contains("&'a str"));
-        assert_eq!(lines[0].chars().count(), "let s = \"{\"; // }".chars().count());
+        assert_eq!(
+            lines[0].chars().count(),
+            "let s = \"{\"; // }".chars().count()
+        );
     }
 
     #[test]
@@ -407,6 +418,15 @@ mod tests {
     }
 
     #[test]
+    fn jsx_tags_are_not_regexes() {
+        let lines = mask(
+            "{ok && <Button onClick={go} />}\n<a>{x}</a>\n<>{y}</>\nconst z = 1;",
+            JS,
+        );
+        assert_eq!(depths(&lines), vec![0, 0, 0, 0]);
+    }
+
+    #[test]
     fn finds_where_a_declaration_ends() {
         let lines = mask(
             "fn a(\n    x: u32,\n) -> u32\nwhere\n    T: X,\n{\n    x\n}\nconst B: u32 = 1;\n",
@@ -415,7 +435,10 @@ mod tests {
         assert_eq!(declaration_end(&lines, 0, 0, true), 7);
         assert_eq!(declaration_end(&lines, 8, 0, true), 8);
 
-        let lines = mask("const a = 1\nconst b = [\n  1,\n]\nfunction f()\n{\n}\n", JS);
+        let lines = mask(
+            "const a = 1\nconst b = [\n  1,\n]\nfunction f()\n{\n}\n",
+            JS,
+        );
         assert_eq!(declaration_end(&lines, 0, 0, false), 0);
         assert_eq!(declaration_end(&lines, 1, 0, false), 3);
         assert_eq!(declaration_end(&lines, 4, 0, false), 6);

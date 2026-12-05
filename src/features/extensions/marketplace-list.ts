@@ -2,7 +2,7 @@
 // Pure: each step returns the next state and, at most, one request for the hook to send. A request
 // carries a ticket; a response whose ticket isn't the one pending is stale and dropped, so a slow
 // answer for an older query never lands in the new list.
-import type { MarketplaceEntry, MarketplaceQuery, MarketplaceResults, MarketplaceSourceSummary } from "@/lib/protocol";
+import type { MarketplaceEntry, MarketplaceQuery, MarketplaceResults, MarketplaceSort, MarketplaceSourceSummary } from "@/lib/protocol";
 import { contributesQuery } from "./contributes";
 
 /** The engine's ceiling for `pageSize`. */
@@ -15,7 +15,16 @@ export interface MarketplaceFilter {
   contributes: string | null;
   /** One source id, or null for every enabled source. */
   source: string | null;
+  sort: MarketplaceSort;
 }
+
+/** The Sort menu's choices besides the default, relevance (featured first when browsing). */
+export const SORT_OPTIONS: readonly { value: MarketplaceSort; label: string }[] = [
+  { value: "downloads", label: "Most downloaded" },
+  { value: "rating", label: "Top rated" },
+  { value: "updated", label: "Recently updated" },
+  { value: "name", label: "Name" },
+];
 
 /**
  * `filter` changes what's listed: a new one starts over from the top. `refresh` only changes how
@@ -29,7 +38,7 @@ export interface ListKeys {
 export function listKeys(filter: MarketplaceFilter, sources: readonly MarketplaceSourceSummary[], generation: number): ListKeys {
   const enabled = sources.filter((s) => s.enabled).map((s) => s.id);
   return {
-    filter: JSON.stringify([filter.text, filter.category, filter.contributes, filter.source, enabled]),
+    filter: JSON.stringify([filter.text, filter.category, filter.contributes, filter.source, filter.sort, enabled]),
     refresh: JSON.stringify([sources.map((s) => s.fetchedAt), generation]),
   };
 }
@@ -50,6 +59,8 @@ export interface MarketplaceList {
   shownKey: string | null;
   /** The shown entries came from a text search (relevance order, counted as results). */
   searching: boolean;
+  /** The shown entries are in a chosen sort, so featured ones aren't pulled to the top. */
+  sorted: boolean;
   entries: MarketplaceEntry[];
   total: number;
   nextCursor: string | null;
@@ -66,10 +77,11 @@ export interface Step {
 }
 
 export const emptyList: MarketplaceList = {
-  filter: { text: "", category: null, contributes: null, source: null },
+  filter: { text: "", category: null, contributes: null, source: null, sort: "relevance" },
   keys: null,
   shownKey: null,
   searching: false,
+  sorted: false,
   entries: [],
   total: 0,
   nextCursor: null,
@@ -117,6 +129,7 @@ export function received(state: MarketplaceList, ticket: number, results: Market
     ...state,
     shownKey: state.keys?.filter ?? null,
     searching: state.filter.text !== "",
+    sorted: state.filter.sort !== "relevance",
     entries: pending.mode === "more" ? appendUnique(state.entries, results.entries) : appendUnique([], results.entries),
     total: results.total,
     nextCursor: results.nextCursor,
@@ -176,8 +189,8 @@ function refresh(state: MarketplaceList): Step {
 }
 
 function send(state: MarketplaceList, mode: PageMode): Step {
-  const { text, category, contributes, source } = state.filter;
-  const query: MarketplaceQuery = { text, category, contributes: contributesQuery(contributes), source };
+  const { text, category, contributes, source, sort } = state.filter;
+  const query: MarketplaceQuery = { text, category, contributes: contributesQuery(contributes), source, sort };
   if (mode === "more") query.cursor = state.nextCursor;
   if (mode === "refresh") query.pageSize = Math.min(state.entries.length, MAX_PAGE_SIZE);
   const request = { ticket: state.lastTicket + 1, mode, query };

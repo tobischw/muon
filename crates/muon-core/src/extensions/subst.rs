@@ -1,6 +1,13 @@
 //! Variables in manifest strings: `${setting:<own key>}`, `${env:NAME}` and
-//! `${extensionPath}`. Any other `${…}` is left alone, because hook and
-//! MCP command lines are shell text where `${HOME}` means the shell's.
+//! `${extensionPath}`.
+//!
+//! They're substituted only where the result is data: provider files, MCP
+//! server commands, arguments, URLs, headers and env, and external agents.
+//! Shell command lines (hooks and `shell` commands) never get substituted
+//! text, because a value would then be parsed as shell syntax: a setting
+//! holding `'; rm -rf ~ #` would run. They get the values as environment
+//! variables instead ([`shell_env`]), which the shell expands as data, and
+//! validation refuses the `${…}` forms in them ([`in_shell_text`]).
 
 use std::path::Path;
 use std::sync::LazyLock;
@@ -13,6 +20,10 @@ static VARIABLE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("a valid pattern")
 });
 
+/// The extension's folder, for shell commands.
+pub const EXTENSION_PATH_ENV: &str = "MUON_EXTENSION_PATH";
+const SETTING_ENV_PREFIX: &str = "MUON_SETTING_";
+
 /// What variables resolve to for one extension.
 pub struct Vars<'a> {
     /// Effective setting values (only the extension's own keys are referenced).
@@ -21,6 +32,7 @@ pub struct Vars<'a> {
 }
 
 impl Vars<'_> {
+    /// Substitute in text that is used as data, never as shell syntax.
     pub fn apply(&self, text: &str) -> String {
         VARIABLE
             .replace_all(text, |caps: &Captures| {
@@ -50,6 +62,47 @@ impl Vars<'_> {
     }
 }
 
+/// What a shell command of one extension gets on top of Muon's environment:
+/// `MUON_EXTENSION_PATH` and `MUON_SETTING_<KEY>` for each of `own_keys`
+/// (see [`setting_env_name`]), with `settings` values or else `defaults`.
+pub fn shell_env<'k>(
+    own_keys: impl IntoIterator<Item = (&'k str, &'k Value)>,
+    settings: &Map<String, Value>,
+    extension_path: &Path,
+) -> Vec<(String, String)> {
+    let mut env = vec![(
+        EXTENSION_PATH_ENV.to_owned(),
+        extension_path.to_string_lossy().into_owned(),
+    )];
+    for (key, default) in own_keys {
+        let value = settings.get(key).unwrap_or(default);
+        // The OS can't pass a NUL in an environment value; it would fail the spawn.
+        env.push((setting_env_name(key), as_text(value).replace('\0', "")));
+    }
+    env
+}
+
+/// `guardrails.extraBlockedCommands` → `MUON_SETTING_GUARDRAILS_EXTRA_BLOCKED_COMMANDS`:
+/// camelCase words split, everything else not alphanumeric becomes `_`.
+pub fn setting_env_name(key: &str) -> String {
+    let mut name = SETTING_ENV_PREFIX.to_owned();
+    let mut previous: Option<char> = None;
+    for c in key.chars() {
+        if c.is_ascii_uppercase()
+            && previous.is_some_and(|p| p.is_ascii_lowercase() || p.is_ascii_digit())
+        {
+            name.push('_');
+        }
+        name.push(if c.is_ascii_alphanumeric() {
+            c.to_ascii_uppercase()
+        } else {
+            '_'
+        });
+        previous = Some(c);
+    }
+    name
+}
+
 /// A setting value as it appears inside a string.
 fn as_text(value: &Value) -> String {
     match value {
@@ -64,6 +117,25 @@ pub fn setting_references(text: &str) -> impl Iterator<Item = &str> {
     VARIABLE
         .captures_iter(text)
         .filter_map(|caps| caps.get(1).map(|m| m.as_str()))
+}
+
+/// Each `${…}` variable in a shell command line, as `(the variable, the
+/// environment reference to write instead)`. Shell text is never
+/// substituted, so these are validation problems.
+pub fn in_shell_text(text: &str) -> impl Iterator<Item = (&str, String)> {
+    VARIABLE.captures_iter(text).map(|caps| {
+        let instead = if let Some(key) = caps.get(1) {
+            setting_env_name(key.as_str())
+        } else if let Some(name) = caps.get(2) {
+            name.as_str().to_owned()
+        } else {
+            EXTENSION_PATH_ENV.to_owned()
+        };
+        (
+            caps.get(0).expect("the whole match").as_str(),
+            format!("\"${instead}\""),
+        )
+    })
 }
 
 #[cfg(test)]
@@ -90,6 +162,65 @@ mod tests {
         assert_eq!(
             setting_references("${setting:a.b} ${env:X} ${setting:c.d}").collect::<Vec<_>>(),
             ["a.b", "c.d"]
+        );
+    }
+
+    #[test]
+    fn setting_env_names_split_camel_case() {
+        assert_eq!(
+            setting_env_name("guardrails.extraBlockedCommands"),
+            "MUON_SETTING_GUARDRAILS_EXTRA_BLOCKED_COMMANDS"
+        );
+        assert_eq!(
+            setting_env_name("testGate.maxAttempts"),
+            "MUON_SETTING_TEST_GATE_MAX_ATTEMPTS"
+        );
+        assert_eq!(setting_env_name("kit.v2Url-x"), "MUON_SETTING_KIT_V2_URL_X");
+    }
+
+    #[test]
+    fn shell_env_carries_values_and_defaults() {
+        let settings = json!({ "kit.on": true, "kit.list": ["a", "b"], "kit.text": "a\0b" });
+        let declared = [
+            ("kit.on", json!(false)),
+            ("kit.list", json!([])),
+            ("kit.text", json!("")),
+            ("kit.unset", json!(3)),
+        ];
+        let env = shell_env(
+            declared.iter().map(|(k, v)| (*k, v)),
+            settings.as_object().unwrap(),
+            Path::new("/ext"),
+        );
+        assert_eq!(
+            env,
+            [
+                ("MUON_EXTENSION_PATH", "/ext"),
+                ("MUON_SETTING_KIT_ON", "true"),
+                ("MUON_SETTING_KIT_LIST", "a,b"),
+                ("MUON_SETTING_KIT_TEXT", "ab"),
+                ("MUON_SETTING_KIT_UNSET", "3"),
+            ]
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        );
+    }
+
+    #[test]
+    fn shell_text_variables_are_named_with_their_replacement() {
+        let found: Vec<_> = in_shell_text(
+            "node \"${extensionPath}/x.mjs\" --a '${setting:kit.someKey}' ${env:TOKEN} ${HOME}",
+        )
+        .collect();
+        assert_eq!(
+            found,
+            [
+                ("${extensionPath}", "\"$MUON_EXTENSION_PATH\"".to_owned()),
+                (
+                    "${setting:kit.someKey}",
+                    "\"$MUON_SETTING_KIT_SOME_KEY\"".to_owned()
+                ),
+                ("${env:TOKEN}", "\"$TOKEN\"".to_owned()),
+            ]
         );
     }
 }

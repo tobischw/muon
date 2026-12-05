@@ -5,6 +5,8 @@
 
 mod assets;
 mod attachments;
+pub mod build_info;
+mod child_env;
 mod engine;
 mod extensions;
 mod git;
@@ -24,7 +26,7 @@ mod skills;
 mod store;
 mod tools;
 
-pub use engine::{Engine, EventSink};
+pub use engine::{Engine, EventSink, NewMessage, NewThread};
 pub use extensions::ExtensionAsset;
 pub use protocol::Envelope;
 pub use store::Store;

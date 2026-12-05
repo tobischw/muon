@@ -20,6 +20,16 @@ export interface Envelope {
   event: AgentEvent;
 }
 
+/**
+ * The history the UI starts from, and the last seq the engine handed out when it was taken. It
+ * can exceed every event's own seq (merged streaming deltas keep their first), so live events at
+ * or below it are already in `events`.
+ */
+export interface Snapshot {
+  events: Envelope[];
+  lastSeq: number;
+}
+
 export type AgentEvent =
   | { type: "spawned"; agent: AgentInfo }
   | { type: "status"; status: AgentStatus; activity: string | null }
@@ -30,15 +40,25 @@ export type AgentEvent =
   | { type: "textDelta"; text: string }
   | { type: "toolStarted"; call: ToolCall }
   | { type: "toolFinished"; result: ToolResult }
+  /** The text just streamed cites these pages (from a provider's web search). */
+  | { type: "cited"; sources: WebSource[] }
   | { type: "permissionRequested"; request: PermissionRequest }
   | { type: "permissionResolved"; requestId: string; decision: PermissionDecision }
   | { type: "usage"; usage: Usage }
   | { type: "checkpoint"; turn: number; sha: string }
   | { type: "notice"; message: string }
+  /** A model call failed and is tried again at `retryAt`; one notice per step, updated in place. `offline`: waiting for the network. */
+  | { type: "retrying"; message: string; retryAt: number; offline: boolean }
+  /** The reply broke off and is requested again: drop the step's streamed `discarded` parts (its last ones, oldest first). */
+  | { type: "stepRestarted"; reason: string; discarded: StreamedPart[] }
   /** A notice that the project has MCP servers or hook files waiting for approval; links to the project overview. */
   | { type: "approvalsPending"; message: string }
   /** The thread and everything under it were deleted (sent once, never replayed). */
   | { type: "deleted" }
+  /** A note the agent reads at its next step (e.g. the user talked to its subagent). Engine bookkeeping; not shown. */
+  | { type: "noteLeft"; note: string }
+  /** The agent read the notes left for it. */
+  | { type: "notesRead" }
   /** An agent showed a widget, or updated one (same id, higher version). */
   | { type: "widgetShown"; widget: Widget }
   /** The user submitted a widget's inputs. */
@@ -75,7 +95,18 @@ export type AgentEvent =
   /** A thread moved into one of its project's folders, or out to the top level (null). Sidebar only. */
   | { type: "movedToFolder"; folderId: string | null }
   /** Earlier context was summarized to stay within the context window. */
-  | { type: "compacted"; summary: string | null }
+  | {
+      type: "compacted";
+      summary: string | null;
+      /** Why now; absent from older events. */
+      reason?: CompactionReason;
+      /** Old tool outputs cleared from what the model sees; absent when none. */
+      clearedOutputs?: number;
+      /** About how many prompt tokens it saved, when known. */
+      savedTokens?: number;
+    }
+  /** How full the agent's context is; the latest one is current. */
+  | { type: "contextUsed"; context: ContextUsage }
   /** The agent's task list after an edit by it or the user: the whole list, in order. */
   | { type: "tasksChanged"; tasks: Task[]; by: TaskEditor }
   /** The agent folded a run of its earlier tool calls, `fromCallId` through `toCallId`, into one line. Display only. */
@@ -104,7 +135,14 @@ export type AgentEvent =
   /** A user message that went only to external participants (`to`), not to the thread's agent. */
   | { type: "mentionSent"; messageId: string; text: string; to: string[]; attachments?: Attachment[] }
   /** An external participant began replying; its text streams as the engine event `externalDelta`. */
-  | { type: "externalReplyStarted"; messageId: string; participantId: string }
+  | {
+      type: "externalReplyStarted";
+      messageId: string;
+      participantId: string;
+      /** `agent`: the thread's agent (or a subagent) asked with `ask_external_agent` (docs/external-agents.md §9). */
+      initiatedBy?: Initiator;
+      question?: AgentQuestion;
+    }
   /** An external participant's reply, whole. */
   | {
       type: "externalMessage";
@@ -117,12 +155,25 @@ export type AgentEvent =
       taskId?: string;
       /** Files it sent, saved as thread artifacts. */
       files?: ReceivedFile[];
+      initiatedBy?: Initiator;
     }
   /** Muon asks before sending files to an external agent (docs/external-agents.md §8). */
   | { type: "externalFilesRequested"; messageId: string; request: FileShareRequest }
   | { type: "externalFilesResolved"; messageId: string; requestId: string; decision: FileShareDecision; rule?: string }
   /** Files that went to an external agent with a message (paths only), and those held back. */
   | { type: "externalFilesSent"; messageId: string; participantId: string; files: SharedFile[]; skipped?: SkippedFile[] }
+  /** This thread is scheduled: it waits for its trigger before running its prompt (docs/scheduled-threads.md). */
+  | { type: "scheduled"; schedule: Schedule }
+  /** The schedule was edited, unblocked, or lost a deleted dependency. The whole schedule. */
+  | { type: "scheduleChanged"; schedule: Schedule }
+  /** A dependency failed or was stopped, or its time passed long ago: it waits for the user. */
+  | { type: "scheduleBlocked"; reason: string }
+  /** The trigger was met (or the user ran it now) and the thread started, e.g. "UI refactor finished". */
+  | { type: "scheduleFired"; reason: string }
+  /** The agent proposed a scheduled thread; the user confirms, edits or cancels it. */
+  | { type: "scheduleProposed"; proposal: ScheduleProposal }
+  /** The user answered a proposal: the thread it created, or null if cancelled. */
+  | { type: "scheduleProposalResolved"; proposalId: string; threadId: AgentId | null }
   | { type: "finished"; outcome: Outcome };
 
 export interface AgentInfo {
@@ -166,6 +217,12 @@ export interface AgentOptions {
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export type PermissionMode = "ask" | "autoEdit" | "fullAuto";
 
+/** A run of streamed text or thinking; `length` in UTF-16 code units (JS string length). */
+export interface StreamedPart {
+  kind: "text" | "thinking";
+  length: number;
+}
+
 export interface ToolCall {
   id: string;
   name: string;
@@ -183,6 +240,14 @@ export interface ToolResult {
   patch: Patch | null;
   /** Image files (worktree-relative) the call produced or read: screenshots, generated assets. */
   images: string[];
+  /** Pages the call found or read, e.g. a web search's results. Absent when none. */
+  links?: WebSource[];
+}
+
+/** A web page an agent drew on: a search result, a page it read, a citation. */
+export interface WebSource {
+  url: string;
+  title?: string;
 }
 
 export interface Patch {
@@ -198,6 +263,8 @@ export interface PermissionRequest {
   title: string;
   detail: string | null;
   suggestedRule: string | null;
+  /** Set when an agent wants to ask an external agent (docs/external-agents.md §9). */
+  externalAsk?: ExternalAskRequest;
 }
 
 export interface QuestionRequest {
@@ -227,6 +294,25 @@ export interface QuestionAnswer {
 }
 
 export type PermissionDecision = "allowOnce" | "allowAlways" | "deny";
+
+/** Why earlier context was compacted. */
+export type CompactionReason = "threshold" | "turnStart" | "idle" | "phaseDone";
+
+/** How full an agent's context is, for the model it runs on. */
+export interface ContextUsage {
+  model: string;
+  /** The prompt's size now: the last reply's reported prompt plus an estimate of what was added since. */
+  promptTokens: number;
+  /** The part of the last request's prompt read from the cache. */
+  cachedTokens: number;
+  /** Output tokens of the current turn so far. */
+  turnOutputTokens: number;
+  /** null when the model doesn't report it. */
+  contextWindow: number | null;
+  maxOutputTokens: number | null;
+  /** The prompt size compaction happens at (the setting, capped at 80% of the window). */
+  compactAt: number;
+}
 
 export interface Usage {
   inputTokens: number;
@@ -661,6 +747,8 @@ export interface ExtensionSummary {
   update: { version: string; newPermissions: string[] } | null;
   /** When a dev extension was last (re)loaded; null for other sources. */
   reloadedAt: number | null;
+  /** A dev extension's capability ids the user hasn't approved; it's off until they are. */
+  pendingPermissions: string[];
   /** The kinds of contribution it makes, by manifest `contributes` key ("externalAgents", "themes", …). */
   contributes: string[];
 }
@@ -723,6 +811,7 @@ export interface ContributionSummary {
   panels: PanelContribution[];
   permissionPresets: PresetContribution[];
   composerActions: ComposerAction[];
+  taskListActions: TaskListAction[];
   statusItems: StatusItem[];
   hooks: HookContribution[];
   externalAgents: ExternalAgentContribution[];
@@ -821,6 +910,19 @@ export interface ComposerAction {
   icon: string | null;
 }
 
+/**
+ * A button next to an agent's task list, above its composer. It runs a `panel` or `code` command
+ * for that agent: the panel opens with `params: { agentId }`, the code command gets `args: { agentId }`.
+ */
+export interface TaskListAction {
+  extensionId: string;
+  /** A qualified command id. */
+  command: string;
+  /** Defaults to the command's title. */
+  title: string;
+  icon: string | null;
+}
+
 /** Title-bar text, set at runtime with `muon.ui.setStatus`. */
 export interface StatusItem {
   extensionId: string;
@@ -882,6 +984,7 @@ export interface UiContributions {
   editorThemes: EditorThemeContribution[];
   commands: CommandContribution[];
   composerActions: ComposerAction[];
+  taskListActions: TaskListAction[];
   statusItems: StatusItem[];
   previews: PreviewContribution[];
   panels: PanelContribution[];
@@ -897,8 +1000,10 @@ export type InstallRequest =
   /** `source` null: the installed copy's source, else the first enabled one. `version` null: newest compatible. */
   | { kind: "marketplace"; id: string; source: string | null; version: string | null }
   | { kind: "file"; path: string }
-  /** Copies a Muon extension or Claude Code plugin folder. To link a dev folder, use `extensionAddDev`. */
-  | { kind: "folder"; path: string };
+  /** Copies a Muon extension or Claude Code plugin folder. */
+  | { kind: "folder"; path: string }
+  /** Links a Muon extension folder for development, reloaded on change. Asked again when a reload adds capabilities. */
+  | { kind: "dev"; path: string };
 
 /** What an install would do, for the consent dialog. Valid for 10 minutes. */
 export interface InstallPlan {
@@ -931,7 +1036,16 @@ export interface McpServerStatus {
   transport: "stdio" | "http";
   /** The full command line (stdio) or URL (http), as written: what approval covers. */
   target: string;
+  /** Project servers: every header and env entry, naming the variables it sends and where. */
+  details: McpServerDetail[];
   state: McpServerState;
+}
+
+/** One line of what a project MCP server's approval covers. */
+export interface McpServerDetail {
+  text: string;
+  /** It sends one of Muon's own credentials (a provider key). */
+  warning: boolean;
 }
 
 export type McpServerState =
@@ -1016,7 +1130,15 @@ export interface MarketplaceSourceSummary extends MarketplaceSource {
   error: string | null;
 }
 
-export type MarketplaceSort = "relevance" | "downloads" | "updated" | "name";
+/** `rating`: best rated first, by a Bayesian average; unrated entries last. */
+export type MarketplaceSort = "relevance" | "downloads" | "updated" | "name" | "rating";
+
+/** A source's star rating summary for one extension. Sources differ, so each entry carries its own source's. */
+export interface MarketplaceRating {
+  /** 1 to 5, to one decimal. */
+  average: number;
+  count: number;
+}
 
 /** Every field is optional. Empty text with the default sort lists featured entries first. */
 export interface MarketplaceQuery {
@@ -1070,6 +1192,8 @@ export interface MarketplaceEntry {
   permissions: string[];
   /** `latest`'s contribution counts, e.g. { themes: 1 }. */
   contributes: Record<string, number>;
+  /** The source's star rating; null when it has none or doesn't rate. */
+  rating: MarketplaceRating | null;
 }
 
 export interface MarketplaceDetail extends MarketplaceEntry {
@@ -1081,6 +1205,10 @@ export interface MarketplaceDetail extends MarketplaceEntry {
   capabilities: Capability[];
   /** Other enabled sources listing the same id, to install from instead. */
   alsoIn: string[];
+  /** The ratings those other sources give it, where they have one. */
+  alsoRated: { source: string; rating: MarketplaceRating }[];
+  /** The source takes ratings. Muon sends one only for an extension installed from it, or rated before. */
+  acceptsRatings: boolean;
 }
 
 // ---- Hooks ---------------------------------------------------------------------
@@ -1257,10 +1385,49 @@ export interface ExternalAgentSummary {
   takesToken: boolean;
   /** May it be sent files, in the project asked about. */
   files: ExternalFilePolicy;
+  /** May the thread's agent ask it on its own, in the project asked about. */
+  agentInitiated: AgentContactPolicy;
   /** Off when listed in `externalAgents.disabled`: it can't be mentioned. */
   enabled: boolean;
   /** The `~/.muon/agents` file that declares it; null for an extension's. */
   file: string | null;
+}
+
+/** Whether the thread's agent may ask an external agent on its own (docs/external-agents.md §9). */
+export type AgentContact = "ask" | "allow" | "never";
+
+/** An agent's `agentInitiated` in a project: its declaration, the user's choice (which wins), and the result. */
+export interface AgentContactPolicy {
+  contact: AgentContact;
+  declared: AgentContact;
+  user: AgentContact | null;
+}
+
+export type Initiator = "agent";
+
+/** What an agent asked an external agent. */
+export interface AgentQuestion {
+  /** The thread, or the subagent that asked. */
+  agentId: AgentId;
+  text: string;
+  /** False when only the message was sent, without the conversation. */
+  sharesThread: boolean;
+}
+
+/** The card shown before an agent asks an external agent. */
+export interface ExternalAskRequest {
+  participantId: string;
+  name: string;
+  icon: string | null;
+  source: string;
+  askedBy: AgentId;
+  /** A subagent's title; null for the thread's agent. */
+  askedByName: string | null;
+  message: string;
+  sharesThread: boolean;
+  files: string[];
+  /** Not in the thread yet: allowing also shares the thread with it. */
+  joins: boolean;
 }
 
 /** Whether an external agent may be sent files. `allowReads`: files matching its globs go without asking. */
@@ -1286,7 +1453,8 @@ export interface FileShareRequest {
   /** Requested paths that won't be sent whatever the answer, and why. */
   skipped: SkippedFile[];
   /** `user`: paths the user wrote or attached; `agent`: the agent asked. */
-  by: "user" | "agent";
+  /** `threadAgent`: the thread's agent named them in `ask_external_agent`. */
+  by: "user" | "agent" | "threadAgent";
   reason: string | null;
   /** What "Always allow" saves; null when only secrets are asked about. */
   suggestedGlob: string | null;
@@ -1316,4 +1484,73 @@ export interface SkippedFile {
 export interface ReceivedFile {
   path: string;
   bytes: number;
+}
+
+// ---- Scheduled threads (docs/scheduled-threads.md) ------------------------
+
+/** A thread that waits for its trigger before it runs its prompt. */
+export interface Schedule {
+  /** What the thread is asked to do once it starts. */
+  prompt: string;
+  /** It starts once every condition holds. */
+  trigger: ScheduleCondition[];
+  state: ScheduleState;
+  /** Why it waits for the user, while `state` is "blocked". */
+  blockedReason?: string;
+  /** What its worktree is planned to start from; decided again when it fires. */
+  base: ScheduleBase;
+  /** The thread whose agent scheduled it; absent when the user did. */
+  scheduledBy?: AgentId;
+}
+
+export type ScheduleCondition =
+  /** Other threads, with their subagents, are done: idle after a turn, or moved to Done. */
+  | { type: "afterThreads"; threadIds: AgentId[]; when: WaitFor }
+  /** A moment (ms since the epoch), picked in the user's local time. */
+  | { type: "at"; time: number };
+
+export type WaitFor = "allDone" | "anyDone";
+
+export type ScheduleState = "waiting" | "blocked" | "fired";
+
+/** What a scheduled thread's worktree starts from. */
+export interface ScheduleBase {
+  /** The one dependency whose unmerged branch it builds on; null: the project's checkout when it fires. */
+  threadId: AgentId | null;
+  /** That branch, or the project's current branch; null outside git. */
+  branch: string | null;
+}
+
+/** An agent's `schedule_thread` call, waiting for the user to confirm. */
+export interface ScheduleProposal {
+  id: string;
+  title: string;
+  prompt: string;
+  trigger: ScheduleCondition[];
+  base: ScheduleBase;
+}
+
+/** A new scheduled thread, from the composer. */
+export interface ScheduleRequest {
+  prompt: string;
+  trigger: ScheduleCondition[];
+  title?: string | null;
+  options: AgentOptions;
+}
+
+/** Changes to a schedule or a proposal; absent fields stay as they are. */
+export interface ScheduleEdit {
+  title?: string | null;
+  prompt?: string | null;
+  trigger?: ScheduleCondition[] | null;
+}
+
+/** What the running engine was built from (`api.engineInfo`), for the protocol handshake. */
+export interface EngineInfo {
+  /** The protocol fingerprint; compare with `PROTOCOL` from "virtual:muon-protocol". */
+  protocol: string;
+  /** The package version, plus `+<short commit>` from a git checkout. */
+  version: string;
+  /** `api.restartApp` can bring up a rebuilt engine: only under `pnpm dev:steady`'s launcher. */
+  canRestart: boolean;
 }

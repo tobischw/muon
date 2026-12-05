@@ -3,13 +3,15 @@
 //! static index or has the server API, caching the index or root document
 //! with its ETag, the icons lists show, downloads checked against the
 //! sha256, install plans waiting for consent, and the updates last found.
-//! `engine/marketplace.rs` drives it; `remote.rs` talks to server APIs and
-//! `feed.rs` merges every source into one paged list.
+//! `engine/marketplace.rs` drives it; `remote.rs` talks to server APIs,
+//! `ratings.rs` sends star ratings and `feed.rs` merges every source into
+//! one paged list.
 
 pub mod api;
 pub mod feed;
 mod fetch;
 pub mod index;
+mod ratings;
 mod remote;
 pub mod search;
 pub mod sources;
@@ -25,10 +27,10 @@ use anyhow::{Result, anyhow, bail};
 use base64::Engine as _;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use self::api::Api;
 pub use self::fetch::check_url;
+pub use super::install::{MAX_ARCHIVE_BYTES, sha256_hex};
 use self::fetch::{Fetched, Fetcher};
 use self::index::{Index, IndexEntry};
 use crate::protocol::{
@@ -39,7 +41,6 @@ use crate::protocol::{
 pub type Icons = HashMap<String, String>;
 
 pub const MAX_INDEX_BYTES: u64 = 8 * 1024 * 1024;
-pub const MAX_ARCHIVE_BYTES: u64 = 20 * 1024 * 1024;
 /// Manifests, READMEs, changelogs, root documents.
 const MAX_TEXT_BYTES: u64 = 1024 * 1024;
 const MAX_ICON_BYTES: u64 = 256 * 1024;
@@ -62,6 +63,9 @@ pub struct Marketplaces {
     responses: Mutex<remote::Responses>,
     plans: Mutex<HashMap<String, StoredPlan>>,
     updates: Mutex<HashMap<String, ExtensionUpdate>>,
+    /// Stars sent this session by (source id, extension id), for sources
+    /// that can't say what this install gave (`mine` is optional).
+    given: Mutex<HashMap<(String, String), u8>>,
 }
 
 /// What a source turned out to be, and so which document its ETag is for
@@ -181,6 +185,12 @@ pub enum PlanPayload {
     },
     Folder {
         path: PathBuf,
+        /// What the consent dialog was built from; the copy must match it.
+        reviewed: crate::extensions::install::Reviewed,
+    },
+    /// Link a dev folder, granting the plan's capabilities and no others.
+    Dev {
+        path: PathBuf,
     },
 }
 
@@ -194,6 +204,7 @@ impl Marketplaces {
             responses: Mutex::new(remote::Responses::default()),
             plans: Mutex::new(HashMap::new()),
             updates: Mutex::new(HashMap::new()),
+            given: Mutex::new(HashMap::new()),
         }
     }
 
@@ -681,13 +692,6 @@ pub fn verify_sha256(bytes: &[u8], expected: &str) -> Result<()> {
         );
     }
     Ok(())
-}
-
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
 }
 
 fn parse_base(url: &str) -> Result<Url> {

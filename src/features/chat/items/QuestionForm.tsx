@@ -76,7 +76,7 @@ export function QuestionForm({ request }: { request: QuestionRequest }) {
     <div
       ref={cardRef}
       onKeyDown={onKeyDown}
-      className="flex flex-col gap-4 rounded-lg border border-status-waiting/60 bg-status-waiting/5 p-3"
+      className="flex flex-col gap-4 rounded-lg border p-3"
     >
       <div className="flex items-center gap-2 text-sm font-medium text-status-waiting">
         <MessageCircleQuestion className="size-4 shrink-0" />

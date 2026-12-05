@@ -9,15 +9,17 @@ use tokio_util::sync::CancellationToken;
 
 use super::Inner;
 use super::agent::{Agent, UserMessage};
+use super::external::tool as ask_external;
 use super::hook_points::{self, StopGate};
-use super::{ask, collapse, compaction, delegate, tasks, widgets};
+use super::step_stream::StepStream;
+use super::{ask, collapse, compaction, delegate, schedule, scout, tasks, widgets};
 use crate::git;
 use crate::hooks::Hooks;
 use crate::permissions::{self, Subject, Verdict};
 use crate::preferences::keys;
 use crate::protocol::{
     AgentEvent, AgentKind, AgentStatus, HookDecision, NotificationKind, PermissionDecision,
-    PermissionRequest, ToolCall, ToolResult,
+    PermissionRequest, StreamedKind, ToolCall, ToolResult,
 };
 use crate::provider::{ModelRequest, ProviderError, StopReason, StreamEvent};
 use crate::tools::{Access, CallView, ToolContext, ToolOutput, truncate_middle};
@@ -76,7 +78,33 @@ pub(crate) async fn run_thread_turn(inner: &Arc<Inner>, agent: &Arc<Agent>, mess
             .await;
     }
 
-    let result = run_loop(inner, agent, &cancel).await;
+    complete_turn(inner, agent, turn, &cancel).await;
+}
+
+/// Run the last turn's failed step again ("Retry" on a failed turn): no new
+/// message, the same turn. The history ends with what the model never
+/// answered, so asking again picks up exactly there.
+pub(crate) async fn retry_thread_turn(inner: &Arc<Inner>, agent: &Arc<Agent>) {
+    let cancel = agent.start_turn();
+    let turn = {
+        let mut conversation = agent.conversation.lock().await;
+        // Reopen the failed turn; it ends again with this run.
+        if conversation.turn_ends.last() == Some(&conversation.messages.len()) {
+            conversation.turn_ends.pop();
+        }
+        conversation.next_turn()
+    };
+    complete_turn(inner, agent, turn, &cancel).await;
+}
+
+/// The agent loop for a turn whose messages are in, and what follows it.
+async fn complete_turn(
+    inner: &Arc<Inner>,
+    agent: &Arc<Agent>,
+    turn: u32,
+    cancel: &CancellationToken,
+) {
+    let result = run_loop(inner, agent, cancel).await;
     match result {
         Ok(()) => {
             if agent.info.kind == AgentKind::Context {
@@ -161,6 +189,10 @@ fn emit_user_message(inner: &Inner, agent: &Agent, turn: u32, message: UserMessa
 
 /// Record the turn boundary, checkpoint the worktree, and save the thread.
 async fn finish_turn(inner: &Inner, agent: &Agent, turn: u32) {
+    // A deleted thread leaves nothing behind: no commit, checkpoint or save.
+    if agent.is_retired() {
+        return;
+    }
     let mut conversation = agent.conversation.lock().await;
     let end = conversation.messages.len();
     conversation.turn_ends.push(end);
@@ -191,7 +223,7 @@ async fn commit_leftovers(inner: &Inner, agent: &Agent, turn: u32) {
         return;
     }
     let message = format!("muon: {} (turn {turn})", agent.title());
-    match git::commit_all(&cwd, &message).await {
+    match git::auto_commit_all(&cwd, &message).await {
         Ok(sha) => {
             let message = format!("Committed remaining changes ({})", &sha[..sha.len().min(7)]);
             agent.emit(&inner.emitter, AgentEvent::Notice { message });
@@ -210,18 +242,25 @@ pub(crate) async fn run_loop(
 ) -> Result<(), LoopError> {
     let mut upkeep = tasks::upkeep::Upkeep::default();
     let mut stop_gate = StopGate::default();
-    let mut prompt_size = compaction::PromptSize::default();
+    // The first request answers the user's message; later ones follow tool rounds.
+    let mut turn_start = true;
+    // A paused server-side turn (a long web search) is resumed by sending the
+    // paused reply back last, so nothing may join the conversation after it.
+    let mut resuming = false;
     loop {
         if cancel.is_cancelled() {
             return Err(LoopError::Cancelled);
         }
-        // Notes left for this agent (e.g. the user talked to one of its subagents)
-        // join the latest user message, after any tool results.
-        for note in inner.take_notes(&agent.info.id) {
-            agent.conversation.lock().await.push_user_text(&note);
+        if !std::mem::take(&mut resuming) {
+            // Notes left for this agent (e.g. the user talked to one of its subagents)
+            // join the latest user message, after any tool results.
+            for note in inner.take_notes(agent) {
+                agent.conversation.lock().await.push_user_text(&note);
+            }
+            deliver_steering(inner, agent).await;
         }
-        deliver_steering(inner, agent).await;
         inner.load_mcp_tools(agent).await;
+        inner.note_provider_tools(agent).await;
         let hooks = inner.hooks_for(agent);
         agent.set_status(
             &inner.emitter,
@@ -230,7 +269,8 @@ pub(crate) async fn run_loop(
         );
 
         let tools = tool_definitions(inner, agent);
-        compaction::before_request(inner, agent, &mut prompt_size, &tools, cancel).await?;
+        let plan = compaction::before_request(inner, agent, &tools, turn_start, cancel).await?;
+        turn_start = false;
         let options = agent.options();
         let registry = inner.providers();
         let (provider, model) = registry.route(&options.model)?;
@@ -241,42 +281,40 @@ pub(crate) async fn run_loop(
             messages: agent.conversation.lock().await.messages.clone(),
             tools,
             effort: options.effort,
-            compact_at_tokens: Some(inner.prefs().u64(keys::COMPACT_AT_TOKENS)),
+            compact_at_tokens: plan.compact_at_tokens,
+            clear_tool_outputs: plan.clear_tool_outputs.clone(),
             long_cache: inner.prefs().str(keys::CACHE_DURATION) == "1h",
             cache_key: Some(agent.info.id.clone()),
             max_tokens: None,
+            server_tools: inner.provider_tool_requests(agent),
         };
+        let mut server_cleared = None;
+        let mut step = StepStream::new(inner, agent);
         let mut on_event = |event: StreamEvent| match event {
-            StreamEvent::ThinkingDelta(text) => {
-                agent.emit(&inner.emitter, AgentEvent::ThinkingDelta { text })
+            StreamEvent::ThinkingDelta(text) => step.text(StreamedKind::Thinking, text),
+            StreamEvent::TextDelta(text) => step.text(StreamedKind::Text, text),
+            StreamEvent::ToolInputStarted { name } => step.tool_input(&name),
+            StreamEvent::Retrying {
+                message,
+                retry_at,
+                offline,
+            } => step.retrying(message, retry_at, offline),
+            StreamEvent::Restarted { reason } => {
+                server_cleared = None;
+                step.restarted(reason)
             }
-            StreamEvent::TextDelta(text) => {
-                agent.emit(&inner.emitter, AgentEvent::TextDelta { text })
+            StreamEvent::ToolOutputsCleared { outputs, tokens } => {
+                server_cleared = Some((outputs, tokens))
             }
-            StreamEvent::ToolInputStarted { name } => {
-                let activity = format!("Preparing {}", name.replace('_', " "));
-                agent.set_status(&inner.emitter, AgentStatus::Thinking, Some(activity));
-            }
-            StreamEvent::Retrying(message) => {
-                agent.emit(&inner.emitter, AgentEvent::Notice { message })
-            }
+            StreamEvent::ServerTool(event) => inner.show_server_tool(agent, event),
         };
         let response = provider.stream(&request, &mut on_event, cancel).await?;
         agent.add_usage(&inner.emitter, &response.usage);
-        prompt_size.record(request.messages.len(), &response.usage);
+        agent.reads.next_step();
         if let Some(provider_id) = &provider_id {
             inner.record_rate_limits(provider_id, &response.rate_limits);
             inner.refresh_balances(Some(provider_id));
         }
-        for block in response
-            .content
-            .iter()
-            .filter(|b| b["type"] == "compaction")
-        {
-            let summary = block["content"].as_str().map(str::to_owned);
-            agent.emit(&inner.emitter, AgentEvent::Compacted { summary });
-        }
-
         if response.stop_reason == StopReason::Refusal {
             return Err(LoopError::Failed(
                 "The model declined to continue this request.".into(),
@@ -302,21 +340,23 @@ pub(crate) async fn run_loop(
             .lock()
             .await
             .messages
-            .push(json!({ "role": "assistant", "content": response.content }));
+            .push(json!({ "role": "assistant", "content": response.content.clone() }));
+        let sent = request.messages.len();
+        compaction::after_response(inner, agent, &plan, sent, &response, server_cleared).await;
 
         if calls.is_empty() {
+            if response.stop_reason == StopReason::PauseTurn {
+                resuming = true;
+                continue;
+            }
             // The user said something while it was answering: keep going so it's heard.
             if agent.has_steering() {
                 continue;
             }
-            match response.stop_reason {
-                StopReason::PauseTurn => continue,
-                StopReason::MaxTokens => {
-                    let message = "The reply hit the output limit and was cut off.".to_owned();
-                    agent.emit(&inner.emitter, AgentEvent::Notice { message });
-                    return Ok(());
-                }
-                _ => {}
+            if response.stop_reason == StopReason::MaxTokens {
+                let message = "The reply hit the output limit and was cut off.".to_owned();
+                agent.emit(&inner.emitter, AgentEvent::Notice { message });
+                return Ok(());
             }
             // One nudge to settle a task left in progress, then the stop
             // hooks (which may run tests) on the settled work; then the turn ends.
@@ -353,10 +393,17 @@ pub(crate) async fn run_loop(
 }
 
 fn tool_definitions(inner: &Inner, agent: &Agent) -> Vec<Value> {
-    let mut definitions = agent.tools.definitions();
+    let prefs = inner.prefs();
+    let mut definitions = agent.tools.definitions(prefs.bool(keys::EFFICIENT_READS));
+    if agent.own_tools_only {
+        return definitions;
+    }
     if delegate::can_delegate(inner, agent) {
-        definitions.push(delegate::definition(inner.prefs().bool(keys::SMART_MODELS)));
+        definitions.push(delegate::definition(prefs.bool(keys::SMART_MODELS)));
         definitions.push(delegate::list_definition());
+    }
+    if scout::offered(inner, agent, &prefs) {
+        definitions.push(scout::definition());
     }
     // Context agents run unattended, so they never stop to ask, keep a plan or tidy their transcript.
     if agent.info.kind != AgentKind::Context {
@@ -364,6 +411,14 @@ fn tool_definitions(inner: &Inner, agent: &Agent) -> Vec<Value> {
         definitions.push(widgets::definition());
         definitions.push(tasks::definition());
         definitions.push(collapse::definition());
+    }
+    // Offered only when some external agent may be asked (docs/external-agents.md §9).
+    if let Some(definition) = ask_external::definition(inner, agent) {
+        definitions.push(definition);
+    }
+    if schedule::offered(agent) {
+        definitions.push(schedule::definition());
+        definitions.push(schedule::list_definition());
     }
     definitions
 }
@@ -422,6 +477,9 @@ async fn run_call(
     hook_decision: Option<HookDecision>,
     cancel: &CancellationToken,
 ) -> ToolOutput {
+    if agent.own_tools_only && agent.tools.get(&call.name).is_none() {
+        return ToolOutput::error(format!("Unknown tool {}.", call.name));
+    }
     if call.name == widgets::TOOL_NAME {
         return widgets::run(inner, agent, call, cancel).await;
     }
@@ -437,12 +495,24 @@ async fn run_call(
     if call.name == delegate::LIST_TOOL_NAME {
         return delegate::list(inner, agent, call);
     }
+    if schedule::offered(agent) && call.name == schedule::TOOL_NAME {
+        return schedule::run(inner, agent, call, cancel).await;
+    }
+    if schedule::offered(agent) && call.name == schedule::LIST_TOOL_NAME {
+        return schedule::list_threads(inner, agent, call).await;
+    }
     if call.name == delegate::TOOL_NAME {
         if !delegate::can_delegate(inner, agent) {
             let message = "Subagents can't be nested any deeper. Do this part yourself.";
             return ToolOutput::error(message);
         }
         return delegate::run(inner, agent, call, cancel).await;
+    }
+    if call.name == ask_external::TOOL_NAME {
+        return ask_external::run(inner, agent, call, cancel).await;
+    }
+    if call.name == scout::TOOL_NAME {
+        return scout::run(inner, agent, call, cancel).await;
     }
     let Some(tool) = agent.tools.get(&call.name).cloned() else {
         return ToolOutput::error(format!("Unknown tool {}.", call.name));
@@ -459,8 +529,9 @@ async fn run_call(
     agent.emit(&inner.emitter, AgentEvent::ToolStarted { call: tool_call });
     agent.tool_started(&inner.emitter, &call.id, &view.title);
 
+    let roots = inner.roots(agent);
     let subject = match tool.command(&call.input) {
-        Some(command) => Subject::Command(command),
+        Some(command) => Subject::Command(command, &roots),
         None => Subject::Tool(&call.name),
     };
     let permission = Permission {
@@ -471,10 +542,14 @@ async fn run_call(
     let output = match authorize(inner, agent, hooks, call, permission, &view, cancel).await {
         Ok(()) => {
             let ctx = ToolContext {
-                roots: inner.roots(agent),
+                roots,
                 cancel: cancel.clone(),
                 command_timeout: Duration::from_secs(inner.prefs().u64(keys::COMMAND_TIMEOUT)),
                 processes: inner.process_scope(agent, Some(&call.id)),
+                reads: inner
+                    .prefs()
+                    .bool(keys::EFFICIENT_READS)
+                    .then(|| agent.reads.clone()),
             };
             tool.run(call.input.clone(), &ctx).await
         }
@@ -493,6 +568,7 @@ pub(crate) fn finish_call(inner: &Inner, agent: &Agent, call_id: &str, output: &
         output: truncate_middle(&output.content, MAX_DISPLAY_OUTPUT),
         patch: output.patch.clone(),
         images: output.images.clone(),
+        links: Vec::new(),
     };
     agent.emit(&inner.emitter, AgentEvent::ToolFinished { result });
     agent.tool_finished(&inner.emitter, call_id);
@@ -559,6 +635,7 @@ async fn authorize(
         title: view.title.clone(),
         detail: view.detail.clone(),
         suggested_rule: suggested_rule.as_ref().map(|rule| rule.label().to_owned()),
+        external_ask: None,
     };
     let answer = hooks
         .permission_request(&hook_points::context(agent), &request, &call.input)

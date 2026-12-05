@@ -12,6 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{Recorder, SkipsTitles, bundled_extensions, is_idle, tool_use};
 use crate::engine::{Engine, compaction};
+use crate::engine::{NewMessage, NewThread};
 use crate::protocol::{AgentEvent, AgentOptions, Effort, MessageMode, PermissionMode, Usage};
 use crate::provider::{
     ListedModel, ModelRequest, ModelResponse, Provider, ProviderError, StopReason, StreamEvent,
@@ -198,7 +199,7 @@ async fn run_thread(api: &str, summaries_fail: bool) -> Run {
         mode: PermissionMode::FullAuto,
     };
     let thread = engine
-        .create_thread(&project.id, "Build the parser", options)
+        .create_thread(NewThread::new(&project.id, "Build the parser", options))
         .await
         .unwrap();
     recorder
@@ -219,7 +220,7 @@ fn compactions(run: &Run) -> Vec<Option<String>> {
         .into_iter()
         .filter(|e| e.agent_id == run.thread)
         .filter_map(|e| match e.event {
-            AgentEvent::Compacted { summary } => Some(summary),
+            AgentEvent::Compacted { summary, .. } => Some(summary),
             _ => None,
         })
         .collect()
@@ -353,7 +354,10 @@ async fn a_compacted_thread_can_switch_to_claude() {
     };
     run.engine.configure(&run.thread, options).await.unwrap();
     run.engine
-        .send_message(&run.thread, "Keep going", MessageMode::Queue)
+        .send_message(
+            &run.thread,
+            NewMessage::new("Keep going", MessageMode::Queue),
+        )
         .unwrap();
     for _ in 0..500 {
         if !claude.sent.lock().unwrap().is_empty() {
@@ -383,4 +387,274 @@ async fn a_compacted_thread_can_switch_to_claude() {
     assert!(text.contains("Keep going"));
     // Claude compacts on the server: no second client summary.
     assert_eq!(run.model.summary_requests.lock().unwrap().len(), 1);
+}
+
+/// Answers at once, reporting a fixed prompt size; summaries get `SUMMARY`.
+struct SteadyPrompt {
+    prompt: u64,
+    summaries: Mutex<usize>,
+}
+
+#[async_trait]
+impl Provider for SteadyPrompt {
+    async fn stream(
+        &self,
+        request: &ModelRequest,
+        _on_event: &mut (dyn FnMut(StreamEvent) + Send),
+        _cancel: &CancellationToken,
+    ) -> Result<ModelResponse, ProviderError> {
+        if request.system == compaction::SYSTEM {
+            *self.summaries.lock().unwrap() += 1;
+            let summary = json!({ "type": "text", "text": SUMMARY });
+            return Ok(response(vec![summary], StopReason::EndTurn, 100));
+        }
+        let text = json!({ "type": "text", "text": "Ok." });
+        Ok(response(vec![text], StopReason::EndTurn, self.prompt))
+    }
+}
+
+async fn open_engine(settings: Value, provider: Arc<dyn Provider>, window: u64) -> Run2 {
+    let repo = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join("settings.json"), settings.to_string()).unwrap();
+    std::fs::create_dir_all(home.path().join("providers")).unwrap();
+    let mut file: Value = serde_json::from_str(&provider_file("openai-chat")).unwrap();
+    file["modelHints"][0]["contextWindow"] = json!(window);
+    std::fs::write(
+        home.path().join("providers/scripted.json"),
+        file.to_string(),
+    )
+    .unwrap();
+    let recorder = Arc::new(Recorder::default());
+    let engine = Engine::open(
+        home.path().to_path_buf(),
+        bundled_extensions(),
+        recorder.clone(),
+    )
+    .unwrap();
+    {
+        let mut providers = engine.inner.providers.write().unwrap();
+        *providers = Arc::new(providers.with_provider("scripted", Arc::new(SkipsTitles(provider))));
+    }
+    let project = engine
+        .add_project(repo.path().to_str().unwrap())
+        .await
+        .unwrap();
+    Run2 {
+        engine,
+        recorder,
+        project: project.id,
+        _dirs: (repo, home),
+    }
+}
+
+struct Run2 {
+    engine: Engine,
+    recorder: Arc<Recorder>,
+    project: String,
+    _dirs: (tempfile::TempDir, tempfile::TempDir),
+}
+
+impl Run2 {
+    async fn thread(&self, text: &str) -> String {
+        let options = AgentOptions {
+            model: THREAD_MODEL.into(),
+            effort: Effort::High,
+            mode: PermissionMode::FullAuto,
+        };
+        let thread = self
+            .engine
+            .create_thread(NewThread::new(&self.project, text, options))
+            .await
+            .unwrap();
+        self.idle_turns(&thread, 1).await;
+        thread
+    }
+
+    async fn idle_turns(&self, thread: &str, turns: usize) {
+        for _ in 0..500 {
+            let idle = self
+                .recorder
+                .events()
+                .iter()
+                .filter(|e| is_idle(e, thread))
+                .count();
+            if idle >= turns {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("thread never finished turn {turns}");
+    }
+
+    fn reasons(&self, thread: &str) -> Vec<Option<crate::protocol::CompactionReason>> {
+        self.recorder
+            .events()
+            .into_iter()
+            .filter(|e| e.agent_id == thread)
+            .filter_map(|e| match e.event {
+                AgentEvent::Compacted { reason, .. } => Some(reason),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+/// A thread whose prompt sits at 11k of a 20k window (threshold 16k,
+/// turn start 13.6k, soft 9.6k) gets a second message, after `idle`.
+async fn second_message_after(
+    idle: Option<std::time::Duration>,
+    smart: bool,
+) -> (Run2, String, usize) {
+    let settings = json!({
+        "context.projectContext": false,
+        "threads.useWorktrees": false,
+        "context.smartCompaction": smart,
+    });
+    let model = Arc::new(SteadyPrompt {
+        prompt: 11_000,
+        summaries: Mutex::new(0),
+    });
+    let run = open_engine(settings, model.clone(), 20_000).await;
+    let thread = run.thread("Start").await;
+    if let Some(idle) = idle {
+        let agent = run.engine.inner.agent(&thread).unwrap();
+        compaction::pretend_idle(&agent, idle);
+    }
+    run.engine
+        .send_message(&thread, NewMessage::new("Continue", MessageMode::Queue))
+        .unwrap();
+    run.idle_turns(&thread, 2).await;
+    let summaries = *model.summaries.lock().unwrap();
+    (run, thread, summaries)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pause_longer_than_the_cache_compacts_early() {
+    use crate::protocol::CompactionReason;
+    let ten_minutes = std::time::Duration::from_secs(600);
+    let (run, thread, summaries) = second_message_after(Some(ten_minutes), true).await;
+    assert_eq!(summaries, 1);
+    assert_eq!(run.reasons(&thread), [Some(CompactionReason::Idle)]);
+
+    // A short pause: the cache is warm and the prompt is below the turn-start mark.
+    let (run, thread, summaries) =
+        second_message_after(Some(std::time::Duration::from_secs(30)), true).await;
+    assert_eq!((summaries, run.reasons(&thread).len()), (0, 0));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn with_smart_compaction_off_only_the_threshold_compacts() {
+    let ten_minutes = std::time::Duration::from_secs(600);
+    let (run, thread, summaries) = second_message_after(Some(ten_minutes), false).await;
+    assert_eq!((summaries, run.reasons(&thread).len()), (0, 0));
+    // The meter still reports the context.
+    let context = run
+        .recorder
+        .events()
+        .into_iter()
+        .filter(|e| e.agent_id == thread)
+        .filter_map(|e| match e.event {
+            AgentEvent::ContextUsed { context } => Some(context),
+            _ => None,
+        })
+        .next_back()
+        .expect("context reported");
+    assert_eq!(context.context_window, Some(20_000));
+    assert_eq!(context.compact_at, 16_000);
+    assert!(context.prompt_tokens >= 11_000);
+}
+
+/// Reads a big file twice, then answers.
+#[derive(Default)]
+struct RereadsAFile {
+    requests: Mutex<Vec<Vec<Value>>>,
+    summaries: Mutex<usize>,
+}
+
+#[async_trait]
+impl Provider for RereadsAFile {
+    async fn stream(
+        &self,
+        request: &ModelRequest,
+        _on_event: &mut (dyn FnMut(StreamEvent) + Send),
+        _cancel: &CancellationToken,
+    ) -> Result<ModelResponse, ProviderError> {
+        if request.system == compaction::SYSTEM {
+            *self.summaries.lock().unwrap() += 1;
+            let summary = json!({ "type": "text", "text": SUMMARY });
+            return Ok(response(vec![summary], StopReason::EndTurn, 100));
+        }
+        let mut requests = self.requests.lock().unwrap();
+        requests.push(request.messages.clone());
+        let read = |id: &str| tool_use(id, "read_file", json!({ "path": "big.txt" }));
+        Ok(match requests.len() {
+            1 => response(vec![read("r1")], StopReason::ToolUse, 1_000),
+            2 => response(vec![read("r2")], StopReason::ToolUse, 20_000),
+            _ => response(
+                vec![json!({ "type": "text", "text": "Done." })],
+                StopReason::EndTurn,
+                0,
+            ),
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_superseded_read_is_cleared_instead_of_summarizing() {
+    let settings = json!({
+        "context.projectContext": false,
+        "threads.useWorktrees": false,
+        "agent.efficientReads": false,
+    });
+    let model = Arc::new(RereadsAFile::default());
+    // Threshold 32k: the second read pushes the prompt past it mid-turn.
+    let run = open_engine(settings, model.clone(), 40_000).await;
+    let repo = run.engine.projects()[0].path.clone();
+    let line = format!("{}\n", "x".repeat(59));
+    std::fs::write(
+        std::path::Path::new(&repo).join("big.txt"),
+        line.repeat(800),
+    )
+    .unwrap();
+    let thread = run.thread("Read it").await;
+
+    assert_eq!(*model.summaries.lock().unwrap(), 0, "clearing was enough");
+    let events = run.recorder.events();
+    let cleared = events
+        .iter()
+        .filter(|e| e.agent_id == thread)
+        .find_map(|e| match &e.event {
+            AgentEvent::Compacted {
+                summary: None,
+                cleared_outputs,
+                saved_tokens,
+                ..
+            } => Some((*cleared_outputs, *saved_tokens)),
+            _ => None,
+        })
+        .expect("a clearing was announced");
+    assert_eq!(cleared.0, 1);
+    assert!(cleared.1.unwrap() > 10_000);
+
+    // The request after it extends the one before, with the batch recorded at its end.
+    let requests = model.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[2][..3], requests[1][..]);
+    let marker = requests[2][4]["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["type"] == crate::provider::CLEARED_BLOCK)
+        .expect("the clearing is recorded");
+    assert_eq!(marker["tool_use_ids"], json!(["r1"]));
+    // Storage keeps the full output.
+    let stored = stored_history(&run, &thread).await;
+    assert!(stored[2]["content"][0]["content"].as_str().unwrap().len() > 40_000);
+}
+
+async fn stored_history(run: &Run2, thread: &str) -> Vec<Value> {
+    let agent = run.engine.inner.agent(thread).unwrap();
+    let messages = agent.conversation.lock().await.messages.clone();
+    messages
 }

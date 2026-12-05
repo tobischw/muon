@@ -6,12 +6,13 @@ import { cn } from "@/lib/utils";
 import { useAgents } from "@/store/agents-store";
 import { ContextMenuFor } from "@/components/ContextMenuFor";
 import { AgentBranch } from "./AgentBranch";
-import { TreeConnector } from "./AgentRow";
 import { StatusGlyph } from "./StatusGlyph";
 import { beginFolderDrag, endFolderDrag } from "./folder-drag";
 import { folderMenu } from "./folder-menu";
 import { dropZone, folderActivity, type FolderNode } from "./folders";
 import { renameFolder, startRenaming, useCollapsedFolders, useFolders } from "./folders-store";
+import { TREE_INDENT, ROW_FOCUS, rowSurface } from "./tree";
+import { TreeGuide } from "./TreeGuide";
 import { useFolderDrop } from "./use-folder-drop";
 
 interface FolderBranchProps {
@@ -24,6 +25,9 @@ interface FolderBranchProps {
   /** Search match snippets by thread id. */
   matchHints?: ReadonlyMap<AgentId, string | null>;
 }
+
+/** A folder's name: a quiet header, a step below thread titles. */
+const FOLDER_NAME = "text-sm font-medium leading-5 text-foreground/75";
 
 /** A folder row with its subfolders and threads below, collapsible. Threads and folders drop onto it. */
 export function FolderBranch({ node, projectId, folders, forceExpanded = false, matchHints }: FolderBranchProps) {
@@ -44,25 +48,24 @@ export function FolderBranch({ node, projectId, folders, forceExpanded = false, 
   const beside = row.over?.kind === "before" || row.over?.kind === "after" ? row.over.kind : null;
 
   return (
-    <div {...contents.handlers} className={cn("flex flex-col gap-px rounded-md", dropInto && "bg-accent/70")}>
+    <div {...contents.handlers} className={cn("flex flex-col gap-px rounded-lg", dropInto && "bg-foreground/[0.06]")}>
       <ContextMenuFor items={() => folderMenu(projectId, folder)}>
         <div
           {...row.handlers}
-          className="relative flex items-center rounded-md transition-colors hover:bg-accent/60 data-[state=open]:bg-accent/60"
-          style={{ paddingLeft: depth * 18 }}
+          className={cn("group relative flex items-center", rowSurface(false))}
+          style={{ paddingLeft: depth * TREE_INDENT }}
         >
-          {depth > 0 && <TreeConnector depth={depth} />}
           {beside && (
             <span
               aria-hidden
               className={cn("pointer-events-none absolute right-1 h-px bg-foreground", beside === "before" ? "top-0" : "bottom-0")}
-              style={{ left: depth * 18 + 8 }}
+              style={{ left: depth * TREE_INDENT + 8 }}
             />
           )}
           {renaming ? (
             <div className="flex min-w-0 flex-1 items-center gap-2.5 py-1.5 pr-2 pl-2">
               <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
-              <NameField projectId={projectId} folder={folder} className={depth === 0 ? "text-[15px]" : "text-sm"} />
+              <NameField projectId={projectId} folder={folder} className={FOLDER_NAME} />
             </div>
           ) : (
             <button
@@ -73,27 +76,32 @@ export function FolderBranch({ node, projectId, folders, forceExpanded = false, 
               draggable
               onDragStart={(e) => beginFolderDrag(e, { kind: "folder", folderId: folder.id })}
               onDragEnd={endFolderDrag}
-              className="flex min-w-0 flex-1 items-center gap-2.5 py-1.5 pr-2 pl-2 text-left"
+              className={cn("flex min-w-0 flex-1 items-center gap-2.5 py-1.5 pr-2 pl-2 text-left", ROW_FOCUS)}
             >
               {collapsed ? (
                 <Folder className="size-3.5 shrink-0 text-muted-foreground" />
               ) : (
                 <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
               )}
-              <span className={cn("min-w-0 flex-1 truncate", depth === 0 ? "text-[15px]" : "text-sm")}>{folder.name}</span>
+              <span className={cn("min-w-0 flex-1 truncate", FOLDER_NAME)}>{folder.name}</span>
               {/* What a collapsed folder hides: agents at work or waiting inside it. */}
               {collapsed && activity.waiting > 0 && <StatusGlyph status="waiting" />}
               {collapsed && activity.running > 0 && <StatusGlyph status="working" />}
               {activity.threads > 0 && <span className="text-xs text-muted-foreground tabular-nums">{activity.threads}</span>}
+              {/* The folder icon already says open or closed; the chevron is for the pointer. */}
               <ChevronRight
-                className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", !collapsed && "rotate-90")}
+                className={cn(
+                  "size-3.5 shrink-0 text-muted-foreground/70 opacity-0 transition group-hover:opacity-100",
+                  !collapsed && "rotate-90",
+                )}
               />
             </button>
           )}
         </div>
       </ContextMenuFor>
-      {!collapsed && (
-        <>
+      {!collapsed && (node.folders.length > 0 || node.threads.length > 0) && (
+        <div className="relative flex flex-col gap-1">
+          <TreeGuide level={depth} />
           {node.folders.map((child) => (
             <FolderBranch
               key={child.folder.id}
@@ -113,7 +121,7 @@ export function FolderBranch({ node, projectId, folders, forceExpanded = false, 
               matchHint={matchHints?.get(thread.info.id)}
             />
           ))}
-        </>
+        </div>
       )}
     </div>
   );

@@ -138,7 +138,11 @@ async fn a_scripted_model_calls_an_approved_project_server() {
     );
 
     let thread = engine
-        .create_thread(&project.id, "Use the fixture", options(PermissionMode::Ask))
+        .create_thread(NewThread::new(
+            &project.id,
+            "Use the fixture",
+            options(PermissionMode::Ask),
+        ))
         .await
         .unwrap();
 
@@ -256,7 +260,11 @@ async fn unapproved_project_servers_only_get_a_notice() {
         .unwrap();
 
     let thread = engine
-        .create_thread(&project.id, "Hello", options(PermissionMode::FullAuto))
+        .create_thread(NewThread::new(
+            &project.id,
+            "Hello",
+            options(PermissionMode::FullAuto),
+        ))
         .await
         .unwrap();
     let notice = recorder
@@ -350,7 +358,11 @@ async fn extension_servers_run_their_read_only_tools_without_asking() {
     assert_eq!(servers[0].state, McpServerState::Stopped);
 
     let thread = engine
-        .create_thread(&project.id, "Use the fixture", options(PermissionMode::Ask))
+        .create_thread(NewThread::new(
+            &project.id,
+            "Use the fixture",
+            options(PermissionMode::Ask),
+        ))
         .await
         .unwrap();
     // Both echo calls run without asking; only the image tool asks.

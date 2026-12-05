@@ -114,7 +114,8 @@ function itemText(item: TranscriptItem): string | null {
   }
 }
 
-function excerpt(raw: string, term: string): string {
+/** About `MAX_SNIPPET` characters of `raw` around `term`, on one line. */
+export function excerpt(raw: string, term: string): string {
   const flat = raw.replace(/\s+/g, " ").trim();
   if (flat.length <= MAX_SNIPPET) return flat;
   const at = flat.toLowerCase().indexOf(term);

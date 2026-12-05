@@ -4,13 +4,14 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 
 use super::agent::Agent;
 use super::emitter::Emitter;
 use super::{Engine, Inner};
-use crate::processes::{Owner, ProcessObserver, Scope, log_path, read_log};
+use crate::processes::{Owner, ProcessObserver, Scope, log_path, read_log, signal_group};
 use crate::protocol::{
     AgentEvent, EngineEvent, Envelope, ProcessId, ProcessInfo, ProcessLog, ProcessStatus, now_ms,
 };
@@ -59,7 +60,8 @@ impl Inner {
     }
 
     /// Mark processes that were running when Muon last quit (or crashed) as
-    /// killed: quitting stops them all.
+    /// killed. Quitting normally stops them all, but after a crash one can
+    /// still be running: those are stopped now (see [`stop_if_still_ours`]).
     pub(super) fn mark_lost_processes(&self) {
         let lost: Vec<ProcessInfo> = self.emitter.read(|events| {
             latest_processes(events)
@@ -68,6 +70,9 @@ impl Inner {
                 .collect()
         });
         for mut process in lost {
+            let survivor = process.clone();
+            self.runtime
+                .spawn(async move { stop_if_still_ours(&survivor).await });
             process.status = ProcessStatus::Killed;
             process.ended_at = Some(now_ms());
             let (thread, agent) = (process.thread_id.clone(), process.agent_id.clone());
@@ -131,6 +136,71 @@ impl Engine {
     }
 }
 
+/// How long a lost process gets to exit after `SIGTERM` before `SIGKILL`.
+const STOP_GRACE: Duration = Duration::from_secs(2);
+/// How far a running process's start may be from the recorded one: `ps`
+/// counts whole seconds, and the record is made just after the spawn.
+const START_SLACK_SECS: u64 = 3;
+
+/// Stop a process recorded by an earlier session, with everything it
+/// started, if it's still running. Its pid may belong to an unrelated
+/// process by now, so it's signalled only while that pid still leads its
+/// own group, runs the recorded command and started when it was recorded.
+async fn stop_if_still_ours(process: &ProcessInfo) {
+    if !still_ours(process).await {
+        return;
+    }
+    signal_group(process.pid, libc::SIGTERM);
+    tokio::time::sleep(STOP_GRACE).await;
+    if still_ours(process).await {
+        signal_group(process.pid, libc::SIGKILL);
+    }
+}
+
+async fn still_ours(process: &ProcessInfo) -> bool {
+    let Some(pid) = process.pid else {
+        return false;
+    };
+    let ps = tokio::process::Command::new("ps")
+        .args(["-ww", "-o", "pgid=,etime=,command=", "-p", &pid.to_string()])
+        .kill_on_drop(true)
+        .output();
+    let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(5), ps).await else {
+        return false;
+    };
+    let listing = String::from_utf8_lossy(&output.stdout);
+    is_same_process(&listing, process, now_ms() / 1000)
+}
+
+/// Whether `ps`'s `pgid etime command` line for the recorded pid describes
+/// the recorded process, as of `now` (seconds since the epoch).
+fn is_same_process(listing: &str, process: &ProcessInfo, now: u64) -> bool {
+    let mut fields = listing.trim_start().splitn(3, char::is_whitespace);
+    let (Some(group), Some(elapsed), Some(command)) = (fields.next(), fields.next(), fields.next())
+    else {
+        return false;
+    };
+    let leads_group = group.parse::<u32>().ok() == process.pid;
+    let started_then = elapsed_secs(elapsed).is_some_and(|secs| {
+        now.saturating_sub(secs).abs_diff(process.started_at / 1000) <= START_SLACK_SECS
+    });
+    let first_line = process.command.lines().next().unwrap_or_default().trim();
+    leads_group && started_then && !first_line.is_empty() && command.contains(first_line)
+}
+
+/// `ps`'s elapsed time, `[[dd-]hh:]mm:ss`, in seconds.
+fn elapsed_secs(etime: &str) -> Option<u64> {
+    let (days, clock) = match etime.split_once('-') {
+        Some((days, clock)) => (days.parse::<u64>().ok()?, clock),
+        None => (0, etime),
+    };
+    let mut secs = 0;
+    for part in clock.split(':') {
+        secs = secs * 60 + part.parse::<u64>().ok()?;
+    }
+    Some(days * 86_400 + secs)
+}
+
 /// The latest record of every process in `events`.
 fn latest_processes(events: &[Envelope]) -> HashMap<ProcessId, ProcessInfo> {
     events
@@ -140,4 +210,87 @@ fn latest_processes(events: &[Envelope]) -> HashMap<ProcessId, ProcessInfo> {
             _ => None,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(pid: u32, command: &str, started_at: u64) -> ProcessInfo {
+        ProcessInfo {
+            id: "pr_1".into(),
+            agent_id: "t".into(),
+            thread_id: "t".into(),
+            call_id: None,
+            command: command.into(),
+            cwd: "/".into(),
+            background: true,
+            pid: Some(pid),
+            started_at,
+            ended_at: None,
+            status: ProcessStatus::Running,
+            ports: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn reads_ps_elapsed_times() {
+        assert_eq!(elapsed_secs("00:07"), Some(7));
+        assert_eq!(elapsed_secs("01:02:03"), Some(3723));
+        assert_eq!(elapsed_secs("2-00:00:01"), Some(172_801));
+        assert_eq!(elapsed_secs("x"), None);
+    }
+
+    #[test]
+    fn only_the_recorded_process_matches() {
+        let now = 1_000_000;
+        let ours = record(42, "npm run dev\n--port 5173", (now - 65) * 1000);
+        let line = "   42 01:05 /bin/zsh -c npm run dev\n";
+        assert!(is_same_process(line, &ours, now));
+        // The pid went to another program, or to the same command started later.
+        assert!(!is_same_process(
+            "42 01:05 /usr/bin/vim notes.txt",
+            &ours,
+            now
+        ));
+        assert!(!is_same_process(
+            "42 00:05 /bin/zsh -c npm run dev",
+            &ours,
+            now
+        ));
+        // Not the group leader: signalling its group would hit something else.
+        assert!(!is_same_process(
+            "7 01:05 /bin/zsh -c npm run dev",
+            &ours,
+            now
+        ));
+        assert!(!is_same_process("", &ours, now));
+    }
+
+    #[tokio::test]
+    async fn a_surviving_process_is_stopped_and_a_stranger_is_left_alone() {
+        use std::os::unix::process::CommandExt;
+        let spawn = |command: &str| {
+            std::process::Command::new("/bin/sh")
+                .args(["-c", command])
+                .process_group(0)
+                .spawn()
+                .unwrap()
+        };
+        let mut survivor = spawn("sleep 30");
+        let mut stranger = spawn("sleep 31");
+        let started_at = now_ms();
+
+        stop_if_still_ours(&record(survivor.id(), "sleep 30", started_at)).await;
+        // Recorded with another command: its pid now belongs to something else.
+        stop_if_still_ours(&record(stranger.id(), "sleep 99", started_at)).await;
+
+        assert!(
+            survivor.wait().unwrap().code().is_none(),
+            "ended by a signal"
+        );
+        assert!(stranger.try_wait().unwrap().is_none(), "left running");
+        stranger.kill().unwrap();
+        let _ = stranger.wait();
+    }
 }

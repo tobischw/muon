@@ -1,17 +1,17 @@
 //! Tauri commands. Each is a thin call into the engine; errors become strings
 //! for the UI. Keep in sync with src/lib/api.ts.
 
-use muon_core::Engine;
 use muon_core::protocol::{
     AgentId, AgentOptions, ArtifactFile, AttachmentUpload, AutoGroupResult, ChangedFile,
-    CodeHookRegistration, Envelope, ExtensionAgentCall, ExtensionCommandOutput, ExtensionDetail,
+    CodeHookRegistration, ExtensionAgentCall, ExtensionCommandOutput, ExtensionDetail,
     ExtensionList, ExtensionSummary, ExternalAgentSummary, FetchRequest, FetchResponse,
     FileVersions, HookOutput, InstallPlan, InstallRequest, MarketplaceDetail, MarketplaceQuery,
-    MarketplaceResults, MarketplaceSourceSummary, McpServerStatus, MessageMode, ModelInfo,
-    NewProject, PermissionDecision, Preferences, ProcessInfo, ProcessLog, Project, ProjectContext,
-    ProjectHookFileStatus, ProviderLimits, ProviderSummary, QuestionAnswer, SearchHit,
-    SearchOptions, Settings, StorageOp, TaskOp, ThreadFolder, UiContributions,
+    MarketplaceRating, MarketplaceResults, MarketplaceSourceSummary, McpServerStatus, MessageMode,
+    ModelInfo, NewProject, PermissionDecision, Preferences, ProcessInfo, ProcessLog, Project,
+    ProjectContext, ProjectHookFileStatus, ProviderLimits, ProviderSummary, QuestionAnswer,
+    SearchHit, SearchOptions, Settings, Snapshot, StorageOp, TaskOp, ThreadFolder, UiContributions,
 };
+use muon_core::{Engine, NewMessage, NewThread};
 use tauri::{State, Wry};
 
 type Result<T> = std::result::Result<T, String>;
@@ -22,6 +22,8 @@ fn ui_error(error: anyhow::Error) -> String {
 
 pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
+        crate::handshake::engine_info,
+        crate::handshake::restart_app,
         list_projects,
         add_project,
         set_project_model,
@@ -34,6 +36,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         create_thread,
         send_message,
         cancel_queued_message,
+        retry_turn,
         configure_agent,
         cancel_agent,
         archive_thread,
@@ -54,6 +57,11 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         fork_thread,
         resolve_permission,
         answer_question,
+        schedule_thread,
+        update_schedule,
+        cancel_schedule,
+        run_now,
+        resolve_schedule_proposal,
         submit_widget,
         edit_tasks,
         run_widget_command,
@@ -72,7 +80,6 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         merge_thread,
         models,
         settings,
-        set_api_key,
         set_defaults,
         preferences,
         set_preference,
@@ -90,7 +97,6 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         extension_contributions,
         extension_set_enabled,
         extension_uninstall,
-        extension_add_dev,
         extension_reload,
         extension_set_safe_mode,
         extension_plan_install,
@@ -121,11 +127,14 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         set_marketplace_enabled,
         marketplace_search,
         marketplace_detail,
+        rate_extension,
+        my_rating,
         external_agents,
         remove_participant,
         set_external_agent_token,
         resolve_external_files,
         set_external_file_access,
+        set_external_agent_contact,
     ]
 }
 
@@ -205,8 +214,8 @@ async fn update_project_context(
 }
 
 #[tauri::command]
-fn snapshot(engine: State<Engine>) -> Vec<Envelope> {
-    engine.snapshot()
+fn snapshot(engine: State<Engine>) -> Snapshot {
+    engine.snapshot_for_ui()
 }
 
 #[tauri::command]
@@ -219,28 +228,15 @@ async fn create_thread(
     share_with: Option<Vec<String>>,
     focus_file: Option<String>,
 ) -> Result<AgentId> {
-    let attachments = attachments.unwrap_or_default();
-    let share_with = share_with.unwrap_or_default();
-    match focus_file {
-        Some(path) => {
-            engine
-                .create_thread_about(
-                    &project_id,
-                    &path,
-                    &prompt,
-                    &attachments,
-                    options,
-                    &share_with,
-                )
-                .await
-        }
-        None => {
-            engine
-                .create_thread_sharing(&project_id, &prompt, &attachments, options, &share_with)
-                .await
-        }
-    }
-    .map_err(ui_error)
+    let thread = NewThread {
+        project_id,
+        prompt,
+        options,
+        attachments: attachments.unwrap_or_default(),
+        share_with: share_with.unwrap_or_default(),
+        focus_file,
+    };
+    engine.create_thread(thread).await.map_err(ui_error)
 }
 
 /// `mode` decides what happens while the agent works: steer (default) or queue.
@@ -255,16 +251,14 @@ async fn send_message(
     share_with: Option<Vec<String>>,
     focus_file: Option<String>,
 ) -> Result<()> {
-    let attachments = attachments.unwrap_or_default();
-    let mode = mode.unwrap_or(MessageMode::Steer);
-    let share_with = share_with.unwrap_or_default();
-    match focus_file {
-        Some(path) => {
-            engine.send_message_about(&agent_id, &path, &text, &attachments, mode, &share_with)
-        }
-        None => engine.send_message_sharing(&agent_id, &text, &attachments, mode, &share_with),
-    }
-    .map_err(ui_error)
+    let message = NewMessage {
+        text,
+        mode: mode.unwrap_or(MessageMode::Steer),
+        attachments: attachments.unwrap_or_default(),
+        share_with: share_with.unwrap_or_default(),
+        focus_file,
+    };
+    engine.send_message(&agent_id, message).map_err(ui_error)
 }
 
 #[tauri::command]
@@ -276,6 +270,11 @@ fn cancel_queued_message(
     engine
         .cancel_queued_message(&agent_id, &message_id)
         .map_err(ui_error)
+}
+
+#[tauri::command]
+async fn retry_turn(engine: State<'_, Engine>, agent_id: String) -> Result<()> {
+    engine.retry_turn(&agent_id).await.map_err(ui_error)
 }
 
 #[tauri::command]
@@ -450,6 +449,58 @@ fn answer_question(
         .map_err(ui_error)
 }
 
+// ---- Scheduled threads (docs/scheduled-threads.md) ------------------------
+
+/// A thread that starts once `request.trigger` is met.
+#[tauri::command]
+async fn schedule_thread(
+    engine: State<'_, Engine>,
+    project_id: String,
+    request: muon_core::protocol::ScheduleRequest,
+) -> Result<AgentId> {
+    engine
+        .schedule_thread(&project_id, request)
+        .await
+        .map_err(ui_error)
+}
+
+#[tauri::command]
+async fn update_schedule(
+    engine: State<'_, Engine>,
+    thread_id: String,
+    edit: muon_core::protocol::ScheduleEdit,
+) -> Result<()> {
+    engine
+        .update_schedule(&thread_id, edit)
+        .await
+        .map_err(ui_error)
+}
+
+/// Deletes a scheduled thread that hasn't started.
+#[tauri::command]
+async fn cancel_schedule(engine: State<'_, Engine>, thread_id: String) -> Result<()> {
+    engine.cancel_schedule(&thread_id).await.map_err(ui_error)
+}
+
+/// Starts a scheduled thread now, whatever it waits for.
+#[tauri::command]
+async fn run_now(engine: State<'_, Engine>, thread_id: String) -> Result<()> {
+    engine.run_now(&thread_id).await.map_err(ui_error)
+}
+
+/// `edit: null` cancels an agent's proposal; an edit (maybe empty) confirms it.
+#[tauri::command]
+async fn resolve_schedule_proposal(
+    engine: State<'_, Engine>,
+    proposal_id: String,
+    edit: Option<muon_core::protocol::ScheduleEdit>,
+) -> Result<Option<AgentId>> {
+    engine
+        .resolve_schedule_proposal(&proposal_id, edit)
+        .await
+        .map_err(ui_error)
+}
+
 /// The user edited an agent's task list; the agent hears about it at its next step.
 #[tauri::command]
 fn edit_tasks(engine: State<Engine>, agent_id: String, ops: Vec<TaskOp>) -> Result<()> {
@@ -598,11 +649,6 @@ fn settings(engine: State<Engine>) -> Settings {
 }
 
 #[tauri::command]
-fn set_api_key(engine: State<Engine>, key: String) -> Result<()> {
-    engine.set_api_key(&key).map_err(ui_error)
-}
-
-#[tauri::command]
 fn set_defaults(engine: State<Engine>, defaults: AgentOptions) -> Result<()> {
     engine.set_defaults(defaults).map_err(ui_error)
 }
@@ -715,11 +761,6 @@ fn extension_set_enabled(
 #[tauri::command]
 fn extension_uninstall(engine: State<Engine>, id: String) -> Result<()> {
     engine.extension_uninstall(&id).map_err(ui_error)
-}
-
-#[tauri::command]
-fn extension_add_dev(engine: State<Engine>, path: String) -> Result<ExtensionSummary> {
-    engine.extension_add_dev(&path).map_err(ui_error)
 }
 
 /// `id: null` reloads every dev extension.
@@ -1007,6 +1048,34 @@ async fn marketplace_detail(
         .map_err(ui_error)
 }
 
+/// Rate an extension 1 to 5 stars on the source it was installed from (or
+/// `source`, where this install rated it before). Returns the new summary.
+#[tauri::command]
+async fn rate_extension(
+    engine: State<'_, Engine>,
+    id: String,
+    source: Option<String>,
+    stars: u8,
+) -> Result<MarketplaceRating> {
+    engine
+        .rate_extension(&id, source.as_deref(), stars)
+        .await
+        .map_err(ui_error)
+}
+
+/// The stars this install gave an extension; `None` if it hasn't rated it.
+#[tauri::command]
+async fn my_rating(
+    engine: State<'_, Engine>,
+    id: String,
+    source: Option<String>,
+) -> Result<Option<u8>> {
+    engine
+        .my_extension_rating(&id, source.as_deref())
+        .await
+        .map_err(ui_error)
+}
+
 // ---- External agents (docs/external-agents.md) ------------------------------
 
 #[tauri::command]
@@ -1058,5 +1127,17 @@ fn set_external_file_access(
 ) -> Result<()> {
     engine
         .set_external_file_access(&project_id, &agent_id, access, allow)
+        .map_err(ui_error)
+}
+
+#[tauri::command]
+fn set_external_agent_contact(
+    engine: State<Engine>,
+    project_id: String,
+    agent_id: String,
+    contact: Option<muon_core::protocol::AgentContact>,
+) -> Result<()> {
+    engine
+        .set_external_agent_contact(&project_id, &agent_id, contact)
         .map_err(ui_error)
 }

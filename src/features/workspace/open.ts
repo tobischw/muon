@@ -91,12 +91,6 @@ export function searchCode(): void {
   useFocus.getState().focusInput("codeSearch");
 }
 
-/** Shows the threads sidebar and focuses its search input. */
-export function searchThreadsPanel(): void {
-  openPanel({ kind: "threads" });
-  useFocus.getState().focusInput("threadSearch");
-}
-
 /** Restores the active tab's default layout. */
 export function resetLayout(): void {
   const tabs = useTabs.getState();

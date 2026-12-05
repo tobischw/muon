@@ -24,6 +24,7 @@ import type {
   ProjectId,
   QuestionAnswer,
   Task,
+  TaskId,
   TaskOp,
 } from "./protocol";
 
@@ -133,6 +134,8 @@ export interface HostMethods {
   /** Own panels only. */
   "ui.openPanel": Call<{ panelId: string; params?: JsonValue }, null>;
   "ui.openFile": Call<{ threadId: AgentId; path: string; line?: number }, null>;
+  /** Shows the agent's conversation; with `taskId`, scrolled to where that task last changed. */
+  "ui.openAgent": Call<{ agentId: AgentId; taskId?: TaskId }, null>;
   /** http(s) only, through the OS opener. */
   "ui.openUrl": Call<{ url: string }, null>;
   /** This panel's tab title. */
@@ -188,6 +191,7 @@ export const HOST_METHOD_PERMISSIONS: { readonly [M in HostMethod]: MethodPermis
   "ui.toast": null,
   "ui.openPanel": null,
   "ui.openFile": null,
+  "ui.openAgent": "agents:read",
   "ui.openUrl": null,
   "ui.setTitle": null,
   "ui.setStatus": null,
@@ -275,6 +279,10 @@ export interface AgentSummary {
   costUsd: number;
   startedAt: number;
   branch: string | null;
+  /** Its color, 0–7: the `--agent-<n>` token. */
+  color: number;
+  /** Threads only: moved to Done. Subagents follow their thread. */
+  archived: boolean;
 }
 
 export type AgentEventLite =

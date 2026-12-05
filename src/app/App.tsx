@@ -15,6 +15,7 @@ import { CommandPalette } from "@/features/palette/CommandPalette";
 import { StartScreen } from "@/features/projects/StartScreen";
 import { PreferencesPage, useApplyPreferences } from "@/features/preferences";
 import { useActiveTab } from "@/features/workspace/tabs-store";
+import { StaleEngineBanner } from "@/features/handshake/StaleEngineBanner";
 import { followDeletedAgents } from "@/features/workspace/close-deleted";
 import { followTurnedOffExtensions } from "@/features/workspace/close-extension-panels";
 import { Workspace } from "@/features/workspace/Workspace";
@@ -61,6 +62,7 @@ export function App() {
       <OnboardingGate>
         <div className="flex h-full flex-col">
           <TitleBar />
+          <StaleEngineBanner />
           <div className="min-h-0 flex-1">
             <ActiveWorkspace />
           </div>

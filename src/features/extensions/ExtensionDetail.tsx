@@ -2,19 +2,22 @@ import { BadgeCheck, RotateCw } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { RelativeTime } from "@/features/artifacts/RelativeTime";
+import { RelativeTime } from "@/components/RelativeTime";
 import { Markdown } from "@/features/chat/items/Markdown";
 import { api } from "@/lib/api";
-import type { ExtensionSummary, MarketplaceDetail } from "@/lib/protocol";
+import type { ExtensionSummary, MarketplaceDetail, MarketplaceRating, MarketplaceSourceSummary } from "@/lib/protocol";
 import { reloadDev } from "./actions";
 import { CapabilityList } from "./CapabilityList";
 import { ContributionsList } from "./ContributionsList";
 import { DetailActions } from "./DetailActions";
 import { ExtensionIcon } from "./ExtensionIcon";
 import { formatBytes, formatCount, publisherOf, sourceDescription, versionNote } from "./model";
+import { canRate, ratingDescription, ratingLabel } from "./rating";
 import { failedRuntime, setupLine } from "./runtime-setup";
+import { StarRating } from "./StarRating";
 import { useExtensions } from "./store";
 import { useExtensionDetail } from "./use-extension-detail";
+import { useMyRating } from "./use-my-rating";
 import type { ExtensionSelection } from "./view";
 
 /** The right column: one extension's header and actions, problems, and its tabs. */
@@ -22,6 +25,7 @@ export function ExtensionDetail({ selection }: { selection: ExtensionSelection }
   const { installed, detail, market, loading, error } = useExtensionDetail(selection);
   const sources = useExtensions((s) => s.sources);
   const recommended = useExtensions((s) => s.list?.recommended.includes(selection.id) ?? false);
+  const rating = useMyRating(market, installed?.version ?? null);
 
   const summary = installed ?? market;
   if (!summary) {
@@ -50,8 +54,15 @@ export function ExtensionDetail({ selection }: { selection: ExtensionSelection }
             </span>
             {origin && <>·<span>{origin}</span></>}
             {market && <>·<span title="Downloads">{formatCount(market.downloads)} downloads</span></>}
+            {market && <Ratings market={market} summary={rating.summary} sources={sources} />}
           </p>
           <p className="text-[15px]">{summary.description}</p>
+          {market && canRate(market, installed, rating.mine) && (
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              Your rating
+              <StarRating value={rating.mine} sourceName={sourceName(market.source, sources)} disabled={rating.saving} onRate={rating.rate} />
+            </div>
+          )}
           {recommended && <p className="text-sm text-muted-foreground">Recommended for this project</p>}
         </div>
         <DetailActions id={selection.id} installed={installed} market={market} source={source} publisher={publisher} />
@@ -81,6 +92,30 @@ export function ExtensionDetail({ selection }: { selection: ExtensionSelection }
       </Tabs>
     </div>
   );
+}
+
+/** The shown source's rating, then other sources' ratings of the same id, each labelled by its source. */
+function Ratings({ market, summary, sources }: { market: MarketplaceDetail; summary: MarketplaceRating | null; sources: MarketplaceSourceSummary[] }) {
+  const ratings = [
+    ...(summary ? [{ source: market.source, rating: summary, elsewhere: false }] : []),
+    ...market.alsoRated.map((r) => ({ ...r, elsewhere: true })),
+  ];
+  return ratings.map(({ source, rating, elsewhere }) => {
+    const name = sourceName(source, sources);
+    return (
+      <span key={source} className="contents">
+        ·
+        <span title={ratingDescription(rating, name)} aria-label={ratingDescription(rating, name)} className="tabular-nums">
+          {ratingLabel(rating)}
+          {elsewhere && ` in ${name}`}
+        </span>
+      </span>
+    );
+  });
+}
+
+function sourceName(id: string, sources: readonly MarketplaceSourceSummary[]): string {
+  return sources.find((s) => s.id === id)?.name ?? id;
 }
 
 /** Load and runtime problems, inline, newest last, with Retry when a runtime couldn't be set up. */

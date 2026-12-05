@@ -11,6 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{Recorder, bundled_extensions, is_idle, reply, tool_use, use_model};
 use crate::engine::Engine;
+use crate::engine::NewThread;
 use crate::protocol::{AgentEvent, AgentKind, AgentOptions, Effort, PermissionMode};
 use crate::provider::{
     ListedModel, ModelRequest, ModelResponse, Provider, ProviderError, StopReason, StreamEvent,
@@ -102,7 +103,7 @@ async fn delegate_once(smart: bool) -> (Vec<Sent>, String) {
         mode: PermissionMode::FullAuto,
     };
     let thread = engine
-        .create_thread(&project.id, "Inspect it", options)
+        .create_thread(NewThread::new(&project.id, "Inspect it", options))
         .await
         .unwrap();
     recorder

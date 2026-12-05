@@ -14,9 +14,10 @@ pub mod project_file;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -49,6 +50,10 @@ pub struct HookSpec {
     /// The extension's folder, given to command hooks as
     /// `MUON_EXTENSION_DIR` (and Claude Code's `CLAUDE_PLUGIN_ROOT`).
     pub extension_dir: Option<PathBuf>,
+    /// More environment for a command hook: the extension's
+    /// `MUON_EXTENSION_PATH` and `MUON_SETTING_*` values. Settings reach
+    /// hooks only this way, never substituted into the command line.
+    pub env: Vec<(String, String)>,
     pub timeout: Duration,
 }
 
@@ -463,6 +468,7 @@ impl Hooks {
                     }
                 };
                 let mut env: Vec<(&str, OsString)> = command_env(ctx, spec);
+                env.extend(spec.env.iter().map(|(k, v)| (k.as_str(), v.into())));
                 env.extend(runtimes.iter().map(|(k, v)| (k.as_str(), v.clone())));
                 match command::run(command, &ctx.cwd, &env, &json, spec.timeout, &ctx.cancel).await
                 {
@@ -545,11 +551,27 @@ pub fn matches(matcher: Option<&str>, subject: Option<&str>) -> bool {
     if plain {
         return matcher.split('|').any(|name| name == subject);
     }
-    match Regex::new(matcher) {
-        Ok(regex) => regex.is_match(subject),
-        Err(e) => {
-            tracing::warn!("hook matcher /{matcher}/ isn't a valid regex: {e}");
-            false
-        }
+    compiled(matcher).is_some_and(|regex| regex.is_match(subject))
+}
+
+/// Matchers seen so far, compiled once: hooks are matched on every tool
+/// call. `None` for one that isn't a valid regex (warned about once).
+static MATCHERS: LazyLock<Mutex<HashMap<String, Option<Regex>>>> = LazyLock::new(Mutex::default);
+/// Matchers come from manifests and approved project files, so few exist;
+/// past this many the cache starts over rather than grow.
+const MAX_CACHED_MATCHERS: usize = 512;
+
+fn compiled(matcher: &str) -> Option<Regex> {
+    let mut cache = MATCHERS.lock().expect("matcher cache lock");
+    if let Some(regex) = cache.get(matcher) {
+        return regex.clone();
     }
+    let regex = Regex::new(matcher)
+        .inspect_err(|e| tracing::warn!("hook matcher /{matcher}/ isn't a valid regex: {e}"))
+        .ok();
+    if cache.len() >= MAX_CACHED_MATCHERS {
+        cache.clear();
+    }
+    cache.insert(matcher.to_owned(), regex.clone());
+    regex
 }

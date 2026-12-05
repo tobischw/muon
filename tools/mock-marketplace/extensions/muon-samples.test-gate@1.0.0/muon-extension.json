@@ -52,7 +52,7 @@
           "hooks": [
             {
               "type": "command",
-              "command": "node \"${extensionPath}/hooks/gate.mjs\" --command '${setting:testGate.command}' --max-attempts '${setting:testGate.maxAttempts}' --only-when-changed '${setting:testGate.onlyWhenChanged}' --timeout-seconds '${setting:testGate.timeoutSeconds}'",
+              "command": "node \"$MUON_EXTENSION_PATH/hooks/gate.mjs\" --command \"$MUON_SETTING_TEST_GATE_COMMAND\" --max-attempts \"$MUON_SETTING_TEST_GATE_MAX_ATTEMPTS\" --only-when-changed \"$MUON_SETTING_TEST_GATE_ONLY_WHEN_CHANGED\" --timeout-seconds \"$MUON_SETTING_TEST_GATE_TIMEOUT_SECONDS\"",
               "timeout": 600
             }
           ]

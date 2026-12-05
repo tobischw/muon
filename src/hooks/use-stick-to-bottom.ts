@@ -21,7 +21,7 @@ const SETTLE_MS = 1500;
  * read. New content glides into view; opening a scope or returning to a hidden tab jumps straight
  * to the bottom (when docked) or restores the last scroll offset (when scrolled up).
  */
-export function useStickToBottom<T extends HTMLElement>(contentVersion: unknown, scope?: string) {
+export function useStickToBottom<T extends HTMLElement>(contentVersion: unknown, scope?: string, dockKey?: unknown) {
   const ref = useRef<T>(null);
   const subscribeVisibility = useContext(PanelVisibilityContext);
   const scopeRef = useRef(scope);
@@ -149,6 +149,20 @@ export function useStickToBottom<T extends HTMLElement>(contentVersion: unknown,
       glide.current?.start();
     }
   }, [contentVersion, scope]);
+
+  // Something the user did that they'll want to see, like sending a message: dock at the
+  // bottom again even when scrolled up to read.
+  const lastDockKey = useRef(dockKey);
+  useLayoutEffect(() => {
+    if (Object.is(lastDockKey.current, dockKey)) return;
+    lastDockKey.current = dockKey;
+    const el = ref.current;
+    if (!el || !isVisible(el)) return;
+    position.current = { pinned: true };
+    if (scopeRef.current !== undefined) rememberScrollPosition(scopeRef.current, position.current);
+    if (reducedMotion()) jumpTo(el, bottomOf(el));
+    else glide.current?.start();
+  }, [dockKey]);
 
   return ref;
 }

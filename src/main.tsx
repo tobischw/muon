@@ -5,7 +5,8 @@ import { PaneBoundary } from "./app/PaneBoundary";
 import { guardFileDrops } from "./features/chat/attachments/drop";
 import "./index.css";
 
-guardFileDrops();
+// Re-running this module (hot reload) would otherwise stack a second pair of listeners.
+import.meta.hot?.dispose(guardFileDrops());
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

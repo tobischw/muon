@@ -11,7 +11,7 @@ import { ThemeButton } from "@/features/themes/ThemeButton";
 import type { JsonValue, Preferences, SettingSpec } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
 import { CategoryNav, type NavCategory } from "./CategoryNav";
-import { CopyButton } from "./CopyButton";
+import { CopyButton } from "@/components/CopyButton";
 import { useSettingsSection } from "./host";
 import { filterSpecs, groupByCategory, groupExtension, matchesText, sectionEntries, type NavSection, type SettingGroup } from "./model";
 import { SettingRow } from "./SettingRow";
@@ -28,16 +28,19 @@ const VIEW_SECTIONS = [
 ];
 /** Categories listed as settings rows: a view section shows its own category's settings itself (e.g. `externalAgents.disabled` as switches). */
 const listedAsSettings = (group: SettingGroup) => !VIEW_SECTIONS.some((v) => v.name === group.category);
+/** The first page: default model, effort and mode, smart models and how agents work. */
+const AGENTS_AND_MODELS = "Agents + Models";
 /** The nav heading over the categories extensions contribute, one per extension. */
 const EXTENSIONS_SECTION = "Extensions";
 /** Ends with a button into the quick theme picker. */
 const APPEARANCE = "Appearance";
 /** The headings of the category nav and the order under each. Extensions add their categories at the end. */
 const NAV_SECTIONS: NavSection[] = [
-  { title: "Agents", categories: ["Agents", PROVIDERS, EXTERNAL_AGENTS, "Instructions", "Context", "Building"] },
-  { title: "Workspace", categories: ["Threads", "Projects", "Permissions", "Tools"] },
+  { title: "Agents", categories: [AGENTS_AND_MODELS, PROVIDERS, EXTERNAL_AGENTS, "Instructions", "Context", "Writing", "Permissions", "Tools"] },
+  { title: "Connections", categories: [MCP_SERVERS] },
+  { title: "Workspace", categories: ["Threads", "Projects"] },
   { title: "Interface", categories: [APPEARANCE, "Editor", "Notifications"] },
-  { title: EXTENSIONS_SECTION, categories: ["Extensions", MCP_SERVERS] },
+  { title: EXTENSIONS_SECTION, categories: ["Marketplace"] },
 ];
 
 type Mode = "ui" | "json";
@@ -154,7 +157,7 @@ function SettingsUi({ prefs, onEditJson }: { prefs: Preferences | null; onEditJs
 
   return (
     <div className="flex h-full">
-      <CategoryNav categories={categories} selected={current ?? PROVIDERS} onSelect={select} query={query} onQuery={setQuery} />
+      <CategoryNav categories={categories} selected={current ?? AGENTS_AND_MODELS} onSelect={select} query={query} onQuery={setQuery} />
       <main className="min-w-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-3xl flex-col gap-8 px-6 py-6">
           {!prefs && <LoadState />}

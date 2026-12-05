@@ -8,12 +8,15 @@
 //! to and from the canonical format inside their own module.
 
 mod anthropic;
+mod anthropic_server_tools;
 mod aws;
 mod bedrock;
 mod bedrock_converse;
 mod content;
 mod definition;
 mod event_stream;
+#[cfg(test)]
+pub(crate) mod fake_api;
 mod gemini;
 mod http;
 mod limits;
@@ -21,15 +24,21 @@ mod listing;
 mod openai_chat;
 mod openai_responses;
 mod registry;
+#[cfg(test)]
+mod retry_tests;
+mod server_tools;
 pub(crate) mod sse;
 
+#[cfg(test)]
+pub(crate) use anthropic::{assemble as assemble_anthropic, for_anthropic};
+#[cfg(test)]
+pub(crate) use content::CLEARED_BLOCK;
+pub(crate) use content::{cleared_ids, cleared_outputs, client_compaction, visible_start};
 pub use definition::{TEMPLATE as PROVIDER_TEMPLATE, Tier, parse as parse_definition};
-pub(crate) use content::{client_compaction, visible_start};
-pub use registry::{Registry, Sources};
 #[cfg(test)]
 pub(crate) use registry::testing;
-#[cfg(test)]
-pub(crate) use anthropic::for_anthropic;
+pub use registry::{Registry, Sources};
+pub use server_tools::{NAMES as SERVER_TOOL_NAMES, ServerToolRequest, WEB_FETCH, WEB_SEARCH};
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -39,7 +48,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-use crate::protocol::{Balance, Effort, ModelPricing, ProviderApi, RateLimit, Usage};
+use crate::protocol::{Balance, Effort, ModelPricing, ProviderApi, RateLimit, Usage, WebSource};
 
 pub struct ModelRequest {
     /// The provider's own model id (never qualified with the provider).
@@ -50,6 +59,9 @@ pub struct ModelRequest {
     pub effort: Effort,
     /// Summarize earlier context server-side once the prompt reaches this many tokens.
     pub compact_at_tokens: Option<u64>,
+    /// Clear old tool outputs server-side, where the API offers it (Claude's
+    /// context editing). Other models get Muon's own clearing in the history.
+    pub clear_tool_outputs: Option<ClearToolOutputs>,
     /// Keep the prompt cache for an hour instead of five minutes.
     pub long_cache: bool,
     /// Groups requests that share a prompt prefix, for providers that route
@@ -57,6 +69,41 @@ pub struct ModelRequest {
     pub cache_key: Option<String>,
     /// Caps the reply below the model's own output limit, for small side calls.
     pub max_tokens: Option<u32>,
+    /// Tools the provider runs itself (web search), where its definition
+    /// maps them; see `server_tools`.
+    pub server_tools: Vec<ServerToolRequest>,
+}
+
+/// The headings a compaction summary is written under, server-side or by
+/// Muon. Losing plans and failed approaches is what makes long sessions go
+/// wrong, so they're named explicitly.
+pub(crate) const SUMMARY_TEMPLATE: &str = "Write the summary under these headings, in this order, \
+leaving out a heading only when it has nothing:
+## Goal: what the user wants, in their words.
+## Instructions and preferences: everything the user asked for or ruled out, verbatim where short.
+## Decisions: what was decided, and why.
+## Plan and open tasks: what is done, what remains, what comes next.
+## Files changed: each path, what changed and why, and its current state.
+## Facts found: important findings from tools (errors, test results, what searches found) and the \
+commands that build, test or run the project.
+## Failed approaches: what didn't work, and why.
+## Open questions
+If the conversation starts with an earlier summary, carry over everything in it that still holds, \
+updated, so nothing is lost between compactions. Be specific: paths, names, numbers, error messages. \
+Refer to images and documents by their path or title.";
+
+/// When and how to clear old tool outputs from what the model sees.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClearToolOutputs {
+    /// Once the prompt reaches this many tokens.
+    pub at_tokens: u64,
+    /// The most recent outputs, which always stay.
+    pub keep_recent: u32,
+    /// A clearing that frees less is skipped, so the cache is rewritten
+    /// rarely and in big batches.
+    pub at_least_tokens: u64,
+    /// Tools whose outputs always stay (the user's answers, subagent reports).
+    pub keep_tools: Vec<&'static str>,
 }
 
 impl ModelRequest {
@@ -78,8 +125,48 @@ pub enum StreamEvent {
     ToolInputStarted {
         name: String,
     },
-    /// A retryable failure; the provider is about to retry.
-    Retrying(String),
+    /// A retryable failure: the provider tries again at `retry_at` (ms).
+    /// `offline` when it's waiting for the network to come back.
+    Retrying {
+        message: String,
+        retry_at: u64,
+        offline: bool,
+    },
+    /// The stream broke after some of it was forwarded; the request is sent
+    /// again, so everything forwarded since the request started is void.
+    Restarted {
+        reason: String,
+    },
+    /// The server cleared this many old tool outputs (about `tokens`
+    /// prompt tokens) from what the model saw, by context editing.
+    ToolOutputsCleared {
+        outputs: u32,
+        tokens: u64,
+    },
+    /// One of the provider's own tools ran, or the answer cited it.
+    ServerTool(ServerToolEvent),
+}
+
+/// What a provider's own tool did, for the transcript. Every API reports
+/// it differently; translators bring it to this shape.
+#[derive(Debug, PartialEq)]
+pub enum ServerToolEvent {
+    /// A web search (`name` is [`WEB_SEARCH`]) or a page read ([`WEB_FETCH`])
+    /// began; `input` is the query or the URL.
+    Started {
+        id: String,
+        name: &'static str,
+        input: String,
+    },
+    /// It ended with these pages, or with the provider's error code.
+    Finished {
+        id: String,
+        name: &'static str,
+        sources: Vec<WebSource>,
+        error: Option<String>,
+    },
+    /// The text just streamed cites these pages.
+    Cited(Vec<WebSource>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

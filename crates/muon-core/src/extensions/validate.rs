@@ -230,13 +230,14 @@ impl Checker<'_> {
         let writing_styles = self.writing_styles(&manifest);
         let providers = self.providers(&manifest, &own_settings);
         self.mcp_servers(&manifest, &own_settings);
+        self.provider_tools(&manifest);
         self.commands(&manifest);
         self.settings(&manifest);
         self.themes(&manifest);
         let editor_themes = self.editor_themes(&manifest);
         self.previews(&manifest);
         self.presets(&manifest);
-        self.hooks(&manifest, &own_settings);
+        self.hooks(&manifest);
         self.chrome(&manifest);
         self.panels(&manifest);
         Package {
@@ -590,6 +591,9 @@ impl Checker<'_> {
             {
                 self.problem(&format!("{field}.timeoutSeconds"), "must be 1 to 600");
             }
+            if let Some(tool) = &server.unless_provider_tool {
+                self.provider_tool_name(&format!("{field}.unlessProviderTool"), tool);
+            }
             let strings = server
                 .command
                 .iter()
@@ -600,6 +604,58 @@ impl Checker<'_> {
             for text in strings {
                 self.variables(&field, text, own);
             }
+        }
+    }
+
+    fn provider_tools(&mut self, m: &Manifest) {
+        let mut seen = HashSet::new();
+        for (i, decl) in m.contributes.provider_tools.iter().enumerate() {
+            let field = format!("contributes.providerTools[{i}]");
+            self.provider_tool_name(&field, decl.name());
+            if !seen.insert(decl.name()) {
+                self.problem(&field, format!("\"{}\" is listed twice", decl.name()));
+            }
+            let Some(options) = decl.options() else {
+                continue;
+            };
+            let settings = [
+                ("maxUses", &options.max_uses, SettingType::Integer),
+                (
+                    "allowedDomains",
+                    &options.allowed_domains,
+                    SettingType::StringList,
+                ),
+                (
+                    "blockedDomains",
+                    &options.blocked_domains,
+                    SettingType::StringList,
+                ),
+            ];
+            for (option, key, kind) in settings {
+                let Some(key) = key else { continue };
+                let own = m.contributes.settings.iter().find(|s| &s.key == key);
+                if own.is_none_or(|s| s.kind != kind) {
+                    let kind = match kind {
+                        SettingType::Integer => "an integer",
+                        _ => "a stringList",
+                    };
+                    self.problem(
+                        &format!("{field}.{option}"),
+                        format!("\"{key}\" must be {kind} setting this extension declares"),
+                    );
+                }
+            }
+        }
+    }
+
+    fn provider_tool_name(&mut self, field: &str, name: &str) {
+        let names = crate::provider::SERVER_TOOL_NAMES;
+        if !names.contains(&name) {
+            let known = names.join(" or ");
+            self.problem(
+                field,
+                format!("unknown provider tool \"{name}\"; use {known}"),
+            );
         }
     }
 
@@ -651,6 +707,9 @@ impl Checker<'_> {
             }
             if command.code.is_some() && m.main.is_none() {
                 self.problem(&format!("{field}.code"), "code commands need `main`");
+            }
+            if let Some(shell) = &command.shell {
+                self.shell_text(&format!("{field}.shell"), shell);
             }
         }
     }
@@ -841,7 +900,7 @@ impl Checker<'_> {
         }
     }
 
-    fn hooks(&mut self, m: &Manifest, own: &HashSet<&str>) {
+    fn hooks(&mut self, m: &Manifest) {
         for (event, groups) in &m.contributes.hooks {
             for (i, group) in groups.iter().enumerate() {
                 let field = format!("contributes.hooks.{event:?}[{i}]");
@@ -870,13 +929,13 @@ impl Checker<'_> {
                     {
                         self.problem(&format!("{at}.timeout"), "must be 1 to 600 seconds");
                     }
-                    self.variables(&at, &hook.command, own);
+                    self.shell_text(&format!("{at}.command"), &hook.command);
                 }
             }
         }
     }
 
-    /// Composer actions and status items.
+    /// Composer actions, task-list actions and status items.
     fn chrome(&mut self, m: &Manifest) {
         let has_command = |id: &str| m.contributes.commands.iter().any(|c| c.id == id);
         for (i, action) in m.contributes.composer_actions.iter().enumerate() {
@@ -886,6 +945,30 @@ impl Checker<'_> {
                     &format!("{field}.command"),
                     format!("there's no command \"{}\"", action.command),
                 );
+            }
+            self.lucide(&format!("{field}.icon"), action.icon.as_deref());
+        }
+        for (i, action) in m.contributes.task_list_actions.iter().enumerate() {
+            let field = format!("contributes.taskListActions[{i}]");
+            match m
+                .contributes
+                .commands
+                .iter()
+                .find(|c| c.id == action.command)
+            {
+                None => self.problem(
+                    &format!("{field}.command"),
+                    format!("there's no command \"{}\"", action.command),
+                ),
+                // It runs for one agent, which only panels and code commands receive.
+                Some(c) if c.panel.is_none() && c.code.is_none() => self.problem(
+                    &format!("{field}.command"),
+                    "task list actions run `panel` or `code` commands",
+                ),
+                Some(_) => {}
+            }
+            if let Some(title) = &action.title {
+                self.non_empty(&format!("{field}.title"), title);
             }
             self.lucide(&format!("{field}.icon"), action.icon.as_deref());
         }
@@ -956,6 +1039,17 @@ impl Checker<'_> {
                     format!("${{setting:{key}}} isn't one of this extension's settings"),
                 );
             }
+        }
+    }
+
+    /// Shell command lines are never substituted (a value would be parsed as
+    /// shell syntax), so a `${…}` variable there is a mistake.
+    fn shell_text(&mut self, field: &str, text: &str) {
+        for (variable, instead) in subst::in_shell_text(text) {
+            self.problem(
+                field,
+                format!("{variable} isn't substituted in shell commands; use {instead}"),
+            );
         }
     }
 
@@ -1429,6 +1523,22 @@ mod tests {
                 "no command",
             ),
             (
+                "unknown task list command",
+                set(
+                    "/contributes/taskListActions",
+                    json!([{ "command": "nope" }]),
+                ),
+                "taskListActions[0].command: there's no command",
+            ),
+            (
+                "task list action running a prompt",
+                set(
+                    "/contributes/taskListActions",
+                    json!([{ "command": "review" }]),
+                ),
+                "run `panel` or `code` commands",
+            ),
+            (
                 "status item without main",
                 set(
                     "/contributes/statusItems",
@@ -1553,6 +1663,35 @@ mod tests {
                 "isn't one of this extension's settings",
             ),
             (
+                "unknown provider tool",
+                set("/contributes/providerTools", json!(["webSerach"])),
+                "unknown provider tool \"webSerach\"",
+            ),
+            (
+                "provider tool twice",
+                set(
+                    "/contributes/providerTools",
+                    json!(["webSearch", "webSearch"]),
+                ),
+                "listed twice",
+            ),
+            (
+                "provider tool option from a setting of the wrong type",
+                set(
+                    "/contributes/providerTools",
+                    json!([{ "name": "webSearch", "maxUses": "webKit.notes" }]),
+                ),
+                "providerTools[0].maxUses: \"webKit.notes\" must be an integer setting",
+            ),
+            (
+                "mcp server unless an unknown provider tool",
+                set(
+                    "/contributes/mcpServers/fetch/unlessProviderTool",
+                    json!("fetching"),
+                ),
+                "mcpServers.fetch.unlessProviderTool: unknown provider tool",
+            ),
+            (
                 "provider isn't json",
                 Box::new(|m: &mut Value, root: &Path| {
                     std::fs::write(root.join("p.json"), "{").unwrap();
@@ -1660,7 +1799,9 @@ mod tests {
             "muon.guardrails",
             "muon.pr-helper",
             "muon.providers",
+            "muon.stack-presets",
             "muon.themes",
+            "muon.ticket-board",
             "muon.web-research",
         ] {
             assert!(ids.iter().any(|i| i == id), "{id} in {ids:?}");

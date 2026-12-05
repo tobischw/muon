@@ -12,6 +12,7 @@ use tempfile::TempDir;
 
 use super::{Recorder, ScriptedRun, bundled_extensions, calling, is_idle, say, use_model};
 use crate::engine::Engine;
+use crate::engine::NewThread;
 use crate::protocol::{
     AgentEvent, AgentOptions, Effort, Envelope, HookDecision, HookEvent, PermissionMode,
     ProjectHooksState,
@@ -70,7 +71,7 @@ impl Setup {
         };
         let thread = self
             .engine
-            .create_thread(&self.project, "Build it", options)
+            .create_thread(NewThread::new(&self.project, "Build it", options))
             .await
             .unwrap();
         // Hooks start real programs, so allow more time than other tests.

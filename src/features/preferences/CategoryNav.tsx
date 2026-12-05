@@ -1,4 +1,5 @@
 import { Search } from "lucide-react";
+import { ResizableSidebar, SidebarHeading } from "@/components/ResizableSidebar";
 import { cn } from "@/lib/utils";
 
 export interface NavCategory {
@@ -8,6 +9,8 @@ export interface NavCategory {
   /** The heading it sits under, e.g. "Interface"; shown above the first category of each. */
   section: string;
 }
+
+const WIDTH = { min: 176, max: 400, initial: 224 };
 
 interface CategoryNavProps {
   categories: NavCategory[];
@@ -21,7 +24,7 @@ interface CategoryNavProps {
 export function CategoryNav({ categories, selected, onSelect, query, onQuery }: CategoryNavProps) {
   const searching = query.trim() !== "";
   return (
-    <nav aria-label="Settings categories" className="flex w-56 shrink-0 flex-col gap-3 overflow-y-auto border-r p-3">
+    <ResizableSidebar id="settings" label="Settings categories" limits={WIDTH} className="gap-3 overflow-y-auto p-3">
       <label className="relative block">
         <span className="sr-only">Search settings</span>
         <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -41,7 +44,7 @@ export function CategoryNav({ categories, selected, onSelect, query, onQuery }: 
         {categories.map(({ name, count, section }, index) => (
           <li key={name}>
             {section !== categories[index - 1]?.section && (
-              <h3 className={cn("px-2.5 pb-1 text-xs font-medium text-muted-foreground", index > 0 ? "pt-4" : "pt-1")}>{section}</h3>
+              <SidebarHeading className={index > 0 ? "pt-5" : "pt-1"}>{section}</SidebarHeading>
             )}
             <button
               type="button"
@@ -59,6 +62,6 @@ export function CategoryNav({ categories, selected, onSelect, query, onQuery }: 
           </li>
         ))}
       </ul>
-    </nav>
+    </ResizableSidebar>
   );
 }

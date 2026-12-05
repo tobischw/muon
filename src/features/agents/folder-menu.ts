@@ -1,17 +1,34 @@
 // Right-click menus for folders in the threads tree, and a thread's "Move to folder" submenu.
-import { FolderInput, FolderPlus, Pencil, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, FolderInput, FolderPlus, Pencil, Trash2 } from "lucide-react";
 import type { MenuGroup, MenuItem } from "@/lib/menu";
 import type { ProjectId, ThreadFolder } from "@/lib/protocol";
 import type { AgentState } from "@/store/agents";
 import { threadFolderDrag } from "./folder-drag";
-import { folderPaths } from "./folders";
-import { deleteFolder, moveThreadToFolder, newFolder, startRenaming, useFolders } from "./folders-store";
+import { folderMoveTargets, folderPaths, siblingMove } from "./folders";
+import { deleteFolder, moveFolder, moveThreadToFolder, newFolder, startRenaming, useFolders } from "./folders-store";
 
 export function folderMenu(projectId: ProjectId, folder: ThreadFolder): MenuGroup[] {
+  const folders = useFolders.getState().byProject[projectId] ?? [];
+  const up = siblingMove(folders, folder.id, -1);
+  const down = siblingMove(folders, folder.id, 1);
+  const targets = folderMoveTargets(folders, folder.id);
   return [
     [
       { label: "Rename", icon: Pencil, onSelect: () => startRenaming(folder.id) },
       { label: "New subfolder", icon: FolderPlus, onSelect: () => void newFolder(projectId, folder.id) },
+    ],
+    [
+      { label: "Move up", icon: ArrowUp, disabled: !up, onSelect: () => up && void moveFolder(projectId, folder.id, up.parentId, up.index) },
+      { label: "Move down", icon: ArrowDown, disabled: !down, onSelect: () => down && void moveFolder(projectId, folder.id, down.parentId, down.index) },
+      targets.length > 0 && {
+        label: "Move to",
+        icon: FolderInput,
+        submenu: targets.map((t) => ({
+          label: t.path,
+          // Last among its new siblings.
+          onSelect: () => void moveFolder(projectId, folder.id, t.parentId, folders.filter((f) => f.parentId === t.parentId).length),
+        })),
+      },
     ],
     [{ label: "Delete folder", icon: Trash2, destructive: true, onSelect: () => void deleteFolder(projectId, folder.id) }],
   ];

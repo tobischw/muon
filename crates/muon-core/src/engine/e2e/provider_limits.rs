@@ -10,6 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{Recorder, bundled_extensions, is_idle, reply, use_model};
 use crate::engine::Engine;
+use crate::engine::NewThread;
 use crate::protocol::{AgentOptions, Balance, Effort, PermissionMode, RateLimit};
 use crate::provider::{
     ModelRequest, ModelResponse, Provider, ProviderError, StopReason, StreamEvent,
@@ -88,7 +89,7 @@ async fn replies_report_rate_limits_and_credit() {
         mode: PermissionMode::FullAuto,
     };
     let thread = engine
-        .create_thread(&project.id, "Hello", options)
+        .create_thread(NewThread::new(&project.id, "Hello", options))
         .await
         .unwrap();
     recorder

@@ -1,6 +1,7 @@
 import { ShieldCheck, ShieldQuestion, ShieldX } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { ExternalAskCard } from "@/features/external/ExternalAskCard";
 import { api } from "@/lib/api";
 import type { AgentId, AgentOptions, PermissionDecision, PermissionRequest } from "@/lib/protocol";
 
@@ -20,6 +21,10 @@ interface PermissionCardProps {
 }
 
 export function PermissionCard({ agentId, options, request, decision, pending }: PermissionCardProps) {
+  // Asking an external agent is its own trust decision (docs/external-agents.md §9).
+  if (request.externalAsk) {
+    return <ExternalAskCard request={request} ask={request.externalAsk} decision={decision} pending={pending} />;
+  }
   if (!pending) {
     const Icon = decision === "deny" ? ShieldX : ShieldCheck;
     return (
@@ -46,7 +51,7 @@ export function PermissionCard({ agentId, options, request, decision, pending }:
   };
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border border-status-waiting/60 bg-status-waiting/5 p-3">
+    <div className="flex flex-col gap-3 rounded-lg border p-3">
       <div className="flex items-start gap-2.5">
         <ShieldQuestion className="mt-0.5 size-4 shrink-0 text-status-waiting" />
         <div className="min-w-0">

@@ -1,7 +1,7 @@
 // Pure text for what a provider said about the room that is left: credit and rate limits.
 import type { Balance, ProviderLimits, RateLimit } from "@/lib/protocol";
 import { formatDuration } from "@/features/agents/format";
-import { formatTokens } from "./model";
+import { formatTokens } from "@/lib/format";
 
 /** 14.5 → "$14.50". */
 export function formatUsd(amount: number): string {

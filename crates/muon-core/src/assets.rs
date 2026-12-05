@@ -8,6 +8,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use regex::Regex;
 
+use crate::attachments::image_media_type;
 use crate::tools::Roots;
 
 /// Largest image previewed in the UI.
@@ -27,20 +28,31 @@ pub fn preview_mime(path: &Path) -> Option<&'static str> {
     }
 }
 
-/// MIME type for images the model can see (SVG is text to the model).
+/// MIME type for images the model can see (SVG is text to the model): files
+/// named as one, typed by their bytes. A wrong type would stay in the
+/// append-only history and fail every later request.
 pub fn model_mime(path: &Path) -> Option<&'static str> {
-    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-        "png" => Some("image/png"),
-        "jpg" | "jpeg" => Some("image/jpeg"),
-        "gif" => Some("image/gif"),
-        "webp" => Some("image/webp"),
-        _ => None,
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    if !matches!(extension.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp") {
+        return None;
     }
+    let mut head = [0u8; 12];
+    let read = std::fs::File::open(path)
+        .and_then(|mut file| std::io::Read::read(&mut file, &mut head))
+        .ok()?;
+    image_media_type(&head[..read])
 }
 
-/// Base64 contents of an image for the model, if it isn't too large.
+/// Base64 contents of an image for the model, if it is one (by its bytes)
+/// and isn't too large.
 pub async fn read_for_model(path: &Path) -> Option<String> {
-    read_base64(path, MAX_MODEL_IMAGE_BYTES).await
+    let size = tokio::fs::metadata(path).await.ok()?.len();
+    if size > MAX_MODEL_IMAGE_BYTES {
+        return None;
+    }
+    let bytes = tokio::fs::read(path).await.ok()?;
+    image_media_type(&bytes)?;
+    Some(STANDARD.encode(bytes))
 }
 
 pub async fn data_url(path: &Path) -> Option<String> {
@@ -88,6 +100,20 @@ pub fn produced_images(text: &str, roots: &Roots, since: SystemTime) -> Vec<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn image_types_come_from_the_bytes_not_the_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let jpeg = dir.path().join("really-a-jpeg.png");
+        std::fs::write(&jpeg, b"\xff\xd8\xff\xe0 rest of a jpeg").unwrap();
+        assert_eq!(model_mime(&jpeg), Some("image/jpeg"));
+        let text = dir.path().join("notes.png");
+        std::fs::write(&text, b"not an image").unwrap();
+        assert_eq!(model_mime(&text), None);
+        assert_eq!(read_for_model(&text).await, None);
+        assert!(read_for_model(&jpeg).await.is_some());
+        assert_eq!(model_mime(&dir.path().join("missing.png")), None);
+    }
 
     #[test]
     fn finds_fresh_images_mentioned_in_output() {

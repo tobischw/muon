@@ -1,6 +1,6 @@
 import type { ProviderLimits } from "@/lib/protocol";
 import { useNow } from "@/hooks/use-now";
-import { formatRelative } from "@/features/artifacts/format";
+import { formatRelative } from "@/lib/format";
 import { balanceText, hasPendingReset, rateLimitText, resetText } from "./limits";
 
 /** Credit and rate limits, as the provider last reported them. */

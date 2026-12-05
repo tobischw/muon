@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 
 use super::agent::UserMessage;
-use super::{Engine, FirstMessage, Workspace, new_id, slugify, title_from};
+use super::{Engine, FirstMessage, InPlace, Workspace, new_id, slugify, title_from};
 use crate::git;
 use crate::preferences::{Prefs, keys};
 use crate::protocol::{AgentOptions, NewProject, ProjectContext, now_ms};
@@ -47,6 +47,7 @@ impl Engine {
                 cwd: path.clone(),
                 branch: Some("main".into()),
                 base_sha: Some(base),
+                in_place: None,
             },
             Err(e) => {
                 tracing::warn!("couldn't initialize git in {}: {e:#}", path.display());
@@ -54,6 +55,7 @@ impl Engine {
                     cwd: path.clone(),
                     branch: None,
                     base_sha: None,
+                    in_place: Some(InPlace::NotGit),
                 }
             }
         };

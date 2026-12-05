@@ -3,6 +3,8 @@ import type { Capability, ExtensionSummary, MarketplaceEntry, MarketplaceSourceS
 import {
   addedCapabilities,
   capabilityHeadline,
+  devConsentKey,
+  devLinksAwaitingConsent,
   extensionState,
   filterInstalled,
   groupCapabilities,
@@ -44,10 +46,24 @@ function summary(overrides: Partial<ExtensionSummary> = {}): ExtensionSummary {
     runtimeProblems: [],
     update: null,
     reloadedAt: null,
+    pendingPermissions: [],
     contributes: [],
     ...overrides,
   };
 }
+
+describe("devLinksAwaitingConsent", () => {
+  it("asks about a dev folder's unapproved capabilities once per set", () => {
+    const dev = summary({ id: "acme.dev", source: { kind: "dev", path: "/src/dev" }, pendingPermissions: ["shell"] });
+    const approved = summary({ id: "acme.ok", source: { kind: "dev", path: "/src/ok" } });
+    const installed = summary({ pendingPermissions: ["shell"] });
+    expect(devLinksAwaitingConsent([dev, approved, installed], new Set()).map((e) => e.id)).toEqual(["acme.dev"]);
+    const asked = new Set([devConsentKey(dev)]);
+    expect(devLinksAwaitingConsent([dev], asked)).toEqual([]);
+    const more = { ...dev, pendingPermissions: ["shell", "mcp:fetch"] };
+    expect(devLinksAwaitingConsent([more], asked).map((e) => e.id)).toEqual(["acme.dev"]);
+  });
+});
 
 describe("groupCapabilities", () => {
   it("groups by risk, highest first, leaving out empty groups", () => {
@@ -151,6 +167,7 @@ describe("marketplace", () => {
     featured: false,
     permissions: [],
     contributes: {},
+    rating: null,
     ...overrides,
   });
 

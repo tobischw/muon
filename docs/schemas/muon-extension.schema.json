@@ -135,7 +135,11 @@
             "env": { "type": "object", "additionalProperties": { "type": "string" } },
             "requires": { "description": "Binaries that must be on PATH.", "type": "array", "items": { "type": "string" } },
             "readOnlyTools": { "type": "array", "items": { "type": "string" } },
-            "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 600, "default": 120 }
+            "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 600, "default": 120 },
+            "unlessProviderTool": {
+              "description": "Leave the server out of threads whose model has this provider tool natively.",
+              "$ref": "#/$defs/providerToolName"
+            }
           }
         },
         {
@@ -147,7 +151,31 @@
             "url": { "type": "string", "pattern": "^https?://" },
             "headers": { "type": "object", "additionalProperties": { "type": "string" } },
             "readOnlyTools": { "type": "array", "items": { "type": "string" } },
-            "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 600, "default": 120 }
+            "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 600, "default": 120 },
+            "unlessProviderTool": {
+              "description": "Leave the server out of threads whose model has this provider tool natively.",
+              "$ref": "#/$defs/providerToolName"
+            }
+          }
+        }
+      ]
+    },
+    "providerToolName": {
+      "description": "A tool the model provider runs itself; each provider file maps it to its native tool (docs/providers.md, serverTools).",
+      "enum": ["webSearch", "webFetch"]
+    },
+    "providerTool": {
+      "oneOf": [
+        { "$ref": "#/$defs/providerToolName" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name"],
+          "properties": {
+            "name": { "$ref": "#/$defs/providerToolName" },
+            "maxUses": { "description": "Key of the extension's own integer setting: uses per turn.", "type": "string" },
+            "allowedDomains": { "description": "Key of the extension's own stringList setting: only these sites.", "type": "string" },
+            "blockedDomains": { "description": "Key of the extension's own stringList setting: never these sites.", "type": "string" }
           }
         }
       ]
@@ -173,6 +201,11 @@
         "auth": { "$ref": "#/$defs/externalAgentAuth" },
         "share": { "enum": ["full", "sinceLastMention"], "default": "full" },
         "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 1800, "default": 300 },
+        "agentInitiated": {
+          "description": "May the thread's agent ask it on its own with ask_external_agent (docs/external-agents.md §9). The user's choice in a project wins.",
+          "enum": ["ask", "allow", "never"],
+          "default": "ask"
+        },
         "files": {
           "description": "The default file access (docs/external-agents.md §8). The user's own choices in a project win.",
           "type": "object",
@@ -286,7 +319,7 @@
             "required": ["type", "command"],
             "properties": {
               "type": { "const": "command" },
-              "command": { "type": "string", "minLength": 1 },
+              "command": { "description": "Shell text, never substituted. Use \"$MUON_EXTENSION_PATH\" and \"$MUON_SETTING_<KEY>\" environment variables, not ${extensionPath} or ${setting:…}.", "type": "string", "minLength": 1 },
               "timeout": { "description": "Seconds.", "type": "integer", "minimum": 1, "maximum": 600, "default": 60 }
             }
           }
@@ -336,6 +369,11 @@
           "type": "object",
           "propertyNames": { "pattern": "^[a-zA-Z0-9_-]{1,32}$" },
           "additionalProperties": { "$ref": "#/$defs/mcpServer" }
+        },
+        "providerTools": {
+          "description": "Tools the model provider runs itself, such as web search.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/providerTool" }
         },
         "commands": { "type": "array", "items": { "$ref": "#/$defs/command" } },
         "settings": { "type": "array", "items": { "$ref": "#/$defs/setting" } },
@@ -434,6 +472,20 @@
             "additionalProperties": false,
             "required": ["command"],
             "properties": { "command": { "type": "string" }, "icon": { "$ref": "#/$defs/lucideIcon" } }
+          }
+        },
+        "taskListActions": {
+          "description": "Buttons next to an agent's task list, above its composer. Each runs a `panel` command (the panel opens with params `{ agentId }`) or a `code` command (args `{ agentId }`) for that agent. Muon shows the first one per extension.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["command"],
+            "properties": {
+              "command": { "type": "string" },
+              "title": { "type": "string", "minLength": 1, "description": "The button's text; defaults to the command's title." },
+              "icon": { "$ref": "#/$defs/lucideIcon" }
+            }
           }
         },
         "statusItems": {

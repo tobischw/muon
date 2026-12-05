@@ -1,7 +1,7 @@
 //! The effective set: what the active extensions contribute in one project,
 //! merged by the precedence rules in §9 and with variables substituted.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -9,27 +9,31 @@ use super::contributions;
 use super::external_agents::{self, ExternalAgentSpec};
 use super::manifest::Manifest;
 use super::registry::Extension;
-use super::subst::Vars;
+use super::subst::{self, Vars};
 use super::validate::Package;
 use crate::hooks::{self, HookAction, HookOrigin, HookSpec};
 use crate::mcp::{self, ServerOrigin, ServerSpec, ServerTransport};
-use crate::preferences::{Additions, Prefs, keys};
+use crate::preferences::{Prefs, keys};
 use crate::prompt::Role;
-use crate::protocol::{InstructionRole, PresetContribution, SettingSpec, UiContributions};
+use crate::protocol::{InstructionRole, PresetContribution, UiContributions};
+use crate::provider::ServerToolRequest;
 
 /// All enabled extensions' instructions together, at most (§5).
 pub const MAX_TOTAL_INSTRUCTION_BYTES: usize = 32 * 1024;
 
 /// What the active extensions contribute, already validated, merged and
-/// with `${setting:}`, `${env:}` and `${extensionPath}` substituted.
+/// with `${setting:}`, `${env:}` and `${extensionPath}` substituted where
+/// the text is data (never in hook command lines; see `subst`).
 #[derive(Debug, Default)]
 pub struct EffectiveSet {
     skills_roots: Vec<ExtensionSkillRoot>,
     instructions: Vec<ExtensionInstruction>,
     writing_style: Option<String>,
-    additions: Additions,
     providers: Vec<ExtensionProvider>,
     mcp_servers: Vec<ServerSpec>,
+    /// Servers left out of threads whose model has this provider tool.
+    mcp_servers_unless: HashMap<String, String>,
+    provider_tools: Vec<ExtensionProviderTool>,
     hooks: Vec<HookSpec>,
     presets: Vec<ExtensionPreset>,
     external_agents: Vec<ExternalAgentSpec>,
@@ -50,7 +54,7 @@ impl EffectiveSet {
         let role = match role {
             Role::Thread => Some(InstructionRole::Thread),
             Role::Subagent => Some(InstructionRole::Subagent),
-            Role::Context => None,
+            Role::Context | Role::Scout => None,
         };
         self.instructions
             .iter()
@@ -62,15 +66,6 @@ impl EffectiveSet {
         self.writing_style.as_deref()
     }
 
-    /// Settings declared by active extensions, to extend the core registry.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "for the host API's settings calls (WP-E)")
-    )]
-    pub fn settings(&self) -> &[SettingSpec] {
-        &self.additions.settings
-    }
-
     /// Provider definitions, by extension id. The user's own files override them.
     pub fn providers(&self) -> &[ExtensionProvider] {
         &self.providers
@@ -78,6 +73,17 @@ impl EffectiveSet {
 
     pub fn mcp_servers(&self) -> &[ServerSpec] {
         &self.mcp_servers
+    }
+
+    /// The provider tool (e.g. `webFetch`) that makes the server `name`
+    /// unneeded: threads whose model has it natively don't get the server.
+    pub fn mcp_server_unless(&self, name: &str) -> Option<&str> {
+        self.mcp_servers_unless.get(name).map(String::as_str)
+    }
+
+    /// Provider tools to turn on (web search), each once, by extension id.
+    pub fn provider_tools(&self) -> &[ExtensionProviderTool] {
+        &self.provider_tools
     }
 
     /// Command hooks from manifests, in install order (bundled first). Code
@@ -139,6 +145,14 @@ pub struct ExtensionProvider {
     pub json: String,
 }
 
+/// A provider tool an active extension turns on, with its options read
+/// from the extension's settings.
+#[derive(Debug, Clone)]
+pub struct ExtensionProviderTool {
+    pub extension_id: String,
+    pub request: ServerToolRequest,
+}
+
 #[derive(Debug, Clone)]
 pub struct ExtensionPreset {
     pub extension_id: String,
@@ -146,12 +160,7 @@ pub struct ExtensionPreset {
 }
 
 /// The effective set of `active` extensions (in install order) under `prefs`.
-pub fn build(
-    active: &[&Extension],
-    prefs: &Prefs,
-    additions: Additions,
-    generation: u64,
-) -> EffectiveSet {
+pub fn build(active: &[&Extension], prefs: &Prefs, generation: u64) -> EffectiveSet {
     let mut by_id: Vec<(&Extension, &Package)> = active
         .iter()
         .filter_map(|e| Some((*e, e.usable()?)))
@@ -160,7 +169,6 @@ pub fn build(
     by_id.sort_by(|(a, _), (b, _)| a.id.cmp(&b.id));
     let mut set = EffectiveSet {
         writing_style: chosen_style(&by_id, prefs),
-        additions,
         ..EffectiveSet::default()
     };
     set.ui.generation = generation;
@@ -172,8 +180,24 @@ pub fn build(
             extension_path: &package.dir,
         };
         set.providers.extend(providers(ext, package, &vars));
-        set.mcp_servers
-            .extend(mcp_servers(package, &vars, &set.mcp_servers));
+        for (server, unless) in mcp_servers(package, &vars, &set.mcp_servers) {
+            if let Some(tool) = unless {
+                set.mcp_servers_unless.insert(server.name.clone(), tool);
+            }
+            set.mcp_servers.push(server);
+        }
+        for request in provider_tools(&package.manifest, prefs) {
+            if !set
+                .provider_tools
+                .iter()
+                .any(|t| t.request.name == request.name)
+            {
+                set.provider_tools.push(ExtensionProviderTool {
+                    extension_id: ext.id.clone(),
+                    request,
+                });
+            }
+        }
         set.presets.extend(
             contributions::presets(&package.manifest)
                 .into_iter()
@@ -285,8 +309,51 @@ fn providers(ext: &Extension, package: &Package, vars: &Vars) -> Vec<ExtensionPr
         .collect()
 }
 
+/// The known provider tools `m` asks for, with options from its settings
+/// (the user's value, else the setting's default).
+fn provider_tools(m: &Manifest, prefs: &Prefs) -> Vec<ServerToolRequest> {
+    let setting = |key: Option<&String>| -> Option<&serde_json::Value> {
+        let key = key?;
+        prefs.values().get(key).or_else(|| {
+            let decl = m.contributes.settings.iter().find(|s| &s.key == key)?;
+            Some(&decl.default)
+        })
+    };
+    let strings = |value: Option<&serde_json::Value>| -> Vec<String> {
+        value
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|v| Some(v.as_str()?.trim().to_owned()))
+            .filter(|v| !v.is_empty())
+            .collect()
+    };
+    m.contributes
+        .provider_tools
+        .iter()
+        .filter(|decl| crate::provider::SERVER_TOOL_NAMES.contains(&decl.name()))
+        .map(|decl| {
+            let options = decl.options();
+            ServerToolRequest {
+                name: decl.name().to_owned(),
+                max_uses: setting(options.and_then(|o| o.max_uses.as_ref()))
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok())
+                    .filter(|n| *n > 0),
+                allowed_domains: strings(setting(options.and_then(|o| o.allowed_domains.as_ref()))),
+                blocked_domains: strings(setting(options.and_then(|o| o.blocked_domains.as_ref()))),
+            }
+        })
+        .collect()
+}
+
 /// A server key another extension already took becomes `<extName>_<server>`.
-fn mcp_servers(package: &Package, vars: &Vars, taken: &[ServerSpec]) -> Vec<ServerSpec> {
+/// Each server comes with the provider tool that makes it unneeded, if any.
+fn mcp_servers(
+    package: &Package,
+    vars: &Vars,
+    taken: &[ServerSpec],
+) -> Vec<(ServerSpec, Option<String>)> {
     let m = &package.manifest;
     let taken: HashSet<&str> = taken.iter().map(|s| s.name.as_str()).collect();
     m.contributes
@@ -319,7 +386,7 @@ fn mcp_servers(package: &Package, vars: &Vars, taken: &[ServerSpec]) -> Vec<Serv
                     requires: decl.requires.clone(),
                 }
             };
-            ServerSpec {
+            let spec = ServerSpec {
                 name,
                 origin: ServerOrigin::Extension(m.id.clone()),
                 transport,
@@ -328,25 +395,38 @@ fn mcp_servers(package: &Package, vars: &Vars, taken: &[ServerSpec]) -> Vec<Serv
                     .timeout_seconds
                     .map_or(mcp::DEFAULT_TIMEOUT, Duration::from_secs)
                     .min(mcp::MAX_TIMEOUT),
-            }
+            };
+            (spec, decl.unless_provider_tool.clone())
         })
         .collect()
 }
 
+/// Command lines are shell text, so they're never substituted: the
+/// extension's settings and folder reach them as environment variables.
 fn hook_specs(m: &Manifest, vars: &Vars) -> Vec<HookSpec> {
+    let env = subst::shell_env(
+        m.contributes
+            .settings
+            .iter()
+            .map(|s| (s.key.as_str(), &s.default)),
+        vars.settings,
+        vars.extension_path,
+    );
     m.contributes
         .hooks
         .iter()
         .flat_map(|(event, groups)| {
+            let env = &env;
             groups.iter().flat_map(move |group| {
                 group.hooks.iter().map(move |hook| HookSpec {
                     event: *event,
                     matcher: group.matcher.clone().filter(|m| !m.is_empty()),
                     origin: HookOrigin::Extension(m.id.clone()),
                     action: HookAction::Command {
-                        command: vars.apply(&hook.command),
+                        command: hook.command.clone(),
                     },
                     extension_dir: Some(vars.extension_path.to_path_buf()),
+                    env: env.clone(),
                     timeout: hook
                         .timeout
                         .map_or(hooks::DEFAULT_TIMEOUT, Duration::from_secs)
@@ -362,6 +442,8 @@ fn add_ui(ui: &mut UiContributions, ext: &Extension, package: &Package) {
     let commands = contributions::commands(m);
     ui.composer_actions
         .extend(contributions::composer_actions(m, &commands));
+    ui.task_list_actions
+        .extend(contributions::task_list_actions(m, &commands));
     ui.commands.extend(commands);
     ui.themes.extend(contributions::themes(m));
     ui.editor_themes

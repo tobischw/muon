@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use super::Engine;
+use super::{Engine, NewMessage, NewThread};
 use crate::engine::EventSink;
 use crate::protocol::{
     AgentEvent, AgentKind, AgentOptions, AgentStatus, Effort, Envelope, Outcome,
@@ -22,15 +22,22 @@ use crate::provider::{
 mod commands;
 mod compaction;
 mod context_refresh;
+mod deletion;
+mod efficient_reads;
 mod extensions;
 mod external;
 mod file_focus;
 mod hooks;
 mod mcp;
+mod network_retries;
+mod notes;
 mod processes;
 mod project_model;
 mod provider_limits;
+mod schedule;
 mod smart_models;
+mod web_search;
+mod workspaces;
 
 /// The extensions the app ships, the built-in providers among them.
 fn bundled_extensions() -> std::path::PathBuf {
@@ -49,7 +56,9 @@ fn use_model_with_titles(engine: &Engine, model: Arc<dyn Provider>) {
     *providers = Arc::new(providers.with_provider("anthropic", model));
 }
 
-/// Answers title calls with nothing (which keeps the fallback title), and passes the rest on.
+/// Answers the background side calls (thread titles and auto-grouping into folders) with
+/// nothing, which keeps the fallback title and leaves threads where they are; passes the rest on.
+/// Both are on by default, so scripted models would otherwise see them.
 struct SkipsTitles(Arc<dyn Provider>);
 
 #[async_trait]
@@ -60,7 +69,7 @@ impl Provider for SkipsTitles {
         on_event: &mut (dyn FnMut(StreamEvent) + Send),
         cancel: &CancellationToken,
     ) -> Result<ModelResponse, ProviderError> {
-        if request.system == super::titles::SYSTEM {
+        if request.system == super::titles::SYSTEM || request.system == super::auto_group::SYSTEM {
             return Ok(ModelResponse {
                 content: Vec::new(),
                 stop_reason: StopReason::EndTurn,
@@ -237,7 +246,7 @@ async fn thread_delegates_edits_asks_and_forks() {
         mode: PermissionMode::AutoEdit,
     };
     let thread = engine
-        .create_thread(&project.id, "Build the feature", options)
+        .create_thread(NewThread::new(&project.id, "Build the feature", options))
         .await
         .unwrap();
 
@@ -490,7 +499,7 @@ async fn context_agent_builds_the_document_threads_start_with() {
         mode: PermissionMode::FullAuto,
     };
     let thread = engine
-        .create_thread(&project.id, "Add a feature", options)
+        .create_thread(NewThread::new(&project.id, "Add a feature", options))
         .await
         .unwrap();
     recorder
@@ -642,7 +651,7 @@ async fn subagents_nest_up_to_the_depth_limit() {
         mode: PermissionMode::FullAuto,
     };
     let thread = engine
-        .create_thread(&project.id, "Do a big job", options)
+        .create_thread(NewThread::new(&project.id, "Do a big job", options))
         .await
         .unwrap();
     recorder
@@ -719,7 +728,7 @@ async fn done_threads_free_their_worktree_and_come_back() {
         mode: PermissionMode::FullAuto,
     };
     let thread = engine
-        .create_thread(&project.id, "Tidy up", options)
+        .create_thread(NewThread::new(&project.id, "Tidy up", options))
         .await
         .unwrap();
     let idle = |n: usize| {
@@ -770,8 +779,7 @@ async fn done_threads_free_their_worktree_and_come_back() {
     engine
         .send_message(
             &thread,
-            "One more thing",
-            crate::protocol::MessageMode::Steer,
+            NewMessage::new("One more thing", crate::protocol::MessageMode::Steer),
         )
         .unwrap();
     idle(2).await;
@@ -952,7 +960,11 @@ async fn a_failed_subagent_is_resumed_not_replaced() {
         mode: PermissionMode::FullAuto,
     };
     let thread = engine
-        .create_thread(&project.id, "Map the API with help", options)
+        .create_thread(NewThread::new(
+            &project.id,
+            "Map the API with help",
+            options,
+        ))
         .await
         .unwrap();
     recorder
@@ -1076,7 +1088,7 @@ async fn agents_wait_for_answers_to_their_questions() {
         mode: PermissionMode::FullAuto,
     };
     let thread = engine
-        .create_thread(&project.id, "Set up storage", options)
+        .create_thread(NewThread::new(&project.id, "Set up storage", options))
         .await
         .unwrap();
 
@@ -1222,7 +1234,7 @@ async fn chatting_with_a_finished_subagent_tells_its_parent() {
         mode: PermissionMode::FullAuto,
     };
     let thread = engine
-        .create_thread(&project.id, "Research the docs", options)
+        .create_thread(NewThread::new(&project.id, "Research the docs", options))
         .await
         .unwrap();
     let sub = recorder
@@ -1246,8 +1258,10 @@ async fn chatting_with_a_finished_subagent_tells_its_parent() {
     engine
         .send_message(
             &sub,
-            "What about the v2 API?",
-            crate::protocol::MessageMode::Steer,
+            NewMessage::new(
+                "What about the v2 API?",
+                crate::protocol::MessageMode::Steer,
+            ),
         )
         .unwrap();
     recorder
@@ -1258,7 +1272,10 @@ async fn chatting_with_a_finished_subagent_tells_its_parent() {
 
     // The parent hears about it at its next step.
     engine
-        .send_message(&thread, "Wrap up", crate::protocol::MessageMode::Steer)
+        .send_message(
+            &thread,
+            NewMessage::new("Wrap up", crate::protocol::MessageMode::Steer),
+        )
         .unwrap();
     for _ in 0..500 {
         if model.thread_requests.lock().unwrap().len() >= 3 {
@@ -1348,7 +1365,7 @@ async fn messages_sent_mid_turn_steer_queue_or_are_withdrawn() {
         mode: PermissionMode::FullAuto,
     };
     let thread = engine
-        .create_thread(&project.id, "Start", options)
+        .create_thread(NewThread::new(&project.id, "Start", options))
         .await
         .unwrap();
     recorder
@@ -1359,13 +1376,16 @@ async fn messages_sent_mid_turn_steer_queue_or_are_withdrawn() {
         .await;
 
     engine
-        .send_message(&thread, "Use tabs", MessageMode::Steer)
+        .send_message(&thread, NewMessage::new("Use tabs", MessageMode::Steer))
         .unwrap();
     engine
-        .send_message(&thread, "Then write docs", MessageMode::Queue)
+        .send_message(
+            &thread,
+            NewMessage::new("Then write docs", MessageMode::Queue),
+        )
         .unwrap();
     engine
-        .send_message(&thread, "Never mind", MessageMode::Queue)
+        .send_message(&thread, NewMessage::new("Never mind", MessageMode::Queue))
         .unwrap();
     // Events reach the recorder on a delivery thread; wait for this one rather than reading
     // whatever has arrived so far.
@@ -1468,7 +1488,7 @@ async fn deleting_a_thread_removes_its_branch_worktree_and_history() {
         mode: PermissionMode::FullAuto,
     };
     let thread = engine
-        .create_thread(&project.id, "Scratch work", options)
+        .create_thread(NewThread::new(&project.id, "Scratch work", options))
         .await
         .unwrap();
     recorder
@@ -1559,7 +1579,11 @@ async fn building_defaults_reach_agents_unless_turned_off() {
             mode: PermissionMode::FullAuto,
         };
         let thread = engine
-            .create_thread(&project.id, "Build me a form for emailing", options)
+            .create_thread(NewThread::new(
+                &project.id,
+                "Build me a form for emailing",
+                options,
+            ))
             .await
             .unwrap();
         recorder
@@ -1663,7 +1687,7 @@ async fn widget_thread(
         mode,
     };
     let thread = engine
-        .create_thread(&project.id, "Show a widget", options)
+        .create_thread(NewThread::new(&project.id, "Show a widget", options))
         .await
         .unwrap();
     (repo, home, engine, recorder, thread)
@@ -1740,7 +1764,12 @@ async fn agents_wait_for_widgets_to_be_submitted() {
     let mut values = serde_json::Map::new();
     values.insert("count".into(), json!(7));
     engine.submit_widget(&thread, &widget.id, values).unwrap();
-    let notes = engine.inner.take_notes(&thread);
+    let notes = engine
+        .inner
+        .notes
+        .waiting()
+        .remove(&thread)
+        .unwrap_or_default();
     assert!(
         notes.len() == 1 && notes[0].contains("\"count\": 7"),
         "{notes:?}"
@@ -1895,7 +1924,10 @@ async fn attached_files_reach_the_model_and_are_saved_as_artifacts() {
         model_image: None,
     };
     let thread = engine
-        .create_thread_with_attachments(&project.id, "Use these", &[image, notes], options)
+        .create_thread(NewThread {
+            attachments: vec![image, notes],
+            ..NewThread::new(&project.id, "Use these", options)
+        })
         .await
         .unwrap();
     recorder
@@ -1972,7 +2004,13 @@ async fn attached_files_reach_the_model_and_are_saved_as_artifacts() {
         model_image: None,
     };
     engine
-        .send_message_with_attachments(&thread, "", &[pdf], MessageMode::Steer)
+        .send_message(
+            &thread,
+            NewMessage {
+                attachments: vec![pdf],
+                ..NewMessage::new("", MessageMode::Steer)
+            },
+        )
         .unwrap();
     for _ in 0..500 {
         if model.requests.lock().unwrap().len() >= 2 {
@@ -2100,7 +2138,7 @@ async fn agents_plan_tasks_and_hear_about_user_edits() {
         mode: PermissionMode::FullAuto,
     };
     let thread = engine
-        .create_thread(&project.id, "Build it", options)
+        .create_thread(NewThread::new(&project.id, "Build it", options))
         .await
         .unwrap();
     recorder
@@ -2195,7 +2233,7 @@ async fn agents_plan_tasks_and_hear_about_user_edits() {
 
     // It hears about the edit with its next message, and sees its subagent's progress.
     engine
-        .send_message(&thread, "Continue", MessageMode::Steer)
+        .send_message(&thread, NewMessage::new("Continue", MessageMode::Steer))
         .unwrap();
     let listed = recorder
         .wait_for(
@@ -2232,7 +2270,12 @@ async fn agents_plan_tasks_and_hear_about_user_edits() {
     let add: Vec<TaskOp> =
         serde_json::from_value(json!([{"op": "add", "title": "Look again"}])).unwrap();
     engine.edit_tasks(&sub, add).unwrap();
-    let notes = engine.inner.take_notes(&sub);
+    let notes = engine
+        .inner
+        .notes
+        .waiting()
+        .remove(&sub)
+        .unwrap_or_default();
     assert!(
         notes.len() == 1 && notes[0].contains("added task 2 \"Look again\""),
         "{notes:?}"
@@ -2321,7 +2364,7 @@ async fn agents_fold_superseded_steps_without_touching_their_history() {
         mode: PermissionMode::FullAuto,
     };
     let thread = engine
-        .create_thread(&project.id, "Draw the flow", options)
+        .create_thread(NewThread::new(&project.id, "Draw the flow", options))
         .await
         .unwrap();
     recorder
@@ -2464,7 +2507,7 @@ async fn run_thread(model: Arc<ScriptedRun>) -> (Vec<Envelope>, String) {
         mode: PermissionMode::FullAuto,
     };
     let thread = engine
-        .create_thread(&project.id, "Build it", options)
+        .create_thread(NewThread::new(&project.id, "Build it", options))
         .await
         .unwrap();
     recorder
@@ -2729,11 +2772,11 @@ async fn start_titled_thread(engine: &Engine, project: &str) -> String {
         mode: PermissionMode::FullAuto,
     };
     engine
-        .create_thread(
+        .create_thread(NewThread::new(
             project,
             "can you make the mermaid diagrams readable in dark mode? they're black on black",
             options,
-        )
+        ))
         .await
         .unwrap()
 }
@@ -2803,8 +2846,7 @@ async fn threads_are_named_from_their_first_message_and_keep_it() {
     engine
         .send_message(
             &thread,
-            "and the export button",
-            crate::protocol::MessageMode::Queue,
+            NewMessage::new("and the export button", crate::protocol::MessageMode::Queue),
         )
         .unwrap();
     wait_for_turns(&recorder, &thread, 2).await;
@@ -2900,8 +2942,7 @@ async fn a_manual_rename_stops_automatic_titles() {
     engine
         .send_message(
             &thread,
-            "now the export button",
-            crate::protocol::MessageMode::Queue,
+            NewMessage::new("now the export button", crate::protocol::MessageMode::Queue),
         )
         .unwrap();
     wait_for_turns(&recorder, &thread, 2).await;
@@ -2936,8 +2977,7 @@ async fn turning_auto_titles_off_means_no_title_calls() {
     engine
         .send_message(
             &thread,
-            "and the export button",
-            crate::protocol::MessageMode::Queue,
+            NewMessage::new("and the export button", crate::protocol::MessageMode::Queue),
         )
         .unwrap();
     wait_for_turns(&recorder, &thread, 2).await;
@@ -2969,8 +3009,7 @@ async fn turning_auto_titles_off_means_no_title_calls() {
     engine
         .send_message(
             &thread,
-            "and the export button",
-            crate::protocol::MessageMode::Queue,
+            NewMessage::new("and the export button", crate::protocol::MessageMode::Queue),
         )
         .unwrap();
     wait_for_turns(&recorder, &thread, 2).await;
@@ -3013,7 +3052,7 @@ async fn folders_group_threads_and_survive_a_restart() {
         mode: PermissionMode::FullAuto,
     };
     let thread = engine
-        .create_thread(&project.id, "Write docs", options)
+        .create_thread(NewThread::new(&project.id, "Write docs", options))
         .await
         .unwrap();
     recorder
@@ -3153,7 +3192,7 @@ async fn auto_group_organizes_unlocked_threads_and_reuses_folders() {
     let home = tempfile::tempdir().unwrap();
     std::fs::write(
         home.path().join("settings.json"),
-        r#"{ "threads.useWorktrees": false, "context.projectContext": false, "threads.autoTitle": false }"#,
+        r#"{ "threads.useWorktrees": false, "context.projectContext": false, "threads.autoTitle": false, "threads.autoGroup": false }"#,
     )
     .unwrap();
     let recorder = Arc::new(Recorder::default());
@@ -3181,20 +3220,32 @@ async fn auto_group_organizes_unlocked_threads_and_reuses_folders() {
 
     let existing_ui = engine.create_folder(&project.id, "UI", None).unwrap();
     let t_ui = engine
-        .create_thread(&project.id, "Polish sidebar layout", options())
+        .create_thread(NewThread::new(
+            &project.id,
+            "Polish sidebar layout",
+            options(),
+        ))
         .await
         .unwrap();
     wait_for_turns(&recorder, &t_ui, 1).await;
     // Sleep 2ms so created_at ordering is deterministic across platforms.
     tokio::time::sleep(Duration::from_millis(2)).await;
     let t_tests = engine
-        .create_thread(&project.id, "Add unit tests for parser", options())
+        .create_thread(NewThread::new(
+            &project.id,
+            "Add unit tests for parser",
+            options(),
+        ))
         .await
         .unwrap();
     wait_for_turns(&recorder, &t_tests, 1).await;
     tokio::time::sleep(Duration::from_millis(2)).await;
     let t_manual = engine
-        .create_thread(&project.id, "Manual placement thread", options())
+        .create_thread(NewThread::new(
+            &project.id,
+            "Manual placement thread",
+            options(),
+        ))
         .await
         .unwrap();
     wait_for_turns(&recorder, &t_manual, 1).await;
@@ -3309,7 +3360,8 @@ async fn auto_group_setting_files_new_threads_only_when_enabled() {
     let home = tempfile::tempdir().unwrap();
     std::fs::write(
         home.path().join("settings.json"),
-        r#"{ "threads.useWorktrees": false, "context.projectContext": false, "threads.autoTitle": false }"#,
+        // Auto-grouping is on by default; these tests turn it on themselves when they want it.
+        r#"{ "threads.useWorktrees": false, "context.projectContext": false, "threads.autoTitle": false, "threads.autoGroup": false }"#,
     )
     .unwrap();
     let recorder = Arc::new(Recorder::default());
@@ -3331,9 +3383,13 @@ async fn auto_group_setting_files_new_threads_only_when_enabled() {
         mode: PermissionMode::FullAuto,
     };
 
-    // Off by default: no auto-group calls happen on a new thread.
+    // Turned off: no auto-group calls happen on a new thread.
     let first = engine
-        .create_thread(&project.id, "Fix database migrations", options())
+        .create_thread(NewThread::new(
+            &project.id,
+            "Fix database migrations",
+            options(),
+        ))
         .await
         .unwrap();
     wait_for_turns(&recorder, &first, 1).await;
@@ -3345,7 +3401,11 @@ async fn auto_group_setting_files_new_threads_only_when_enabled() {
         .set_preference("threads.autoGroup", Some(json!(true)))
         .unwrap();
     let second = engine
-        .create_thread(&project.id, "Add rate limiting to API", options())
+        .create_thread(NewThread::new(
+            &project.id,
+            "Add rate limiting to API",
+            options(),
+        ))
         .await
         .unwrap();
     recorder

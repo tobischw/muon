@@ -36,6 +36,8 @@ export function toAgentSummary(agent: AgentState, models: readonly ModelInfo[]):
     costUsd: costUsd(agent.usage, pricingOf(models, info.options.model)),
     startedAt: agent.startedAt,
     branch: info.branch,
+    color: info.color,
+    archived: agent.archived,
   };
 }
 
@@ -67,6 +69,8 @@ export function toEventLite(event: AgentEvent, agent: AgentState, models: readon
     case "status":
     case "usage":
     case "configured":
+    case "retitled":
+    case "archived":
       return { type: "status", agent: summary() };
     case "finished":
       return { type: "finished", agent: summary() };

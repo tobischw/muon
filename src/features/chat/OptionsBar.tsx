@@ -1,8 +1,9 @@
 import { Gauge, Shield } from "lucide-react";
 import { ExtensionComposerActions } from "@/features/extensions/contributions/ComposerActions";
 import { ModelName, ModelPicker, SmartModelsToggle } from "@/features/providers";
-import type { AgentOptions, Effort, PermissionMode } from "@/lib/protocol";
+import type { AgentOptions, ContextUsage, Effort, PermissionMode } from "@/lib/protocol";
 import { Choice, Picker, PickerTrigger } from "./ComposerPicker";
+import { ContextMeter } from "./ContextMeter";
 
 const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
 const EFFORT_LABEL: Record<Effort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
@@ -18,14 +19,17 @@ const MODE_HINT: Record<PermissionMode, string> = {
 interface OptionsBarProps {
   options: AgentOptions;
   onChange: (options: AgentOptions) => void;
+  /** How full the agent's context is; the meter is hidden while null. */
+  context?: ContextUsage | null;
 }
 
 /**
- * Model, effort and permission mode for one agent, then any composer buttons extensions add.
+ * Model (with how full its context is), effort and permission mode for one agent, then any
+ * composer buttons extensions add.
  * Sits in the composer's `@container` toolbar: on a narrow one the provider name hides and
  * effort and permissions become icons.
  */
-export function OptionsBar({ options, onChange }: OptionsBarProps) {
+export function OptionsBar({ options, onChange, context = null }: OptionsBarProps) {
   return (
     <div className="flex min-w-0 items-center gap-0.5">
       <ModelPicker value={options.model} onChange={(model) => onChange({ ...options, model })} footer={<SmartModelsToggle />}>
@@ -35,6 +39,7 @@ export function OptionsBar({ options, onChange }: OptionsBarProps) {
           </span>
         </PickerTrigger>
       </ModelPicker>
+      <ContextMeter context={context} />
       <Picker label={EFFORT_LABEL[options.effort]} heading="Effort" icon={Gauge}>
         {EFFORTS.map((e) => (
           <Choice key={e} selected={e === options.effort} onSelect={() => onChange({ ...options, effort: e })}>

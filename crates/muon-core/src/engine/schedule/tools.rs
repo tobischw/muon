@@ -1,0 +1,296 @@
+//! The agent's side: `list_threads` to find the threads the user means, and
+//! `schedule_thread` to propose a thread that starts after them (or at a
+//! time). The user confirms, edits or cancels each proposal in the transcript.
+
+use std::sync::Arc;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+
+use super::{Inner, clock, dependency_ids, pending_in, trigger::DepState};
+use crate::engine::agent::Agent;
+use crate::engine::runner::{PendingCall, finish_call};
+use crate::engine::title_from;
+use crate::protocol::{
+    AgentEvent, AgentStatus, NotificationKind, ScheduleCondition, ScheduleProposal, ToolCall,
+    WaitFor, now_ms,
+};
+use crate::tools::{self, ToolOutput};
+
+pub(crate) const TOOL_NAME: &str = "schedule_thread";
+pub(crate) const LIST_TOOL_NAME: &str = "list_threads";
+
+/// Most threads `list_threads` shows, most recently active first.
+const MAX_LISTED: usize = 40;
+const MAX_SUMMARY_CHARS: usize = 120;
+
+pub(crate) fn definition() -> Value {
+    tools::definition(
+        TOOL_NAME,
+        "Schedule a new thread that starts later: after other threads finish, at a time, or \
+         both. Use it when the user asks for work to happen after other work (\"after the UI \
+         refactor finishes, run a linter audit\") or at a given time, instead of doing it now. \
+         Find the threads with `list_threads` first; waiting for a thread includes its \
+         subagents. The user confirms before it's created. It makes no model calls until it \
+         starts; then it runs `prompt` in its own worktree, built on the branch of the thread it \
+         waited for when exactly one has unmerged work, with each one's final report.",
+        json!({
+            "type": "object",
+            "properties": {
+                "prompt": {"type": "string", "description": "The whole task, as for a new thread: it won't see this conversation"},
+                "title": {"type": "string", "description": "A 2-5 word name, e.g. \"Linter audit\""},
+                "after_threads": {"type": "array", "items": {"type": "string"}, "description": "Ids of threads (from list_threads) to wait for"},
+                "wait_for": {"type": "string", "enum": ["all", "any"], "description": "Start when all of them are done (default) or the first one is"},
+                "at": {"type": "string", "description": "A time to start at, e.g. \"2026-12-05T18:00\" (the user's local time) or with an offset"}
+            },
+            "required": ["prompt"]
+        }),
+    )
+}
+
+pub(crate) fn list_definition() -> Value {
+    tools::definition(
+        LIST_TOOL_NAME,
+        "List this project's threads, most recently active first: id, title, status (running, \
+         done, failed, stopped, scheduled), last activity and the start of their last answer. \
+         Use it to find the threads the user means, e.g. before `schedule_thread`.",
+        json!({ "type": "object", "properties": {} }),
+    )
+}
+
+#[derive(Deserialize)]
+struct ScheduleInput {
+    prompt: String,
+    title: Option<String>,
+    #[serde(default)]
+    after_threads: Vec<String>,
+    wait_for: Option<String>,
+    at: Option<String>,
+}
+
+pub(crate) async fn run(
+    inner: &Arc<Inner>,
+    agent: &Arc<Agent>,
+    call: &PendingCall,
+    cancel: &CancellationToken,
+) -> ToolOutput {
+    let (title, prompt, trigger) = match parse(inner, agent, call.input.clone()) {
+        Ok(parsed) => parsed,
+        Err(error) => return error,
+    };
+    let tool_call = ToolCall {
+        id: call.id.clone(),
+        name: TOOL_NAME.into(),
+        title: format!("Schedule: {title}"),
+        detail: None,
+        child_agent_id: None,
+    };
+    agent.emit(&inner.emitter, AgentEvent::ToolStarted { call: tool_call });
+
+    let project = match inner.project(&agent.info.project_id) {
+        Ok(project) => project,
+        Err(e) => return ToolOutput::error(e.to_string()),
+    };
+    let base = inner.planned_base(&project, &trigger).await;
+    let (proposal, answer) = inner.propose(agent, |id| ScheduleProposal {
+        id,
+        title: title.clone(),
+        prompt,
+        trigger,
+        base,
+    });
+    let proposal_id = proposal.id.clone();
+    agent.emit(&inner.emitter, AgentEvent::ScheduleProposed { proposal });
+    let activity = format!("Confirm schedule: {title}");
+    agent.set_status(&inner.emitter, AgentStatus::Waiting, Some(activity.clone()));
+    inner.notify_hooks(agent, NotificationKind::Waiting, &activity);
+
+    let thread = tokio::select! {
+        answer = answer => answer.unwrap_or(None),
+        _ = cancel.cancelled() => {
+            inner.withdraw_proposal(agent, &proposal_id);
+            None
+        }
+    };
+    let output = match (thread, cancel.is_cancelled()) {
+        (_, true) => ToolOutput::error("Cancelled."),
+        (Some(thread), false) => {
+            let title = inner.agent(&thread).map(|t| t.title()).unwrap_or(title);
+            ToolOutput::ok(
+                format!(
+                    "The user confirmed. Scheduled thread {thread} “{title}”; it starts on its own \
+                     when its trigger is met. Don't do its task yourself."
+                ),
+                "scheduled",
+            )
+        }
+        (None, false) => ToolOutput::ok(
+            "The user cancelled this schedule. Don't schedule it again unless they ask.",
+            "cancelled",
+        ),
+    };
+    finish_call(inner, agent, &call.id, &output);
+    if !cancel.is_cancelled() {
+        agent.report_running(&inner.emitter);
+    }
+    output
+}
+
+/// The proposal's title, prompt and trigger, checked. The error is a ready-made tool result.
+#[allow(clippy::result_large_err)]
+fn parse(
+    inner: &Inner,
+    agent: &Agent,
+    input: Value,
+) -> Result<(String, String, Vec<ScheduleCondition>), ToolOutput> {
+    let input: ScheduleInput = tools::parse_input(input)?;
+    if input.prompt.trim().is_empty() {
+        return Err(ToolOutput::error("`prompt` is empty."));
+    }
+    let mut trigger = Vec::new();
+    if !input.after_threads.is_empty() {
+        let when = match input.wait_for.as_deref() {
+            None | Some("all") => WaitFor::AllDone,
+            Some("any") => WaitFor::AnyDone,
+            Some(other) => {
+                return Err(ToolOutput::error(format!(
+                    "`wait_for` is \"all\" or \"any\", not \"{other}\"."
+                )));
+            }
+        };
+        trigger.push(ScheduleCondition::AfterThreads {
+            thread_ids: input.after_threads,
+            when,
+        });
+    }
+    if let Some(at) = &input.at {
+        let Some(time) = clock::parse(at) else {
+            return Err(ToolOutput::error(format!(
+                "Couldn't read the time \"{at}\". Write it like 2026-12-05T18:00 (local) or \
+                 2026-12-05T18:00:00+01:00. It's {} now.",
+                clock::format_local(now_ms())
+            )));
+        };
+        trigger.push(ScheduleCondition::At { time });
+    }
+    let trigger = inner
+        .check_trigger(&agent.info.project_id, trigger, None)
+        .map_err(ToolOutput::error)?;
+    let title = input
+        .title
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| title_from(&input.prompt));
+    Ok((title, input.prompt, trigger))
+}
+
+pub(crate) async fn list_threads(inner: &Inner, agent: &Agent, call: &PendingCall) -> ToolOutput {
+    let tool_call = ToolCall {
+        id: call.id.clone(),
+        name: LIST_TOOL_NAME.into(),
+        title: "List threads".into(),
+        detail: None,
+        child_agent_id: None,
+    };
+    agent.emit(&inner.emitter, AgentEvent::ToolStarted { call: tool_call });
+    let mut threads: Vec<Arc<Agent>> = inner
+        .threads()
+        .into_iter()
+        .filter(|t| t.info.project_id == agent.info.project_id)
+        .collect();
+    threads.sort_by_key(|t| std::cmp::Reverse(t.last_activity()));
+    let now = now_ms();
+    let mut lines = vec![format!(
+        "It's {} now. Threads in this project, most recently active first:",
+        clock::format_local(now)
+    )];
+    for thread in threads.iter().take(MAX_LISTED) {
+        lines.push(line(inner, agent, thread, now).await);
+    }
+    if threads.len() > MAX_LISTED {
+        lines.push(format!(
+            "…and {} older threads.",
+            threads.len() - MAX_LISTED
+        ));
+    }
+    let output = ToolOutput::ok(lines.join("\n"), format!("{} threads", threads.len()));
+    finish_call(inner, agent, &call.id, &output);
+    output
+}
+
+/// `- t_ab12 “UI refactor” · running · active 3 min ago · branch … · <summary>`
+async fn line(inner: &Inner, caller: &Agent, thread: &Agent, now: u64) -> String {
+    let state = inner.dep_state(thread).await;
+    let (summary, waits_for) = {
+        let conversation = thread.conversation.lock().await;
+        match pending_in(&conversation) {
+            Some(schedule) => (
+                format!("waits to run: {}", first_line(&schedule.prompt)),
+                dependency_ids(&schedule.trigger).len(),
+            ),
+            None => (first_line(&conversation.last_reply()), 0),
+        }
+    };
+    let mut parts = vec![
+        format!("- {} “{}”", thread.info.id, thread.title()),
+        state.label().to_owned(),
+    ];
+    if thread.info.id == caller.info.root_id {
+        parts.push("this thread".into());
+    }
+    if state != DepState::Scheduled {
+        parts.push(format!(
+            "active {}",
+            ago(now.saturating_sub(thread.last_activity()))
+        ));
+    } else if waits_for > 0 {
+        parts.push(format!("waits for {waits_for} thread(s)"));
+    }
+    if let Some(branch) = &thread.info.branch {
+        parts.push(format!("branch {branch}"));
+    }
+    if !summary.is_empty() {
+        parts.push(summary);
+    }
+    parts.join(" · ")
+}
+
+fn first_line(text: &str) -> String {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    if line.chars().count() <= MAX_SUMMARY_CHARS {
+        return line.to_owned();
+    }
+    let cut: String = line.chars().take(MAX_SUMMARY_CHARS).collect();
+    format!("{cut}…")
+}
+
+fn ago(ms: u64) -> String {
+    let minutes = ms / 60_000;
+    match minutes {
+        0 => "just now".into(),
+        1..=59 => format!("{minutes} min ago"),
+        60..=1439 => format!("{} h ago", minutes / 60),
+        _ => format!("{} days ago", minutes / 1440),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn summaries_are_one_short_line() {
+        assert_eq!(
+            first_line("\n  Done: refactored.\nMore"),
+            "Done: refactored."
+        );
+        assert!(first_line(&"x".repeat(500)).ends_with('…'));
+        assert_eq!(ago(30_000), "just now");
+        assert_eq!(ago(3 * 60_000), "3 min ago");
+        assert_eq!(ago(3 * 3_600_000), "3 h ago");
+    }
+}

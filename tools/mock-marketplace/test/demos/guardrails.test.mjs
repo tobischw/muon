@@ -101,9 +101,9 @@ test("extra blocked commands and protected paths come from settings", (t) => {
   assert.equal(run("config/dev/db.yml").code, 0);
 });
 
-test("unsubstituted settings and broken input fail open", (t) => {
+test("empty settings and broken input fail open", (t) => {
   const cwd = tempProject(t);
-  const args = ["--extra-commands", "${setting:guardrails.extraBlockedCommands}", "--allow-force-push", "${setting:guardrails.allowForcePush}"];
+  const args = ["--extra-commands", "", "--allow-force-push", ""];
   assert.equal(bash(cwd, "ls", args).code, 0);
   assert.equal(bash(cwd, "rm -rf /", args).code, 2);
   assert.equal(bash(cwd, "ls", ["--extra-commands", "("]).code, 0, "an invalid regex is ignored");

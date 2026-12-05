@@ -7,33 +7,42 @@ import { useAgents } from "@/store/agents-store";
 import { useWorkspace } from "@/store/workspace";
 import { REFERENCE_DROP_ATTR } from "@/features/workspace/drag";
 import { useActiveProject } from "@/features/workspace/tabs-store";
+import { isPendingSchedule } from "@/features/schedule/schedule";
 import { AgentBranch } from "./AgentBranch";
 import { DoneSection } from "./DoneSection";
 import { FolderBranch } from "./FolderBranch";
 import { useFolderDragActive } from "./folder-drag";
-import { buildFolderTree, folderPaths } from "./folders";
+import { folderPaths } from "./folders";
 import { useProjectFolders } from "./folders-store";
 import { filterFolderTree, searchThreads } from "./thread-search";
-import { sortThreads, sortThreadsTree } from "./thread-sort";
+import { arrangeThreads } from "./thread-live";
+import { sortThreads } from "./thread-sort";
 import { useThreadSearch, useThreadSort } from "./thread-view-store";
+import { SECTION_HEADER } from "./section";
 import { useFolderDrop } from "./use-folder-drop";
+import { useGraceClock } from "./use-grace-clock";
 
 /**
  * Threads of the current project, each with its subagents and forks nested below: pinned ones first,
- * then folders, then threads in no folder; Done ones last. Dropping a thread here, outside any
+ * then folders, then threads in no folder, live threads first in each; Done ones last. Dropping a thread here, outside any
  * folder, takes it out of its folder. While searching, matches include Done threads and other projects.
  */
 export function AgentTree() {
   const projectId = useActiveProject();
   const agents = useAgents((s) => s.agents);
-  const threads = useAgents(useShallow((s) => selectActiveThreads(s, projectId)));
-  const doneThreads = useAgents(useShallow((s) => selectDoneThreads(s, projectId)));
+  // Scheduled threads that haven't started show in their own group above (`ScheduledThreads`).
+  // The project context has its own pinned row (`PinnedContextRow`).
+  const threads = useAgents(
+    useShallow((s) => selectActiveThreads(s, projectId).filter((t) => !isPendingSchedule(t) && t.info.kind !== "context")),
+  );
+  const doneThreads = useAgents(useShallow((s) => selectDoneThreads(s, projectId).filter((t) => t.info.kind !== "context")));
   const projects = useWorkspace((s) => s.projects);
   const folders = useProjectFolders(projectId);
   const sort = useThreadSort((s) => s.sort);
   const query = useThreadSearch((s) => s.query);
   const dragging = useFolderDragActive((s) => s.active);
   const root = useFolderDrop(projectId, folders, () => ({ kind: "into", folderId: null }));
+  const now = useGraceClock(threads, agents);
 
   const searching = query.trim() !== "";
 
@@ -45,13 +54,7 @@ export function AgentTree() {
   const projectNames = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
 
   const view = useMemo(() => {
-    const pinnedAll = sortThreads(
-      threads.filter((t) => t.pinned),
-      sort,
-      agents,
-    );
-    const unpinnedAll = threads.filter((t) => !t.pinned);
-    const sortedTree = sortThreadsTree(buildFolderTree(folders, unpinnedAll), sort, agents);
+    const { pinned: pinnedAll, tree: sortedTree } = arrangeThreads(threads, folders, sort, agents, now);
 
     if (!searching) {
       return {
@@ -87,7 +90,7 @@ export function AgentTree() {
       otherMatches,
       matchHints,
     };
-  }, [threads, doneThreads, folders, sort, agents, searching, query, folderPathById, projectId]);
+  }, [threads, doneThreads, folders, sort, agents, now, searching, query, folderPathById, projectId]);
 
   if (!searching && threads.length === 0 && folders.length === 0 && doneThreads.length === 0) {
     return <p className="px-3 py-2 text-sm text-muted-foreground">No threads yet.</p>;
@@ -108,7 +111,8 @@ export function AgentTree() {
       {...root.handlers}
       // While a thread or folder is dragged, the tree takes the drop rather than the dock.
       {...(dragging && { [REFERENCE_DROP_ATTR]: "" })}
-      className={cn("flex min-h-full flex-col gap-px rounded-md", root.over && "bg-accent/40")}
+      // Threads sit a little apart from each other; a thread's own subagents sit close below it.
+      className={cn("flex min-h-full flex-col gap-1 rounded-lg", root.over && "bg-foreground/[0.04]")}
     >
       {!searching && threads.length === 0 && (
         <p className="px-3 py-2 text-sm text-muted-foreground">All threads are done.</p>
@@ -118,7 +122,7 @@ export function AgentTree() {
       ))}
       {/* A hairline sets pinned threads off from the rest. */}
       {view.pinned.length > 0 && (view.tree.folders.length > 0 || view.tree.threads.length > 0) && (
-        <div aria-hidden className="mx-2 my-1 border-b" />
+        <div aria-hidden className="mx-2 my-1.5 border-b" />
       )}
       {projectId &&
         view.tree.folders.map((node) => (
@@ -142,11 +146,11 @@ export function AgentTree() {
         matchHints={view.matchHints}
       />
       {searching && view.otherMatches.length > 0 && (
-        <section className="mt-3 flex flex-col gap-px">
-          <div className="flex items-center gap-1.5 px-2 py-1 text-xs font-medium text-muted-foreground">
+        <section className="mt-4 flex flex-col gap-1">
+          <h2 className={SECTION_HEADER}>
             Other projects
-            <span className="rounded-full bg-muted px-1.5 text-[11px] tabular-nums">{view.otherMatches.length}</span>
-          </div>
+            <span className="tabular-nums">{view.otherMatches.length}</span>
+          </h2>
           {view.otherMatches.map(({ thread, snippet }) => (
             <AgentBranch
               key={thread.info.id}

@@ -30,8 +30,12 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 const CARD_TIMEOUT: Duration = Duration::from_secs(10);
 const CANCEL_TIMEOUT: Duration = Duration::from_secs(5);
 const METHOD_NOT_FOUND: i64 = -32601;
+/// `UnsupportedOperationError`, e.g. streaming on an agent that doesn't stream.
+const UNSUPPORTED_OPERATION: i64 = -32004;
+/// `VersionNotSupportedError` (1.0): the agent doesn't speak the `A2A-Version` sent.
+const VERSION_NOT_SUPPORTED: i64 = -32009;
 
-fn client() -> &'static reqwest::Client {
+pub(super) fn client() -> &'static reqwest::Client {
     static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
         reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
@@ -55,6 +59,7 @@ enum Method {
     SubscribeToTask,
     GetTask,
     CancelTask,
+    GetExtendedAgentCard,
 }
 
 impl Dialect {
@@ -65,11 +70,13 @@ impl Dialect {
             (Self::V1, Method::SubscribeToTask) => "SubscribeToTask",
             (Self::V1, Method::GetTask) => "GetTask",
             (Self::V1, Method::CancelTask) => "CancelTask",
+            (Self::V1, Method::GetExtendedAgentCard) => "GetExtendedAgentCard",
             (Self::V03, Method::SendMessage) => "message/send",
             (Self::V03, Method::SendStreamingMessage) => "message/stream",
             (Self::V03, Method::SubscribeToTask) => "tasks/resubscribe",
             (Self::V03, Method::GetTask) => "tasks/get",
             (Self::V03, Method::CancelTask) => "tasks/cancel",
+            (Self::V03, Method::GetExtendedAgentCard) => "agent/getAuthenticatedExtendedCard",
         }
     }
 
@@ -81,88 +88,40 @@ impl Dialect {
     }
 }
 
-/// Where and how to talk to one agent, from its card (or the declared URL).
+/// Where and how to talk to one agent, from its card (or the declared URL);
+/// see `discovery`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Endpoint {
     pub url: String,
     pub dialect: Dialect,
     pub streaming: bool,
+    /// Sent as `tenant` with 1.0 requests, when the card's interface has one.
+    pub tenant: Option<String>,
+    /// The media types its card accepts; empty when it doesn't say.
+    pub accepts: Vec<String>,
 }
 
-/// Read the agent's card. A declared `url` wins over the card's, and makes a
-/// missing card fine (1.0 with streaming is assumed).
-pub async fn discover(
-    url: Option<&str>,
-    card_url: Option<&str>,
-    headers: &[(String, String)],
-) -> Result<Endpoint, String> {
-    let card_url = card_url
-        .map(str::to_owned)
-        .or_else(|| url.map(|u| format!("{}/.well-known/agent-card.json", origin(u))));
-    let card = match &card_url {
-        Some(card_url) => fetch_card(card_url, headers).await,
-        None => Err("no card URL".into()),
-    };
-    match (card, url) {
-        (Ok(card), _) => endpoint_from_card(&card, url)
-            .ok_or_else(|| "its agent card names no JSON-RPC endpoint".to_owned()),
-        (Err(_), Some(url)) => Ok(Endpoint {
-            url: url.to_owned(),
-            dialect: Dialect::V1,
-            streaming: true,
-        }),
-        (Err(e), None) => Err(format!("couldn't read its agent card: {e}")),
-    }
-}
-
-async fn fetch_card(url: &str, headers: &[(String, String)]) -> Result<Value, String> {
-    let mut request = client().get(url).timeout(CARD_TIMEOUT);
-    for (name, value) in headers {
-        request = request.header(name, value);
-    }
-    let response = request.send().await.map_err(|e| e.to_string())?;
+/// The agent's extended card (`GetExtendedAgentCard`), for a client that
+/// sends credentials.
+pub async fn extended_card(endpoint: &Endpoint, headers: &[(String, String)]) -> Result<Value, String> {
+    let body = rpc(endpoint, Method::GetExtendedAgentCard, json!({}));
+    let response = post(endpoint, headers, &body, false)
+        .timeout(CARD_TIMEOUT)
+        .send()
+        .await
+        .map_err(|e| describe(&e))?;
     if !response.status().is_success() {
-        return Err(format!("HTTP {}", response.status().as_u16()));
+        return Err(match status_failure(response.status().as_u16()) {
+            Failure::Message(message) => message,
+            other => format!("{other:?}"),
+        });
     }
-    response.json().await.map_err(|e| e.to_string())
-}
-
-fn endpoint_from_card(card: &Value, declared: Option<&str>) -> Option<Endpoint> {
-    let streaming = card["capabilities"]["streaming"].as_bool().unwrap_or(false);
-    let interface = card["supportedInterfaces"].as_array().and_then(|list| {
-        list.iter().find(|i| {
-            i["protocolBinding"]
-                .as_str()
-                .is_some_and(|b| b.eq_ignore_ascii_case("jsonrpc"))
-        })
-    });
-    let (card_url, version) = match interface {
-        Some(i) => (
-            i["url"].as_str(),
-            i["protocolVersion"].as_str().unwrap_or("1.0"),
-        ),
-        // 0.3 cards have a top-level url, and JSON-RPC is the default binding.
-        None => (
-            card["url"].as_str(),
-            card["protocolVersion"].as_str().unwrap_or("0.3"),
-        ),
-    };
-    Some(Endpoint {
-        url: declared.or(card_url)?.to_owned(),
-        dialect: if version.starts_with("0.") {
-            Dialect::V03
-        } else {
-            Dialect::V1
-        },
-        streaming,
-    })
-}
-
-fn origin(url: &str) -> &str {
-    let after_scheme = url.find("://").map_or(0, |i| i + 3);
-    match url[after_scheme..].find('/') {
-        Some(i) => &url[..after_scheme + i],
-        None => url,
+    let envelope: Value = response.json().await.map_err(|e| e.to_string())?;
+    match rpc_result(&envelope) {
+        Ok(card) if card.is_object() => Ok(card),
+        Ok(_) => Err("it answered without a card".into()),
+        Err(Failure::Message(message)) => Err(message),
+        Err(_) => Err("it doesn't offer one over JSON-RPC".into()),
     }
 }
 
@@ -236,65 +195,71 @@ pub struct TextUpdate {
 
 /// Send `message` and follow the reply until it ends, `deadline` passes or
 /// `cancel` fires. Never fails: problems end the reply as `Failed`.
+///
+/// A message the agent didn't take is sent again: while it can't be reached
+/// (an outage is waited out) and while it answers that it's busy. A reply
+/// whose connection drops part way is picked up again from its task; one
+/// that can't be is `Failed` with what text arrived.
 pub async fn send(
     endpoint: &Endpoint,
     headers: &[(String, String)],
     message: &Outgoing<'_>,
     deadline: Instant,
     cancel: &CancellationToken,
-    on_text: &mut (dyn FnMut(TextUpdate) + Send),
-) -> (Reply, Option<Dialect>) {
-    let mut reader = Reader::default();
-    let first = exchange(
+    on_text: OnText<'_>,
+) -> (Reply, Option<Endpoint>) {
+    let mut call = Call {
         endpoint,
         headers,
-        message,
         deadline,
         cancel,
-        &mut reader,
-        on_text,
-    )
-    .await;
-    // A 0.3 agent doesn't know 1.0's method names: say it again in 0.3.
-    if first == Err(Failure::MethodNotFound) && endpoint.dialect == Dialect::V1 {
-        let older = Endpoint {
+        retries: Retries::new(RetryPolicy::STANDARD),
+    };
+    let mut reader = Reader::default();
+    let first = call.exchange(message, &mut reader, on_text).await;
+    let learned = match first {
+        // A 0.3 agent doesn't know 1.0's method names: say it again in 0.3.
+        Err(Failure::MethodNotFound) if endpoint.dialect == Dialect::V1 => Endpoint {
             dialect: Dialect::V03,
             ..endpoint.clone()
-        };
-        let mut reader = Reader::default();
-        let second = exchange(
-            &older,
-            headers,
-            message,
-            deadline,
-            cancel,
-            &mut reader,
-            on_text,
-        )
-        .await;
-        return (reader.finish(second), Some(Dialect::V03));
-    }
-    (reader.finish(first), None)
+        },
+        // It doesn't stream after all: ask for the whole reply at once.
+        Err(Failure::Unsupported) if endpoint.streaming => Endpoint {
+            streaming: false,
+            ..endpoint.clone()
+        },
+        first => return (reader.finish(first), None),
+    };
+    let mut call = Call {
+        endpoint: &learned,
+        ..call
+    };
+    let mut reader = Reader::default();
+    let second = call.exchange(message, &mut reader, on_text).await;
+    (reader.finish(second), Some(learned))
 }
 
 /// Ask the agent to stop a task. Best effort: errors are only logged.
 pub async fn cancel_task(endpoint: &Endpoint, headers: &[(String, String)], task_id: &str) {
-    let body = json!({
-        "jsonrpc": "2.0",
-        "id": request_id(),
-        "method": endpoint.dialect.method("CancelTask"),
-        "params": { "id": task_id },
-    });
+    let body = rpc(endpoint, Method::CancelTask, json!({ "id": task_id }));
     let request = post(endpoint, headers, &body, false).timeout(CANCEL_TIMEOUT);
     if let Err(e) = request.send().await {
         tracing::debug!("cancelling external task {task_id} failed: {e}");
     }
 }
 
+type OnText<'a> = &'a mut (dyn FnMut(TextUpdate) + Send);
+
 #[derive(Debug, PartialEq, Eq)]
 enum Failure {
+    /// Or the version sent isn't one it speaks.
     MethodNotFound,
+    /// It doesn't do what was asked, like streaming.
+    Unsupported,
     Cancelled,
+    TimedOut,
+    /// The connection broke during the reply, and it couldn't be picked up again.
+    Dropped,
     Message(String),
 }
 
@@ -322,89 +287,246 @@ fn post(
     request
 }
 
-async fn exchange(
-    endpoint: &Endpoint,
-    headers: &[(String, String)],
-    message: &Outgoing<'_>,
-    deadline: Instant,
-    cancel: &CancellationToken,
-    reader: &mut Reader,
-    on_text: &mut (dyn FnMut(TextUpdate) + Send),
-) -> Result<(), Failure> {
-    let method = if endpoint.streaming {
-        "SendStreamingMessage"
-    } else {
-        "SendMessage"
-    };
-    let body = json!({
+fn rpc(endpoint: &Endpoint, method: Method, mut params: Value) -> Value {
+    if let Some(tenant) = endpoint.tenant.as_ref().filter(|_| endpoint.dialect == Dialect::V1) {
+        params["tenant"] = json!(tenant);
+    }
+    json!({
         "jsonrpc": "2.0",
         "id": request_id(),
         "method": endpoint.dialect.method(method),
-        "params": params(endpoint.dialect, message),
-    });
-    let request = post(endpoint, headers, &body, endpoint.streaming);
-    let response = tokio::select! {
-        response = request.send() => response.map_err(|e| Failure::Message(describe(&e)))?,
-        _ = tokio::time::sleep_until(deadline) => return Err(timed_out()),
-        _ = cancel.cancelled() => return Err(Failure::Cancelled),
-    };
-    let status = response.status();
-    if !status.is_success() {
-        return Err(Failure::Message(match status.as_u16() {
-            401 | 403 => format!("it refused the credentials (HTTP {})", status.as_u16()),
-            code => format!("HTTP {code}"),
-        }));
-    }
-    let is_stream = response
-        .headers()
-        .get(CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.starts_with("text/event-stream"));
-    let mut bytes = response.bytes_stream();
-    let mut decoder = SseDecoder::default();
-    let mut body = Vec::new();
-    loop {
-        let idle = (Instant::now() + IDLE_TIMEOUT).min(deadline);
-        let chunk = tokio::select! {
-            chunk = bytes.next() => chunk,
-            _ = tokio::time::sleep_until(idle) => return Err(timed_out()),
-            _ = cancel.cancelled() => return Err(Failure::Cancelled),
+        "params": params,
+    })
+}
+
+/// The requests behind one reply. They share the deadline and one retry
+/// budget, so re-sends and resumes together can't go on forever.
+struct Call<'a> {
+    endpoint: &'a Endpoint,
+    headers: &'a [(String, String)],
+    deadline: Instant,
+    cancel: &'a CancellationToken,
+    retries: Retries,
+}
+
+impl Call<'_> {
+    async fn exchange(
+        &mut self,
+        message: &Outgoing<'_>,
+        reader: &mut Reader,
+        on_text: OnText<'_>,
+    ) -> Result<(), Failure> {
+        let dialect = self.endpoint.dialect;
+        let method = if self.endpoint.streaming {
+            Method::SendStreamingMessage
+        } else {
+            Method::SendMessage
         };
-        let Some(chunk) = chunk else { break };
-        let chunk = chunk.map_err(|e| Failure::Message(describe(&e)))?;
-        if !is_stream {
-            body.extend_from_slice(&chunk);
-            continue;
+        // Built once, so a re-send carries the same message id and an agent
+        // that did get the first one can tell.
+        let body = rpc(self.endpoint, method, params(dialect, message));
+        let response = self.open(&body, self.endpoint.streaming).await?;
+        match self.follow(response, reader, on_text).await {
+            Err(Failure::Dropped) => self.resume(reader, on_text).await,
+            outcome => outcome,
         }
-        for sse in decoder.push(&chunk) {
-            let Ok(envelope) = serde_json::from_str::<Value>(&sse.data) else {
-                continue;
+    }
+
+    /// POST `body` until the agent takes it: a network that can't be reached
+    /// is waited out, and a busy agent is asked again.
+    async fn open(&mut self, body: &Value, stream: bool) -> Result<reqwest::Response, Failure> {
+        loop {
+            let request = post(self.endpoint, self.headers, body, stream);
+            let sent = tokio::select! {
+                sent = request.send() => sent,
+                _ = tokio::time::sleep_until(self.deadline) => return Err(Failure::TimedOut),
+                _ = self.cancel.cancelled() => return Err(Failure::Cancelled),
             };
-            rpc_result(&envelope).and_then(|result| reader.read(&result, on_text))?;
-            if reader.ended() {
-                return Ok(());
+            let (wait, error) = match sent {
+                Ok(response) if response.status().is_success() => return Ok(response),
+                Ok(response) => {
+                    let status = response.status().as_u16();
+                    let wait = is_busy(status)
+                        .then(|| {
+                            self.retries
+                                .next(net::Failure::Transient, retry_after(&response))
+                        })
+                        .flatten();
+                    (wait, status_failure(status))
+                }
+                Err(e) => {
+                    let wait = net::is_offline(&e)
+                        .then(|| self.retries.next(net::Failure::Offline, None))
+                        .flatten();
+                    (wait, Failure::Message(describe(&e)))
+                }
+            };
+            if !self.pause(wait, &error).await? {
+                return Err(error);
             }
         }
     }
-    if !is_stream {
-        let envelope: Value = serde_json::from_slice(&body)
-            .map_err(|e| Failure::Message(format!("unreadable reply: {e}")))?;
-        rpc_result(&envelope).and_then(|result| reader.read(&result, on_text))?;
+
+    /// Read the reply off `response` into `reader` until it ends.
+    async fn follow(
+        &self,
+        response: reqwest::Response,
+        reader: &mut Reader,
+        on_text: OnText<'_>,
+    ) -> Result<(), Failure> {
+        let is_stream = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.starts_with("text/event-stream"));
+        let mut bytes = response.bytes_stream();
+        let mut decoder = SseDecoder::default();
+        let mut body = Vec::new();
+        loop {
+            let idle = (Instant::now() + IDLE_TIMEOUT).min(self.deadline);
+            let chunk = tokio::select! {
+                chunk = bytes.next() => chunk,
+                _ = tokio::time::sleep_until(idle) => return Err(Failure::TimedOut),
+                _ = self.cancel.cancelled() => return Err(Failure::Cancelled),
+            };
+            let Some(chunk) = chunk else { break };
+            let chunk = chunk.map_err(|e| {
+                tracing::info!(
+                    "the reply from {} broke off: {}",
+                    self.endpoint.url,
+                    net::describe(&e)
+                );
+                Failure::Dropped
+            })?;
+            if !is_stream {
+                body.extend_from_slice(&chunk);
+                continue;
+            }
+            for sse in decoder.push(&chunk) {
+                let Ok(envelope) = serde_json::from_str::<Value>(&sse.data) else {
+                    continue;
+                };
+                rpc_result(&envelope).and_then(|result| reader.read(&result, on_text))?;
+                if reader.ended() {
+                    return Ok(());
+                }
+            }
+        }
+        if !is_stream {
+            let envelope: Value = serde_json::from_slice(&body)
+                .map_err(|e| Failure::Message(format!("unreadable reply: {e}")))?;
+            rpc_result(&envelope).and_then(|result| reader.read(&result, on_text))?;
+        }
+        Ok(())
     }
-    Ok(())
+
+    /// Pick up a reply whose connection dropped: subscribe to its task again
+    /// (`SubscribeToTask`, 0.3's `tasks/resubscribe`). When the agent won't,
+    /// say because the task ended meanwhile, read where the task got to.
+    async fn resume(&mut self, reader: &mut Reader, on_text: OnText<'_>) -> Result<(), Failure> {
+        let Some(task) = reader.task_id.clone().filter(|_| self.endpoint.streaming) else {
+            return Err(Failure::Dropped);
+        };
+        loop {
+            let wait = self.retries.next(net::Failure::Transient, None);
+            if !self.pause(wait, &Failure::Dropped).await? {
+                return Err(Failure::Dropped);
+            }
+            let body = rpc(self.endpoint, Method::SubscribeToTask, json!({ "id": task }));
+            let outcome = match self.open(&body, true).await {
+                Ok(response) => self.follow(response, reader, on_text).await,
+                Err(failure) => Err(failure),
+            };
+            match outcome {
+                Err(Failure::Dropped) => continue,
+                Err(Failure::Message(_) | Failure::MethodNotFound | Failure::Unsupported) => {
+                    return self.settle(&task, reader, on_text).await;
+                }
+                outcome => return outcome,
+            }
+        }
+    }
+
+    /// Read `task` once: the reply ends with it if the task has ended.
+    async fn settle(
+        &mut self,
+        task: &str,
+        reader: &mut Reader,
+        on_text: OnText<'_>,
+    ) -> Result<(), Failure> {
+        let body = rpc(self.endpoint, Method::GetTask, json!({ "id": task }));
+        let result = async {
+            let response = self.open(&body, false).await?;
+            let envelope = tokio::select! {
+                envelope = response.json::<Value>() => envelope.map_err(|_| Failure::Dropped)?,
+                _ = tokio::time::sleep_until(self.deadline) => return Err(Failure::TimedOut),
+                _ = self.cancel.cancelled() => return Err(Failure::Cancelled),
+            };
+            rpc_result(&envelope)
+        }
+        .await;
+        match result {
+            // `GetTask` answers with the bare task.
+            Ok(task) => reader.read(&json!({ "task": task }), on_text)?,
+            Err(failure @ (Failure::Cancelled | Failure::TimedOut)) => return Err(failure),
+            Err(_) => return Err(Failure::Dropped),
+        }
+        if reader.ended() {
+            Ok(())
+        } else {
+            Err(Failure::Dropped)
+        }
+    }
+
+    /// Sleep out `wait` before trying again after `failure`. False when
+    /// there's no wait left, or it would end past the deadline.
+    async fn pause(&self, wait: Option<net::Wait>, failure: &Failure) -> Result<bool, Failure> {
+        let Some(wait) = wait else {
+            return Ok(false);
+        };
+        if Instant::now() + wait.delay >= self.deadline {
+            return Ok(false);
+        }
+        tracing::info!(
+            "retrying {} in {:?} after {failure:?}",
+            self.endpoint.url,
+            wait.delay
+        );
+        if !net::wait(wait.delay, self.cancel).await {
+            return Err(Failure::Cancelled);
+        }
+        Ok(true)
+    }
 }
 
-fn timed_out() -> Failure {
-    Failure::Message("it took too long to answer".into())
+/// Statuses that say the agent didn't take the message, so sending it again
+/// doesn't ask for the work twice: it timed out reading the request, it's
+/// rate limiting, or a gateway has no agent behind it. Narrower than
+/// [`net::is_retryable_status`]: a 500 may come after the agent started work.
+fn is_busy(status: u16) -> bool {
+    matches!(status, 408 | 429 | 502 | 503 | 504)
 }
 
-fn describe(error: &reqwest::Error) -> String {
+/// `Retry-After` in seconds; a date is left to the backoff.
+fn retry_after(response: &reqwest::Response) -> Option<Duration> {
+    let value = response.headers().get(RETRY_AFTER)?.to_str().ok()?;
+    value.trim().parse().ok().map(Duration::from_secs)
+}
+
+fn status_failure(status: u16) -> Failure {
+    Failure::Message(match status {
+        401 | 403 => format!("it refused the credentials (HTTP {status})"),
+        _ => format!("HTTP {status}"),
+    })
+}
+
+pub(super) fn describe(error: &reqwest::Error) -> String {
     if error.is_connect() {
         "couldn't connect".into()
     } else if error.is_timeout() {
         "the connection timed out".into()
     } else {
-        error.to_string()
+        net::describe(error)
     }
 }
 
@@ -415,8 +537,10 @@ fn request_id() -> String {
 /// A JSON-RPC response's `result`, or its error as a failure.
 fn rpc_result(envelope: &Value) -> Result<Value, Failure> {
     if let Some(error) = envelope.get("error") {
-        if error["code"].as_i64() == Some(METHOD_NOT_FOUND) {
-            return Err(Failure::MethodNotFound);
+        match error["code"].as_i64() {
+            Some(METHOD_NOT_FOUND | VERSION_NOT_SUPPORTED) => return Err(Failure::MethodNotFound),
+            Some(UNSUPPORTED_OPERATION) => return Err(Failure::Unsupported),
+            _ => {}
         }
         let message = error["message"].as_str().unwrap_or("unknown error");
         return Err(Failure::Message(message.to_owned()));
@@ -669,11 +793,7 @@ struct Reader {
 }
 
 impl Reader {
-    fn read(
-        &mut self,
-        result: &Value,
-        on_text: &mut (dyn FnMut(TextUpdate) + Send),
-    ) -> Result<(), Failure> {
+    fn read(&mut self, result: &Value, on_text: OnText<'_>) -> Result<(), Failure> {
         match item(result) {
             Some(Item::Task(task)) => {
                 self.ids(task, "id");
@@ -771,7 +891,7 @@ impl Reader {
             .unwrap_or_default()
     }
 
-    fn announce(&mut self, on_text: &mut (dyn FnMut(TextUpdate) + Send)) {
+    fn announce(&mut self, on_text: OnText<'_>) {
         let text = self.text();
         if text == self.shown {
             return;
@@ -830,9 +950,21 @@ impl Reader {
         let (status, error) = match (outcome, self.state.as_deref()) {
             (Err(Failure::Cancelled), _) => (ExternalReplyStatus::Cancelled, None),
             (Err(Failure::Message(e)), _) => (ExternalReplyStatus::Failed, Some(e)),
+            (Err(Failure::TimedOut), _) => (
+                ExternalReplyStatus::Failed,
+                Some("it took too long to answer".into()),
+            ),
+            (Err(Failure::Dropped), _) => (
+                ExternalReplyStatus::Failed,
+                Some("the connection dropped mid-reply. Mention it again to retry.".into()),
+            ),
             (Err(Failure::MethodNotFound), _) => (
                 ExternalReplyStatus::Failed,
                 Some("it doesn't speak A2A message sending".into()),
+            ),
+            (Err(Failure::Unsupported), _) => (
+                ExternalReplyStatus::Failed,
+                Some("it doesn't support that request".into()),
             ),
             (Ok(()), Some("input-required")) => (ExternalReplyStatus::InputRequired, None),
             (Ok(()), Some("failed" | "rejected")) => (
@@ -955,30 +1087,6 @@ mod tests {
     }
 
     #[test]
-    fn picks_the_endpoint_from_either_card_version() {
-        let v1 = json!({ "capabilities": { "streaming": true }, "supportedInterfaces": [
-            { "url": "https://a/grpc", "protocolBinding": "GRPC", "protocolVersion": "1.0" },
-            { "url": "https://a/rpc", "protocolBinding": "JSONRPC", "protocolVersion": "1.0" } ] });
-        assert_eq!(
-            endpoint_from_card(&v1, None),
-            Some(Endpoint {
-                url: "https://a/rpc".into(),
-                dialect: Dialect::V1,
-                streaming: true
-            })
-        );
-        let v03 = json!({ "url": "https://b/a2a", "protocolVersion": "0.3.0" });
-        let endpoint = endpoint_from_card(&v03, Some("https://override/a2a")).unwrap();
-        assert_eq!(endpoint.url, "https://override/a2a");
-        assert_eq!(endpoint.dialect, Dialect::V03);
-        assert!(!endpoint.streaming);
-        assert_eq!(
-            origin("http://localhost:4747/a2a/x"),
-            "http://localhost:4747"
-        );
-    }
-
-    #[test]
     fn sends_each_version_its_own_shape() {
         let files = [OutFile {
             path: "src/app.ts".into(),
@@ -1021,8 +1129,12 @@ mod tests {
         assert_eq!(file["file"]["name"], "src/app.ts");
         assert_eq!(file["file"]["mimeType"], "text/plain");
         assert_eq!(
-            Dialect::V03.method("SendStreamingMessage"),
+            Dialect::V03.method(Method::SendStreamingMessage),
             "message/stream"
+        );
+        assert_eq!(
+            Dialect::V03.method(Method::SubscribeToTask),
+            "tasks/resubscribe"
         );
     }
 

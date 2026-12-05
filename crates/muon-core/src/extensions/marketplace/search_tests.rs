@@ -447,3 +447,61 @@ fn filters_by_what_the_offered_version_contributes() {
     assert_eq!(find(&[]).len(), 6, "no kinds: no filter");
     assert!(find(&["noSuchKind"]).is_empty());
 }
+
+/// `sort=rating` across sources: the Bayesian score, so one 5-star
+/// rating ranks below 200 ratings of 4.6; unrated entries last; each
+/// source keeps its own rating; a broken rating is just missing.
+#[test]
+fn sorts_by_rating_with_a_bayesian_average() {
+    use serde_json::json;
+    let rated = |id: &str, name: &str, rating: serde_json::Value| {
+        let mut e = entry(id, name, "", &[], 1, "*");
+        e["rating"] = rating;
+        e
+    };
+    let main = index(
+        "main",
+        &[],
+        vec![
+            rated("s.one", "One", json!({ "average": 5.0, "count": 1 })),
+            rated("s.many", "Many", json!({ "average": 4.6, "count": 200 })),
+            entry("s.none", "None", "", &[], 1, "*"),
+            rated("s.broken", "Broken", json!({ "average": 9.0, "count": 3 })),
+        ],
+    );
+    let other = index(
+        "other",
+        &[],
+        vec![rated(
+            "s.one",
+            "One",
+            json!({ "average": 4.0, "count": 40 }),
+        )],
+    );
+    let query = MarketplaceQuery {
+        sort: MarketplaceSort::Rating,
+        ..Default::default()
+    };
+    let results = run(&main, &other, query, &HashMap::new());
+    assert_eq!(
+        ids(&results),
+        [
+            "s.many@main",
+            "s.one@other",
+            "s.one@main",
+            "s.broken@main",
+            "s.none@main"
+        ]
+    );
+    let rating = |key: &str| {
+        results
+            .entries
+            .iter()
+            .find(|e| format!("{}@{}", e.id, e.source) == key)
+            .unwrap()
+            .rating
+    };
+    assert_eq!(rating("s.one@main").map(|r| r.count), Some(1));
+    assert_eq!(rating("s.one@other").map(|r| r.count), Some(40));
+    assert_eq!(rating("s.broken@main"), None);
+}

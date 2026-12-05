@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, AgentInfo, Envelope, ThreadFolder } from "@/lib/protocol";
 import { applyEvents, initialAgentsState } from "@/store/agents";
-import { buildFolderTree, canDrop, dropZone, folderActivity, folderMove, folderPaths, isWithinFolder } from "./folders";
+import { buildFolderTree, canDrop, dropZone, folderActivity, folderMove, folderMoveTargets, folderPaths, isWithinFolder, siblingMove } from "./folders";
 
 const folder = (id: string, parentId: string | null = null, order = 0): ThreadFolder => ({ id, name: id, parentId, order });
 
@@ -120,5 +120,23 @@ describe("folderActivity", () => {
     const tree = buildFolderTree(folders, [state.t1, state.t2, state.t3]);
     expect(folderActivity(tree.folders[1], state)).toEqual({ threads: 3, running: 1, waiting: 1 });
     expect(folderActivity(tree.folders[0], state)).toEqual({ threads: 0, running: 0, waiting: 0 });
+  });
+});
+
+describe("moving folders from the menu", () => {
+  const f = (id: string, parentId: string | null, order: number) => ({ id, name: id, parentId, order });
+  const folders = [f("a", null, 0), f("b", null, 1), f("c", null, 2), f("a1", "a", 0)];
+
+  it("moves one place among siblings, and stops at the edges", () => {
+    expect(siblingMove(folders, "b", -1)).toEqual({ parentId: null, index: 0 });
+    expect(siblingMove(folders, "b", 1)).toEqual({ parentId: null, index: 2 });
+    expect(siblingMove(folders, "a", -1)).toBeNull();
+    expect(siblingMove(folders, "c", 1)).toBeNull();
+    expect(siblingMove(folders, "a1", 1)).toBeNull();
+  });
+
+  it("offers the top level and other folders, never itself or its own subfolders", () => {
+    expect(folderMoveTargets(folders, "a").map((t) => t.parentId)).toEqual(["b", "c"]);
+    expect(folderMoveTargets(folders, "a1").map((t) => t.parentId)).toEqual([null, "b", "c"]);
   });
 });

@@ -15,7 +15,8 @@ import { Loaded } from "./Loaded";
 import { artifactMenu } from "./artifact-menu";
 import { openArtifact } from "./open";
 import { isArtifactDeleted, threadAgents } from "./touches";
-import { useArtifactAsset, useArtifactText } from "./use-artifact";
+import { htmlPreviewUrl } from "@/features/preview/html-frame";
+import { useArtifactAsset, useArtifactText, useArtifactVersion } from "./use-artifact";
 
 /** Fades text previews out at the bottom instead of cutting them off. */
 const FADE = "[mask-image:linear-gradient(to_bottom,black_60%,transparent)]";
@@ -159,21 +160,17 @@ function MermaidCardPreview({ agentId, path }: PreviewProps) {
 
 /** The page laid out at twice the card's width, then scaled down to fit. */
 function HtmlPreview({ agentId, path }: PreviewProps) {
-  const load = useArtifactText(agentId, path);
+  const version = useArtifactVersion(agentId, path);
   return (
-    <Loaded load={load} className={PLACEHOLDER}>
-      {(html) => (
-        <div className="relative h-44 overflow-hidden bg-white">
-          <iframe
-            sandbox="allow-scripts"
-            srcDoc={html}
-            title={artifactLabel(path)}
-            tabIndex={-1}
-            className="absolute top-0 left-0 h-[200%] w-[200%] origin-top-left scale-50 border-0"
-          />
-        </div>
-      )}
-    </Loaded>
+    <div className="relative h-44 overflow-hidden bg-white">
+      <iframe
+        sandbox="allow-scripts"
+        src={htmlPreviewUrl(agentId, path, version)}
+        title={artifactLabel(path)}
+        tabIndex={-1}
+        className="absolute top-0 left-0 h-[200%] w-[200%] origin-top-left scale-50 border-0"
+      />
+    </div>
   );
 }
 

@@ -68,6 +68,7 @@ pub fn to_entry(listing: &Listing, entry: &IndexEntry, ctx: &SearchContext) -> M
         featured: listing.featured.contains(&entry.id),
         permissions: latest.permissions.clone(),
         contributes: latest.contributes.clone(),
+        rating: entry.rating,
     }
 }
 
@@ -297,10 +298,22 @@ fn compare(a: &Hit, b: &Hit, sort: MarketplaceSort, browsing: bool) -> Ordering 
         MarketplaceSort::Downloads => b.entry.downloads.cmp(&a.entry.downloads),
         MarketplaceSort::Updated => b.entry.updated_at.cmp(&a.entry.updated_at),
         MarketplaceSort::Name => Ordering::Equal,
+        MarketplaceSort::Rating => by_rating(a, b),
     };
     primary
         .then_with(by_name)
         .then(a.source_rank.cmp(&b.source_rank))
+}
+
+/// Best rated first by the Bayesian score (protocol §6.2), more ratings
+/// first on a tie, and unrated entries after every rated one.
+fn by_rating(a: &Hit, b: &Hit) -> Ordering {
+    match (a.entry.rating, b.entry.rating) {
+        (Some(a), Some(b)) => b.score().total_cmp(&a.score()).then(b.count.cmp(&a.count)),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    }
 }
 
 #[cfg(test)]

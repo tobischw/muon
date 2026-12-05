@@ -22,9 +22,10 @@ import { codePreviewsFor, previewMode } from "@/features/extensions/host/preview
 import { useExtensions } from "@/features/extensions/store";
 import { UI_SETTINGS, usePreferences, useSetting } from "@/features/preferences/store";
 import { rememberedMode, withChoice, type Associations } from "./associations";
+import { htmlPreviewUrl } from "./html-frame";
 import { previewIcon } from "./icons";
 import { hasSourceView, isTextKind, previewKind, type PreviewKind } from "./kind";
-import { Segmented } from "./Segmented";
+import { Segmented } from "@/components/Segmented";
 import { useFileAsset, useFileText } from "./use-file";
 
 /** Built-in modes, or an extension's code preview (`ext:<extensionId>/<previewId>`). */
@@ -202,13 +203,15 @@ function MermaidBody({ agentId, path, version }: BodyProps) {
   );
 }
 
-/** Agent-written HTML runs scripts, but in an opaque origin: no access to the app. */
+/** Agent-written HTML runs scripts, but in an opaque origin with no network: no access to the app or anything else. */
 function HtmlBody({ agentId, path, version }: BodyProps) {
-  const load = useFileText(agentId, path, version);
   return (
-    <Loaded load={load} failed="Couldn't read this file.">
-      {(html) => <iframe sandbox="allow-scripts" srcDoc={html} title={artifactLabel(path)} className="h-full w-full border-0 bg-white" />}
-    </Loaded>
+    <iframe
+      sandbox="allow-scripts"
+      src={htmlPreviewUrl(agentId, path, version)}
+      title={artifactLabel(path)}
+      className="h-full w-full border-0 bg-white"
+    />
   );
 }
 

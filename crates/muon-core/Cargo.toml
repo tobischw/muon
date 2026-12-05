@@ -9,6 +9,8 @@ anyhow = "1"
 base64 = "0.22"
 bytes = "1"
 async-trait = "0.1"
+# Verifies Agent Card signatures (JWS); already built for rustls.
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"] }
 aws-config = { version = "1.13", default-features = false, features = ["default-https-client", "rt-tokio", "credentials-process", "credentials-login", "sso"] }
 aws-credential-types = "1.3"
 aws-sigv4 = "1.6"
@@ -35,6 +37,10 @@ tokio = { version = "1", features = ["full"] }
 tokio-util = "0.7"
 tracing = "0.1"
 uuid = { version = "1", features = ["v4"] }
+
+[build-dependencies]
+# The protocol fingerprint (build.rs).
+sha2 = "0.10"
 
 [dev-dependencies]
 # The server side, for the stdio MCP server the tests run.

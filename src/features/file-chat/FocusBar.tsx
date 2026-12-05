@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import type { AgentId } from "@/lib/protocol";
 import { useAgents } from "@/store/agents-store";
 import { StatusGlyph } from "@/features/agents/StatusGlyph";
-import { Segmented } from "@/features/preview/Segmented";
+import { Segmented } from "@/components/Segmented";
 import { requestDiscardFile } from "./actions";
 
 export type FocusView = "file" | "changes";
@@ -26,7 +26,7 @@ export function FocusBar({ threadId, path, view, onViewChange, children }: Focus
     <header className="flex h-10 shrink-0 items-center gap-2 border-b px-3">
       {thread && (
         <span title={`In ${thread.info.title}`}>
-          <StatusGlyph status={thread.status} agentColor={thread.info.color} />
+          <StatusGlyph status={thread.status} />
         </span>
       )}
       <span className="min-w-0 truncate font-mono text-[13px]" title={path}>

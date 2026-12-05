@@ -97,12 +97,12 @@ test("a clean worktree skips the tests unless onlyWhenChanged is off", (t) => {
   assert.equal(stop(cwd, session, ["--only-when-changed", "false"]).code, 2);
 });
 
-test("the command setting overrides detection; unsubstituted settings use defaults", (t) => {
+test("the command setting overrides detection; empty settings use defaults", (t) => {
   const cwd = failingProject(t);
   const session = sessionFor(t, "override");
   assert.equal(stop(cwd, session, ["--command", PASSING]).code, 0);
-  const unsubstituted = ["--command", "${setting:testGate.command}", "--max-attempts", "${setting:testGate.maxAttempts}", "--only-when-changed", "${setting:testGate.onlyWhenChanged}", "--timeout-seconds", "${setting:testGate.timeoutSeconds}"];
-  const run = stop(cwd, session, unsubstituted);
+  const empty = ["--command", "", "--max-attempts", "", "--only-when-changed", "", "--timeout-seconds", ""];
+  const run = stop(cwd, session, empty);
   assert.equal(run.code, 2);
   assert.match(run.stderr, /`npm test`, attempt 1 of 3/);
 });

@@ -9,7 +9,7 @@ use crate::protocol::{
     Activation, AppliesTo, CommandAction, CommandContribution, CommandCwd, ComposerAction,
     EditorThemeContribution, ExternalAgentContribution, HookContribution, MainContribution,
     PanelContribution, PresetContribution, PreviewContribution, PreviewPriority, SettingSpec,
-    StatusItem, ThemeContribution, ThemeVariant,
+    StatusItem, TaskListAction, ThemeContribution, ThemeVariant,
 };
 
 /// Commands with qualified ids (`<extensionId>.<id>`).
@@ -68,6 +68,25 @@ pub fn composer_actions(m: &Manifest, commands: &[CommandContribution]) -> Vec<C
                 command,
                 icon,
             }
+        })
+        .collect()
+}
+
+/// Task-list buttons; the title and icon default to the command's. Validation
+/// makes sure each names a `panel` or `code` command.
+pub fn task_list_actions(m: &Manifest, commands: &[CommandContribution]) -> Vec<TaskListAction> {
+    m.contributes
+        .task_list_actions
+        .iter()
+        .filter_map(|a| {
+            let id = format!("{}.{}", m.id, a.command);
+            let command = commands.iter().find(|c| c.id == id)?;
+            Some(TaskListAction {
+                extension_id: m.id.clone(),
+                command: command.id.clone(),
+                title: a.title.clone().unwrap_or_else(|| command.title.clone()),
+                icon: a.icon.clone().or_else(|| command.icon.clone()),
+            })
         })
         .collect()
 }
@@ -279,6 +298,36 @@ mod tests {
         );
         assert_eq!(river.share, ShareMode::Full);
         assert_eq!(river.description, "Acme's agent.");
+    }
+
+    #[test]
+    fn task_list_actions_take_their_commands_title_and_icon() {
+        let manifest = parse(
+            r#"{ "manifestVersion": 1, "id": "acme.board", "version": "1.0.0", "engines": { "muon": "*" },
+                 "displayName": "Board", "description": "Board.", "categories": ["panels"],
+                 "contributes": {
+                   "panels": [{ "id": "board", "title": "Board", "entry": "board.html", "scope": "thread" }],
+                   "commands": [{ "id": "show", "title": "Show board", "icon": "lucide:square-kanban", "panel": "board" }],
+                   "taskListActions": [{ "command": "show" }, { "command": "show", "title": "Board", "icon": "lucide:list-checks" }]
+                 } }"#,
+        )
+        .unwrap();
+        let actions = task_list_actions(&manifest, &commands(&manifest));
+        let shown: Vec<_> = actions
+            .iter()
+            .map(|a| (a.command.as_str(), a.title.as_str(), a.icon.as_deref()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (
+                    "acme.board.show",
+                    "Show board",
+                    Some("lucide:square-kanban")
+                ),
+                ("acme.board.show", "Board", Some("lucide:list-checks")),
+            ]
+        );
     }
 
     #[test]

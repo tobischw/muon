@@ -76,12 +76,6 @@ impl Tool for McpTool {
         }
     }
 
-    /// An input field called `command` is the server's business, not a shell
-    /// command, so rules match the tool name instead.
-    fn command<'a>(&self, _input: &'a Value) -> Option<&'a str> {
-        None
-    }
-
     fn view(&self, input: &Value) -> CallView {
         let detail = match input {
             Value::Object(fields) if fields.is_empty() => None,
@@ -119,7 +113,7 @@ async fn to_output(result: CallToolResult, label: &str, ctx: &ToolContext) -> To
         match block {
             ContentBlock::Text(text) => texts.push(text.text),
             ContentBlock::Image(image) => {
-                let Some(media_type) = model_media_type(&image.mime_type) else {
+                let Some(media_type) = model_media_type(&image.data) else {
                     texts.push(format!(
                         "[An image of type {} was left out]",
                         image.mime_type
@@ -182,14 +176,12 @@ fn summary(text: &str, images: usize, failed: bool) -> String {
 }
 
 /// The image types the model can see.
-fn model_media_type(mime: &str) -> Option<&'static str> {
-    match mime.to_ascii_lowercase().as_str() {
-        "image/png" => Some("image/png"),
-        "image/jpeg" | "image/jpg" => Some("image/jpeg"),
-        "image/gif" => Some("image/gif"),
-        "image/webp" => Some("image/webp"),
-        _ => None,
-    }
+/// The type the image's bytes have, whatever the server declared: a wrong
+/// type stays in the append-only history and fails every later request.
+fn model_media_type(base64: &str) -> Option<&'static str> {
+    // 16 characters are the first 12 bytes, enough for every signature.
+    let head = base64.get(..16).unwrap_or(base64);
+    crate::attachments::image_media_type(&STANDARD.decode(head).ok()?)
 }
 
 /// Save an image under the artifacts for the UI; returns how it's shown.

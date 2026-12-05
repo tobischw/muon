@@ -66,6 +66,9 @@ impl Tool for Bash {
     fn access(&self, _input: &Value) -> Access {
         Access::Execute
     }
+    fn command<'a>(&self, input: &'a Value) -> Option<&'a str> {
+        input["command"].as_str()
+    }
     fn view(&self, input: &Value) -> CallView {
         let command = input["command"].as_str().unwrap_or_default();
         let verb = if input["background"] == true {

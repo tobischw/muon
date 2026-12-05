@@ -68,17 +68,10 @@ export async function installFromFile(): Promise<void> {
   if (typeof path === "string") await installExtension({ kind: "file", path });
 }
 
-/** Links a folder as a development extension, reloaded whenever it changes. */
+/** Links a folder as a development extension, reloaded whenever it changes, after the usual consent. */
 export async function linkDevFolder(): Promise<void> {
   const path = await open({ directory: true, multiple: false, title: "Link a development extension" });
-  if (typeof path !== "string") return;
-  try {
-    const linked = await api.extensionAddDev(path);
-    await refreshExtensions();
-    openExtensions({ list: "installed", select: { id: linked.id, source: null } });
-  } catch (err) {
-    toast.error(`Couldn't link ${path}`, { description: errorMessage(err) });
-  }
+  if (typeof path === "string") await installExtension({ kind: "dev", path });
 }
 
 export async function applyPreset(extensionId: string, presetId: string, title: string): Promise<void> {

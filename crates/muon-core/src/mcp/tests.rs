@@ -249,3 +249,50 @@ fn targets_show_the_whole_command_line_or_url() {
     assert_eq!(http.target(), "https://mcp.linear.app/mcp");
     assert_eq!(http.transport_kind(), McpTransport::Http);
 }
+
+/// A streamable-HTTP MCP server whose first `tools/list` fails, as a
+/// dropped request would; it lists `echo` after that.
+fn flaky_http_server() -> impl Fn(&str) -> crate::provider::fake_api::Reply + Send + Sync + 'static
+{
+    use crate::provider::fake_api::Reply;
+    let lists = std::sync::atomic::AtomicUsize::new(0);
+    move |body: &str| {
+        let Ok(request) = serde_json::from_str::<serde_json::Value>(body) else {
+            return Reply::Status(405, String::new(), vec![]); // The optional GET stream.
+        };
+        let id = request["id"].clone();
+        let result = match request["method"].as_str().unwrap_or_default() {
+            "initialize" => json!({
+                "protocolVersion": request["params"]["protocolVersion"],
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": "flaky", "version": "1" },
+            }),
+            "tools/list" if lists.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 => {
+                return Reply::Status(503, String::new(), vec![]);
+            }
+            "tools/list" => {
+                json!({ "tools": [{ "name": "echo", "inputSchema": { "type": "object" } }] })
+            }
+            _ => return Reply::Status(202, String::new(), vec![]), // Notifications.
+        };
+        let reply = json!({ "jsonrpc": "2.0", "id": id, "result": result });
+        Reply::Status(200, reply.to_string(), vec![])
+    }
+}
+
+#[tokio::test]
+async fn a_remote_server_gets_a_second_try_at_listing_its_tools() {
+    let server = crate::provider::fake_api::FakeApi::start(flaky_http_server()).await;
+    let spec = ServerSpec {
+        transport: ServerTransport::Http {
+            url: format!("{}/mcp", server.base_url()),
+            headers: BTreeMap::new(),
+        },
+        ..fixture::spec("flaky")
+    };
+    let project = tempfile::tempdir().unwrap();
+    let connection = client::Connection::open(&spec, project.path())
+        .await
+        .unwrap();
+    assert_eq!(connection.tool_names(), ["echo"]);
+}

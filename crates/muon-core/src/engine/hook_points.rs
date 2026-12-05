@@ -23,7 +23,7 @@ use crate::pending::Pending;
 use crate::protocol::{
     AgentEvent, AgentId, AgentKind, CodeHookRegistration, HookEvent, HookInput, HookOutput,
     HookToolResponse, NotificationKind, Project, ProjectHookFileStatus, ProjectHooksState,
-    SessionSource,
+    ProjectId, SessionSource,
 };
 use crate::tools::{ToolOutput, truncate_middle};
 
@@ -41,6 +41,9 @@ pub(super) struct HookState {
     pub(super) registrations: Mutex<HashMap<String, Vec<CodeHookRegistration>>>,
     /// Code hook calls waiting for `extension_hook_result`.
     pub(super) calls: Pending<Option<HookOutput>>,
+    /// Whose each waiting call is, as (extension id, project), so turning an
+    /// extension off can end its calls.
+    pub(super) call_owners: Mutex<HashMap<String, (String, ProjectId)>>,
     /// Threads whose `SessionStart` has run since Muon started.
     started: Mutex<HashSet<AgentId>>,
     /// Problems already recorded, as (extension id, message), so a hook that
@@ -54,6 +57,7 @@ impl HookState {
             engine: OnceLock::new(),
             registrations: Mutex::default(),
             calls: Pending::new("hook"),
+            call_owners: Mutex::default(),
             started: Mutex::default(),
             reported: Mutex::default(),
         }
@@ -61,6 +65,11 @@ impl HookState {
 
     pub(super) fn bind(&self, inner: &Arc<Inner>) {
         let _ = self.engine.set(Arc::downgrade(inner));
+    }
+
+    /// Forget a deleted thread.
+    pub(super) fn forget_thread(&self, thread: &str) {
+        self.started.lock().expect("hooks lock").remove(thread);
     }
 }
 
@@ -197,6 +206,7 @@ impl Inner {
                         registration_id: registration.id.clone(),
                     },
                     extension_dir: None,
+                    env: Vec::new(),
                     timeout: crate::hooks::DEFAULT_TIMEOUT,
                 })
             })

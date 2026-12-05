@@ -1,0 +1,67 @@
+//! Provider API keys stay out of the processes Muon starts: agent shell
+//! commands, background processes, hooks, extension commands and MCP
+//! servers. Muon reads keys from its own environment, so without this every
+//! child would inherit them. A child that needs one names it in its own
+//! approved definition (an MCP server's `env`), which callers apply after
+//! scrubbing, so it wins.
+
+use std::collections::BTreeSet;
+use std::process::Command;
+use std::sync::RwLock;
+
+/// The built-in providers' key variables.
+const PROVIDER_KEY_VARS: &[&str] = &[
+    "ANTHROPIC_API_KEY",
+    "OPENAI_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "OPENROUTER_API_KEY",
+    "AWS_BEARER_TOKEN_BEDROCK",
+];
+
+/// Variables named by provider files' `auth.env`, as loaded so far. Only
+/// ever grows: a provider removed this session may have left its key set.
+static PROVIDER_FILE_VARS: RwLock<BTreeSet<String>> = RwLock::new(BTreeSet::new());
+
+/// Record the key variables provider files name.
+pub(crate) fn note_key_vars(names: impl IntoIterator<Item = String>) {
+    let mut known = PROVIDER_FILE_VARS.write().expect("key vars lock");
+    known.extend(names.into_iter().filter(|name| !name.is_empty()));
+}
+
+/// Remove every provider key variable from what `command` inherits. Call it
+/// before setting the child's own variables. For a `tokio::process::Command`,
+/// pass `as_std_mut()`.
+pub(crate) fn scrub(command: &mut Command) -> &mut Command {
+    for name in PROVIDER_KEY_VARS {
+        command.env_remove(name);
+    }
+    for name in PROVIDER_FILE_VARS.read().expect("key vars lock").iter() {
+        command.env_remove(name);
+    }
+    command
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_are_removed_but_explicit_values_win() {
+        note_key_vars(["MUON_TEST_PROVIDER_KEY".to_owned()]);
+        let mut command = Command::new("env");
+        scrub(&mut command).env("OPENAI_API_KEY", "given");
+        let removed: Vec<_> = command
+            .get_envs()
+            .filter(|(_, value)| value.is_none())
+            .map(|(name, _)| name.to_string_lossy().into_owned())
+            .collect();
+        assert!(removed.contains(&"ANTHROPIC_API_KEY".to_owned()));
+        assert!(removed.contains(&"MUON_TEST_PROVIDER_KEY".to_owned()));
+        let openai = command
+            .get_envs()
+            .find(|(name, _)| *name == "OPENAI_API_KEY")
+            .and_then(|(_, value)| value);
+        assert_eq!(openai.and_then(|v| v.to_str()), Some("given"));
+    }
+}

@@ -9,6 +9,7 @@ use super::manifest::{Manifest, McpServerDecl};
 use super::subst::Vars;
 use super::{HOOKS_PERMISSION_PREFIX, NETWORK_PERMISSION_PREFIX};
 use crate::protocol::{Capability, CapabilityGroup, CommandCwd, FileAccess, HookEvent, ShareMode};
+use crate::provider::{WEB_FETCH, WEB_SEARCH};
 
 /// Every capability of `manifest`, declared or implied. `providers` are the
 /// texts of the extension's provider files, which name the hosts.
@@ -61,6 +62,21 @@ pub fn capabilities(manifest: &Manifest, providers: &[String]) -> Vec<Capability
                 format!("Runs the {name} tool server on your computer")
             },
             detail: Some(mcp_target(server)),
+        });
+    }
+    for decl in &c.provider_tools {
+        let text = match decl.name() {
+            WEB_SEARCH => {
+                "Lets agents search the web through your model provider; searches may be billed by the provider"
+            }
+            WEB_FETCH => "Lets agents read web pages through your model provider",
+            _ => continue,
+        };
+        list.push(Capability {
+            id: format!("providerTool:{}", decl.name()),
+            group: CapabilityGroup::Data,
+            text: text.into(),
+            detail: None,
         });
     }
     for command in &c.commands {
@@ -292,6 +308,7 @@ mod tests {
                  "contributes": {
                    "skills": ["skills/a"],
                    "mcpServers": { "fetch": { "command": "uvx", "args": ["mcp-server-fetch", "--ua", "a b"] } },
+                   "providerTools": ["webSearch"],
                    "commands": [{ "id": "install", "title": "Install", "shell": "pnpm install" }],
                    "hooks": { "PreToolUse": [{ "matcher": "bash", "hooks": [{ "type": "command", "command": "./guard.sh" }] }] },
                    "settings": [{ "key": "kit.url", "title": "URL", "description": "", "type": "string", "default": "http://localhost:11434" }],
@@ -333,6 +350,10 @@ mod tests {
         assert_eq!(
             find("externalAgent:river").text,
             "Sends conversations you share with River to river.acme.dev, only what's new since its last reply"
+        );
+        assert_eq!(
+            find("providerTool:webSearch").text,
+            "Lets agents search the web through your model provider; searches may be billed by the provider"
         );
         assert_eq!(find("skills").group, CapabilityGroup::Low);
     }

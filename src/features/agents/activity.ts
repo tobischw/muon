@@ -1,4 +1,4 @@
-import type { AgentState } from "@/store/agents";
+import { isActive, type AgentState } from "@/store/agents";
 import { firstQuestion } from "@/features/chat/items/questions";
 import { STATUS_LABEL } from "./status";
 
@@ -20,4 +20,15 @@ export function activityLine(agent: AgentState): string {
     default:
       return STATUS_LABEL[agent.status];
   }
+}
+
+/**
+ * Whether a sidebar row shows its activity line. Not when the line would only name a settled status
+ * ("Ready", "Done"): the glyph says that. A finished subagent's answer shows only while its thread
+ * is the one open (`threadOpen`), so the tree stays quiet; live and failed ones always say why.
+ */
+export function showsActivity(agent: AgentState, threadOpen: boolean): boolean {
+  if (isActive(agent.status)) return true;
+  if (activityLine(agent) === STATUS_LABEL[agent.status]) return false;
+  return agent.info.kind !== "subagent" || agent.status === "failed" || threadOpen;
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { McpServerState, McpServerStatus, ProjectHookFileStatus } from "@/lib/protocol";
 import {
+  approvalDetails,
   changesServers,
   hookFileDecision,
   hookFileIsPending,
@@ -13,10 +14,20 @@ import {
 } from "./tools-and-hooks";
 
 function server(name: string, state: McpServerState, extensionId: string | null = null): McpServerStatus {
-  return { name, extensionId, transport: "stdio", target: `npx ${name}`, state };
+  return { name, extensionId, transport: "stdio", target: `npx ${name}`, details: [], state };
 }
 
 describe("MCP servers", () => {
+  it("lists what an approval covers, Muon's own keys first", () => {
+    const details = [
+      { text: "Header X-Team: core", warning: false },
+      { text: "Header Authorization: Bearer ${ANTHROPIC_API_KEY}: sends the value of $ANTHROPIC_API_KEY (one of Muon's own keys) to example.com", warning: true },
+    ];
+    const http = { ...server("api", { kind: "needsApproval" }), transport: "http" as const, details };
+    expect(approvalDetails(http).map((d) => d.warning)).toEqual([true, false]);
+    expect(approvalDetails(server("plain", { kind: "stopped" }))).toEqual([]);
+  });
+
   it("labels each state, counting a running server's tools", () => {
     expect(serverStateLabel({ kind: "running", tools: ["a"] })).toBe("Running · 1 tool");
     expect(serverStateLabel({ kind: "running", tools: ["a", "b"] })).toBe("Running · 2 tools");

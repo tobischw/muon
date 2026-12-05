@@ -1,15 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { Search } from "lucide-react";
+import { ResizableSidebar, SidebarHeading } from "@/components/ResizableSidebar";
 import { Button } from "@/components/ui/button";
 import { useDebounced } from "@/hooks/use-debounced";
-import type { ExtensionSummary, MarketplaceEntry } from "@/lib/protocol";
+import type { ExtensionSummary, MarketplaceEntry, MarketplaceSourceSummary } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
 import { ExtensionRow } from "./ExtensionRow";
 import { setupLine } from "./runtime-setup";
 import { CONTRIBUTION_KINDS, CONTRIBUTION_LABEL } from "./contributes";
 import { FilterMenu } from "./FilterMenu";
 import { updateAll } from "./install";
-import { canLoadMore, countLabel, entryKey } from "./marketplace-list";
+import { canLoadMore, countLabel, entryKey, SORT_OPTIONS } from "./marketplace-list";
 import {
   CATEGORIES,
   categoryLabel,
@@ -24,6 +25,7 @@ import {
   STATE_LABEL,
   withUpdates,
 } from "./model";
+import { ratingDescription, ratingLabel } from "./rating";
 import { useExtensions } from "./store";
 import { useMarketplaceList } from "./use-marketplace-list";
 import { selectExtension, showList, useExtensionsView, type ExtensionsList } from "./view";
@@ -31,13 +33,14 @@ import { selectExtension, showList, useExtensionsView, type ExtensionsList } fro
 const CATEGORY_OPTIONS = CATEGORIES.map((c) => ({ value: c, label: categoryLabel(c) }));
 const CONTRIBUTION_OPTIONS = CONTRIBUTION_KINDS.map((kind) => ({ value: kind, label: CONTRIBUTION_LABEL[kind] }));
 const NO_EXTENSIONS: ExtensionSummary[] = [];
+const WIDTH = { min: 240, max: 520, initial: 320 };
 
 /** The left column: search, the three lists, filters, and the rows. */
 export function ExtensionSidebar() {
   const list = useExtensionsView((s) => s.list);
   const scrollRoot = useRef<HTMLDivElement>(null);
   return (
-    <nav aria-label="Extensions" className="flex w-80 shrink-0 flex-col border-r">
+    <ResizableSidebar id="extensions" label="Extensions" limits={WIDTH}>
       <div className="flex flex-col gap-2 p-3 pb-2">
         <SearchField />
         <ListSwitch />
@@ -48,7 +51,7 @@ export function ExtensionSidebar() {
         {list === "marketplace" && <MarketplaceList scrollRoot={scrollRoot} />}
         {list === "updates" && <UpdatesList />}
       </div>
-    </nav>
+    </ResizableSidebar>
   );
 }
 
@@ -112,6 +115,7 @@ function Filters() {
   const category = useExtensionsView((s) => s.category);
   const contributes = useExtensionsView((s) => s.contributes);
   const source = useExtensionsView((s) => s.source);
+  const sort = useExtensionsView((s) => s.sort);
   const sources = useExtensions((s) => s.sources);
   const enabledSources = sources.filter((s) => s.enabled);
   return (
@@ -126,6 +130,15 @@ function Filters() {
           value={source}
           options={enabledSources.map((s) => ({ value: s.id, label: s.name }))}
           onChange={(next) => useExtensionsView.setState({ source: next })}
+        />
+      )}
+      {list === "marketplace" && (
+        <FilterMenu
+          label="Sort"
+          value={sort === "relevance" ? null : sort}
+          options={SORT_OPTIONS}
+          allLabel="Relevance"
+          onChange={(next) => useExtensionsView.setState({ sort: SORT_OPTIONS.find((o) => o.value === next)?.value ?? "relevance" })}
         />
       )}
     </div>
@@ -195,10 +208,11 @@ function MarketplaceList({ scrollRoot }: { scrollRoot: RefObject<HTMLDivElement 
   const category = useExtensionsView((s) => s.category);
   const contributes = useExtensionsView((s) => s.contributes);
   const source = useExtensionsView((s) => s.source);
+  const sort = useExtensionsView((s) => s.sort);
   const sources = useExtensions((s) => s.sources);
   const recommended = useExtensions((s) => s.list?.recommended);
   const generation = useExtensions((s) => s.list?.generation ?? 0);
-  const { list, loadMore, retry } = useMarketplaceList({ text, category, contributes, source }, sources, generation);
+  const { list, loadMore, retry } = useMarketplaceList({ text, category, contributes, source, sort }, sources, generation);
 
   // New content starts at the top; a refresh in place keeps the scroll position.
   useLayoutEffect(() => scrollRoot.current?.scrollTo({ top: 0 }), [list.shownKey, scrollRoot]);
@@ -210,7 +224,7 @@ function MarketplaceList({ scrollRoot }: { scrollRoot: RefObject<HTMLDivElement 
     return <ListNote>{list.searching ? "No matches" : "Nothing listed yet"}</ListNote>;
   }
 
-  const sections = marketplaceSections(entries, recommended ?? [], list.searching);
+  const sections = marketplaceSections(entries, recommended ?? [], list.searching || list.sorted);
   const count = countLabel(list.total, list.searching);
   return (
     <div className="flex flex-col gap-3">
@@ -260,7 +274,7 @@ function MarketplaceSection({ title, entries }: { title: string | null; entries:
   if (entries.length === 0) return null;
   return (
     <section className="flex flex-col gap-px">
-      {title && <h3 className="px-2.5 pb-1 text-xs font-medium text-muted-foreground">{title}</h3>}
+      {title && <SidebarHeading>{title}</SidebarHeading>}
       <ul className="flex flex-col gap-px">
         {entries.map((entry) => (
           <ExtensionRow
@@ -271,6 +285,7 @@ function MarketplaceSection({ title, entries }: { title: string | null; entries:
             line={entry.description}
             label={sourceLabel(entry.source, sources)}
             glyph={entry.installed ? { char: STATE_GLYPH.enabled, label: `Installed ${entry.installed}` } : null}
+            rating={rowRating(entry, sources)}
             selected={selected?.id === entry.id && (selected.source === null || selected.source === entry.source)}
             onSelect={() => selectExtension({ id: entry.id, source: entry.source })}
           />
@@ -278,6 +293,13 @@ function MarketplaceSection({ title, entries }: { title: string | null; entries:
       </ul>
     </section>
   );
+}
+
+function rowRating(entry: MarketplaceEntry, sources: readonly MarketplaceSourceSummary[]): { label: string; description: string } | null {
+  const label = ratingLabel(entry.rating);
+  if (!label || !entry.rating) return null;
+  const name = sources.find((s) => s.id === entry.source)?.name ?? entry.source;
+  return { label, description: ratingDescription(entry.rating, name) };
 }
 
 function ListNote({ children }: { children: ReactNode }) {

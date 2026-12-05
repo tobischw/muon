@@ -11,18 +11,15 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::{Result, anyhow};
-use serde_json::{Value, json};
-use tokio_util::sync::CancellationToken;
+use serde_json::Value;
 
 use super::agent::{Agent, UserMessage};
-use super::titles::has_tokens;
+use super::short_answer::{NoAnswer, ShortQuestion, one_line};
 use super::{Engine, Inner};
 use crate::preferences::keys;
-use crate::protocol::{AgentEvent, AgentId, AgentKind, AutoGroupResult, Effort, ThreadFolder};
-use crate::provider::ModelRequest;
+use crate::protocol::{AgentEvent, AgentId, AgentKind, AutoGroupResult, ThreadFolder};
 use crate::tools::truncate_middle;
 
 /// The system prompt of every auto-group call. Tests recognize auto-group calls by it.
@@ -34,7 +31,6 @@ Reply with only what is asked for.";
 
 const SINGLE_MAX_TOKENS: u32 = 1024;
 const BATCH_MAX_TOKENS: u32 = 2048;
-const TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_BATCH: usize = 60;
 const MAX_DEPTH: usize = 2;
 const MAX_SEGMENT_WORDS: usize = 4;
@@ -342,45 +338,18 @@ impl Inner {
         max_tokens: u32,
         charge_to: Option<&Agent>,
     ) -> Result<String> {
-        let (provider, local) = self.providers().route(model)?;
-        let request = ModelRequest {
-            model: local,
-            system: SYSTEM.into(),
-            messages: vec![
-                json!({ "role": "user", "content": [{ "type": "text", "text": prompt }] }),
-            ],
-            tools: Vec::new(),
-            effort: Effort::Low,
-            compact_at_tokens: None,
-            long_cache: false,
-            cache_key: None,
-            max_tokens: Some(max_tokens),
+        let question = ShortQuestion {
+            model,
+            system: SYSTEM,
+            prompt: &prompt,
+            max_tokens,
+            charge_to,
         };
-        let cancel = CancellationToken::new();
-        let mut ignore_stream = |_| {};
-        let response = tokio::time::timeout(
-            TIMEOUT,
-            provider.stream(&request, &mut ignore_stream, &cancel),
-        )
-        .await
-        .map_err(|_| anyhow!("Auto-group timed out"))??;
-
-        if let Some(agent) = charge_to
-            && has_tokens(&response.usage)
-        {
-            agent.add_usage(&self.emitter, &response.usage);
-        }
-        let text: Vec<&str> = response
-            .content
-            .iter()
-            .filter(|b| b["type"] == "text")
-            .filter_map(|b| b["text"].as_str())
-            .collect();
-        let joined = text.join("\n");
-        if joined.trim().is_empty() {
-            return Err(anyhow!("The model returned an empty grouping reply"));
-        }
-        Ok(joined)
+        self.ask_short(question).await.map_err(|e| match e {
+            NoAnswer::Failed(e) => e.into(),
+            NoAnswer::TimedOut => anyhow!("Auto-group timed out"),
+            NoAnswer::Empty => anyhow!("The model returned an empty grouping reply"),
+        })
     }
 }
 
@@ -509,11 +478,6 @@ fn single_thread_prompt(
         "\nReply with only the folder name (or \"Parent / Child\" for a subfolder), or NONE to leave it at the top level.",
     );
     prompt
-}
-
-fn one_line(text: &str, max: usize) -> String {
-    let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    truncate_middle(&joined, max)
 }
 
 /// Parse a single-line folder reply (`NONE` -> `None`, else cleaned path segments).

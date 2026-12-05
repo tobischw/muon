@@ -11,7 +11,7 @@ import { MentionHighlights } from "@/features/external/MentionHighlights";
 import { MentionMenu } from "@/features/external/MentionMenu";
 import { needingConsent } from "@/features/external/mentions";
 import { useComposerMentions, type MentionConfig } from "@/features/external/use-composer-mentions";
-import type { AgentOptions, AttachmentUpload, ExternalAgentSummary, MessageMode } from "@/lib/protocol";
+import type { AgentOptions, AttachmentUpload, ContextUsage, ExternalAgentSummary, MessageMode } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
 import { useFocus } from "@/store/focus";
 import { AttachButton } from "./attachments/AttachButton";
@@ -23,10 +23,13 @@ import { useAttachments, useDraftAttachments } from "./attachments/store";
 import { OptionsBar } from "./OptionsBar";
 import { MODE_PLACEHOLDER, sendActionFor, type SendAction } from "./send-mode";
 import { SteerControls } from "./SteerControls";
+import { isScheduleShortcut } from "@/features/schedule/picker";
 
 interface ComposerProps {
   options: AgentOptions;
   onOptionsChange: (options: AgentOptions) => void;
+  /** How full the agent's context is, shown next to the model; absent before there's an agent. */
+  context?: ContextUsage | null;
   /**
    * Resolves once the message is accepted; the draft and its files are kept if it throws.
    * `shareWith`: external agents it mentions that the user just agreed to share the thread with.
@@ -63,11 +66,14 @@ interface ComposerProps {
   focusKey?: number;
   /** External agents to offer after `@`, and asking before a thread is first shared with one. */
   mentions?: MentionConfig;
+  /** Opens the schedule picker on ⌘⇧↵ (new threads only). */
+  onSchedule?: () => void;
 }
 
 export function Composer({
   options,
   onOptionsChange,
+  context,
   onSend,
   placeholder,
   disabled,
@@ -81,6 +87,7 @@ export function Composer({
   focusKey,
   attachKey,
   mentions,
+  onSchedule,
 }: ComposerProps) {
   const [ownDraft, setOwnDraft] = useState("");
   const draft = controlledDraft ?? ownDraft;
@@ -126,6 +133,10 @@ export function Composer({
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (mentionMenu.onKeyDown(e)) return;
+    if (onSchedule && !e.nativeEvent.isComposing && isScheduleShortcut(e)) {
+      e.preventDefault();
+      return onSchedule();
+    }
     const action = e.nativeEvent.isComposing ? null : sendActionFor(e, mode);
     if (!action) return;
     e.preventDefault();
@@ -208,7 +219,7 @@ export function Composer({
         />
         <div className="@container flex items-center gap-1 px-2 pb-2">
           {attachKey && <AttachButton attachKey={attachKey} disabled={disabled} />}
-          <OptionsBar options={options} onChange={onOptionsChange} />
+          <OptionsBar options={options} onChange={onOptionsChange} context={context} />
           <div className="ml-auto flex shrink-0 items-center gap-1">
             {accessory}
             {steering && (

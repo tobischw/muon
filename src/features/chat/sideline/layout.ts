@@ -1,5 +1,8 @@
 // Maps transcript scroll geometry onto the sideline track and back. Pure.
 
+/** x of the rail's vertical line inside the 24px rail. */
+export const LINE_X = 12;
+
 /** Space kept free at the top and bottom of the track so end marks aren't clipped. */
 export const TRACK_INSET = 8;
 const MIN_BAND = 14;

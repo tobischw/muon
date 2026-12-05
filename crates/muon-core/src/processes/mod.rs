@@ -160,6 +160,7 @@ impl Processes {
         let (reader, writer) = std::io::pipe()?;
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
         let mut command = Command::new(shell);
+        crate::child_env::scrub(command.as_std_mut());
         command
             .arg("-c")
             .arg(command_line)

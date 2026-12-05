@@ -239,19 +239,49 @@ type McpServer =
   | { command: string; args?: string[]; env?: Record<string, string>;   // stdio
       requires?: string[];       // binaries that must be on PATH, otherwise a problem such as "needs uvx"
       readOnlyTools?: string[];  // tools with Access::Read (never ask); every other tool is Access::Execute
-      timeoutSeconds?: number }  // per call; default 120, max 600
+      timeoutSeconds?: number;   // per call; default 120, max 600
+      unlessProviderTool?: "webSearch" | "webFetch" }  // left out of threads whose model has this provider tool
   | { type: "http"; url: string; headers?: Record<string, string>;      // streamable HTTP
       readOnlyTools?: string[]; timeoutSeconds?: number };
 ```
 
 How it runs:
-- **Variables**: `${setting:<own key>}`, `${env:NAME}` and `${extensionPath}`.
+- **Variables**: `${setting:<own key>}`, `${env:NAME}` and `${extensionPath}`. Arguments go to the program directly, never through a shell, so substituted values are data.
 - **Processes**: there's one client per (server, project), started lazily when the first thread in that project starts. Its cwd is the project path and its MCP `roots` is `[project path]`. It shuts down after 10 minutes with no running thread in the project, or when the extension is disabled, and on exit. A server that crashes is restarted up to 3 times in 60 seconds, then marked failed, with the last 2 KB of stderr shown on the extension page.
 - **Tool names**: `mcp__<server>__<tool>`, as in Claude Code, sanitized to `^[a-zA-Z0-9_-]{1,64}$`. If two extensions use the same server key, the second becomes `<extName>_<server>`.
 - **Caching**: a thread's tool set is captured when the thread starts, so tool definitions stay byte-stable. A `tools/list_changed` notification only affects threads started afterwards.
 - **Output**: MCP text content becomes the tool result. The first image becomes `image_for_model`. Resources and prompts are not supported in v1.
 - **Permissions**: `ProjectRules` gains `tools: Vec<String>` (e.g. `"mcp__fetch__fetch"`), so "Always allow" works for MCP tools. An MCP annotation such as `readOnlyHint` is **not** trusted. Only the manifest's `readOnlyTools`, which the user saw at consent, counts.
+- **`unlessProviderTool`**: a thread whose model has that provider tool natively (see `providerTools`) doesn't get the server, and its runtime isn't set up for it. Web research's `fetch` uses `webFetch`, so with Claude or Gemini, which read pages themselves, uv is never installed. Decided when the thread's MCP tools are loaded, at its first step.
 - Implied permission: "Runs `uvx mcp-server-fetch` on your computer" (the full command line is shown), or for HTTP servers, "Connects to `mcp.linear.app`."
+
+#### `providerTools`: `(string | ProviderTool)[]`
+
+Tools the model provider runs itself, by a generic name. Each provider file maps the name to its native tool (`serverTools`, see `docs/providers.md`); a provider without a mapping doesn't get the tool.
+
+```ts
+type ProviderToolName = "webSearch" | "webFetch";
+interface ProviderTool {
+  name: ProviderToolName;
+  // Keys of the extension's own settings that hold the options:
+  maxUses?: string;         // an integer setting: uses per turn
+  allowedDomains?: string;  // a stringList setting: only these sites
+  blockedDomains?: string;  // a stringList setting: never these sites (ignored while allowedDomains has sites)
+}
+```
+
+```json
+"providerTools": [
+  { "name": "webSearch", "maxUses": "webResearch.maxUses", "allowedDomains": "webResearch.allowedDomains" },
+  "webFetch"
+]
+```
+
+- Every request of every agent in the project asks for them (agents limited to their own tools excepted); the translator adds the provider's native tools. Two extensions asking for the same name: the first by id wins.
+- An unknown name, a name listed twice, or an option naming a setting that isn't the extension's own of the right type is a problem.
+- When an extension turns on `webSearch` and a thread's provider has none, the thread shows "Web search isn't available with <provider>; web pages can still be read with fetch" (the second half only when a `webFetch` stand-in is there), the agent gets the same note in its next user message, and the extension's page lists it as a problem. A model switch that brings web search back tells the agent again.
+- What the tools do shows as tool rows (`web_search` and `web_fetch`, with the pages in `ToolResult.links`), and citations as `AgentEvent::Cited`.
+- Implied permission: "Lets agents search the web through your model provider; searches may be billed by the provider" (`webSearch`) and "Lets agents read web pages through your model provider" (`webFetch`).
 
 #### `commands`: Command[]
 
@@ -274,7 +304,7 @@ interface Command {
 }
 ```
 
-- **Shell**: the engine runs the command with `bash -lc` and the timeout from `tools.commandTimeoutSeconds`. The environment includes `MUON_PROJECT`, `MUON_WORKTREE`, `MUON_THREAD` and `MUON_EXTENSION_PATH`. On success the user sees a toast with the last line of output; on failure, a toast with the exit code. "Show output" opens a read-only dialog. Commands run only when the user picks them: they aren't tools, and agents can't invoke them.
+- **Shell**: the engine runs the command with `bash -lc` and the timeout from `tools.commandTimeoutSeconds`. The environment includes `MUON_PROJECT`, `MUON_WORKTREE`, `MUON_THREAD`, `MUON_EXTENSION_PATH` and a `MUON_SETTING_<KEY>` per own setting. The command line is never substituted; see "Variables" in §18. On success the user sees a toast with the last line of output; on failure, a toast with the exit code. "Show output" opens a read-only dialog. Commands run only when the user picks them: they aren't tools, and agents can't invoke them.
 - **Prompts** make agent macros possible with no code ("Review this branch", "Write release notes").
 - Implied permission: "Runs `<shell>` when you choose `<title>`." Every command line is listed.
 
@@ -367,6 +397,13 @@ interface Preset {
 #### `composerActions`: `{command, icon?}[]`
 
 An icon button in the composer's options bar runs the referenced command. Muon shows at most 2 per extension; the rest go into a "…" menu. The tooltip is the command's title.
+
+#### `taskListActions`: `{command, title?, icon?}[]`
+
+A small button next to an agent's task list, above its composer (`TaskDock`), runs the referenced command **for that agent**. It's how an extension links from the conversation to itself without core knowing about it (the ticket board's "Board" button).
+- The command must be a `panel` command (the panel opens with `params: { agentId }`) or a `code` command (its handler gets `args: { agentId }`); `shell` and `prompt` commands are a problem.
+- `title` is the button's text and defaults to the command's title; `icon` defaults to the command's. The tooltip is the command's title.
+- Muon shows the first action of each extension, only while the agent has tasks.
 
 #### `statusItems`: `{id, tooltip, command?}[]`
 
@@ -476,6 +513,7 @@ export interface Muon {
     toast(message: string, opts?: { kind?: "info" | "success" | "error"; description?: string }): void;
     openPanel(panelId: string, params?: Json): Promise<void>;          // own panels only
     openFile(threadId: string, path: string, line?: number): void;
+    openAgent(agentId: string, opts?: { taskId?: number }): Promise<void>;  // agents:read; with taskId, scrolled to where that task last changed
     openUrl(url: string): Promise<void>;                               // http(s) only, through the OS opener
     setTitle(title: string): void;                                     // this panel's tab title
     setStatus(itemId: string, text: string | null): void;              // own status items only
@@ -510,6 +548,8 @@ export interface AgentSummary {
   id: string; parentId: string | null; projectId: string; title: string;
   kind: "thread" | "subagent" | "context"; status: "working" | "waiting" | "done" | "failed" | "idle";
   activity: string | null; model: string; costUsd: number; startedAt: number; branch: string | null;
+  color: number;      // 0–7, the --agent-<n> token
+  archived: boolean;  // threads only: moved to Done
 }
 export type AgentEventLite =
   | { type: "spawned" | "status" | "finished"; agent: AgentSummary }
@@ -524,7 +564,7 @@ Core commands that code can execute: `muon.newThread`, `muon.openSettings`, `muo
 | Permission | Grants | Shown at consent as |
 |---|---|---|
 | *(always)* | toasts, own panels and status items, own settings and storage, `openUrl`, `openFile`, theme tokens | none |
-| `agents:read` | `agents.list/get/onEvent` (no message text) | "See your agents and what they're doing" |
+| `agents:read` | `agents.list/get/onEvent` (no message text), `agents.tasks`, `ui.openAgent` | "See your agents and what they're doing" |
 | `transcripts:read` | `agents.transcript`, plus text and tool events | "Read your conversations with agents" |
 | `agents:write` | `agents.send`, `agents.startThread` | "Send messages to agents and start threads" |
 | `files:read` | `files.list/read` in worktrees and artifacts | "Read files in your projects" |
@@ -870,7 +910,7 @@ src/extensions/
   bundled.rs      include_dir!("$CARGO_MANIFEST_DIR/extensions")
   fs.rs           ExtensionFs: Disk(PathBuf) | Embedded(&'static Dir)
   watch.rs        notify watcher for dev folders
-  subst.rs        ${setting:} ${env:} ${extensionPath} substitution
+  subst.rs        ${setting:} ${env:} ${extensionPath} substitution (data only; shell commands get env vars)
 src/mcp/
   mod.rs          McpManager: clients keyed by (project, server), lifecycle, tool cache
   tool.rs         McpTool implements Tool
@@ -1179,6 +1219,8 @@ impl EffectiveSet {
     pub fn settings(&self) -> &[SettingSpec];                      // extension_id and category set
     pub fn providers(&self) -> &[ExtensionProvider];               // { extension_id, path, json } with variables substituted
     pub fn mcp_servers(&self) -> &[mcp::ServerSpec];
+    pub fn mcp_server_unless(&self, name: &str) -> Option<&str>;    // the provider tool that makes a server unneeded
+    pub fn provider_tools(&self) -> &[ExtensionProviderTool];      // { extension_id, request: ServerToolRequest }, options read from settings
     pub fn hooks(&self) -> &[hooks::HookSpec];                     // command hooks, install order
     pub fn ui(&self) -> &UiContributions;
     pub fn external_agents(&self) -> &[ExternalAgentSpec];         // contributes.externalAgents, see external-agents.md §5
@@ -1289,6 +1331,7 @@ App-level events reuse the existing engine channel: `EngineEvent` on `muon://eng
 - **Marketplaces:** `MarketplaceSource {id, name, url, enabled}`, `MarketplaceSourceSummary` (source plus `extensionCount`, `fetchedAt`, `error`), `MarketplaceSort`, `MarketplaceQuery` (every field optional; `compatibleOnly` defaults to true; pages of 50), `MarketplaceResults`, `MarketplacePublisher`, `MarketplaceEntry` (has `source` and `featured`), `MarketplaceVersion`, `MarketplaceDetail` (flattens the entry; adds `versions`, `readme`, `changelog`, `capabilities`, `alsoIn`).
 - **Hooks:** `HookEvent` (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `Stop`, `SubagentStop`, `Notification`; serialized with these exact names), `HookDecision` (`allow | deny | ask | block`), `HookInput`, `HookEventInput` (tagged `hook_event_name`), `SessionSource`, `NotificationKind`, `HookToolResponse`, `HookOutput`, `HookContribution`, `CodeHookRegistration {id, event, matcher}`, `ProjectHookFileStatus {file, hooks, state}`, `ProjectHooksState` (`needsApproval | approved | denied`).
 - **Changed:** `ProviderSummary.extensionId: string | null` and `SettingSpec.extensionId: string | null`. Both are `None` until WP-A sets them.
+- **Provider tools** (`contributes.providerTools`, added 2026-12-05): `WebSource {url, title?}`, `ToolResult.links: WebSource[]` (omitted when empty) for a search's pages, and `AgentEvent::Cited {sources}` for the pages the text just streamed cites. Searches and page reads reuse `toolStarted`/`toolFinished` with the names `web_search` and `web_fetch`. The engine side is `provider/server_tools.rs` (the mapping), the translators, and `engine/provider_tools.rs` (requests, the "isn't available" note, transcript rows).
 
 Naming rules:
 - A bare `source` string is always a `MarketplaceSource` id. `ExtensionSource` is the install origin.
@@ -1331,6 +1374,7 @@ Each extension's granted permission ids are stored in `state.json` under `grante
 | `shell:<commandId>` | implied by `shell` commands | code |
 | `shell:hooks.<Event>` | implied by command hooks (detail: the commands) | code |
 | `provider:<id>` | implied ("Sends your prompts to <host>") | data |
+| `providerTool:<name>` | implied by `contributes.providerTools` ("Lets agents search the web through your model provider; …") | data |
 | `externalAgent:<id>` | implied by `contributes.externalAgents` ("Sends conversations you share to <host>", see `external-agents.md` §5) | data |
 | `skills`, `instructions`, `writingStyles`, `theme`, `settings`, `previews`, `presets`, `panels` | implied | low |
 
@@ -1346,6 +1390,8 @@ The packer computes `permissions` in the index with the same rules. WP-A owns th
   - from §19: `agents.stop`, `agents.resume`, `agents.fork`, `agents.answerQuestion`, `agents.resolvePermission`, `agents.configure`, `files.write`, `shell.run` and `hooks.on`/`hooks.off`;
   - from §20: `agents.tasks` and `agents.editTasks`, for the ticket-board demo;
   - `agents.subscribe`/`agents.unsubscribe`, which carry `onEvent`.
+  - `ui.openAgent({ agentId, taskId? })` (`agents:read`), for the multi-thread ticket board: opens or focuses the agent's conversation (`openAgent` in `features/workspace/open.ts`) and, given a task, scrolls to the transcript item where it last changed. The UI already tracks that per task (`TrackedTask.changeKey`), so the frame needs no `transcripts:read` and never sees transcript keys.
+  - `AgentSummary` gains `color` (0–7) and `archived`, and `retitled` and `archived` agent events reach frames as `status` events, so a board can color cards by thread and hide threads in Done without polling.
 - **Permission checks:** `HOST_METHOD_PERMISSIONS` maps every method to the permission it needs. `network` and `hooks` are checked per call, against the origin of the URL and the event. The other constants are `CORE_COMMANDS`, `SHOW_PANEL_COMMAND_PREFIX` and `HOST_LIMITS` (50 calls/s, 1 MB messages, 10 s init, 1 MB storage).
 - **The SDK:** `src-tauri/extension-sdk/muon.js` can't import TypeScript. WP-E either generates `muon.js` and `muon.d.ts` from this module at build time, or keeps them in step by hand with a test that compares method names.
 
@@ -1356,7 +1402,7 @@ The packer computes `permissions` in the index with the same rules. WP-A owns th
 3. **`PermissionLine` is replaced by `Capability {id, group, text, detail}`** on `ExtensionDetail`, `InstallPlan` and `MarketplaceDetail`, per §19. The group drives the risk sections, and the id links each line to `newPermissions` for highlighting.
 4. **`InstallRequest` gains `folder`, and `ExtensionSource` gains `folder`.**
    - Answer 6 wants Claude Code plugin folders converted on install, and a converted folder can't be a link.
-   - `extensionAddDev` stays the way to link a dev folder. It takes Muon extensions only.
+   - Linking a dev folder is an install plan too (`InstallRequest::Dev`, amended 2026-12-05, audit): the consent dialog lists what it can do, and only those capability ids are granted (`DevLink.granted`). A reload that adds capabilities keeps the extension off (`ExtensionSummary.pendingPermissions`, with a problem naming them) and the UI asks again; nothing new is granted until the user allows it. `extensionAddDev` is gone. It takes Muon extensions only.
    - Suggested ⌘K labels: "Install from folder…" (copies, with consent) and "Link development folder…".
 5. **`InstallPlan` gains `displayName`, `publisher` and `source`.** The dialog title needs the name, the trust notice needs the publisher (`MarketplacePublisher`: `id` is the part of the extension id before the dot, `verified` is false for files and folders), and the source carries the sha256 to show for file installs.
 6. **The index's version entries require `manifest`, a URL to that version's `muon-extension.json`.**
@@ -1396,6 +1442,7 @@ Phase 0 needed no new crates.
 
 - **Modules** (`extensions/`): `manifest` (serde types, `deny_unknown_fields`, `version_range` for npm-style ranges), `validate` (every §4/§6 rule, reads the files the engine needs into a `Package`), `registry` (discovery, enablement, shadowing, settings-prefix clashes), `effective` (the `EffectiveSet`), `contributions` (manifest → wire types, shared by the effective set and the detail page), `summary` (list rows, detail, Contributions tab), `capabilities` (consent sentences), `subst`, `state`, `install`, `claude_plugin`, `migration`, `watch`.
 - **Bundled extensions are resources, not `include_dir!`:** `Engine::open(root, bundled_extensions, sink)` takes `<resources>/extensions` (it took the providers folder before). `tauri.conf.json` bundles `resources/extensions/` recursively. Shipped now: `muon.building` (the `web-ui` skill and the `plain` writing style), `muon.providers` (every built-in provider, Anthropic included), `muon.stack-presets` (pnpm, npm, Rust, Python), and WP-D's `muon.themes`. A test validates every bundled extension.
+- **Host API enablement** (amended 2026-12-05, audit item 6): every host API call, code hook registration and code hook call is refused for an extension that is uninstalled, invalid, off in safe mode, or turned off (globally, or in the project the call is about; a call without a project needs it on globally or in some open project). Reloading the registry drops such extensions' code hook registrations and ends their waiting calls. A corrupt `storage.json` is moved to `storage.json.corrupt` and reported as a problem, never silently emptied.
 - **Discovery:** bundled (folder order), then installed from `state.json` (by `installedAt`), then dev links. One extension per id: a dev link shadows an installed copy, which shadows a bundled one. That order is also the hook order. Status `missing` covers a gone dev folder or install folder.
 - **`Registry`:** `Registry::load(store, bundled_dir, generation)`, `reloaded()`, `extensions()`, `extension(id)`, `is_active(ext, overrides)`, `overrides(project)`, `safe_mode()` (state or `MUON_SAFE_MODE=1`), `global_additions()`, `effective(project)`, `summary`, `detail`, `asset(id, path)`. `effective()` reads settings.json each time, so `when` and `${setting:}` are current. The engine holds it in `Inner.extensions` (`engine/extensions.rs`'s `ExtensionRuntime`, with runtime problems and the dev watcher) and swaps it on every change, emitting `extensionsChanged`.
 - **`EffectiveSet` changes:** it adds `presets()` (each with its `extension_id`) and `problems()` (set-wide problems as `(extension id, message)`, e.g. the 32 KB instruction budget). The UI's `presetSuggestions` are filled by `extension_contributions(project)`. `ExtensionSkillRoot` is `{ extension_name, bundled, dir }`, one per skill folder; `extension_id` was dropped as unused. `ExtensionInstruction` is `{ extension_id, roles, text }`; `id` was dropped. `ExtensionProvider` gains `bundled`.
@@ -1430,9 +1477,11 @@ Phase 0 needed no new crates.
 - **Claude Code plugins** become `<author-slug or "local">.<name-slug>`:
   - `skills/*` folders with a name and description become skills;
   - `commands/*.md` become prompt commands with `send: false`, ids camelCased;
-  - `hooks/hooks.json` events Muon has become command hooks. Matchers are mapped (`Bash`→`bash`, `Edit|Write`→`edit_file|write_file`, …) and `${CLAUDE_PLUGIN_ROOT}` becomes `${extensionPath}`;
+  - `hooks/hooks.json` events Muon has become command hooks. Matchers are mapped (`Bash`→`bash`, `Edit|Write`→`edit_file|write_file`, …). The command is kept as written: hooks get `CLAUDE_PLUGIN_ROOT` in their environment. In `.mcp.json` fields, `${CLAUDE_PLUGIN_ROOT}` becomes `${extensionPath}`;
   - stdio and http servers from `.mcp.json` carry over. SSE servers, agents and other unsupported parts are dropped.
-- **Variables:** `${setting:<own key>}` (strings raw, booleans and numbers as JSON, lists comma-joined), `${env:NAME}` and `${extensionPath}`. Any other `${…}` is left for the shell. Provider files are substituted inside JSON strings.
+- **Variables** (amended 2026-12-05, audit item 1): `${setting:<own key>}` (strings raw, booleans and numbers as JSON, lists comma-joined), `${env:NAME}` and `${extensionPath}` are substituted only where the text is data: provider files (inside JSON strings), MCP server commands, arguments, env, URLs and headers (arguments go to the program directly, never through a shell), and external agents.
+  - **Shell command lines are never substituted.** Hook commands and `shell` commands are `sh -c` text, so a substituted value would be parsed as shell syntax: a setting holding `'; rm -rf ~ #` would run, whatever the quoting. They get the values as environment variables instead: `MUON_EXTENSION_PATH`, and `MUON_SETTING_<KEY>` for each of the extension's own settings, with camelCase split and other characters turned into `_` (`guardrails.extraBlockedCommands` → `MUON_SETTING_GUARDRAILS_EXTRA_BLOCKED_COMMANDS`, the default when unset). The shell expands a parameter as data, never as code, so commands write `node "$MUON_EXTENSION_PATH/hooks/guard.mjs" --extra-paths "$MUON_SETTING_GUARDRAILS_EXTRA_PROTECTED_PATHS"`, double-quoted so the value stays one argument. A `${setting:…}`, `${env:…}` or `${extensionPath}` in a command line is a validation problem that names the variable to use instead.
+  - Why environment variables rather than quoting each value: quoting is only right for one lexical context (inside single quotes, double quotes or none), and the manifests already wrapped values in quotes, so the engine would have to parse shell to quote correctly. An environment variable is never re-parsed, in any context. It's also how Claude Code passes `CLAUDE_PLUGIN_ROOT`.
 - **Permission presets:** `permissions::is_offerable_rule(pattern)` accepts a pattern only if it's no broader than what Muon itself would suggest.
 - **Runtime problems:** `Inner::record_extension_problem(id, contribution, message)` keeps the last 20 per extension across reloads and emits `extensionProblem`.
 - **Not done:** `widgets/*.json` in skills aren't validated yet. `extension_asset` doesn't serve `_sdk`; that's for WP-E's scheme handler, which knows where the SDK ships. The `muon.extension-dev` skill isn't written.
@@ -1448,7 +1497,7 @@ Phase 0 needed no new crates.
 - **Updates:** `extension_check_updates` force-refetches only the sources that installed extensions came from, and offers the newest compatible version above the installed one from the install source only. The result is kept in `Marketplaces::update_for`, which fills `ExtensionSummary.update` in WP-A's listing. `Engine::open` starts a check 15 s after launch and then daily while `extensions.checkForUpdates` is on. With `extensions.autoUpdate`, updates that need no new permissions install by themselves.
 - **`add_marketplace`** normalizes the URL (dropping a trailing `/` or `/index.json`), refuses a URL that's already a source, and takes the new source's id from the index `name` (with `-2`, `-3` and so on on a clash).
 - **Mock marketplace:** `tools/mock-marketplace/` (`pnpm mock-marketplace`, tests `pnpm test:marketplace`). Sources are `extensions/<id>@<version>/` folders, and `build.mjs` also writes the optional `extensions/<id>/index.json`. `pnpm tauri dev` doesn't start it.
-- **Hook demos assume** that WP-A/WP-H substitute `${extensionPath}` and `${setting:<key>}` in hook commands, with values inserted raw (the manifests put them in single quotes) and booleans as `true`/`false`. Scripts treat an empty or unsubstituted value as the default. WP-A does this: `EffectiveSet::hooks()` and `mcp_servers()` carry commands with `${extensionPath}`, `${setting:<own key>}` and `${env:NAME}` already substituted, unescaped (strings raw, booleans and numbers as JSON, lists comma-joined). Any other `${…}` is left for the shell. WP-H runs the commands as given.
+- **Hook demos** read settings from `"$MUON_SETTING_<KEY>"` arguments in their manifests and find their scripts through `"$MUON_EXTENSION_PATH"` (see "Variables" in WP-A). Booleans arrive as `true`/`false`; scripts treat an empty value as the default. WP-H runs the commands as written.
 
 ### Marketplace 1.1 as built (2026-12-05): server API, paging, local marketplace
 
@@ -1458,7 +1507,7 @@ This amends WP-C. `docs/marketplace-protocol.md` is now `muon-marketplace/1.1`: 
 - **Modules:** `marketplace/api.rs` (root document, search pages, URLs; pure), `remote.rs` (search pages and extension documents with an in-memory ETag cache, at most 60 s fresh, and the 429 `Retry-After` pause per source), `feed.rs` (one window per source, local or remote), `search.rs` (local search, `Window`, `Cursor`, the k-way `merge`).
 - **Paging:** `MarketplaceQuery` has `cursor` and `pageSize` (50 by default, at most 200) instead of `page`; `MarketplaceResults` has `nextCursor`. The cursor is a JSON map of results taken per source. Each page asks every source for its next `pageSize` results from its own position (servers in pages of 50 or their cap, so overlapping windows hit the cache), and merges heads: by Muon's own score for text searches, so different servers' rankings never need to agree; by featured position then downloads when browsing; by the field otherwise. A failing source is left out of the page and shows its error. "Installed only" on a server source fetches the installed extensions' documents and searches them locally.
 - **Details, installs, updates** use `GET extensions/{id}` for server sources (`Inner::lookup`), revalidated for detail pages and installs. A yanked version is never chosen and is refused when asked for by name; `MarketplaceVersion.yanked` shows it.
-- **Default sources** are declared in `preferences::default_marketplaces()`: "Muon Marketplace (local)" at `http://127.0.0.1:7338/v1` (`pnpm marketplace`, `tools/marketplace/`) and the static mock, off. A saved list whose `muon` entry still points at the mock (7337) is moved to 7338 on read, keeping the id so installed extensions keep their source, with the mock added as `muon-mock`.
+- **Default sources** are declared in `preferences::default_marketplaces()`. Release builds have none (amended 2026-12-05, audit item 9: no plain-http source is on by default for real users; the public https marketplace and signing come first, see `docs/marketplace-protocol.md` §5.2). Dev builds (`debug_assertions`) get `preferences::dev_marketplaces()`: "Muon Marketplace (local)" at `http://127.0.0.1:7338/v1` (`pnpm marketplace`, `tools/marketplace/`) and the static mock, off. A saved list whose `muon` entry still points at the mock (7337) is moved to 7338 on read, keeping the id so installed extensions keep their source, with the mock added as `muon-mock`.
 - **UI:** the Marketplace list loads the next page near the end ("Loading more…"), shows the result count, starts over on a new query or filter, and refreshes what's shown in place (one call with `pageSize` = the count shown) when sources refetch or installs change (`marketplace-list.ts`).
 
 ### WP-B as built (2026-12-05)
@@ -1502,9 +1551,9 @@ This amends WP-C. `docs/marketplace-protocol.md` is now `muon-marketplace/1.1`: 
 ### WP-H as built (2026-12-05)
 
 - **Modules:** `hooks/mod.rs` (`Hooks`, merging, matchers), `hooks/command.rs` (the runner), `hooks/output.rs` (stdout parsing), `hooks/project_file.rs` (project files and approvals), `hooks/tests.rs`; `engine/hook_points.rs` (which hooks apply, the runner call sites' helpers, `StopGate`, the `HookHost` the engine implements, project approval methods); `engine/code_hooks.rs` (the engine side of code hooks).
-- **Which hooks run, in order:** extensions' command hooks and code hooks in registry order (bundled, installed by install time, dev), each extension's command hooks before its code hooks; then the approved project files, in the order `.muon/hooks.json` (Muon tool names), `.claude/settings.json`, `.claude/settings.local.json` (Claude Code names, mapped). They're gathered at every agent step, not captured when the thread starts: code hooks register after launch, and enabling an extension or changing a `${setting:}` should apply from the next step. Context agents run no hooks.
+- **Which hooks run, in order:** extensions' command hooks and code hooks in registry order (bundled, installed by install time, dev), each extension's command hooks before its code hooks; then the approved project files, in the order `.muon/hooks.json` (Muon tool names), `.claude/settings.json`, `.claude/settings.local.json` (Claude Code names, mapped). They're gathered at every agent step, not captured when the thread starts: code hooks register after launch, and enabling an extension or changing one of its settings should apply from the next step. Context agents run no hooks.
 - **One event:** matching hooks run one at a time. Each one's input is built from what the hooks before it decided, so `updatedInput` and `updatedPrompt` chain. The first `deny`/`block` stops the rest; otherwise `ask` beats `allow`. A rewrite isn't re-checked by hooks that already ran, so a guard should come before rewriters (bundled first helps). Every run emits `HookRan`, including failures (`ok: false`, the error as `reason`).
-- **Command hooks:** `/bin/sh -c <command>` in the agent's worktree, its own process group, the `HookInput` JSON on stdin. Env: `MUON_PROJECT_DIR` and `CLAUDE_PROJECT_DIR` (the worktree), and for extensions `MUON_EXTENSION_DIR` and `CLAUDE_PLUGIN_ROOT`. Exit 0: stdout parsed (empty is proceed; non-JSON is context for `SessionStart` and `UserPromptSubmit`, ignored otherwise). Exit 2: block, stderr is the reason. Anything else, a timeout (the group is killed) or a failure to start is logged, reported once per extension and message with `record_extension_problem(id, "hooks", …)`, and treated as proceed; exit 127 is reported as a missing program. stdout and stderr are capped at 256 KB each. They don't use the processes registry: hooks need stdin and separate stdout/stderr (the registry merges them and gives foreground commands no stdin), and one run per tool call would bury the agent's own commands in the processes panel.
+- **Command hooks:** `/bin/sh -c <command>` in the agent's worktree, its own process group, the `HookInput` JSON on stdin. Env: `MUON_PROJECT_DIR` and `CLAUDE_PROJECT_DIR` (the worktree), and for extensions `MUON_EXTENSION_DIR` and `CLAUDE_PLUGIN_ROOT`, plus `MUON_EXTENSION_PATH` and the extension's `MUON_SETTING_*` values (the command line itself is never substituted). Exit 0: stdout parsed (empty is proceed; non-JSON is context for `SessionStart` and `UserPromptSubmit`, ignored otherwise). Exit 2: block, stderr is the reason. Anything else, a timeout (the group is killed) or a failure to start is logged, reported once per extension and message with `record_extension_problem(id, "hooks", …)`, and treated as proceed; exit 127 is reported as a missing program. stdout and stderr are capped at 256 KB each. They don't use the processes registry: hooks need stdin and separate stdout/stderr (the registry merges them and gives foreground commands no stdin), and one run per tool call would bury the agent's own commands in the processes panel.
 - **Output parsing:** Muon's flat `HookOutput`, plus Claude Code's `decision: approve|block`, `hookSpecificOutput.{permissionDecision, permissionDecisionReason, additionalContext, updatedInput}`, `PermissionRequest`'s `hookSpecificOutput.decision.{behavior, message, updatedInput}`, and `continue: false` + `stopReason` (blocks; on `Stop` it lets the agent stop). Decisions are respelled per event (`block` on `PreToolUse` is `deny`, `deny` on `Stop` is `block`) and ones the event can't take are dropped.
 - **Where they run (`runner.rs`):**
   - `SessionStart`: before the first turn a thread runs since Muon started (`startup` with an empty history, else `resume`); its context joins the user message. A thread with project hook files awaiting approval gets a notice then.
@@ -1560,6 +1609,15 @@ This amends WP-C. `docs/marketplace-protocol.md` is now `muon-marketplace/1.1`: 
   - `contributions/vscode-theme.ts` converts VS Code themes (the lossy list is at its top), `contributions/editor-themes.ts` resolves `editor.theme` to Monaco theme data, and `inspector/monaco/themes.ts` holds the palette overlay.
   - `useApplyThemes` applies the color tokens and publishes the editor theme in one layout effect. Monaco's setup subscribes and calls `setTheme` synchronously, so code views, diffs and the JSON editors follow it in the same frame. The process terminal reads the app's color tokens, not Monaco's.
   - The quick picker (`features/themes/`, opened with ⌘K ⌘T, ⌘K "Color theme…" / "Editor theme…", or Settings → Appearance → Browse themes) previews the highlighted theme through a preview store that overrides the three theme settings until Enter keeps it or Esc drops it. ⌘K also lists "Editor theme: X", and the detail page shows a swatch per editor theme.
+
+### Task-list actions as built (2026-12-05)
+
+`contributes.taskListActions` (§6) links an agent's task list to an extension without core naming it.
+- **Engine:** `manifest::TaskListActionDecl { command, title?, icon? }`; `validate.rs` requires an existing `panel` or `code` command and a `lucide:` icon; `contributions::task_list_actions` qualifies the command and fills the title and icon from it.
+- **Wire types:** `TaskListAction { extensionId, command, title, icon }` (`protocol.rs`, `protocol.ts`), on `UiContributions.taskListActions` and `ContributionSummary.taskListActions` (the detail page lists them as "Task list buttons").
+- **UI:** `TaskDock` renders `ExtensionTaskListActions` (`features/extensions/contributions/`), one button per extension (`taskListButtons`). It calls `runCommand(command, agentId)`, which opens a panel with `params: { agentId }` or runs a code command with `args: { agentId }`.
+- **Schema:** `contributes.taskListActions` in `docs/schemas/muon-extension.schema.json`; the mock marketplace's packer checks the same rule.
+- **First use:** `muon.ticket-board` 1.1 ("Board"), which also registers the runtime command "Open board" from its `main` page and uses `ui.openAgent` for its cards.
 
 ## 19. Amendment: more powerful extensions, with clear consent (2026-12-05)
 
@@ -1654,6 +1712,7 @@ Bundled extensions for v1, all under `src-tauri/resources/extensions/<id>/`:
 | `muon.web-research` | the §20 Web research demo: the `fetch` MCP server (pinned `mcp-server-fetch`, run with `uvx`) and the web-research skill |
 | `muon.pr-helper` | the §20 PR helper demo: Open PR (composer action), status and push commands, and the Pull request panel (code tier, `gh`) |
 | `muon.cost-guard` | the §20 Cost guard demo: the Spend panel, today's spend in the title bar and an optional daily budget, off by default (code tier) |
+| `muon.ticket-board` | the §20 Ticket board demo, grown into the project's Board: every active thread's task list and its subagents', by status or by thread, with a "Board" button next to each task list (`taskListActions`) (code tier) |
 
 Each package moves its own feature: WP-A does the provider and building moves (WP-F is folded in), WP-D/E handle themes and Mermaid, and WP-C/H handle git, presets and guardrails.
 

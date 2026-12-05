@@ -1,5 +1,5 @@
 // The project overview's MCP servers and hook files: labels, order and when to refetch. Pure.
-import type { EngineEvent, HookContribution, McpServerState, McpServerStatus, ProjectHookFileStatus, ProjectId } from "@/lib/protocol";
+import type { EngineEvent, HookContribution, McpServerDetail, McpServerState, McpServerStatus, ProjectHookFileStatus, ProjectId } from "@/lib/protocol";
 
 /** A project server's or hook file's approval. */
 export type Decision = "pending" | "approved" | "denied";
@@ -41,7 +41,7 @@ export function serverStateLabel(state: McpServerState): string {
 
 /** Servers and files waiting for approval first; otherwise the engine's order. */
 export function pendingFirst<T>(items: readonly T[], isPending: (item: T) => boolean): T[] {
-  return [...items].sort((a, b) => Number(isPending(b)) - Number(isPending(a)));
+  return [...(items ?? [])].sort((a, b) => Number(isPending(b)) - Number(isPending(a)));
 }
 
 export const serverIsPending = (server: McpServerStatus): boolean => server.state.kind === "needsApproval";
@@ -55,6 +55,12 @@ export function serverDecision(server: McpServerStatus): Decision | null {
   if (server.extensionId !== null) return null;
   if (server.state.kind === "needsApproval") return "pending";
   return server.state.kind === "denied" ? "denied" : "approved";
+}
+
+/** What a project server's approval covers besides its target, Muon's own keys first. */
+export function approvalDetails(server: McpServerStatus): McpServerDetail[] {
+  // An engine from before `details` existed sends none; the UI can reload ahead of the engine.
+  return [...(server.details ?? [])].sort((a, b) => Number(b.warning) - Number(a.warning));
 }
 
 export function hookFileDecision(file: ProjectHookFileStatus): Decision {

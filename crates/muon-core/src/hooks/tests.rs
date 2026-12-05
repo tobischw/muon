@@ -247,6 +247,7 @@ fn command_hook(event: HookEvent, matcher: Option<&str>, origin: &str, command: 
             command: command.to_owned(),
         },
         extension_dir: None,
+        env: Vec::new(),
         timeout: Duration::from_secs(10),
     }
 }
@@ -415,6 +416,7 @@ async fn context_prompts_and_stops() {
                     registration_id: "r1".into(),
                 },
                 extension_dir: None,
+                env: Vec::new(),
                 timeout: DEFAULT_TIMEOUT,
             },
             command_hook(
@@ -475,6 +477,42 @@ async fn command_hooks_get_the_project_and_extension_dirs() {
         verdict.additional_context,
         [format!("{cwd} {cwd} /ext /ext")]
     );
+}
+
+/// Settings reach command hooks as environment variables, which the shell
+/// expands as data: no value can run a command, however it's quoted.
+#[tokio::test]
+async fn setting_values_never_run_as_shell() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = Arc::new(Host::default());
+    let pwned = dir.path().join("pwned");
+    let pwned = pwned.display();
+    let hostile = [
+        format!("'; touch {pwned}; echo '"),
+        format!("\"; touch {pwned}; echo \""),
+        format!("$(touch {pwned})"),
+        format!("`touch {pwned}`"),
+        format!("x; touch {pwned}"),
+        format!("a\ntouch {pwned}\n"),
+        format!("${{IFS}}$(touch {pwned})'\"`"),
+    ];
+    for value in &hostile {
+        // Quoted, unquoted and inside an argument, as authors might write it.
+        let command = r#"printf '%s' "$MUON_SETTING_KIT_VALUE" > got; echo $MUON_SETTING_KIT_VALUE --x=$MUON_SETTING_KIT_VALUE >/dev/null"#;
+        let mut spec = command_hook(HookEvent::Stop, None, "kit", command);
+        spec.env = vec![("MUON_SETTING_KIT_VALUE".into(), value.clone())];
+        let hooks = Hooks::new(vec![spec], host.clone());
+        hooks.stop(&context(dir.path()), "Done.", false).await;
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("got")).unwrap(),
+            *value,
+            "the hook sees the value verbatim"
+        );
+        assert!(
+            !dir.path().join("pwned").exists(),
+            "{value:?} ran a command"
+        );
+    }
 }
 
 #[tokio::test]

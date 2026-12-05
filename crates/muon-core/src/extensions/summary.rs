@@ -55,6 +55,7 @@ impl Registry {
             runtime_problems: Vec::new(),
             update: None,
             reloaded_at: ext.reloaded_at,
+            pending_permissions: ext.pending_permissions.clone(),
             contributes: package
                 .map(|p| contribution_kinds(&p.manifest.contributes))
                 .unwrap_or_default(),
@@ -150,6 +151,7 @@ fn contributions(package: &Package) -> ContributionSummary {
             })
             .collect(),
         composer_actions: contributions::composer_actions(m, &commands),
+        task_list_actions: contributions::task_list_actions(m, &commands),
         commands,
         settings: contributions::settings(package),
         themes: contributions::themes(m),

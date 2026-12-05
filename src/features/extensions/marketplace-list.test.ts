@@ -33,6 +33,7 @@ const entry = (id: string, source = "muon"): MarketplaceEntry => ({
   featured: false,
   permissions: [],
   contributes: {},
+  rating: null,
 });
 
 const source = (id: string, overrides: Partial<MarketplaceSourceSummary> = {}): MarketplaceSourceSummary => ({
@@ -46,7 +47,7 @@ const source = (id: string, overrides: Partial<MarketplaceSourceSummary> = {}): 
   ...overrides,
 });
 
-const browse: MarketplaceFilter = { text: "", category: null, contributes: null, source: null };
+const browse: MarketplaceFilter = { text: "", category: null, contributes: null, source: null, sort: "relevance" };
 const search = (text: string): MarketplaceFilter => ({ ...browse, text });
 const SOURCES = [source("muon")];
 const keysFor = (filter: MarketplaceFilter, sources = SOURCES, generation = 0) => listKeys(filter, sources, generation);
@@ -72,6 +73,15 @@ describe("marketplace list", () => {
     const step = sync(state, agents, keysFor(agents));
     expect(step.request).toMatchObject({ mode: "first", query: { contributes: ["externalAgents"] } });
     expect(step.request?.query.cursor).toBeUndefined();
+  });
+
+  it("asks for the sort, starts over when it changes, and doesn't pull featured entries up", () => {
+    expect(sync(emptyList, browse, keysFor(browse)).request?.query.sort).toBe("relevance");
+    expect(shown().sorted).toBe(false);
+    const topRated: MarketplaceFilter = { ...browse, sort: "rating" };
+    const step = sync(shown(), topRated, keysFor(topRated));
+    expect(step.request).toMatchObject({ mode: "first", query: { sort: "rating" } });
+    expect(answer(step, page(["c"], 1, null)).state.sorted).toBe(true);
   });
 
   it("starts with the first page and appends the next one with its cursor", () => {

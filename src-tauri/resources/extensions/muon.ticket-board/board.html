@@ -1,0 +1,85 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Board</title>
+<script type="module" src="../../_sdk/ui.js"></script>
+<script type="module" src="board-panel.js"></script>
+<style>
+  body { height: 100vh; display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow: hidden; }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .toolbar .spacer { flex: 1; }
+  #filter { width: 180px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chips:empty { display: none; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px; height: 26px; max-width: 240px; padding: 0 10px;
+    border: 1px solid var(--border); border-radius: 999px; background: transparent;
+    color: var(--muted-foreground); font: inherit; font-size: 13px; cursor: default;
+  }
+  .chip:hover { color: var(--foreground); }
+  .chip[aria-pressed="true"] { color: var(--foreground); background: var(--secondary); border-color: transparent; }
+  .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+
+  #board { flex: 1; min-height: 0; overflow: auto; }
+  .columns { display: grid; grid-template-columns: repeat(var(--columns), minmax(200px, 1fr)); gap: 10px; }
+  #board.by-status .columns { height: 100%; }
+  .column { display: flex; flex-direction: column; gap: 6px; min-height: 0; padding: 6px; border-radius: var(--radius); }
+  .column header { display: flex; justify-content: space-between; padding: 2px 4px 4px; }
+  .cards { display: flex; flex-direction: column; gap: 6px; flex: 1; min-height: 36px; overflow-y: auto; }
+  .column.drop { background: var(--accent); }
+  .column.refuse { cursor: not-allowed; outline: 1px dashed var(--border); outline-offset: -1px; }
+  .column.refuse .cards { opacity: 0.5; }
+
+  .lane { border-top: 1px solid var(--border); padding: 6px 0; }
+  .lane-head {
+    display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px; border: 0; background: none;
+    color: var(--foreground); font: inherit; font-size: 14px; text-align: left; cursor: default;
+  }
+  .lane-head .chevron { color: var(--muted-foreground); transition: transform 120ms; }
+  .lane-head[aria-expanded="true"] .chevron { transform: rotate(90deg); }
+  .lane-head .count { margin-left: auto; }
+
+  .card { position: relative; gap: 4px; padding: 8px 10px; cursor: grab; user-select: none; }
+  .card:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+  .card.dragging { opacity: 0.4; }
+  .card.before::before { content: ""; position: absolute; left: 0; right: 0; top: -4px; height: 2px; border-radius: 1px; background: var(--foreground); }
+  .card .head { display: flex; gap: 8px; align-items: flex-start; }
+  .card .head muon-status { margin-top: 3px; }
+  .card .title { flex: 1; min-width: 0; }
+  .card.cancelled .title, .card.done .title { color: var(--muted-foreground); }
+  .card.cancelled .title { text-decoration: line-through; }
+  .card .remove { visibility: hidden; margin: -2px -4px 0 0; }
+  .card:hover .remove, .card:focus-within .remove { visibility: visible; }
+  .card .meta { display: flex; align-items: center; gap: 6px; min-width: 0; padding-left: 22px; }
+  .card .line { padding-left: 22px; }
+
+  /* Floats over the board, so showing it doesn't move the drop targets mid-drag. */
+  #refused {
+    position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); pointer-events: none;
+    padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--radius);
+    background: var(--popover); color: var(--popover-foreground);
+  }
+  form { display: flex; gap: 8px; }
+  form muon-input { flex: 1; }
+</style>
+<header class="toolbar">
+  <div class="m-tabs-list" role="tablist" aria-label="Group by">
+    <button type="button" class="m-tabs-trigger" role="tab" data-group="status">Status</button>
+    <button type="button" class="m-tabs-trigger" role="tab" data-group="thread">Thread</button>
+  </div>
+  <muon-input id="filter" placeholder="Filter"></muon-input>
+  <span class="spacer"></span>
+  <muon-switch id="show-done">Done threads</muon-switch>
+  <muon-switch id="show-cancelled">Cancelled</muon-switch>
+</header>
+<nav id="chips" class="chips" aria-label="Threads"></nav>
+<p id="refused" class="m-text-xs" hidden>Tasks stay on their own thread's list</p>
+<main id="board"></main>
+<div id="empty" class="m-empty" hidden>
+  <span id="empty-title" class="m-empty-title"></span>
+  <span id="empty-detail"></span>
+</div>
+<form id="add" hidden>
+  <muon-input id="title" placeholder="Add a task"></muon-input>
+  <muon-button type="submit" variant="outline" size="sm">Add</muon-button>
+</form>

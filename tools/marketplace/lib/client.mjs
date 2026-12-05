@@ -1,4 +1,4 @@
-// The CLI's side of the publishing API: publish, yank and settings calls
+// The CLI's side of the publishing API: publish, yank, settings and sample-rating calls
 // against a running server, with errors people can act on.
 
 export const DEFAULT_URL = "http://127.0.0.1:7338/v1";
@@ -16,6 +16,11 @@ export function setYanked(baseUrl, token, id, version, yanked, reason) {
 
 export function updateSettings(baseUrl, token, patch) {
   return callApi(baseUrl, token, "PATCH", "marketplace", { body: JSON.stringify(patch), contentType: "application/json" });
+}
+
+/** Replace an extension's sample ratings with `distribution`, `{"5": n, …}` (the reference server only). */
+export function setSampleRatings(baseUrl, token, id, distribution) {
+  return callApi(baseUrl, token, "PUT", `extensions/${id}/sample-ratings`, { body: JSON.stringify(distribution), contentType: "application/json" });
 }
 
 /** Throws an Error with the server's message (and `status` and `code`) on any error response. */

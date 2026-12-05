@@ -3,10 +3,13 @@
 //! reply into the thread, and telling the thread's agent what was said.
 
 mod a2a;
+mod auth;
+mod discovery;
 mod files;
 mod mentions;
 mod paths;
 mod share;
+pub(super) mod tool;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -23,22 +26,26 @@ use super::{Engine, Inner, new_id};
 use crate::extensions::external_agents::{self, ExternalAgentSpec, ExternalAuth};
 use crate::pending::Pending;
 use crate::protocol::{
-    AgentEvent, AgentId, Attachment, EngineEvent, Envelope, ExternalAgentSummary,
-    ExternalAuthStatus, ExternalReplyStatus, FileAccess, MessageMode, Participant, ParticipantKind,
-    ProjectId, ReceivedFile, SharedFile,
+    AgentContact, AgentContactPolicy, AgentEvent, AgentId, AgentQuestion, Attachment, EngineEvent,
+    Envelope, ExternalAgentSummary, ExternalAuthStatus, ExternalReplyStatus, FileAccess, Initiator,
+    MessageMode, Participant, ParticipantKind, ProjectId, ReceivedFile, SharedFile,
 };
-use crate::store::Config;
 
 /// File requests answered per reply; more end the exchange.
 const MAX_FILE_ROUNDS: usize = 3;
 
 /// What lives only for this session: each agent's endpoint, once its card
 /// was read, a way to stop each thread's replies that run outside a turn,
-/// and file requests waiting for the user.
+/// file requests waiting for the user, each thread's agent-started calls
+/// this turn, and agent cards (read from disk once, and found for "Add").
 pub(super) struct ExternalRuntime {
     endpoints: Mutex<HashMap<String, a2a::Endpoint>>,
     tokens: Mutex<HashMap<AgentId, CancellationToken>>,
     file_requests: Pending<FileAnswer>,
+    agent_calls: Mutex<HashMap<AgentId, tool::TurnCalls>>,
+    cards: discovery::Memo,
+    /// Cards found by `discover_external_agent`, by card URL, until added.
+    discovered: Mutex<HashMap<String, discovery::CachedCard>>,
 }
 
 impl Default for ExternalRuntime {
@@ -47,6 +54,9 @@ impl Default for ExternalRuntime {
             endpoints: Mutex::default(),
             tokens: Mutex::default(),
             file_requests: files::requests(),
+            agent_calls: Mutex::default(),
+            cards: Mutex::default(),
+            discovered: Mutex::default(),
         }
     }
 }
@@ -112,6 +122,15 @@ impl Inner {
                 .any(|o| o.id == a.id || o.name.eq_ignore_ascii_case(&a.name))
         });
         agents.extend(own);
+        // What the declaration leaves out, its card may say.
+        for agent in &mut agents {
+            if agent.icon.is_none() {
+                agent.icon = self.card_icon(&agent.id);
+            }
+            if agent.description.is_empty() {
+                agent.description = self.card_description(&agent.id).unwrap_or_default();
+            }
+        }
         agents
     }
 
@@ -120,6 +139,15 @@ impl Inner {
     fn disabled_external_agents(&self) -> Vec<String> {
         self.prefs()
             .strings(crate::preferences::keys::DISABLED_EXTERNAL_AGENTS)
+    }
+
+    /// Whether the thread's agent may ask `agent` on its own in `project` (§9).
+    fn contact_policy(&self, project: &ProjectId, agent: &ExternalAgentSpec) -> AgentContactPolicy {
+        crate::permissions::contact_policy(
+            agent.agent_initiated,
+            &self.store.rules(project),
+            &agent.id,
+        )
     }
 
     /// `None` when `text` mentions no external agent. Fails when it mentions
@@ -227,14 +255,11 @@ impl Inner {
                     break;
                 }
                 let trigger = Trigger::Mention(message_id.clone());
-                let question = Question {
-                    text: &text,
-                    attachments: &attachments,
-                };
-                let Some(answer) = inner.ask(&thread, agent, question, trigger, &cancel).await
-                else {
+                let question = Question::from_user(&text, &attachments);
+                let answer = inner.ask(&thread, agent, question, trigger, &cancel).await;
+                if !answer.answered() {
                     continue;
-                };
+                }
                 let note = match asked.take() {
                     Some(asked) => format!("{asked}\n\n{}", answer.note(agent)),
                     None => answer.note(agent),
@@ -266,13 +291,13 @@ impl Inner {
                 crate::protocol::AgentStatus::Working,
                 Some(activity),
             );
-            let question = Question { text, attachments };
-            let note = match self
+            let question = Question::from_user(text, attachments);
+            let answer = self
                 .ask(thread, agent, question, Trigger::Turn(turn), cancel)
-                .await
-            {
-                Some(answer) => answer.note(agent),
-                None => format!(
+                .await;
+            let note = match answer.answered() {
+                true => answer.note(agent),
+                false => format!(
                     "[Muon] {} (external agent) didn't answer; carry on without it.",
                     agent.name
                 ),
@@ -281,8 +306,8 @@ impl Inner {
         }
     }
 
-    /// Ask one external agent and stream its reply into the thread. What it
-    /// answered, when it did.
+    /// Ask one external agent and stream its reply into the thread. How it
+    /// went, and what it answered.
     async fn ask(
         &self,
         thread: &Agent,
@@ -290,14 +315,32 @@ impl Inner {
         question: Question<'_>,
         trigger: Trigger,
         cancel: &CancellationToken,
-    ) -> Option<Answer> {
+    ) -> Answer {
         let message_id = new_id("x");
         let thread_id = thread.info.id.clone();
+        // An agent's own question is in the thread as this reply's start, and
+        // is sent on its own, like a user's message.
+        let (trigger, initiated_by, asked) = match question.by {
+            Asker::User => (trigger, None, None),
+            Asker::Agent {
+                id, shares_thread, ..
+            } => (
+                Trigger::Asked(message_id.clone()),
+                Some(Initiator::Agent),
+                Some(AgentQuestion {
+                    agent_id: id.clone(),
+                    text: question.text.to_owned(),
+                    shares_thread,
+                }),
+            ),
+        };
         thread.emit(
             &self.emitter,
             AgentEvent::ExternalReplyStarted {
                 message_id: message_id.clone(),
                 participant_id: agent.id.clone(),
+                initiated_by,
+                question: asked,
             },
         );
         let mut on_text = |update: a2a::TextUpdate| {
@@ -325,14 +368,12 @@ impl Inner {
         for note in notes {
             text = format!("{text}\n\n({note})").trim_start().to_owned();
         }
-        let answered = matches!(
-            reply.status,
-            ExternalReplyStatus::Done | ExternalReplyStatus::InputRequired
-        );
         let answer = Answer {
             text: text.clone(),
             sent: exchange.sent,
             received: received.clone(),
+            status: reply.status,
+            error: reply.error.clone(),
         };
         thread.emit(
             &self.emitter,
@@ -345,9 +386,10 @@ impl Inner {
                 context_id: reply.context_id,
                 task_id: reply.task_id,
                 files: received,
+                initiated_by,
             },
         );
-        answered.then_some(answer)
+        answer
     }
 
     /// Send the question (with the files the user named), then answer the
@@ -382,22 +424,37 @@ impl Inner {
                 ..failed(String::new()).reply
             })
         };
-        let headers = match auth_headers(agent, &self.store.config()) {
-            Ok(headers) => headers,
+        let creds = match auth::credentials(agent, &self.store.config()) {
+            Ok(creds) => creds,
             Err(missing) => return failed(missing),
         };
-        let mut endpoint = match self.external.endpoint(&agent.id) {
+        let headers = creds.headers.clone();
+        let endpoint = match self.external.endpoint(&agent.id) {
             Some(endpoint) => endpoint,
             None => {
                 let found = tokio::select! {
-                    found = a2a::discover(agent.url.as_deref(), agent.card_url.as_deref(), &headers) => found,
+                    found = self.agent_endpoint(agent, &creds, false) => found,
                     _ = cancel.cancelled() => return cancelled(),
                 };
                 match found {
-                    Ok(endpoint) => endpoint,
+                    // Known now, so the files sent below follow its card's input modes.
+                    Ok(endpoint) => {
+                        self.external.remember(&agent.id, Some(endpoint.clone()));
+                        endpoint
+                    }
                     Err(e) => return failed(e),
                 }
             }
+        };
+        // Query credentials go on the URL used, never on the one remembered.
+        let base_url = endpoint.url.clone();
+        let mut endpoint = a2a::Endpoint {
+            url: creds.apply_to(&endpoint.url),
+            ..endpoint
+        };
+        let shares_thread = match question.by {
+            Asker::User => true,
+            Asker::Agent { shares_thread, .. } => shares_thread,
         };
         let (context, previous) = self.emitter.read(|events| {
             let participants = participants_in(events, &thread.info.id);
@@ -406,14 +463,18 @@ impl Inner {
                 crate::protocol::ShareMode::Full => None,
                 crate::protocol::ShareMode::SinceLastMention => previous.as_ref().map(|p| p.seq),
             };
-            let context = share::context(
-                events,
-                &thread.info.id,
-                &thread.title(),
-                &participants,
-                trigger,
-                since,
-            );
+            let context = shares_thread
+                .then(|| {
+                    share::context(
+                        events,
+                        &thread.info.id,
+                        &thread.title(),
+                        &participants,
+                        trigger,
+                        since,
+                    )
+                })
+                .flatten();
             (context, previous)
         });
         let metadata = json!({ "muon": {
@@ -425,16 +486,23 @@ impl Inner {
             // Muon answers `muonFileRequest`s (docs/external-agents.md §8).
             "fileRequests": self.file_policy(&thread.info.project_id, agent).access != FileAccess::Never,
         }});
-        let outbound = self
-            .files_for_message(
-                thread,
-                agent,
-                message_id,
-                question.text,
-                question.attachments,
-                cancel,
-            )
-            .await;
+        let outbound = match question.by {
+            Asker::User => {
+                self.files_for_message(
+                    thread,
+                    agent,
+                    message_id,
+                    question.text,
+                    question.attachments,
+                    cancel,
+                )
+                .await
+            }
+            Asker::Agent { paths, .. } => {
+                self.files_for_agent(thread, agent, message_id, paths, cancel)
+                    .await
+            }
+        };
         if cancel.is_cancelled() {
             return cancelled();
         }
@@ -452,10 +520,10 @@ impl Inner {
             task_id: previous.as_ref().and_then(|p| p.open_task.as_deref()),
             metadata: metadata.clone(),
         };
-        let (mut reply, dialect) =
+        let (mut reply, learned) =
             a2a::send(&endpoint, &headers, &message, deadline, cancel, on_text).await;
-        if let Some(dialect) = dialect {
-            endpoint.dialect = dialect;
+        if let Some(learned) = learned {
+            endpoint = learned;
         }
         let mut files = std::mem::take(&mut reply.files);
         for _ in 0..MAX_FILE_ROUNDS {
@@ -527,8 +595,11 @@ impl Inner {
         reply.files = files;
         // A failure reads the card again next time: the agent may have moved.
         let failed = reply.status == ExternalReplyStatus::Failed;
-        self.external
-            .remember(&agent.id, (!failed).then(|| endpoint.clone()));
+        let remembered = a2a::Endpoint {
+            url: base_url,
+            ..endpoint.clone()
+        };
+        self.external.remember(&agent.id, (!failed).then_some(remembered));
         if reply.status == ExternalReplyStatus::Cancelled
             && let Some(task) = reply.task_id.clone()
         {
@@ -566,6 +637,7 @@ impl Inner {
                     AgentEvent::ExternalReplyStarted {
                         message_id,
                         participant_id,
+                        ..
                     } => open.push((
                         e.agent_id.clone(),
                         message_id.clone(),
@@ -589,6 +661,7 @@ impl Inner {
                 context_id: None,
                 task_id: None,
                 files: Vec::new(),
+                initiated_by: None,
             };
             self.emitter.emit(&thread, &thread, event);
         }
@@ -624,18 +697,25 @@ impl Engine {
                     .unwrap_or_default(),
                 share: agent.share,
                 extension_id: agent.extension_id.clone(),
-                auth: match (&agent.auth, auth_headers(agent, &config)) {
+                auth: match (&agent.auth, auth::credentials(agent, &config)) {
                     (ExternalAuth::None, _) => ExternalAuthStatus::None,
                     (_, Ok(_)) => ExternalAuthStatus::Ready,
                     (_, Err(_)) => ExternalAuthStatus::Missing,
                 },
-                takes_token: takes_saved_token(&agent.auth),
+                takes_token: auth::takes_saved_secret(&agent.auth),
+                credential: auth::secret_label(&agent.auth),
                 files: crate::permissions::file_policy(&agent.files, &rules, &agent.id),
+                agent_initiated: crate::permissions::contact_policy(
+                    agent.agent_initiated,
+                    &rules,
+                    &agent.id,
+                ),
                 enabled: !disabled.contains(&agent.id),
                 file: agent
                     .file
                     .as_ref()
                     .map(|path| path.to_string_lossy().into_owned()),
+                card: self.inner.card_info(agent),
             })
             .collect()
     }
@@ -660,6 +740,28 @@ impl Engine {
         Ok(())
     }
 
+    /// Set whether the thread's agent may ask an external agent on its own in
+    /// a project; `None` goes back to what the agent declares.
+    pub fn set_external_agent_contact(
+        &self,
+        project_id: &str,
+        agent_id: &str,
+        contact: Option<AgentContact>,
+    ) -> Result<()> {
+        let project = self.inner.project(project_id)?;
+        if !self
+            .inner
+            .external_agents(Some(&project.id))
+            .iter()
+            .any(|a| a.id == agent_id)
+        {
+            bail!("No external agent {agent_id}");
+        }
+        self.inner.store.update_rules(&project.id, |rules| {
+            crate::permissions::set_contact_rule(rules, agent_id, contact)
+        })
+    }
+
     /// Save (or with `None`, forget) the bearer token of an external agent
     /// whose declaration leaves it to the user. Kept in `config.json`.
     pub fn set_external_agent_token(&self, id: &str, token: Option<&str>) -> Result<()> {
@@ -669,15 +771,15 @@ impl Engine {
             .into_iter()
             .find(|a| a.id == id)
             .ok_or_else(|| anyhow!("No external agent {id}"))?;
-        if !takes_saved_token(&agent.auth) {
+        if !auth::takes_saved_secret(&agent.auth) {
             bail!("{} doesn't use a saved token", agent.name);
         }
-        let mut config = self.inner.store.config();
-        match token.map(str::trim).filter(|t| !t.is_empty()) {
+        let token = token.map(str::trim).filter(|t| !t.is_empty());
+        self.inner.store.update_config(|config| match token {
             Some(token) => config.api_keys.insert(agent.token_key(), token.to_owned()),
             None => config.api_keys.remove(&agent.token_key()),
-        };
-        self.inner.store.save_config(&config)
+        })?;
+        Ok(())
     }
 }
 
@@ -756,11 +858,37 @@ fn names(agents: &[ExternalAgentSpec]) -> String {
         .join(", ")
 }
 
-/// What the user asked an external agent, and the files they attached.
+/// What an external agent is asked, and by whom.
 #[derive(Clone, Copy)]
 pub(super) struct Question<'a> {
     text: &'a str,
+    /// Files the user attached.
     attachments: &'a [Attachment],
+    by: Asker<'a>,
+}
+
+impl<'a> Question<'a> {
+    fn from_user(text: &'a str, attachments: &'a [Attachment]) -> Self {
+        Self {
+            text,
+            attachments,
+            by: Asker::User,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Asker<'a> {
+    /// A message that mentioned it.
+    User,
+    /// `ask_external_agent`, from the thread's agent or a subagent (§9).
+    Agent {
+        id: &'a AgentId,
+        /// Paths and globs it named; they follow the file policy (§8).
+        paths: &'a [String],
+        /// False sends only the message, without the conversation.
+        shares_thread: bool,
+    },
 }
 
 /// How one exchange with an agent went, and the files that went to it.
@@ -778,14 +906,23 @@ impl From<a2a::Reply> for Exchange {
     }
 }
 
-/// An agent's finished reply, for the thread agent's history.
+/// How an agent's reply ended, and what it said.
 struct Answer {
     text: String,
     sent: Vec<SharedFile>,
     received: Vec<ReceivedFile>,
+    status: ExternalReplyStatus,
+    error: Option<String>,
 }
 
 impl Answer {
+    fn answered(&self) -> bool {
+        matches!(
+            self.status,
+            ExternalReplyStatus::Done | ExternalReplyStatus::InputRequired
+        )
+    }
+
     fn note(&self, agent: &ExternalAgentSpec) -> String {
         let mut note = format!(
             "[{}, external agent at {}]: {}",
@@ -820,43 +957,5 @@ fn joined(before: &str, after: &str) -> String {
         (true, _) => after.to_owned(),
         (_, true) => before.to_owned(),
         _ => format!("{before}\n\n{after}"),
-    }
-}
-
-/// A `bearer` declaration without a token: the user saves one in Settings.
-fn takes_saved_token(auth: &ExternalAuth) -> bool {
-    matches!(auth, ExternalAuth::Bearer { token } if token.as_deref().is_none_or(str::is_empty))
-}
-
-/// The headers that authenticate requests to `agent`, or what's missing.
-fn auth_headers(
-    agent: &ExternalAgentSpec,
-    config: &Config,
-) -> Result<Vec<(String, String)>, String> {
-    let bearer = |token: String| vec![("Authorization".to_owned(), format!("Bearer {token}"))];
-    match &agent.auth {
-        ExternalAuth::None => Ok(Vec::new()),
-        ExternalAuth::Bearer { token: Some(token) } if !token.is_empty() => {
-            Ok(bearer(token.clone()))
-        }
-        ExternalAuth::Bearer { .. } => config
-            .api_keys
-            .get(&agent.token_key())
-            .map(|token| bearer(token.clone()))
-            .ok_or_else(|| {
-                format!(
-                    "it needs a token; add one in Settings → External agents ({})",
-                    agent.name
-                )
-            }),
-        ExternalAuth::Env { var } => std::env::var(var)
-            .ok()
-            .filter(|v| !v.is_empty())
-            .map(bearer)
-            .ok_or_else(|| format!("it needs ${var} to be set")),
-        ExternalAuth::Header { name, value } if !value.is_empty() => {
-            Ok(vec![(name.clone(), value.clone())])
-        }
-        ExternalAuth::Header { name, .. } => Err(format!("its {name} header has no value")),
     }
 }

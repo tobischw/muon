@@ -63,6 +63,7 @@ const ICONS: Readonly<Record<string, LucideIcon>> = {
   globe: Globe,
   hammer: Hammer,
   "kanban-square": KanbanSquare,
+  "square-kanban": KanbanSquare,
   key: Key,
   languages: Languages,
   layers: Layers,

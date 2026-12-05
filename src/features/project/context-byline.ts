@@ -1,6 +1,6 @@
 // The line above the context document: when it was last updated, and why. Pure.
 import type { ProjectContext } from "@/lib/protocol";
-import { formatRelative } from "@/features/artifacts/format";
+import { formatRelative } from "@/lib/format";
 
 /** A run of byline text; `code` runs were in backticks, like branch names. */
 export interface BylinePart {

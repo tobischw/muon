@@ -12,7 +12,7 @@ import { useTabs } from "@/features/workspace/tabs-store";
 import { nativeNotificationsEnabled } from "@/features/preferences";
 import { useDone } from "./done-store";
 
-type Kind = "needsYou" | "question" | "done" | "failed";
+type Kind = "needsYou" | "question" | "done" | "failed" | "started";
 
 interface Action {
   label: string;
@@ -30,13 +30,18 @@ export function notifyOnEvent(env: Envelope, before: AgentsState): void {
   }
 
   let kind: Kind | null = null;
-  if (event.type === "permissionRequested") kind = "needsYou";
+  if (event.type === "permissionRequested" || event.type === "scheduleProposed") kind = "needsYou";
   else if (event.type === "questionAsked") kind = "question";
   else if (event.type === "finished" && event.outcome.kind === "done") kind = "done";
   else if (event.type === "finished" && event.outcome.kind === "failed") kind = "failed";
   // A thread going idle after working means its turn is complete.
   else if (event.type === "status" && event.status === "idle" && isActive(agent.status)) kind = "done";
+  // A scheduled thread's trigger was met: "Linter audit started" · "UI refactor finished".
+  else if (event.type === "scheduleFired") kind = "started";
   if (!kind) return;
+  // Subagents finishing is routine: their card in the thread shows it. Only their failures and
+  // questions for the user are worth a toast.
+  if (kind === "done" && agent.info.kind === "subagent") return;
 
   if (kind === "done" && agent.info.kind === "context") {
     const { filesRead } = contextProgress(agent);
@@ -51,7 +56,11 @@ export function notifyOnEvent(env: Envelope, before: AgentsState): void {
       ? event.request.title
       : event.type === "questionAsked"
         ? firstQuestion(event.request)
-        : undefined;
+        : event.type === "scheduleFired"
+          ? event.reason
+          : event.type === "scheduleProposed"
+            ? `Schedule: ${event.proposal.title}`
+            : undefined;
   // A thread that finished a turn can go straight to Done from here.
   const turnEnded = event.type === "status" && (agent.info.kind === "thread" || agent.info.kind === "fork") && !agent.archived;
   const moveToDone = turnEnded ? { label: "Move to Done", onClick: () => void archiveThread(env.agentId, true) } : undefined;
@@ -64,6 +73,7 @@ const HEADLINE: Record<Kind, (title: string) => string> = {
   question: (t) => `${t} has a question`,
   done: (t) => `${t} is done`,
   failed: (t) => `${t} failed`,
+  started: (t) => `${t} started`,
 };
 
 function notify(kind: Kind, headline: string, detail: string | undefined, action: Action, cancel?: Action) {

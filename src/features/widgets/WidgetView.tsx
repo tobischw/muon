@@ -63,9 +63,8 @@ export function WidgetView({ agentId, item, compact = false }: WidgetViewProps) 
           onKeyDown={onKeyDown}
           aria-label={widget.title ?? "Widget"}
           className={cn(
-            "flex min-w-0 flex-col rounded-lg border transition-colors",
+            "flex min-w-0 flex-col rounded-lg border",
             compact ? "gap-2.5 p-2.5" : "gap-3 p-3",
-            waiting && "border-status-waiting/60 bg-status-waiting/5",
           )}
         >
           <WidgetHeader title={widget.title} waiting={waiting} sent={readOnly && hasInputs} />

@@ -7,10 +7,10 @@
 //! user reach the agent as a note at its next step, without starting a turn.
 
 mod ops;
-mod render;
+pub(crate) mod render;
 pub(crate) mod upkeep;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use anyhow::{Result, anyhow, bail};
@@ -90,6 +90,13 @@ pub(crate) struct TaskLists {
 }
 
 impl TaskLists {
+    /// Forget the lists of deleted agents.
+    pub(crate) fn forget(&self, agents: &HashSet<AgentId>) {
+        if let Some(lists) = self.lists.lock().expect("task lists lock").as_mut() {
+            lists.retain(|agent, _| !agents.contains(agent));
+        }
+    }
+
     fn with<R>(
         &self,
         emitter: &Emitter,

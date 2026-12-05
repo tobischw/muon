@@ -89,7 +89,7 @@ test("SessionStart injects the newest notes as additionalContext", (t) => {
 test("a note written by Stop reaches the next thread", (t) => {
   const cwd = tempProject(t);
   stop(cwd, "Switched the cache to Redis.");
-  const run = sessionStart(cwd, ["--inject", "${setting:sessionNotes.inject}"]);
+  const run = sessionStart(cwd, ["--inject", ""]);
   assert.match(run.json.additionalContext, /Switched the cache to Redis\./);
 });
 

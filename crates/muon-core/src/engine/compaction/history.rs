@@ -4,6 +4,7 @@
 
 use serde_json::{Value, json};
 
+use crate::provider::cleared_ids;
 use crate::tools::truncate_middle;
 
 /// A cheap token estimate: about four characters per token.
@@ -14,6 +15,8 @@ const IMAGE_TOKENS: u64 = 1_600;
 const PDF_CHARS_PER_TOKEN: u64 = 40;
 /// Per-message overhead (role, separators).
 const MESSAGE_TOKENS: u64 = 4;
+/// What a cleared output's stub costs.
+const CLEARED_STUB_TOKENS: u64 = 30;
 /// What the summarizer sees of one tool call's input and one tool result.
 const TOOL_INPUT_CHARS: usize = 1_000;
 const TOOL_OUTPUT_CHARS: usize = 3_000;
@@ -40,20 +43,34 @@ pub(crate) fn json_tokens(value: &Value) -> u64 {
     text_tokens(&value.to_string())
 }
 
+/// About what `messages` cost as the model sees them: outputs cleared in
+/// them count as their stub.
 pub(crate) fn messages_tokens(messages: &[Value]) -> u64 {
-    messages.iter().map(message_tokens).sum()
+    let cleared = cleared_ids(messages);
+    messages
+        .iter()
+        .map(|message| {
+            MESSAGE_TOKENS
+                + match &message["content"] {
+                    Value::String(text) => text_tokens(text),
+                    Value::Array(blocks) => blocks
+                        .iter()
+                        .map(|block| match block["tool_use_id"].as_str() {
+                            Some(id) if cleared.contains(id) => CLEARED_STUB_TOKENS,
+                            _ => block_tokens(block),
+                        })
+                        .sum(),
+                    _ => 0,
+                }
+        })
+        .sum()
 }
 
 fn message_tokens(message: &Value) -> u64 {
-    MESSAGE_TOKENS
-        + match &message["content"] {
-            Value::String(text) => text_tokens(text),
-            Value::Array(blocks) => blocks.iter().map(block_tokens).sum(),
-            _ => 0,
-        }
+    messages_tokens(std::slice::from_ref(message))
 }
 
-fn block_tokens(block: &Value) -> u64 {
+pub(crate) fn block_tokens(block: &Value) -> u64 {
     let source = &block["source"];
     match block["type"].as_str().unwrap_or_default() {
         "image" if source["type"] == "base64" => IMAGE_TOKENS,
@@ -349,7 +366,14 @@ mod tests {
             .collect();
         assert_eq!(
             roles,
-            ["assistant", "user", "assistant", "user", "assistant", "user"]
+            [
+                "assistant",
+                "user",
+                "assistant",
+                "user",
+                "assistant",
+                "user"
+            ]
         );
         assert_eq!(from_user[0]["content"].as_array().unwrap().len(), 1);
 
@@ -386,8 +410,21 @@ mod tests {
     }
 
     #[test]
+    fn compacting_again_carries_the_earlier_summary_over() {
+        let mut messages = vec![
+            json!({ "role": "assistant", "content": [client_compaction("Old plan: parser first")] }),
+        ];
+        messages.extend(history());
+        let text = transcript(&messages[..4], 100_000);
+        assert!(text.starts_with(
+            "[Assistant]\nSummary of the conversation before this:\nOld plan: parser first"
+        ));
+    }
+
+    #[test]
     fn a_trimming_notice_keeps_the_users_words_and_the_earlier_summary() {
-        let mut messages = vec![json!({ "role": "assistant", "content": [client_compaction("Old plan")] })];
+        let mut messages =
+            vec![json!({ "role": "assistant", "content": [client_compaction("Old plan")] })];
         messages.extend(history());
         let notice = trimmed_notice(&messages[..6]);
         assert!(notice.contains("summarizing them failed"));

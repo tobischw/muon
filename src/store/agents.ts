@@ -2,6 +2,7 @@
 import {
   ACTIVE_STATUSES,
   type AgentId,
+  type AgentQuestion,
   type AgentInfo,
   type AgentStatus,
   type Attachment,
@@ -16,6 +17,7 @@ import {
   type ToolCall,
   type ToolResult,
   type Usage,
+  type ContextUsage,
   type JsonValue,
   type MessageMode,
   type ProcessId,
@@ -26,10 +28,16 @@ import {
   type FileShareRequest,
   type Participant,
   type ReceivedFile,
+  type Schedule,
+  type Snapshot,
+  type ScheduleProposal,
   type SharedFile,
   type SkippedFile,
 } from "@/lib/protocol";
+import { normalizeProcess } from "@/lib/normalize";
 import { trackTasks, type TrackedTask } from "./tasks";
+import { dropStreamed, withRetryNotice } from "./retries";
+import { type Citation, withCitation } from "./citations";
 
 type ItemBody =
   | { kind: "user"; turn: number; text: string; attachments: Attachment[] }
@@ -50,8 +58,11 @@ type ItemBody =
       received: ReceivedFile[];
       /** Times Muon asked before sending it files, in order. */
       fileRequests: ExternalFileRequest[];
+      /** Set when an agent asked it with `ask_external_agent`, not the user: who asked, and what. */
+      question?: AgentQuestion;
     }
-  | { kind: "text"; text: string }
+  /** `citations`: the pages the provider says parts of the text draw on. */
+  | { kind: "text"; text: string; citations?: Citation[] }
   | { kind: "thinking"; text: string }
   /** `finishedAt` is when the result arrived; null while running. */
   | { kind: "tool"; call: ToolCall; result: ToolResult | null; finishedAt: number | null }
@@ -69,16 +80,23 @@ type ItemBody =
   /** The user discarded this file's changes. */
   | { kind: "discarded"; path: string }
   /** `approvals`: about project MCP servers or hooks waiting for approval; links to where they're approved. */
-  | { kind: "notice"; message: string; approvals?: boolean }
+  /** `retryAt`: a retried model call's notice, tried again then; `offline` while waiting for the network. */
+  | { kind: "notice"; message: string; approvals?: boolean; retryAt?: number; offline?: boolean }
   /** An extension or project hook changed something: blocked, approved, rewrote, added context, or failed. */
   | ({ kind: "hook" } & Omit<Extract<AgentEvent, { type: "hookRan" }>, "type">)
-  /** Earlier context was summarized server-side; `summary` is what the model kept. */
-  | { kind: "compacted"; summary: string | null }
+  /** Earlier context was summarized, or old tool outputs cleared; `summary` is what the model kept. */
+  | ({ kind: "compacted" } & Omit<Extract<AgentEvent, { type: "compacted" }>, "type">)
   /** A thread finished a turn and is ready for the next message. */
   | { kind: "turnEnd"; turn: number; ms: number }
+  /** The agent proposed a scheduled thread; `threadId` is the one it created once confirmed. */
+  | { kind: "scheduleProposal"; proposal: ScheduleProposal; state: ScheduleProposalState; threadId: AgentId | null }
+  /** This scheduled thread's trigger was met (or it was run now) and it started. */
+  | { kind: "scheduleFired"; reason: string }
   | { kind: "outcome"; outcome: Outcome };
 
 export type QuestionState = "pending" | "answered" | "skipped";
+
+export type ScheduleProposalState = "pending" | "confirmed" | "cancelled";
 
 export interface WidgetRun {
   ok: boolean;
@@ -104,6 +122,8 @@ export interface AgentState {
   activity: string | null;
   turn: number;
   usage: Usage;
+  /** How full its context is, from the latest `contextUsed`; null until the first reply. */
+  context: ContextUsage | null;
   outcome: Outcome | null;
   pendingPermission: PermissionRequest | null;
   pendingQuestion: QuestionRequest | null;
@@ -141,6 +161,8 @@ export interface AgentState {
   participants: Participant[];
   /** Everyone who ever joined, by id, so replies from someone who left still show who wrote them. */
   everJoined: Record<string, Participant>;
+  /** Set for a scheduled thread: waiting for its trigger, blocked, or (state "fired") started. */
+  schedule: Schedule | null;
 }
 
 /** Muon asking before sending files to an external agent; `decision` is null while unanswered. */
@@ -198,7 +220,8 @@ export function applyEvent(state: AgentsState, env: Envelope): AgentsState {
     return { ...next, agents: withoutThread(state.agents, agentId), processes: withoutThreadProcesses(state.processes, agentId) };
   }
 
-  if (event.type === "processUpdated") return { ...next, processes: { ...state.processes, [event.process.id]: event.process } };
+  // Logs written by an older engine replay old-shaped processes.
+  if (event.type === "processUpdated") return { ...next, processes: { ...state.processes, [event.process.id]: normalizeProcess(event.process) } };
 
   const agent = state.agents[agentId];
   if (!agent) return next;
@@ -218,6 +241,12 @@ export function applyEvents(state: AgentsState, envs: readonly Envelope[]): Agen
   return envs.reduce(applyEvent, state);
 }
 
+/** The engine's starting history. Its `lastSeq` also covers deltas merged into earlier events. */
+export function applySnapshot(state: AgentsState, snapshot: Snapshot): AgentsState {
+  const next = applyEvents(state, snapshot.events);
+  return snapshot.lastSeq > next.lastSeq ? { ...next, lastSeq: snapshot.lastSeq } : next;
+}
+
 function spawn(info: AgentInfo, seq: number, at: number): AgentState {
   return {
     info,
@@ -225,6 +254,7 @@ function spawn(info: AgentInfo, seq: number, at: number): AgentState {
     activity: null,
     turn: 0,
     usage: EMPTY_USAGE,
+    context: null,
     outcome: null,
     pendingPermission: null,
     pendingQuestion: null,
@@ -246,6 +276,7 @@ function spawn(info: AgentInfo, seq: number, at: number): AgentState {
     collapses: [],
     participants: [],
     everJoined: {},
+    schedule: null,
   };
 }
 
@@ -255,6 +286,8 @@ function reduceAgent(agent: AgentState, { event, seq, at }: Envelope): AgentStat
     case "spawned":
     case "deleted": // Handled in applyEvent: they add and remove agents.
     case "processUpdated": // Handled in applyEvent: processes are kept beside agents.
+    case "noteLeft": // Engine bookkeeping: the notice sent with it is what the user sees.
+    case "notesRead":
       return agent;
     case "hookRan": {
       // A hook that let things pass unchanged isn't news; one that decided, rewrote, added context or failed is.
@@ -282,6 +315,8 @@ function reduceAgent(agent: AgentState, { event, seq, at }: Envelope): AgentStat
       return updateItem(agent, (item) =>
         item.kind === "tool" && item.call.id === event.result.callId ? { ...item, result: event.result, finishedAt: at } : null,
       );
+    case "cited":
+      return { ...agent, transcript: withCitation(agent.transcript, event.sources) };
     case "permissionRequested":
       return push(
         { ...agent, pendingPermission: event.request },
@@ -311,10 +346,20 @@ function reduceAgent(agent: AgentState, { event, seq, at }: Envelope): AgentStat
       return push(agent, { kind: "checkpoint", turn: event.turn, sha: event.sha, ...meta });
     case "notice":
       return push(agent, { kind: "notice", message: event.message, ...meta });
+    case "retrying": {
+      const notice = { kind: "notice" as const, message: event.message, retryAt: event.retryAt, offline: event.offline, ...meta };
+      return { ...agent, transcript: withRetryNotice(agent.transcript, notice) };
+    }
+    case "stepRestarted":
+      return { ...agent, transcript: dropStreamed(agent.transcript, event.discarded) };
     case "approvalsPending":
       return push(agent, { kind: "notice", message: event.message, approvals: true, ...meta });
-    case "compacted":
-      return push(agent, { kind: "compacted", summary: event.summary, ...meta });
+    case "contextUsed":
+      return { ...agent, context: event.context };
+    case "compacted": {
+      const { type: _type, ...compaction } = event;
+      return push(agent, { kind: "compacted", ...compaction, ...meta });
+    }
     case "tasksChanged":
       return { ...agent, tasks: trackTasks(agent.tasks, event.tasks, agent.transcript.at(-1)?.key ?? null) };
     case "stepsCollapsed":
@@ -375,7 +420,11 @@ function reduceAgent(agent: AgentState, { event, seq, at }: Envelope): AgentStat
     case "mentionSent":
       return push(agent, { kind: "mention", text: event.text, to: event.to, attachments: event.attachments ?? [], ...meta });
     case "externalReplyStarted":
-      return push(agent, { ...newReply(event.messageId, event.participantId), ...meta });
+      return push(agent, {
+        ...newReply(event.messageId, event.participantId),
+        ...(event.question ? { question: event.question } : {}),
+        ...meta,
+      });
     case "externalMessage": {
       const ended = { text: event.text, status: event.status, error: event.error, received: event.files ?? [] };
       const updated = updateReply(agent, event.messageId, (item) => ({ ...item, ...ended }));
@@ -401,6 +450,23 @@ function reduceAgent(agent: AgentState, { event, seq, at }: Envelope): AgentStat
         sent: [...item.sent, ...event.files],
         skipped: [...item.skipped, ...(event.skipped ?? [])],
       }));
+    case "scheduled":
+    case "scheduleChanged":
+      return { ...agent, schedule: event.schedule };
+    case "scheduleBlocked":
+      return agent.schedule ? { ...agent, schedule: { ...agent.schedule, state: "blocked", blockedReason: event.reason } } : agent;
+    case "scheduleFired": {
+      const schedule = agent.schedule && { ...agent.schedule, state: "fired" as const, blockedReason: undefined };
+      return push({ ...agent, schedule }, { kind: "scheduleFired", reason: event.reason, ...meta });
+    }
+    case "scheduleProposed":
+      return push(agent, { kind: "scheduleProposal", proposal: event.proposal, state: "pending", threadId: null, ...meta });
+    case "scheduleProposalResolved":
+      return updateItem(agent, (item) =>
+        item.kind === "scheduleProposal" && item.proposal.id === event.proposalId
+          ? { ...item, state: event.threadId ? "confirmed" : "cancelled", threadId: event.threadId }
+          : null,
+      );
     case "finished":
       return push(
         { ...transition(agent, statusForOutcome(event.outcome), at), outcome: event.outcome, activity: null },
@@ -432,16 +498,28 @@ function transition(agent: AgentState, status: AgentStatus, at: number): AgentSt
 }
 
 function push(agent: AgentState, item: TranscriptItem): AgentState {
-  return { ...agent, transcript: [...agent.transcript, item] };
+  const transcript = [...agent.transcript, item];
+  carryWorktreeCount(agent.transcript, transcript, null, item);
+  return { ...agent, transcript };
 }
 
-/** Streamed text continues the last item of the same kind; anything in between starts a new one. */
+/**
+ * Streamed text continues the last item of the same kind; anything in between starts a new one.
+ * The hot path while streaming: one native copy of the array, a new last item, every other item
+ * shared, so selectors and caches keyed on the transcript or its items still see what changed.
+ */
 function appendDelta(agent: AgentState, kind: "text" | "thinking", meta: { key: string; at: number }, text: string): AgentState {
   const last = agent.transcript.at(-1);
-  if (last?.kind === kind) {
-    return { ...agent, transcript: [...agent.transcript.slice(0, -1), { ...last, text: last.text + text }] };
-  }
+  if (last?.kind === kind) return { ...agent, transcript: replaceAt(agent.transcript, agent.transcript.length - 1, { ...last, text: last.text + text }) };
   return push(agent, { kind, text, ...meta });
+}
+
+/** A copy of `transcript` with item `i` replaced. */
+function replaceAt(transcript: TranscriptItem[], i: number, item: TranscriptItem): TranscriptItem[] {
+  const next = transcript.slice();
+  next[i] = item;
+  carryWorktreeCount(transcript, next, transcript[i], item);
+  return next;
 }
 
 /** Replaces the most recent item for which `update` returns a value. */
@@ -470,11 +548,7 @@ function updateReply(agent: AgentState, messageId: string, update: (item: Extern
 function updateItem(agent: AgentState, update: (item: TranscriptItem) => TranscriptItem | null): AgentState {
   for (let i = agent.transcript.length - 1; i >= 0; i--) {
     const replaced = update(agent.transcript[i]);
-    if (replaced) {
-      const transcript = agent.transcript.slice();
-      transcript[i] = replaced;
-      return { ...agent, transcript };
-    }
+    if (replaced) return { ...agent, transcript: replaceAt(agent.transcript, i, replaced) };
   }
   return agent;
 }
@@ -554,6 +628,8 @@ export function finishedTurn(agent: AgentState): number | null {
   for (let i = agent.transcript.length - 1; i >= 0; i--) {
     const item = agent.transcript[i];
     if (item.kind === "turnEnd") return item.turn === agent.turn ? item.turn : null;
+    // The user wrote after the turn ended (e.g. to an external agent): not done yet.
+    if (item.kind === "user" || item.kind === "mention") return null;
   }
   return null;
 }
@@ -581,12 +657,36 @@ export function isWithin(state: AgentsState, ancestorId: AgentId, id: AgentId): 
  */
 export function selectWorktreeVersion(state: AgentsState, rootId: AgentId): number {
   let version = 0;
-  for (const { agent } of selectTree(state.agents, rootId)) {
-    for (const item of agent.transcript) {
-      if ((item.kind === "tool" && item.result) || item.kind === "checkpoint" || item.kind === "discarded") version++;
-    }
-  }
+  for (const { agent } of selectTree(state.agents, rootId)) version += worktreeCount(agent.transcript);
   return version;
+}
+
+/**
+ * Items that may have touched files, per transcript. Panels run `selectWorktreeVersion` on every
+ * store update, so the count is cached by transcript identity, and the reducer carries it to the
+ * next transcript when it appends or replaces an item, without a rescan.
+ */
+const worktreeCounts = new WeakMap<readonly TranscriptItem[], number>();
+
+function touchesWorktree(item: TranscriptItem): boolean {
+  return (item.kind === "tool" && item.result !== null) || item.kind === "checkpoint" || item.kind === "discarded";
+}
+
+function worktreeCount(transcript: readonly TranscriptItem[]): number {
+  let count = worktreeCounts.get(transcript);
+  if (count === undefined) {
+    count = 0;
+    for (const item of transcript) if (touchesWorktree(item)) count++;
+    worktreeCounts.set(transcript, count);
+  }
+  return count;
+}
+
+/** `next` is `prev` with `removed` swapped for `added` (either may be null): carry a cached count over. */
+function carryWorktreeCount(prev: readonly TranscriptItem[], next: readonly TranscriptItem[], removed: TranscriptItem | null, added: TranscriptItem | null) {
+  const count = worktreeCounts.get(prev);
+  if (count === undefined) return;
+  worktreeCounts.set(next, count - (removed && touchesWorktree(removed) ? 1 : 0) + (added && touchesWorktree(added) ? 1 : 0));
 }
 
 /** Whether a conversation in the thread is about this file. */

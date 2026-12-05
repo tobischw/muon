@@ -3,7 +3,7 @@ import { useShallow } from "zustand/react/shallow";
 import type { AgentId, ProcessInfo, ProjectId } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
 import { agentColor } from "@/features/agents/status";
-import { Segmented } from "@/features/preview/Segmented";
+import { Segmented } from "@/components/Segmented";
 import { useAgents } from "@/store/agents-store";
 import { openProcess } from "./actions";
 import { PortLinks } from "./PortLinks";

@@ -45,6 +45,10 @@ impl Candidate {
         self.content.len() as u64
     }
 
+    pub fn media_type(&self) -> &'static str {
+        self.media_type
+    }
+
     pub fn into_part(self) -> OutFile {
         OutFile {
             path: self.path,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ModelInfo, ProviderSummary } from "@/lib/protocol";
-import { findModel, formatTokens, groupByProvider, isModel, keyStatusLabel, preferredModel, routedModelLabel } from "./model";
+import { findModel, groupByProvider, isModel, keyStatusLabel, preferredModel, ranOnText, routedModelLabel } from "./model";
 
 function model(providerId: string, id: string, note = "", provider = providerId): ModelInfo {
   return { id: `${providerId}:${id}`, label: id, provider, providerId, note, available: true, contextWindow: null, pricing: null };
@@ -67,15 +67,6 @@ describe("keyStatusLabel", () => {
   });
 });
 
-describe("formatTokens", () => {
-  it("shortens context windows", () => {
-    expect(formatTokens(200_000)).toBe("200K");
-    expect(formatTokens(1_048_576)).toBe("1M");
-    expect(formatTokens(1_500_000)).toBe("1.5M");
-    expect(formatTokens(512)).toBe("512");
-  });
-});
-
 describe("routedModelLabel", () => {
   const named = (id: string, label: string) => ({ ...model("anthropic", id), label });
   const models = [
@@ -96,5 +87,17 @@ describe("routedModelLabel", () => {
 
   it("falls back to the model id when it isn't listed", () => {
     expect(routedModelLabel(models, "anthropic:claude-haiku-4", "anthropic:claude-opus-5-5")).toBe("claude-haiku-4");
+  });
+});
+
+describe("ranOnText", () => {
+  const models = [{ ...model("anthropic", "claude-haiku-5-5"), label: "Claude Haiku 5.5", provider: "Anthropic" }];
+
+  it("names the model and its provider in words", () => {
+    expect(ranOnText(models, "anthropic:claude-haiku-5-5", "Haiku 5.5")).toBe("Ran on Haiku 5.5 · Anthropic");
+  });
+
+  it("leaves the provider out when the model isn't listed", () => {
+    expect(ranOnText(models, "anthropic:claude-haiku-4", "claude-haiku-4")).toBe("Ran on claude-haiku-4");
   });
 });

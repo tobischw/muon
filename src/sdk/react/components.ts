@@ -44,6 +44,7 @@ export { createPortal, flushSync } from "react-dom";
 export { createRoot, hydrateRoot } from "react-dom/client";
 
 export * from "@/components/ui/button";
+export * from "@/components/ui/button-variants";
 export * from "@/components/ui/command";
 export * from "@/components/ui/context-menu";
 export * from "@/components/ui/dialog";
@@ -52,6 +53,7 @@ export * from "@/components/ui/input";
 export * from "@/components/ui/popover";
 export * from "@/components/ui/scroll-area";
 export * from "@/components/ui/tabs";
+export * from "@/components/ui/tabs-variants";
 export * from "@/components/ui/textarea";
 export * from "@/components/ui/tooltip";
 export { StatusGlyph } from "@/features/agents/StatusGlyph";

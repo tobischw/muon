@@ -42,6 +42,7 @@ A file that doesn't parse never breaks anything: Settings shows the error, namin
 | `models` | Model ids to offer when there's no model list (`"modelList": "none"`). |
 | `rateLimits` | Rate limits the API reports in the headers of each response. See [Limits and credit](#limits-and-credit). |
 | `balance` | Where to ask how much credit the key has left. See [Limits and credit](#limits-and-credit). |
+| `serverTools` | The provider's own tools (web search, page reading) behind Muon's generic names, for extensions that turn them on. See [Provider tools](#provider-tools). |
 
 Every field of a hint is optional:
 
@@ -54,6 +55,7 @@ Every field of a hint is optional:
 | `images`, `pdfs` | It reads images and PDFs. Otherwise they're replaced by a short note. |
 | `fallbacks`, `compaction` | Claude only: server-side refusal fallbacks (not on Bedrock) and context compaction. |
 | `pricing` | USD per million tokens: `input`, `output`, `cacheRead`, `cacheWrite`. Each is optional. |
+| `serverTools` | Changes to the provider's `serverTools` for these models: fields set here replace the provider's, and `null` removes a tool the models don't offer. |
 
 ## Where models come from
 
@@ -94,6 +96,41 @@ The reset header may hold a time (`2026-01-31T12:00:00Z`), a duration (`6m0s`, `
 Muon asks when Settings → Providers opens and after each reply from the provider, at most every 30 seconds.
 
 The built-in files read the rate limits of Anthropic and OpenAI, and OpenRouter's credit. Gemini and Bedrock report neither; their quotas are in the Google Cloud and AWS consoles.
+
+## Provider tools
+
+Some providers run tools themselves: web search, and reading a page. An extension turns them on by a generic name (`"providerTools": ["webSearch", "webFetch"]`, see `extensions-design.md` §6), and `serverTools` says what each name is for this provider. A provider without an entry simply doesn't get the tool, and the thread says so.
+
+```json
+"serverTools": {
+  "webSearch": {
+    "tool": { "type": "web_search_20250305", "name": "web_search" },
+    "maxUses": "/max_uses",
+    "allowedDomains": "/allowed_domains",
+    "blockedDomains": "/blocked_domains"
+  }
+},
+"modelHints": [
+  { "match": "claude-opus-5*", "serverTools": { "webSearch": { "tool": { "type": "web_search_20260318", "name": "web_search" } } } }
+]
+```
+
+| Field | |
+|---|---|
+| `tool` | Added to the request's tools as is. |
+| `maxUses`, `allowedDomains`, `blockedDomains` | JSON pointers into `tool` where the extension's options go: the uses per turn and the domain lists. An option without a pointer isn't sent. With both lists set, only the allowed one is sent, since some providers reject both. |
+| `request` | Merged into the request body: objects key by key, arrays appended. For a flag the tool needs, such as Gemini's `toolConfig.includeServerSideToolInvocations`, or OpenAI's `include`. |
+
+The names are `webSearch` and `webFetch`. The built-in files map them like this:
+
+| Provider | `webSearch` | `webFetch` |
+|---|---|---|
+| Anthropic | `web_search_20260318` on Claude 4.6 and later (dynamic filtering), `web_search_20250305` before | `web_fetch_20260318`, `web_fetch_20250910` before |
+| OpenAI | `web_search`, with `filters` for the domains and the consulted sources included | none |
+| Gemini 3 and later | `google_search` | `url_context` |
+| Bedrock, OpenRouter | none (Bedrock has no server tools) | none |
+
+What they do shows in the transcript as tool rows ("Searched: … · 5 results", with the pages as links), and the pages an answer cites are linked under it. Their results stay in the history in the provider's own format (Claude's `server_tool_use` and `web_search_tool_result` blocks and citations, OpenAI's `web_search_call` items, Gemini's tool call parts) and go back to that provider only; other providers never see them. A turn the server pauses during a long search (`pause_turn`) is resumed by sending the paused reply back as it is.
 
 ## Keys
 
@@ -153,7 +190,7 @@ Most current models can only be called through a cross-region inference profile,
 - Prompt caching uses explicit breakpoints (the system prompt and the end of the conversation), since Bedrock has no automatic caching. Converse requests aren't cached.
 - Claude's tool calls arrive whole rather than streamed, since some Claude deployments on Bedrock reject eager tool input streaming.
 - Converse requests leave the output limit to the model unless a hint sets `maxOutputTokens`, because limits differ widely between models and asking for more fails.
-- Server tools (web search, code execution) and Message Batches aren't on Bedrock; Muon uses neither.
+- Server tools (web search, web fetch, code execution) and Message Batches aren't on Bedrock: Claude there gets no web search, and search results from Claude on Anthropic are left out of what Bedrock is sent.
 
 ## Example: Ollama
 
@@ -198,5 +235,6 @@ OpenRouter is built in. This copy shows the format, for example to route through
 A thread can switch models at any point. The conversation is stored in one format (Anthropic Messages content blocks), and each `api` translates it to and from its own:
 
 - Tool calls and results become `function_call` / `function_call_output` items, `tool_calls` and `tool` messages, or `functionCall` / `functionResponse` parts. Images in tool results go along where the API takes them: in the output itself for Responses and Gemini, and in a following user message for Chat Completions.
-- State that only one provider understands is kept in a `muon_provider_state` block tagged with the provider's id, and only that provider ever sees it. This covers OpenAI's encrypted reasoning items, Gemini's thought signatures and OpenRouter's `reasoning_details`. Anthropic thinking is dropped for other providers in the same way.
+- State that only one provider understands is kept in a `muon_provider_state` block tagged with the provider's id, and only that provider ever sees it. This covers OpenAI's encrypted reasoning items and web search calls, Gemini's thought signatures and server tool parts, and OpenRouter's `reasoning_details`. Anthropic thinking is dropped for other providers in the same way, and so are Claude's server-tool blocks and citations: a reply holding them carries a state block naming the provider that wrote them, and any other provider, Anthropic-format ones included, gets the reply without them.
 - Compaction: Claude compacts on the server. For other models (and Claude where the API doesn't offer it), Muon compacts before a request whose prompt would pass `context.compactAtTokens` or 80% of the model's context window: the provider's fast model (with smart models on, else the thread's model) summarizes everything before the last few turns, and a `compaction` block with the summary is appended to the history, followed by copies of the kept turns. Nothing is removed from storage. Every provider gets the history from the last compaction on, starting with its summary; for Claude, Muon's own summaries become a user message, since the API didn't write them. If summarizing fails twice, the oldest turns are dropped with a notice instead.
+- Smart compaction (`context.smartCompaction`, on by default) picks better moments than the limit: before a turn once the prompt is past 85% of it, and past 60% after a pause longer than the prompt cache lasts or once three tasks are done since the last compaction. Old tool outputs are cleared before anything is summarized: Claude clears them on the server (context editing, `clear_tool_uses_20250919`, keeping the latest six and the outputs of `ask_user`, `task` and `tasks`, in batches of at least 20k tokens); for other models Muon records the batch in the history and translators send a one-line stub in place of each output (batches of at least 8k tokens), so requests keep their cached prefix. The task list is added to every summary Muon writes, word for word.

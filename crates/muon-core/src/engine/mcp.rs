@@ -11,7 +11,7 @@ use tokio::sync::mpsc;
 
 use super::agent::Agent;
 use super::{Engine, Inner};
-use crate::mcp::project_file::{self, Approval, ProjectServer};
+use crate::mcp::project_file::{self, Approval, ProjectServer, ProtectedKeys};
 use crate::mcp::{ServerEvent, ServerOrigin, ServerSpec, ServerState};
 use crate::protocol::{
     AgentEvent, AgentKind, AgentStatus, EngineEvent, McpServerState, McpServerStatus, Project,
@@ -55,12 +55,19 @@ impl Inner {
         // Muon's uv (or another managed runtime) is set up on first need,
         // then the list is read again to use it. A server whose runtime
         // couldn't be set up is left out.
+        // Servers the model makes unneeded (it reads pages itself) are left
+        // out before their runtime is set up.
+        let covered = self.servers_covered_natively(agent, &project);
         let (servers, _) = self.mcp_servers_of(&project);
+        let servers: Vec<ServerSpec> = servers
+            .into_iter()
+            .filter(|s| !covered.contains(&s.name))
+            .collect();
         let without = self.set_up_server_runtimes(agent, &servers).await;
         let (servers, pending) = self.mcp_servers_of(&project);
         let servers: Vec<ServerSpec> = servers
             .into_iter()
-            .filter(|s| !without.contains(&s.name))
+            .filter(|s| !without.contains(&s.name) && !covered.contains(&s.name))
             .collect();
         if !pending.is_empty() && matches!(agent.info.kind, AgentKind::Thread | AgentKind::Fork) {
             let message = format!(
@@ -94,8 +101,8 @@ impl Inner {
     fn mcp_servers_of(&self, project: &Project) -> (Vec<ServerSpec>, Vec<String>) {
         let mut servers = self.extension_mcp_servers(project);
         let mut pending = Vec::new();
-        for (key, server, approval) in self.project_servers(project, &servers) {
-            match (approval, server.spec) {
+        for (key, server) in self.project_servers(project, &servers) {
+            match (server.approval, server.spec) {
                 (Approval::Approved, Ok(spec)) => servers.push(ServerSpec { name: key, ..spec }),
                 (Approval::Pending, _) => pending.push(server.name),
                 (Approval::Approved | Approval::Denied, _) => {}
@@ -115,9 +122,9 @@ impl Inner {
         &self,
         project: &Project,
         extension_servers: &[ServerSpec],
-    ) -> Vec<(String, ProjectServer, Approval)> {
+    ) -> Vec<(String, ProjectServer)> {
         let decisions = self.store.rules(&project.id).project_servers;
-        project_file::read(Path::new(&project.path))
+        project_file::read(Path::new(&project.path), &decisions, &self.protected_keys())
             .into_iter()
             .map(|server| {
                 let key = if extension_servers.iter().any(|s| s.name == server.name) {
@@ -125,10 +132,21 @@ impl Inner {
                 } else {
                     server.name.clone()
                 };
-                let approval = server.approval(&decisions);
-                (key, server, approval)
+                (key, server)
             })
             .collect()
+    }
+
+    /// Muon's own credentials, which a project server gets only when the
+    /// user approved that exact reference: every provider's key variable,
+    /// and the keys saved in `config.json` by value.
+    fn protected_keys(&self) -> ProtectedKeys {
+        let key_envs = self
+            .providers()
+            .summaries()
+            .into_iter()
+            .filter_map(|p| p.key_env);
+        ProtectedKeys::new(key_envs, self.store.config().api_keys.into_values())
     }
 
     fn extension_mcp_servers(&self, project: &Project) -> Vec<ServerSpec> {
@@ -191,8 +209,8 @@ impl Engine {
             .iter()
             .map(|spec| extension_status(spec, running(&spec.name)))
             .collect();
-        for (key, server, approval) in inner.project_servers(&project, &extension_servers) {
-            let state = match (approval, &server.spec) {
+        for (key, server) in inner.project_servers(&project, &extension_servers) {
+            let state = match (server.approval, &server.spec) {
                 (Approval::Pending, _) => McpServerState::NeedsApproval,
                 (Approval::Denied, _) => McpServerState::Denied,
                 (Approval::Approved, Err(message)) => McpServerState::Invalid {
@@ -215,10 +233,15 @@ impl Engine {
     ) -> Result<()> {
         let inner = &self.inner;
         let project = inner.project(project_id)?;
-        let server = project_file::read(Path::new(&project.path))
-            .into_iter()
-            .find(|s| s.name == name)
-            .ok_or_else(|| anyhow!("This project's .mcp.json has no server called {name}"))?;
+        let decisions = inner.store.rules(&project.id).project_servers;
+        let server = project_file::read(
+            Path::new(&project.path),
+            &decisions,
+            &inner.protected_keys(),
+        )
+        .into_iter()
+        .find(|s| s.name == name)
+        .ok_or_else(|| anyhow!("This project's .mcp.json has no server called {name}"))?;
         inner.store.update_rules(&project.id, |rules| {
             project_file::decide(&mut rules.project_servers, &server, approved);
             true
@@ -242,6 +265,7 @@ fn extension_status(spec: &ServerSpec, state: McpServerState) -> McpServerStatus
         },
         transport: spec.transport_kind(),
         target: spec.target(),
+        details: Vec::new(),
         state,
     }
 }
@@ -254,6 +278,7 @@ fn project_status(server: &ProjectServer, key: String, state: McpServerState) ->
         extension_id: None,
         transport: server.transport_kind(),
         target: server.target(),
+        details: server.details(),
         state,
     }
 }

@@ -7,6 +7,10 @@ use std::time::{Duration, Instant};
 
 use tokio_util::sync::CancellationToken;
 
+/// The longest `Retry-After` honored. A server asking for more gets tried
+/// again after this; one that's still not ready ends the run soon enough.
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
+
 /// How failures are retried. There are two budgets: a server error or a
 /// broken stream gets `max_retries` more tries; a network that can't be
 /// reached is waited out for up to `outage_limit`, since it usually comes back.
@@ -125,7 +129,9 @@ impl Retries {
                 }
                 self.transient += 1;
                 Some(Wait {
-                    delay: retry_after.unwrap_or_else(|| self.policy.backoff(self.transient)),
+                    delay: retry_after
+                        .map(|wait| wait.min(MAX_RETRY_AFTER))
+                        .unwrap_or_else(|| self.policy.backoff(self.transient)),
                     offline: false,
                 })
             }
@@ -218,6 +224,13 @@ mod tests {
         let mut retries = Retries::new(POLICY);
         let wait = retries.next(Failure::Transient, Some(Duration::from_secs(7)));
         assert_eq!(wait.unwrap().delay, Duration::from_secs(7));
+    }
+
+    #[test]
+    fn retry_after_is_capped() {
+        let mut retries = Retries::new(POLICY);
+        let wait = retries.next(Failure::Transient, Some(Duration::from_secs(3600)));
+        assert_eq!(wait.unwrap().delay, MAX_RETRY_AFTER);
     }
 
     #[test]

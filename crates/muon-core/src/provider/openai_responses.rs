@@ -15,9 +15,10 @@ use tokio_util::sync::CancellationToken;
 use super::content::{self, Block, Role, Turn, data_url, state_block};
 use super::definition::ModelDef;
 use super::http::{Endpoint, StreamDecoder};
+use super::server_tools::{self as provider_tools, WEB_FETCH, WEB_SEARCH};
 use super::sse::SseMessage;
-use super::{ModelRequest, ModelResponse, ProviderError, StopReason, StreamEvent};
-use crate::protocol::Usage;
+use super::{ModelRequest, ModelResponse, ProviderError, ServerToolEvent, StopReason, StreamEvent};
+use crate::protocol::{Usage, WebSource};
 
 const MAX_OUTPUT_TOKENS: u32 = 64_000;
 
@@ -66,6 +67,8 @@ fn request_body(provider_id: &str, model: &ModelDef, request: &ModelRequest) -> 
     if let Some(key) = &request.cache_key {
         body["prompt_cache_key"] = json!(key);
     }
+    let native = provider_tools::native(model, &request.server_tools);
+    provider_tools::add_to(&mut body, "tools", native);
     body
 }
 
@@ -203,7 +206,24 @@ impl StreamDecoder for Decoder<'_> {
                 let index = data["output_index"]
                     .as_u64()
                     .unwrap_or(self.items.len() as u64);
+                for event in web_search_events(&data["item"]) {
+                    self.emit(on_event, StreamEvent::ServerTool(event));
+                }
                 self.items.insert(index, data["item"].clone());
+            }
+            "response.output_text.annotation.added" => {
+                let annotation = &data["annotation"];
+                if let (Some(url), "url_citation") = (
+                    annotation["url"].as_str(),
+                    annotation["type"].as_str().unwrap_or_default(),
+                ) {
+                    let source = WebSource {
+                        url: url.to_owned(),
+                        title: annotation["title"].as_str().map(str::to_owned),
+                    };
+                    let cited = ServerToolEvent::Cited(vec![source]);
+                    self.emit(on_event, StreamEvent::ServerTool(cited));
+                }
             }
             "response.completed" | "response.incomplete" => {
                 self.response = Some(data["response"].clone());
@@ -216,7 +236,12 @@ impl StreamDecoder for Decoder<'_> {
                 ));
             }
             "error" => {
-                return Err(format!("OpenAI API error: {}", text("message")));
+                let (code, message) = (text("code"), text("message"));
+                return Err(if code.is_empty() {
+                    format!("OpenAI API error: {message}")
+                } else {
+                    format!("OpenAI API error ({code}): {message}")
+                });
             }
             _ => {}
         }
@@ -236,9 +261,12 @@ impl StreamDecoder for Decoder<'_> {
 
         let mut content = Vec::new();
         let mut invalid_tool_inputs = HashMap::new();
-        let needs_replay = items
-            .iter()
-            .any(|item| item["type"] == "reasoning" || item.get("phase").is_some());
+        // Web search calls go back too, so the model keeps what it found.
+        let needs_replay = items.iter().any(|item| {
+            item["type"] == "reasoning"
+                || item["type"] == "web_search_call"
+                || item.get("phase").is_some()
+        });
         if needs_replay {
             content.push(state_block(self.provider_id, json!({ "items": items })));
         }
@@ -286,6 +314,65 @@ impl StreamDecoder for Decoder<'_> {
     }
 }
 
+/// A finished `web_search_call` as the transcript shows it: a search with
+/// the pages it consulted, or a page the model opened.
+fn web_search_events(item: &Value) -> Vec<ServerToolEvent> {
+    if item["type"] != "web_search_call" {
+        return Vec::new();
+    }
+    let id = item["id"].as_str().unwrap_or_default().to_owned();
+    let action = &item["action"];
+    let (name, input, sources) = match action["type"].as_str().unwrap_or_default() {
+        "search" => {
+            let query = action["query"]
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    let queries = action["queries"].as_array().into_iter().flatten();
+                    queries
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                });
+            let sources = action["sources"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|s| {
+                    Some(WebSource {
+                        url: s["url"].as_str()?.to_owned(),
+                        title: s["title"].as_str().map(str::to_owned),
+                    })
+                })
+                .collect();
+            (WEB_SEARCH, query, sources)
+        }
+        "open_page" | "find_in_page" => {
+            let url = action["url"].as_str().unwrap_or_default().to_owned();
+            let sources = vec![WebSource {
+                url: url.clone(),
+                title: None,
+            }];
+            (WEB_FETCH, url, sources)
+        }
+        _ => return Vec::new(),
+    };
+    let error = (item["status"] == "failed").then(|| "failed".to_owned());
+    vec![
+        ServerToolEvent::Started {
+            id: id.clone(),
+            name,
+            input,
+        },
+        ServerToolEvent::Finished {
+            id,
+            name,
+            sources,
+            error,
+        },
+    ]
+}
+
 /// OpenAI counts cached tokens inside `input_tokens`; Muon's usage counts
 /// them apart, as Anthropic does.
 fn usage(value: &Value) -> Usage {
@@ -326,9 +413,11 @@ mod tests {
             )],
             effort: Effort::Xhigh,
             compact_at_tokens: Some(1000),
+            clear_tool_outputs: None,
             long_cache: true,
             cache_key: Some("thread-1".into()),
             max_tokens: None,
+            server_tools: Vec::new(),
         }
     }
 
@@ -505,5 +594,112 @@ data: {"type":"response.completed","response":{"status":"completed","output":[],
         let history = content::client_compacted_history("openai");
         let body = request_body("openai", &model(), &request(history));
         content::assert_summary_and_tail(&body);
+    }
+
+    fn web_search() -> Vec<crate::provider::ServerToolRequest> {
+        vec![crate::provider::ServerToolRequest {
+            name: "webSearch".into(),
+            max_uses: Some(5),
+            allowed_domains: vec!["docs.rs".into()],
+            blocked_domains: Vec::new(),
+        }]
+    }
+
+    #[test]
+    fn adds_the_native_web_search_tool_and_its_sources() {
+        let mut with_search = request(Vec::new());
+        with_search.server_tools = web_search();
+        let mut reasoning = model();
+        reasoning.reasoning = true;
+        let body = request_body("openai", &reasoning, &with_search);
+        assert_eq!(body["tools"][0]["type"], "function");
+        assert_eq!(
+            body["tools"][1],
+            json!({"type": "web_search", "filters": {"allowed_domains": ["docs.rs"]}})
+        );
+        assert_eq!(
+            body["include"],
+            json!([
+                "reasoning.encrypted_content",
+                "web_search_call.action.sources"
+            ])
+        );
+        assert!(
+            request_body("openai", &reasoning, &request(Vec::new()))["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|t| t["type"] == "function")
+        );
+    }
+
+    #[test]
+    fn shows_searches_and_citations_and_replays_the_search_call() {
+        let search = json!({"type":"web_search_call","id":"ws_1","status":"completed",
+            "action":{"type":"search","query":"rust 2027 edition","sources":[{"type":"url","url":"https://blog.rust-lang.org/"}]}});
+        let message = json!({"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[
+            {"type":"output_text","text":"It ships in 2027.","annotations":[
+                {"type":"url_citation","url":"https://blog.rust-lang.org/","title":"Rust Blog","start_index":0,"end_index":17}]}]});
+        let sse = format!(
+            "event: response.output_item.done\ndata: {}\n\n\
+             event: response.output_text.delta\ndata: {}\n\n\
+             event: response.output_text.annotation.added\ndata: {}\n\n\
+             event: response.output_item.done\ndata: {}\n\n\
+             event: response.completed\ndata: {}\n\n",
+            json!({"type":"response.output_item.done","output_index":0,"item":search}),
+            json!({"type":"response.output_text.delta","output_index":1,"content_index":0,"delta":"It ships in 2027."}),
+            json!({"type":"response.output_text.annotation.added","output_index":1,"content_index":0,"annotation_index":0,
+                   "annotation":{"type":"url_citation","url":"https://blog.rust-lang.org/","title":"Rust Blog","start_index":0,"end_index":17}}),
+            json!({"type":"response.output_item.done","output_index":1,"item":message}),
+            json!({"type":"response.completed","response":{"status":"completed","output":[search, message],"usage":{"input_tokens":5,"output_tokens":3}}}),
+        );
+        let (response, events) = decode_fixture(Decoder::new("openai"), &sse);
+        let blog = WebSource {
+            url: "https://blog.rust-lang.org/".into(),
+            title: None,
+        };
+        assert_eq!(
+            events,
+            [
+                StreamEvent::ServerTool(ServerToolEvent::Started {
+                    id: "ws_1".into(),
+                    name: WEB_SEARCH,
+                    input: "rust 2027 edition".into(),
+                }),
+                StreamEvent::ServerTool(ServerToolEvent::Finished {
+                    id: "ws_1".into(),
+                    name: WEB_SEARCH,
+                    sources: vec![blog.clone()],
+                    error: None,
+                }),
+                StreamEvent::TextDelta("It ships in 2027.".into()),
+                StreamEvent::ServerTool(ServerToolEvent::Cited(vec![WebSource {
+                    title: Some("Rust Blog".into()),
+                    ..blog
+                }])),
+            ]
+        );
+        let response = response.unwrap();
+        assert_eq!(response.stop_reason, StopReason::EndTurn);
+        assert_eq!(response.content[0]["type"], "muon_provider_state");
+        assert_eq!(
+            response.content[0]["state"]["items"][0]["type"],
+            "web_search_call"
+        );
+        assert_eq!(
+            response.content[1],
+            json!({"type": "text", "text": "It ships in 2027."})
+        );
+
+        // Sent back as it came, and dropped for other providers.
+        let history = vec![
+            json!({"role": "user", "content": "When is the next edition?"}),
+            json!({"role": "assistant", "content": response.content}),
+            json!({"role": "user", "content": "Thanks"}),
+        ];
+        let body = request_body("openai", &model(), &request(history.clone()));
+        assert_eq!(body["input"][2]["type"], "web_search_call");
+        let other = request_body("other", &model(), &request(history));
+        assert!(!other.to_string().contains("web_search_call"));
     }
 }

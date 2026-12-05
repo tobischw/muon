@@ -9,6 +9,7 @@ import { StatusGlyph } from "@/features/agents/StatusGlyph";
 import { selectIsFocusFile } from "@/store/agents";
 import { useAgents } from "@/store/agents-store";
 import { cn } from "@/lib/utils";
+import { ExtensionPanelIcon } from "./ExtensionPanelIcon";
 import { PANEL_ICONS } from "./panel-icons";
 import { panelTabMenu } from "./panel-tab-menu";
 import { isPanelParams, type PanelParams } from "./panels";
@@ -70,6 +71,9 @@ export function PanelTab({ api, params }: IDockviewPanelHeaderProps) {
 function TabLead({ params }: { params: PanelParams }): ReactNode {
   if (params.kind === "agent") return <AgentLead agentId={params.agentId} />;
   if (params.kind === "file") return <FileLead agentId={params.agentId} path={params.path} />;
+  if (params.kind === "extension") {
+    return <ExtensionPanelIcon extensionId={params.extensionId} panelId={params.panelId} className="size-3.5 shrink-0 text-muted-foreground" />;
+  }
   const Icon = params.kind === "artifact" ? artifactIcon(artifactKind(params.path)) : PANEL_ICONS[params.kind];
   return <Icon className="size-3.5 shrink-0 text-muted-foreground" />;
 }
@@ -78,7 +82,7 @@ function AgentLead({ agentId }: { agentId: string }) {
   const agent = useAgents((s) => s.agents[agentId]);
   if (!agent) return null;
   return (
-    <StatusGlyph status={agent.status} agentColor={agent.info.color} className="size-3" />
+    <StatusGlyph status={agent.status} className="size-3" />
   );
 }
 

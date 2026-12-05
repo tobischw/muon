@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import type { AgentId, ArtifactFile } from "@/lib/protocol";
 import { ImageLightbox, type LightboxImage } from "@/features/chat/items/media/ImageLightbox";
 import { LazyImage } from "@/features/chat/items/media/LazyImage";
-import { formatRelative } from "./format";
+import { formatRelative } from "@/lib/format";
 import { gallerySections } from "./gallery";
 import { artifactLabel } from "./kind";
 

@@ -18,6 +18,9 @@ export function ConsentDialog() {
 
   const { plan, publisher, answer } = request;
   const updating = plan.replaces !== null;
+  const linking = plan.source.kind === "dev";
+  const title = linking ? (updating ? `Allow more for ${plan.displayName}?` : `Link ${plan.displayName}?`) : updating ? `Update ${plan.displayName}?` : `Install ${plan.displayName}?`;
+  const confirm = linking ? (updating ? "Allow" : "Link") : updating ? "Update" : "Install";
   const notice = trustNotice(plan.capabilities, publisher);
   const added = updating ? addedCapabilities(plan.capabilities, plan.newPermissions).length : 0;
 
@@ -25,9 +28,9 @@ export function ConsentDialog() {
     <Dialog open onOpenChange={(open) => !open && answer(false)}>
       <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle className="text-lg">{updating ? `Update ${plan.displayName}?` : `Install ${plan.displayName}?`}</DialogTitle>
+          <DialogTitle className="text-lg">{title}</DialogTitle>
           <DialogDescription className="selectable">
-            {plan.id} · {updating ? `${plan.replaces} → ${plan.version}` : plan.version} · {formatBytes(plan.size)} · {sourceDescription(plan.source, sources)}
+            {plan.id} · {updating && !linking ? `${plan.replaces} → ${plan.version}` : plan.version} · {formatBytes(plan.size)} · {sourceDescription(plan.source, sources)}
           </DialogDescription>
           <SourceHash source={plan.source} />
         </DialogHeader>
@@ -37,7 +40,11 @@ export function ConsentDialog() {
             {notice}
           </p>
         )}
-        {added > 0 && <p className="text-sm text-muted-foreground">{plural(added, "new capability", "new capabilities")} since {plan.replaces}.</p>}
+        {added > 0 && (
+          <p className="text-sm text-muted-foreground">
+            {plural(added, "new capability", "new capabilities")} since {linking ? "you linked it; they're off until you allow them" : plan.replaces}.
+          </p>
+        )}
         <div className="-mx-6 min-h-0 overflow-y-auto border-y px-6 py-4">
           <CapabilityList capabilities={plan.capabilities} newIds={updating ? plan.newPermissions : []} />
         </div>
@@ -45,7 +52,7 @@ export function ConsentDialog() {
           <Button variant="ghost" onClick={() => answer(false)}>
             Cancel
           </Button>
-          <Button onClick={() => answer(true)}>{updating ? "Update" : "Install"}</Button>
+          <Button onClick={() => answer(true)}>{confirm}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

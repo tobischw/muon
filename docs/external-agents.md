@@ -97,6 +97,10 @@ data: {"jsonrpc":"2.0","id":"r_1","result":{"statusUpdate":{"taskId":"task-1","c
 
   A stream that closes without a terminal state counts as done if text arrived.
 - **Errors:** a JSON-RPC error, an HTTP error, a timeout or an unreachable host each end the reply with a short error line in the row.
+- **Retries** (one budget per reply, within `timeoutSeconds`; Stop ends a wait):
+  - An agent that can't be reached is waited out (up to 5 min, backing off to 30 s), and the message is sent again.
+  - 408, 429, 502, 503 and 504 mean the agent didn't take the message: it's sent again, up to 4 times, after `Retry-After` when given. Re-sends keep the message id. Other statuses, including 500 (the agent may have started work), aren't retried.
+  - A stream that breaks after the task started is resumed with `SubscribeToTask` (0.3: `tasks/resubscribe`). If the agent refuses, `GetTask` (`tasks/get`) reads where the task got to. When neither works, the reply fails with "the connection dropped mid-reply", keeping the text that arrived. A message the agent took is never sent again.
 - **Timeouts:** 10 s to connect, 120 s between stream events, and `timeoutSeconds` overall (default 300 s, at most 1800 s).
 
 ## 2. Participants
@@ -177,7 +181,9 @@ The note goes at the end of the history when the agent is idle. While it's worki
 
 **Stopping:** the thread's stop button also stops its external replies. Muon then calls `CancelTask` when it knows the task id.
 
-**v2, not built:** the main agent mentioning external agents through a tool (`ask_participant`), which needs its own consent story. Also resuming interrupted replies with `SubscribeToTask`, OAuth flows, and push notifications for long tasks.
+**The thread's agent asking on its own** is §9 (`ask_external_agent`).
+
+**v2, not built:** resuming interrupted replies with `SubscribeToTask`, OAuth flows, and push notifications for long tasks.
 
 ## 5. Declaring external agents
 
@@ -198,7 +204,8 @@ The note goes at the end of the history when the agent is idle. While it's worki
       "auth": { "type": "env", "var": "RIVER_TOKEN" },
       "share": "full",                                 // or "sinceLastMention"
       "timeoutSeconds": 300,
-      "files": { "access": "ask" }                     // or { "access": "allowReads", "allow": ["src/**"] }, or "never" (§8)
+      "files": { "access": "ask" },                    // or { "access": "allowReads", "allow": ["src/**"] }, or "never" (§8)
+      "agentInitiated": "ask"                          // or "allow", "never": may the thread's agent ask it on its own (§9)
     }
   ]
 }
@@ -228,7 +235,7 @@ The note goes at the end of the history when the agent is idle. While it's worki
 
 | Command (`api.ts`) | Arguments | Returns |
 |---|---|---|
-| `external_agents` (`externalAgents`) | `project_id?` | `ExternalAgentSummary[]`: `{id, name, icon, color, description, source, url, share, extensionId, auth: "none" \| "ready" \| "missing", takesToken, files, enabled, file}`; `files` is the file policy in that project (§8), `file` the `~/.muon/agents` path (null for an extension's) |
+| `external_agents` (`externalAgents`) | `project_id?` | `ExternalAgentSummary[]`: `{id, name, icon, color, description, source, url, share, extensionId, auth: "none" \| "ready" \| "missing", takesToken, files, agentInitiated, enabled, file}`; `files` is the file policy in that project (§8), `agentInitiated` the §9 setting there, `file` the `~/.muon/agents` path (null for an extension's) |
 | `send_message` (`sendMessage`) | adds `share_with?: string[]` | |
 | `create_thread` (`createThread`) | adds `share_with?: string[]` | |
 | `create_project` (`createProject`) | adds `share_with?: string[]`; the first thread's message routes like `create_thread`'s, with the agents available everywhere (a new project has no settings of its own) | |
@@ -236,6 +243,7 @@ The note goes at the end of the history when the agent is idle. While it's worki
 | `set_external_agent_token` (`setExternalAgentToken`) | `id, token?` | `()` |
 | `resolve_external_files` (`resolveExternalFiles`) | `request_id, decision, glob?` | `()` |
 | `set_external_file_access` (`setExternalFileAccess`) | `project_id, agent_id, access?, allow[]` | `()` |
+| `set_external_agent_contact` (`setExternalAgentContact`) | `project_id, agent_id, contact?` (§9) | `()` |
 
 ## 6. Mika, the demo agent
 
@@ -255,6 +263,7 @@ The note goes at the end of the history when the agent is idle. While it's worki
 | **Files** (§8): finding, limits and secrets; the policy, the card and inbound artifacts; the rules | `engine/external/paths.rs`, `engine/external/files.rs`, `permissions/external_files.rs` |
 | **End-to-end tests** with a mock A2A server | `engine/e2e/external.rs` |
 | **UI** | `src/features/external/`: the mention menu, consent notice, transcript row, "Shared with" menu and the Settings section; for files, `FileRequestCard`, `SentFiles`, `files.ts` and `file-policy.ts`. `src/store/agents.ts` adds the `mention` and `external` items (with `sent`, `skipped`, `received` and `fileRequests`), plus `participants` and `everJoined`. |
+| **The agent asking** (§9): the tool, the card, the per-turn cap | `engine/external/tool.rs`, `permissions/external_contact.rs`; tests in `engine/e2e/external/agent_asks.rs`. UI: `ExternalAskCard`, `agent-contact.ts`, `exchanges.ts` (the "Agent ↔ Mika" fold, in `chat/tidy/groups.ts`) |
 | **Mika** | `tools/mika/`, and the sample `tools/mock-marketplace/extensions/muon-samples.mika@1.0.0/` |
 
 **Extension pages:** `ContributionSummary.externalAgents` lists each agent with its URL as written, host and share mode for the Contributions tab, and the capability line says what's shared ("…, in full each time" or "…, only what's new since its last reply").
@@ -330,3 +339,39 @@ The plain-text fallback is a line `muon-file-request: src/app.ts, src/**/*.test.
 
 **Mika** asks through the convention when a question needs code she hasn't seen ("can you review the tabs store?"), and passes the files to Claude as document and image blocks (`tools/mika/README.md`).
 
+## 9. The thread's agent asks on its own
+
+The user can hand a conversation off: "ask Mika who owns billing", "work it out with River and come back". The thread's agent then talks to the external agent itself, as often as it needs, and relays the outcome, instead of the user @mentioning each time.
+
+### The tool
+
+`ask_external_agent { agent, message, share?: "thread" | "messageOnly", files?: [paths] }`
+
+- **Offered** only when at least one external agent is on and not `never` in the thread's project. The description lists them as `` `id` Name: first line of its description``, marking those that need approval. It says when to use it: when another agent clearly holds knowledge or a capability the agent lacks (a company's internal agent), not for things it can do itself; when the user asks it to talk to or coordinate with one, carry the conversation over several calls if needed, then relay the outcome and quote what matters; and say why it's asking.
+- **The same conversation:** it goes through the mention path, so the agent's `contextId` (and an open `input-required` task) is shared per thread and agent with the user's own @mentions. Mika remembers the earlier exchange whoever started it.
+- **`share`:** `thread` (default) sends the visible conversation (§3) with the message; `messageOnly` sends just the message. The message is redacted like the conversation.
+- **`files`:** worktree paths or globs. They follow §8 like paths in a user's message: the policy and "Always allow" globs apply, a card asks for the rest (`by: "threadAgent"`), and secrets never go without their own confirmation.
+- **The result:** "River replied: …", trimmed to 12 000 characters (the user sees all of it), plus the files sent and received. `input-required` adds that River waits for an answer, which the next call gives. Failures, Stop and refusals are tool errors that say why.
+- **In the thread:** an ordinary external reply row, with "· Asked by the agent" (or the subagent's title) next to the host and the question above the reply. The call's own tool row is hidden unless it failed. Two or more exchanges in a row, with only short prose between, fold into one line: "Agent ↔ Mika · 4 messages", using the collapsed-steps display. Later shares show the question as `[Agent, to River] …`.
+
+### "If allowed": `agentInitiated`
+
+Per agent and **per project**, like the file policy (a project's sensitivity decides it, not the agent alone): `ask` (default), `allow` or `never`. An agent may declare it (`"agentInitiated"` in its manifest entry or `~/.muon/agents` file); the user's choice wins, stored in `ProjectRules.agentInitiated` (`~/.muon/rules/<project>.json`) as `{ agent, contact }`. Separate from mentions: `never` doesn't stop the user mentioning it.
+
+- **`ask`:** each call shows a permission card in the asking agent's transcript (the permission broker and `PermissionRequested`, with `request.externalAsk`): "The agent wants to ask River", the message, "Shares the thread and this message" or "Shares just this message", the files, and **Allow once**, **Always allow River** (sets `allow` for this project, so delegation stops prompting after one click) and **Deny**.
+- **`allow`:** no card once the agent is in the thread.
+- **`never`:** not offered; a call anyway gets "The user doesn't let agents ask River on their own…".
+- **The thread's permission mode doesn't apply** (an Auto-allow thread still asks), and the card has no Auto-allow button. `PermissionRequest` hooks aren't consulted.
+- **Consent:** asking an agent that isn't in the thread yet still needs the first-mention consent (§3). The card says "Allowing also shares this thread with River (river.example.com), as mentioning it would", and Allow is that consent: River joins (`participantJoined`). A *declared* `allow` doesn't consent for the user, so the first call in a thread still shows the card; the user's own `allow` does.
+- **Where to change it:** the "Shared with" menu ("Agent can ask it: Ask me each time / Allowed / Never") and Settings → External agents, for the project in front. Picking what the agent declares goes back to following it.
+
+### Limits
+
+- **Calls per turn:** `externalAgents.maxAgentCallsPerTurn` (default 5), counted per thread across its subagents, from the thread's last user message. Past it the call fails with "Paused: … Tell the user what you have so far and that you paused", so the agent reports back and the user can say continue.
+- **Timeout:** the agent's `timeoutSeconds`, at most 10 minutes per call; the card's wait isn't timed.
+- **Stop** cancels a waiting card (denied) and a reply in flight (`CancelTask` when the task id is known), like a mention.
+- **Subagents** can ask only when their thread's agent could (never under a context agent, or with own-tools-only agents); the card and the row name the subagent.
+
+### Events
+
+`externalReplyStarted` and `externalMessage` gain `initiatedBy: "agent"`; `externalReplyStarted` also carries `question: { agentId, text, sharesThread }`. So threads replay after a restart. `PermissionRequest.externalAsk: { participantId, name, icon, source, askedBy, askedByName, message, sharesThread, files, joins }`.

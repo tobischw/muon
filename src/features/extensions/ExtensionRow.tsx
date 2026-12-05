@@ -10,12 +10,14 @@ interface ExtensionRowProps {
   /** "Built-in", a source name, … */
   label?: string | null;
   glyph?: { char: string; label: string } | null;
+  /** The source's star rating, "★ 4.6 (128)", with what it means for the tooltip. */
+  rating?: { label: string; description: string } | null;
   selected: boolean;
   onSelect: () => void;
 }
 
 /** One extension in the list column: icon, name and version, one line, and a state glyph. */
-export function ExtensionRow({ icon, name, version, line, label, glyph, selected, onSelect }: ExtensionRowProps) {
+export function ExtensionRow({ icon, name, version, line, label, glyph, rating, selected, onSelect }: ExtensionRowProps) {
   return (
     <li>
       <button
@@ -32,6 +34,11 @@ export function ExtensionRow({ icon, name, version, line, label, glyph, selected
           <span className="flex items-baseline gap-2">
             <span className="truncate text-sm font-medium">{name}</span>
             <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{version}</span>
+            {rating && (
+              <span title={rating.description} aria-label={rating.description} className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
+                {rating.label}
+              </span>
+            )}
           </span>
           <span className="truncate text-xs text-muted-foreground">
             {label && <span className="text-foreground/70">{label} · </span>}

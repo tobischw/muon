@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { toast } from "sonner";
 import {
   DropdownMenu,
@@ -14,8 +15,12 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import type { AgentId, ExternalAgentSummary, FileAccess, Participant } from "@/lib/protocol";
+import type { AgentContact, AgentId, ExternalAgentSummary, FileAccess, Participant } from "@/lib/protocol";
+import { CONTACT_CHOICES, CONTACT_LABEL, contactChoice } from "./agent-contact";
 import { saveFilePolicy } from "./file-policy";
+import { saveContactPolicy } from "./save-contact";
+import { allowsAllFiles, withAllFiles } from "./allow-all";
+import { AllowAllFilesDialog } from "./AllowAllFilesDialog";
 import { ACCESS_LABEL, accessChoices, policySummary, withAccess, withoutGlob } from "./files";
 import { listNames } from "./mentions";
 import { ParticipantAvatar } from "./ParticipantAvatar";
@@ -92,6 +97,7 @@ export function SharedWith({ threadId, projectId, participants }: SharedWithProp
                 </div>
               </div>
               {agent && <FileAccessItems projectId={projectId} agent={agent} />}
+              {agent && <ContactItems projectId={projectId} agent={agent} />}
             </div>
           );
         })}
@@ -109,6 +115,7 @@ export function SharedWith({ threadId, projectId, participants }: SharedWithProp
 /** The agent's file access in this project, and its "Always allow" globs to revoke. */
 function FileAccessItems({ projectId, agent }: { projectId: string; agent: ExternalAgentSummary }) {
   const policy = agent.files;
+  const [confirmAll, setConfirmAll] = useState(false);
   return (
     <>
       <DropdownMenuSub>
@@ -126,6 +133,20 @@ function FileAccessItems({ projectId, agent }: { projectId: string; agent: Exter
           </DropdownMenuRadioGroup>
         </DropdownMenuSubContent>
       </DropdownMenuSub>
+      {!allowsAllFiles(policy) && (
+        <DropdownMenuItem onSelect={() => setConfirmAll(true)}>Allow all files…</DropdownMenuItem>
+      )}
+      <AllowAllFilesDialog
+        open={confirmAll}
+        agentName={agent.name}
+        host={agentHost(agent.url)}
+        projectName={null}
+        onCancel={() => setConfirmAll(false)}
+        onConfirm={() => {
+          setConfirmAll(false);
+          void saveFilePolicy(projectId, agent.id, withAllFiles(policy));
+        }}
+      />
       {policy.userGlobs.map((glob) => (
         <DropdownMenuItem key={glob} onSelect={() => void saveFilePolicy(projectId, agent.id, withoutGlob(policy, glob))}>
           Stop always allowing <code className="font-mono text-xs">{glob}</code>
@@ -133,4 +154,37 @@ function FileAccessItems({ projectId, agent }: { projectId: string; agent: Exter
       ))}
     </>
   );
+}
+
+/** Whether the thread's agent may ask it on its own in this project (docs/external-agents.md §9). */
+function ContactItems({ projectId, agent }: { projectId: string; agent: ExternalAgentSummary }) {
+  const policy = agent.agentInitiated;
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger className="text-sm">Agent can ask it: {CONTACT_LABEL[policy.contact]}</DropdownMenuSubTrigger>
+      <DropdownMenuSubContent>
+        <DropdownMenuRadioGroup
+          value={policy.contact}
+          onValueChange={(contact) =>
+            void saveContactPolicy(projectId, agent.id, contactChoice(policy, contact as AgentContact))
+          }
+        >
+          {CONTACT_CHOICES.map((contact) => (
+            <DropdownMenuRadioItem key={contact} value={contact}>
+              {CONTACT_LABEL[contact]}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  );
+}
+
+/** The host part of an agent's URL, for the warning; the whole string when it doesn't parse. */
+function agentHost(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
 }

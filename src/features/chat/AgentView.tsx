@@ -1,6 +1,9 @@
 import type { AgentId } from "@/lib/protocol";
 import { useAgents } from "@/store/agents-store";
 import { TaskDock } from "@/features/tasks/TaskDock";
+import { isPendingSchedule } from "@/features/schedule/schedule";
+import { SchedulePlan } from "@/features/schedule/SchedulePlan";
+import { RunningBar } from "@/features/processes/RunningBar";
 import { PinnedWidgets } from "@/features/widgets/PinnedWidgets";
 import { DoneBanner } from "./DoneBanner";
 import { FileDropZone } from "./attachments/FileDropZone";
@@ -19,11 +22,14 @@ interface AgentViewProps {
 export function AgentView({ agentId, onSent }: AgentViewProps) {
   const agent = useAgents((s) => s.agents[agentId]);
   if (!agent) return null;
+  // Before it starts, a scheduled thread shows its plan instead of a conversation.
+  if (isPendingSchedule(agent)) return <SchedulePlan agent={agent} />;
 
   const view = (
     <main className="relative flex h-full min-h-0 flex-col">
       <DoneBanner rootId={agent.info.rootId} />
       <PinnedWidgets agent={agent} />
+      <RunningBar threadId={agent.info.rootId} />
       <TranscriptAgentContext value={agentId}>
         <Transcript agent={agent} />
       </TranscriptAgentContext>

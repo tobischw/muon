@@ -230,11 +230,12 @@ pub trait Tool: Send + Sync {
     fn input_schema(&self) -> Value;
     /// What this call can do, which decides whether it needs permission.
     fn access(&self, input: &Value) -> Access;
-    /// The shell command a call runs, which "Always allow" command rules
-    /// match. Built-in tools that run one take it as `command`. Execute calls
-    /// without one are allowed by tool name instead.
-    fn command<'a>(&self, input: &'a Value) -> Option<&'a str> {
-        input["command"].as_str()
+    /// The shell command a call runs, which read-only checks and "Always
+    /// allow" command rules match. Only shell tools have one; a `command`
+    /// field elsewhere is the tool's business. Execute calls without one are
+    /// allowed by tool name instead.
+    fn command<'a>(&self, _input: &'a Value) -> Option<&'a str> {
+        None
     }
     fn view(&self, input: &Value) -> CallView;
     async fn run(&self, input: Value, ctx: &ToolContext) -> ToolOutput;
@@ -378,7 +379,7 @@ fn confine(cwd: &Path, raw: &str) -> Result<(PathBuf, PathBuf), String> {
 /// `path` made absolute with `.`, `..` and every symlink resolved, like
 /// `realpath`, except that missing components are kept as written. A dangling
 /// link resolves to its target, so it can't point a new file outside the root.
-fn resolve_symlinks(path: &Path) -> Result<PathBuf, String> {
+pub(crate) fn resolve_symlinks(path: &Path) -> Result<PathBuf, String> {
     let absolute = std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut pending = components_reversed(&absolute);
     let mut resolved = PathBuf::from("/");

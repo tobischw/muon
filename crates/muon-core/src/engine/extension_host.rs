@@ -14,12 +14,13 @@ use anyhow::{Context, Result, anyhow, bail};
 use reqwest::Url;
 use serde_json::{Map, Value};
 
-use super::{Engine, Inner};
-use crate::extensions::NETWORK_PERMISSION_PREFIX;
+use super::{Engine, Inner, NewMessage, NewThread};
+use crate::extensions::install;
+use crate::extensions::{Extension, MAX_REDIRECTS, NETWORK_PERMISSION_PREFIX, Overrides, Registry};
 use crate::preferences::keys;
 use crate::protocol::{
     AgentOptions, ExtensionAgentCall, ExtensionCommandOutput, FetchRequest, FetchResponse,
-    MessageMode, ProcessStatus, StorageOp,
+    MessageMode, ProcessStatus, ProjectId, StorageOp,
 };
 use crate::tools::capped_output;
 
@@ -31,15 +32,30 @@ const STORAGE_LIMIT_BYTES: usize = 1024 * 1024;
 /// What one reply to a frame may carry (`HOST_LIMITS.maxMessageBytes`).
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
-const MAX_REDIRECTS: usize = 5;
 /// The bash tool's ceiling, whatever the timeout setting says.
 const MAX_SHELL_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// The engine's state for code extensions.
-#[derive(Default)]
 pub(super) struct HostState {
     /// Held across read-modify-write of storage files.
     storage_lock: Mutex<()>,
+    /// One client for every extension's fetches, so connections are reused.
+    /// It follows no redirects itself: [`fetch`] checks each against the
+    /// calling extension's grants.
+    http: reqwest::Client,
+}
+
+impl Default for HostState {
+    fn default() -> Self {
+        Self {
+            storage_lock: Mutex::default(),
+            http: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(FETCH_TIMEOUT)
+                .build()
+                .expect("a client with no custom TLS builds"),
+        }
+    }
 }
 
 // ---- Permissions ----------------------------------------------------------
@@ -125,9 +141,10 @@ fn agent_call_permission(call: &ExtensionAgentCall) -> &'static str {
 }
 
 impl Inner {
-    /// What extension `id` may do. Fails when it isn't loaded, or when safe
-    /// mode has turned it off.
-    pub(super) fn extension_grants(&self, id: &str) -> Result<Grants> {
+    /// What extension `id` may do. Fails when it's uninstalled or isn't
+    /// loaded, when safe mode has turned it off, or when the user turned it
+    /// off: everywhere, or with `project`, in that project.
+    pub(super) fn extension_grants(&self, id: &str, project: Option<&ProjectId>) -> Result<Grants> {
         let registry = self.extensions();
         let ext = registry
             .extension(id)
@@ -138,6 +155,12 @@ impl Inner {
         if registry.safe_mode() && !ext.is_bundled() {
             bail!("\"{id}\" is off in safe mode");
         }
+        if !self.extension_is_on(&registry, ext, project) {
+            match project {
+                Some(_) => bail!("\"{id}\" is turned off in this project"),
+                None => bail!("\"{id}\" is turned off"),
+            }
+        }
         let own_settings = package
             .manifest
             .contributes
@@ -146,6 +169,36 @@ impl Inner {
             .map(|s| s.key.clone())
             .collect();
         Ok(Grants::new(id, ext.granted.clone(), own_settings))
+    }
+
+    /// The grants for a call about `agent_id`, checked in its thread's project.
+    /// An unknown agent is checked without a project; the call fails on it later.
+    fn extension_grants_for_agent(&self, id: &str, agent_id: &str) -> Result<Grants> {
+        let project = self
+            .thread_of(agent_id)
+            .ok()
+            .map(|t| t.info.project_id.clone());
+        self.extension_grants(id, project.as_ref())
+    }
+
+    /// Whether `ext` is on in `project`, or with `None`, globally or in any
+    /// open project (a frame without a project may belong to either).
+    pub(super) fn extension_is_on(
+        &self,
+        registry: &Registry,
+        ext: &Extension,
+        project: Option<&ProjectId>,
+    ) -> bool {
+        if let Some(project) = project {
+            return registry.is_active(ext, &registry.overrides(Some(project)));
+        }
+        if registry.is_active(ext, &Overrides::default()) {
+            return true;
+        }
+        let projects = self.projects.lock().expect("projects lock").clone();
+        projects
+            .iter()
+            .any(|p| registry.is_active(ext, &registry.overrides(Some(&p.id))))
     }
 }
 
@@ -156,18 +209,47 @@ fn storage_path(extensions_dir: &Path, id: &str) -> Result<PathBuf> {
     if id.is_empty() || id.contains(['/', '\\']) || id.starts_with('.') {
         bail!("\"{id}\" isn't an extension id");
     }
-    Ok(extensions_dir.join(".data").join(id).join("storage.json"))
+    Ok(install::data_dir(extensions_dir, id).join("storage.json"))
+}
+
+/// What a storage operation found besides its result.
+#[derive(Debug, PartialEq)]
+enum StorageNote {
+    Fine,
+    /// The file wasn't a JSON object. It was moved here and storage started
+    /// empty, so nothing is lost silently.
+    Corrupt {
+        backup: PathBuf,
+    },
 }
 
 /// Apply one storage operation to the JSON object at `path`. `get` returns
 /// the value or null, `keys` the keys, the rest null. A `set` that would
 /// grow the file past the limit fails and changes nothing.
-fn apply_storage(path: &Path, op: StorageOp) -> Result<Value> {
-    let mut entries: Map<String, Value> = match std::fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Map::new(),
+fn apply_storage(path: &Path, op: StorageOp) -> Result<(Value, StorageNote)> {
+    let (mut entries, note) = read_storage(path)?;
+    apply_to(path, &mut entries, op).map(|value| (value, note))
+}
+
+fn read_storage(path: &Path) -> Result<(Map<String, Value>, StorageNote)> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((Map::new(), StorageNote::Fine));
+        }
         Err(e) => return Err(e).context("Can't read storage"),
     };
+    match serde_json::from_slice(&bytes) {
+        Ok(entries) => Ok((entries, StorageNote::Fine)),
+        Err(_) => {
+            let backup = path.with_extension("json.corrupt");
+            std::fs::rename(path, &backup).context("Can't set aside corrupt storage")?;
+            Ok((Map::new(), StorageNote::Corrupt { backup }))
+        }
+    }
+}
+
+fn apply_to(path: &Path, entries: &mut Map<String, Value>, op: StorageOp) -> Result<Value> {
     match op {
         StorageOp::Get { key } => return Ok(entries.remove(&key).unwrap_or(Value::Null)),
         StorageOp::Keys => return Ok(Value::from_iter(entries.keys().cloned())),
@@ -180,7 +262,7 @@ fn apply_storage(path: &Path, op: StorageOp) -> Result<Value> {
             }
         }
     }
-    let bytes = serde_json::to_vec(&entries)?;
+    let bytes = serde_json::to_vec(entries)?;
     if bytes.len() > STORAGE_LIMIT_BYTES {
         bail!(
             "Storage is full: it's limited to {} KB",
@@ -197,39 +279,59 @@ fn apply_storage(path: &Path, op: StorageOp) -> Result<Value> {
 
 // ---- Network --------------------------------------------------------------
 
-async fn fetch(grants: Grants, request: FetchRequest) -> Result<FetchResponse> {
-    let url = Url::parse(&request.url).with_context(|| format!("Bad URL: {}", request.url))?;
+/// Headers that never follow a redirect to another origin, as in browsers.
+const CREDENTIAL_HEADERS: &[&str] = &["authorization", "cookie", "proxy-authorization"];
+
+async fn fetch(
+    client: &reqwest::Client,
+    grants: Grants,
+    request: FetchRequest,
+) -> Result<FetchResponse> {
+    let mut url = Url::parse(&request.url).with_context(|| format!("Bad URL: {}", request.url))?;
     grants.require_url(&url)?;
-    let redirect_grants = grants.clone();
-    // Redirects are followed only to granted origins; others come back as is.
-    let redirects = reqwest::redirect::Policy::custom(move |attempt| {
-        if attempt.previous().len() >= MAX_REDIRECTS {
-            attempt.error("too many redirects")
-        } else if redirect_grants.allows_url(attempt.url()) {
-            attempt.follow()
-        } else {
-            attempt.stop()
-        }
-    });
-    let client = reqwest::Client::builder()
-        .redirect(redirects)
-        .timeout(FETCH_TIMEOUT)
-        .build()?;
     let method = request
         .method
         .as_deref()
         .unwrap_or("GET")
         .to_ascii_uppercase();
-    let method = reqwest::Method::from_bytes(method.as_bytes())
+    let mut method = reqwest::Method::from_bytes(method.as_bytes())
         .map_err(|_| anyhow!("Bad method: {method}"))?;
-    let mut builder = client.request(method, url);
-    for (name, value) in &request.headers {
-        builder = builder.header(name.as_str(), value.as_str());
-    }
-    if let Some(body) = request.body {
-        builder = builder.body(body);
-    }
-    let mut response = builder.send().await?;
+    let mut headers = request.headers.clone();
+    let mut body = request.body;
+    let mut redirects = 0;
+    // Redirects are followed only to granted origins; others come back as is.
+    let mut response = loop {
+        let mut builder = client.request(method.clone(), url.clone());
+        for (name, value) in &headers {
+            builder = builder.header(name.as_str(), value.as_str());
+        }
+        if let Some(body) = &body {
+            builder = builder.body(body.clone());
+        }
+        let response = builder.send().await?;
+        let Some(next) = redirect_target(&response, &url) else {
+            break response;
+        };
+        if !grants.allows_url(&next) {
+            break response;
+        }
+        redirects += 1;
+        if redirects > MAX_REDIRECTS {
+            bail!("Too many redirects");
+        }
+        let status = response.status().as_u16();
+        // 301-303 turn into a GET without a body; 307 and 308 repeat the request.
+        if matches!(status, 301..=303) && method != reqwest::Method::HEAD {
+            method = reqwest::Method::GET;
+            body = None;
+        }
+        if next.origin() != url.origin() {
+            headers.retain(|name, _| {
+                !CREDENTIAL_HEADERS.contains(&name.to_ascii_lowercase().as_str())
+            });
+        }
+        url = next;
+    };
     let status = response.status().as_u16();
     let mut headers = std::collections::BTreeMap::<String, String>::new();
     for (name, value) in response.headers() {
@@ -256,22 +358,40 @@ async fn fetch(grants: Grants, request: FetchRequest) -> Result<FetchResponse> {
     })
 }
 
+/// Where a redirect response points, resolved against `from`.
+fn redirect_target(response: &reqwest::Response, from: &Url) -> Option<Url> {
+    if !response.status().is_redirection() {
+        return None;
+    }
+    let location = response.headers().get(reqwest::header::LOCATION)?;
+    from.join(location.to_str().ok()?).ok()
+}
+
 // ---- Engine methods -------------------------------------------------------
 
 impl Engine {
     /// `muon.storage`, kept in `~/.muon/extensions/.data/<id>/storage.json`.
     /// `get` returns the value or null, `keys` an array, the rest null.
     pub fn extension_storage(&self, id: &str, op: StorageOp) -> Result<Value> {
-        self.inner.extension_grants(id)?;
+        self.inner.extension_grants(id, None)?;
         let path = storage_path(&self.inner.store.extensions_dir(), id)?;
         let _guard = self.inner.extension_host.storage_lock.lock();
-        apply_storage(&path, op)
+        let (value, note) = apply_storage(&path, op)?;
+        if let StorageNote::Corrupt { backup } = note {
+            let message = format!(
+                "Its storage couldn't be read, so it started empty. The old file is {}",
+                backup.display()
+            );
+            self.inner.record_extension_problem(id, "storage", &message);
+        }
+        Ok(value)
     }
 
     /// `muon.net.fetch`: needs `network:<origin>` or `network:*`, for the
     /// URL and every redirect.
     pub async fn extension_fetch(&self, id: &str, request: FetchRequest) -> Result<FetchResponse> {
-        fetch(self.inner.extension_grants(id)?, request).await
+        let grants = self.inner.extension_grants(id, None)?;
+        fetch(&self.inner.extension_host.http, grants, request).await
     }
 
     /// `muon.shell.run`: needs `shell`. Runs in the thread's worktree like
@@ -283,7 +403,9 @@ impl Engine {
         agent_id: &str,
         command: &str,
     ) -> Result<ExtensionCommandOutput> {
-        self.inner.extension_grants(id)?.require("shell")?;
+        self.inner
+            .extension_grants_for_agent(id, agent_id)?
+            .require("shell")?;
         let thread = self.inner.thread_of(agent_id)?;
         let process = self
             .inner
@@ -313,7 +435,9 @@ impl Engine {
 
     /// `muon.files.list`: needs `files:read`.
     pub async fn extension_list_files(&self, id: &str, agent_id: &str) -> Result<Vec<String>> {
-        self.inner.extension_grants(id)?.require("files:read")?;
+        self.inner
+            .extension_grants_for_agent(id, agent_id)?
+            .require("files:read")?;
         self.list_files(agent_id).await
     }
 
@@ -324,7 +448,9 @@ impl Engine {
         agent_id: &str,
         path: &str,
     ) -> Result<String> {
-        self.inner.extension_grants(id)?.require("files:read")?;
+        self.inner
+            .extension_grants_for_agent(id, agent_id)?
+            .require("files:read")?;
         self.read_file(agent_id, path).await
     }
 
@@ -337,7 +463,9 @@ impl Engine {
         path: &str,
         text: &str,
     ) -> Result<()> {
-        self.inner.extension_grants(id)?.require("files:write")?;
+        self.inner
+            .extension_grants_for_agent(id, agent_id)?
+            .require("files:write")?;
         let thread = self.inner.thread_of(agent_id)?;
         let full = self
             .inner
@@ -354,7 +482,9 @@ impl Engine {
 
     /// `muon.settings.get`: the extension's own keys, or any with `settings:write`.
     pub fn extension_setting(&self, id: &str, key: &str) -> Result<Value> {
-        self.inner.extension_grants(id)?.require_setting(key)?;
+        self.inner
+            .extension_grants(id, None)?
+            .require_setting(key)?;
         Ok(self
             .preferences()
             .values
@@ -366,7 +496,9 @@ impl Engine {
     /// `muon.settings.set`: the extension's own keys, or any with
     /// `settings:write`. Null puts the setting back to its default.
     pub fn extension_set_setting(&self, id: &str, key: &str, value: Value) -> Result<()> {
-        self.inner.extension_grants(id)?.require_setting(key)?;
+        self.inner
+            .extension_grants(id, None)?
+            .require_setting(key)?;
         let value = (!value.is_null()).then_some(value);
         self.set_preference(key, value).map(drop)
     }
@@ -375,7 +507,7 @@ impl Engine {
     /// [`ExtensionAgentCall`] for the permission each needs.
     pub async fn extension_agents(&self, id: &str, call: ExtensionAgentCall) -> Result<Value> {
         self.inner
-            .extension_grants(id)?
+            .extension_grants(id, None)?
             .require(agent_call_permission(&call))?;
         let done = Ok(Value::Null);
         match call {
@@ -384,7 +516,10 @@ impl Engine {
                 text,
                 mode,
             } => {
-                self.send_message(&agent_id, &text, mode.unwrap_or(MessageMode::Steer))?;
+                self.send_message(
+                    &agent_id,
+                    NewMessage::new(&text, mode.unwrap_or(MessageMode::Steer)),
+                )?;
                 done
             }
             ExtensionAgentCall::StartThread {
@@ -397,7 +532,9 @@ impl Engine {
                 if let Some(model) = model {
                     options.model = model;
                 }
-                let thread = self.create_thread(&project_id, &prompt, options).await?;
+                let thread = self
+                    .create_thread(NewThread::new(&project_id, &prompt, options))
+                    .await?;
                 Ok(Value::String(thread))
             }
             ExtensionAgentCall::Stop { agent_id } => {
@@ -547,48 +684,63 @@ mod tests {
     fn storage_round_trips_and_is_capped() {
         let dir = tempfile::tempdir().unwrap();
         let path = storage_path(dir.path(), "acme.meter").unwrap();
+        let apply = |op: StorageOp| apply_storage(&path, op).map(|(value, _)| value);
         let set = |key: &str, value: Value| {
-            apply_storage(
-                &path,
-                StorageOp::Set {
-                    key: key.into(),
-                    value,
-                },
-            )
+            apply(StorageOp::Set {
+                key: key.into(),
+                value,
+            })
         };
         assert_eq!(
-            apply_storage(&path, StorageOp::Get { key: "x".into() }).unwrap(),
+            apply(StorageOp::Get { key: "x".into() }).unwrap(),
             Value::Null
         );
         set("budget", json!({"daily": 5})).unwrap();
         set("seen", json!(true)).unwrap();
         assert_eq!(
-            apply_storage(
-                &path,
-                StorageOp::Get {
-                    key: "budget".into()
-                }
-            )
+            apply(StorageOp::Get {
+                key: "budget".into()
+            })
             .unwrap(),
             json!({"daily": 5})
         );
-        assert_eq!(
-            apply_storage(&path, StorageOp::Keys).unwrap(),
-            json!(["budget", "seen"])
-        );
-        apply_storage(&path, StorageOp::Delete { key: "seen".into() }).unwrap();
-        assert_eq!(
-            apply_storage(&path, StorageOp::Keys).unwrap(),
-            json!(["budget"])
-        );
+        assert_eq!(apply(StorageOp::Keys).unwrap(), json!(["budget", "seen"]));
+        apply(StorageOp::Delete { key: "seen".into() }).unwrap();
+        assert_eq!(apply(StorageOp::Keys).unwrap(), json!(["budget"]));
 
         let error = set("big", json!("x".repeat(STORAGE_LIMIT_BYTES))).unwrap_err();
         assert!(error.to_string().contains("full"), "{error}");
         assert_eq!(
-            apply_storage(&path, StorageOp::Keys).unwrap(),
+            apply(StorageOp::Keys).unwrap(),
             json!(["budget"]),
             "a refused set changes nothing"
         );
+    }
+
+    #[test]
+    fn corrupt_storage_is_kept_aside_not_erased() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = storage_path(dir.path(), "acme.meter").unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "{\"budget\": 5, oops").unwrap();
+        let set = StorageOp::Set {
+            key: "seen".into(),
+            value: json!(true),
+        };
+        let (_, note) = apply_storage(&path, set).unwrap();
+        let backup = path.with_extension("json.corrupt");
+        assert_eq!(
+            note,
+            StorageNote::Corrupt {
+                backup: backup.clone()
+            }
+        );
+        assert_eq!(
+            std::fs::read_to_string(&backup).unwrap(),
+            "{\"budget\": 5, oops"
+        );
+        let (keys, note) = apply_storage(&path, StorageOp::Keys).unwrap();
+        assert_eq!((keys, note), (json!(["seen"]), StorageNote::Fine));
     }
 
     #[test]
@@ -752,24 +904,64 @@ mod tests {
         for id in ["nobody.here", "../acme.other", ".data"] {
             assert!(engine.extension_storage(id, get()).is_err(), "{id}");
         }
+
+        // Turned off, in safe mode or uninstalled, it can't call at all.
+        let refused = |result: Result<Value>, why: &str| {
+            let error = result.expect_err("should be refused").to_string();
+            assert!(error.contains(why), "{error}");
+        };
+        engine
+            .extension_set_enabled("acme.other", false, None)
+            .unwrap();
+        refused(engine.extension_storage("acme.other", get()), "turned off");
+        refused(
+            engine
+                .extension_setting("acme.other", "agent.defaultMode")
+                .map(|_| Value::Null),
+            "turned off",
+        );
+        let hook = crate::protocol::CodeHookRegistration {
+            id: "h1".into(),
+            event: crate::protocol::HookEvent::Stop,
+            matcher: None,
+        };
+        refused(
+            engine
+                .extension_set_code_hooks("acme.other", vec![hook])
+                .map(|_| Value::Null),
+            "turned off",
+        );
+        engine
+            .extension_set_enabled("acme.other", true, None)
+            .unwrap();
+        assert_eq!(
+            engine.extension_storage("acme.other", get()).unwrap(),
+            json!("secret")
+        );
+        engine.extension_set_safe_mode(true).unwrap();
+        refused(engine.extension_storage("acme.other", get()), "safe mode");
+        engine.extension_set_safe_mode(false).unwrap();
+        engine.extension_uninstall("acme.other").unwrap();
+        refused(
+            engine.extension_storage("acme.other", get()),
+            "no extension",
+        );
     }
 
     /// The code-tier demos install: Muon's own validator accepts them. Cost
-    /// guard and PR helper are built in now; the bundled-extension tests
-    /// cover them.
+    /// guard, PR helper and Ticket board are built in now; the
+    /// bundled-extension tests cover them.
     #[test]
     fn the_code_tier_demos_are_valid_extensions() {
         use crate::extensions::install::{self, Expected};
 
         let demos =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/mock-marketplace/extensions");
-        for demo in ["ticket-board", "local-models"] {
-            let target = tempfile::tempdir().unwrap();
-            let folder = demos.join(format!("muon-samples.{demo}@1.0.0"));
-            let report = install::install_folder(target.path(), &folder, &Expected::default())
-                .unwrap_or_else(|e| panic!("{demo}: {e:#}"));
-            assert_eq!(report.id, format!("muon-samples.{demo}"));
-        }
+        let target = tempfile::tempdir().unwrap();
+        let folder = demos.join("muon-samples.local-models@1.0.0");
+        let report = install::install_folder(target.path(), &folder, &Expected::default())
+            .unwrap_or_else(|e| panic!("local-models: {e:#}"));
+        assert_eq!(report.id, "muon-samples.local-models");
     }
 
     #[test]

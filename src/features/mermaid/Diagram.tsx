@@ -1,9 +1,7 @@
 import { fadeIn } from "@/lib/motion";
 import { cn } from "@/lib/utils";
+import { SVG_FIT } from "./theme";
 import { useMermaid, type MermaidRender } from "./use-mermaid";
-
-/** Fits Mermaid's SVG (width 100%, max-width its natural size) into its box, centered. */
-export const SVG_FIT = "[&_svg]:mx-auto [&_svg]:block [&_svg]:h-full [&_svg]:w-full";
 
 interface DiagramBodyProps {
   render: MermaidRender;

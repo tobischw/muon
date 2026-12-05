@@ -10,7 +10,7 @@ pnpm tauri dev          # run the app
 cargo test --workspace  # engine tests (includes an end-to-end scripted run)
 pnpm test               # UI reducer and formatter tests
 pnpm site:dev           # the landing page in site/ (port 1430); pnpm site:build for site/dist
-pnpm marketplace        # the default extension marketplace on :7338/v1, with search and publishing (tools/marketplace)
+pnpm marketplace        # the local extension marketplace on :7338/v1, with search and publishing (tools/marketplace); the default source in dev builds only
 pnpm mock-marketplace   # the static test marketplace on :7337/v1 (neither starts with tauri dev; tests: pnpm test:marketplace)
 ```
 

@@ -92,7 +92,10 @@ async fn a_thread_about_a_file_in_its_worktree() {
         .unwrap();
 
     let thread = engine
-        .create_thread_about(&project.id, "src/app.ts", "Shout", &[], options(), &[])
+        .create_thread(NewThread {
+            focus_file: Some("src/app.ts".to_owned()),
+            ..NewThread::new(&project.id, "Shout", options())
+        })
         .await
         .unwrap();
     wait_idle(&recorder, &thread).await;
@@ -149,18 +152,17 @@ async fn a_conversation_about_a_file_in_a_plain_folder() {
 
     // An ordinary thread, then a message that makes a file its subject.
     let thread = engine
-        .create_thread(&project.id, "Hi", options())
+        .create_thread(NewThread::new(&project.id, "Hi", options()))
         .await
         .unwrap();
     wait_idle(&recorder, &thread).await;
     engine
-        .send_message_about(
+        .send_message(
             &thread,
-            "notes.txt",
-            "Add a line",
-            &[],
-            MessageMode::Steer,
-            &[],
+            NewMessage {
+                focus_file: Some("notes.txt".to_owned()),
+                ..NewMessage::new("Add a line", MessageMode::Steer)
+            },
         )
         .unwrap();
     expect_event(

@@ -149,6 +149,13 @@ impl Registry {
         self.entries.iter().map(Entry::summary).collect()
     }
 
+    /// The variables provider files read keys from (`auth.env`).
+    pub fn key_vars(&self) -> impl Iterator<Item = String> + '_ {
+        self.entries
+            .iter()
+            .filter_map(|e| e.def.as_ref()?.auth.as_ref()?.env.clone())
+    }
+
     pub fn models(&self) -> Vec<ModelInfo> {
         self.entries.iter().flat_map(Entry::model_infos).collect()
     }
