@@ -1,18 +1,813 @@
 <!doctype html>
-<meta charset="utf-8" />
-<title>Pull request</title>
-<script type="module" src="../../_sdk/ui.js"></script>
-<script type="module" src="panel.js"></script>
-<style>
-  body { padding: 16px; height: 100vh; overflow-y: auto; }
-  .check { display: flex; align-items: center; gap: 8px; }
-</style>
-<main class="m-stack m-gap-4">
-  <div class="m-row m-gap-2" style="justify-content: space-between; align-items: center">
-    <div id="heading" class="m-stack m-gap-1" style="min-width: 0"></div>
-    <muon-button id="refresh" variant="ghost" size="sm">Refresh</muon-button>
-  </div>
-  <div id="message" class="m-empty" hidden><div class="m-empty-title"></div><div class="m-muted m-text-sm"></div></div>
-  <muon-button id="open" variant="outline" size="sm" hidden>Open PR</muon-button>
-  <ul id="checks" class="m-list"></ul>
-</main>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Pull request</title>
+    <script type="module" src="../../_sdk/ui.js"></script>
+    <script type="module" src="panel.js"></script>
+    <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+      }
+
+      body {
+        display: flex;
+        flex-direction: column;
+      }
+
+      muon-input {
+        display: block;
+        width: 100%;
+      }
+
+      [hidden] {
+        display: none !important;
+      }
+
+      .icon {
+        width: 14px;
+        height: 14px;
+        flex-shrink: 0;
+        stroke: currentColor;
+        fill: none;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+
+      .icon-lg {
+        width: 24px;
+        height: 24px;
+        stroke-width: 1.5;
+        color: var(--muted-foreground);
+      }
+
+      /* Top bar */
+      .topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        height: 40px;
+        padding: 0 10px 0 14px;
+        border-bottom: 1px solid var(--border);
+        flex-shrink: 0;
+      }
+
+      .topbar-title {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+        font-size: 12.5px;
+        color: var(--muted-foreground);
+      }
+
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      .spinning {
+        animation: spin 0.8s linear infinite;
+      }
+
+      /* Main scrollable body */
+      .content {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 14px;
+      }
+
+      .container {
+        max-width: 580px;
+        margin: 0 auto;
+        width: 100%;
+        min-width: 0;
+      }
+
+      .container > section {
+        min-width: 0;
+      }
+
+      /* Centered empty / loading / setup state */
+      .empty-wrap {
+        min-height: calc(100vh - 76px);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        padding: 20px 12px;
+        text-align: center;
+      }
+
+      .empty-detail {
+        max-width: 310px;
+        font-size: 13.5px;
+        line-height: 1.45;
+        color: var(--muted-foreground);
+        margin: 0;
+      }
+
+      .cmd-snippet {
+        margin-top: 2px;
+        padding: 6px 10px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--muted);
+        color: var(--foreground);
+        font-family: var(--font-mono);
+        font-size: 12px;
+        user-select: text;
+        -webkit-user-select: text;
+      }
+
+      .empty-actions {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        margin-top: 4px;
+      }
+
+      /* Branch & diff summary surface */
+      .surface {
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--card);
+        overflow: hidden;
+      }
+
+      .route-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 9px 12px;
+        flex-wrap: wrap;
+      }
+
+      .branch-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        min-width: 0;
+        max-width: 100%;
+        padding: 3px 8px;
+        border-radius: 6px;
+        background: var(--muted);
+        font-family: var(--font-mono);
+        font-size: 12px;
+        color: var(--foreground);
+      }
+
+      .route-arrow {
+        color: var(--muted-foreground);
+        font-size: 12px;
+        flex-shrink: 0;
+      }
+
+      .base-select {
+        width: auto;
+        min-width: 84px;
+        max-width: 180px;
+        height: 26px;
+        padding: 0 26px 0 8px;
+        font-family: var(--font-mono);
+        font-size: 12px;
+        border-radius: 6px;
+        background-position: right 6px center;
+        background-size: 13px;
+      }
+
+      .stats-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 12px;
+        border-top: 1px solid var(--border);
+        font-size: 12.5px;
+        color: var(--muted-foreground);
+        flex-wrap: wrap;
+      }
+
+      .stats-counts {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-family: var(--font-mono);
+        font-size: 12px;
+      }
+
+      .stat-add {
+        color: var(--status-done);
+      }
+
+      .stat-del {
+        color: var(--status-failed);
+      }
+
+      .stats-right {
+        margin-left: auto;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .disclosure-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 2px 6px;
+        border: 0;
+        border-radius: 5px;
+        background: transparent;
+        color: var(--muted-foreground);
+        font: inherit;
+        font-size: 12px;
+        cursor: default;
+      }
+
+      .disclosure-btn:hover {
+        color: var(--foreground);
+        background: var(--accent);
+      }
+
+      .disclosure-btn .chevron {
+        transition: transform var(--motion-fast) var(--motion-ease);
+      }
+
+      .disclosure-btn[aria-expanded="true"] .chevron {
+        transform: rotate(90deg);
+      }
+
+      .details-drawer {
+        border-top: 1px solid var(--border);
+        padding: 10px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .drawer-section-label {
+        font-size: 11px;
+        font-weight: 500;
+        letter-spacing: 0.02em;
+        color: var(--muted-foreground);
+        margin-bottom: 4px;
+      }
+
+      .commit-list,
+      .file-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .commit-row {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        padding: 3px 4px;
+        font-size: 12.5px;
+      }
+
+      .commit-hash {
+        font-family: var(--font-mono);
+        font-size: 11.5px;
+        color: var(--muted-foreground);
+        flex-shrink: 0;
+      }
+
+      .file-row {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        width: 100%;
+        min-width: 0;
+        padding: 4px 6px;
+        border: 0;
+        border-radius: 5px;
+        background: transparent;
+        color: var(--foreground);
+        font-family: var(--font-mono);
+        font-size: 12px;
+        text-align: left;
+        cursor: default;
+      }
+
+      .file-row:hover {
+        background: var(--accent);
+      }
+
+      .file-name-wrap {
+        display: flex;
+        align-items: baseline;
+        gap: 6px;
+        min-width: 0;
+        flex: 1;
+        overflow: hidden;
+      }
+
+      .file-base {
+        flex-shrink: 0;
+      }
+
+      .file-status {
+        width: 12px;
+        color: var(--muted-foreground);
+        flex-shrink: 0;
+      }
+
+      .file-dir {
+        color: var(--muted-foreground);
+        font-size: 11px;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .file-diff {
+        margin-left: auto;
+        flex-shrink: 0;
+        font-size: 11px;
+        display: inline-flex;
+        gap: 4px;
+      }
+
+      /* Inline notices (quiet, monochrome border + small semantic dot) */
+      .notice {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        padding: 9px 11px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        font-size: 12.5px;
+        line-height: 1.4;
+        color: var(--muted-foreground);
+      }
+
+      .notice-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        margin-top: 5px;
+        flex-shrink: 0;
+        background: var(--status-idle);
+      }
+
+      .notice[data-tone="warning"] .notice-dot {
+        background: var(--status-waiting);
+      }
+
+      .notice[data-tone="error"] {
+        color: var(--foreground);
+      }
+
+      .notice[data-tone="error"] .notice-dot {
+        background: var(--status-failed);
+      }
+
+      /* Create PR form */
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .field-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      .field-tools {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .muted-btn::part(control) {
+        color: var(--muted-foreground);
+      }
+
+      .muted-btn:hover::part(control) {
+        color: var(--foreground);
+      }
+
+      .mini-tabs {
+        height: 26px;
+        padding: 2px;
+        border-radius: 6px;
+      }
+
+      .mini-tabs .m-tabs-trigger {
+        font-size: 12px;
+        padding: 0 8px;
+        border-radius: 4px;
+      }
+
+      muon-input[multiline]::part(control) {
+        min-height: 112px;
+        line-height: 1.5;
+        resize: vertical;
+      }
+
+      .preview-box {
+        min-height: 112px;
+        padding: 10px 12px;
+        border: 1px solid var(--input);
+        border-radius: 6px;
+        font-size: 13.5px;
+        line-height: 1.5;
+      }
+
+      .form-footer {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding-top: 2px;
+      }
+
+      .footer-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+
+      .actions-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      .submit-status {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12.5px;
+        color: var(--muted-foreground);
+      }
+
+      /* Existing PR view */
+      .pr-header {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 12px;
+      }
+
+      .pr-meta-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      .state-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 2px 8px;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--foreground);
+      }
+
+      .state-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--status-done);
+      }
+
+      .state-pill[data-tone="draft"] .state-dot {
+        background: var(--status-idle);
+      }
+
+      .state-pill[data-tone="merged"] .state-dot {
+        background: var(--agent-1);
+      }
+
+      .state-pill[data-tone="closed"] .state-dot {
+        background: var(--status-failed);
+      }
+
+      .pr-title-link {
+        color: var(--foreground);
+        text-decoration: none;
+        font-size: 16px;
+        font-weight: 600;
+        letter-spacing: -0.015em;
+        line-height: 1.3;
+      }
+
+      .pr-title-link:hover {
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+
+      .review-text {
+        font-size: 12px;
+        color: var(--muted-foreground);
+      }
+
+      .review-text[data-tone="done"] {
+        color: var(--status-done);
+      }
+
+      .review-text[data-tone="waiting"] {
+        color: var(--status-waiting);
+      }
+
+      .pr-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        padding-top: 2px;
+      }
+
+      .pr-body-details {
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--card);
+        overflow: hidden;
+      }
+
+      .pr-body-details summary {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        list-style: none;
+        padding: 9px 12px;
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--foreground);
+        cursor: default;
+        user-select: none;
+      }
+
+      .pr-body-details summary::-webkit-details-marker {
+        display: none;
+      }
+
+      .pr-body-details summary .chevron {
+        color: var(--muted-foreground);
+        transition: transform var(--motion-fast) var(--motion-ease);
+      }
+
+      .pr-body-details[open] summary .chevron {
+        transform: rotate(90deg);
+      }
+
+      .pr-body-details[open] summary {
+        border-bottom: 1px solid var(--border);
+      }
+
+      .pr-body-content {
+        padding: 10px 12px;
+        font-size: 13.5px;
+      }
+
+      .checks-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 0 2px;
+      }
+
+      .check-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        border: 0;
+        background: transparent;
+        color: var(--foreground);
+        font: inherit;
+        text-align: left;
+      }
+
+      .check-row[data-clickable="true"] {
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-title">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="18" cy="18" r="3" />
+          <circle cx="6" cy="6" r="3" />
+          <path d="M13 6h3a2 2 0 0 1 2 2v7" />
+          <line x1="6" x2="6" y1="9" y2="21" />
+        </svg>
+        <span id="topbar-label" class="m-truncate">Pull request</span>
+      </div>
+      <muon-tooltip text="Refresh" side="bottom">
+        <muon-button id="refresh" variant="ghost" size="icon-sm" aria-label="Refresh">
+          <svg id="refresh-icon" class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <path d="M21 3v6h-6" />
+          </svg>
+        </muon-button>
+      </muon-tooltip>
+    </header>
+
+    <main class="content">
+      <div class="container">
+        <!-- Empty / loading / setup / error state -->
+        <section id="view-empty" class="empty-wrap" hidden>
+          <div id="empty-icon" aria-hidden="true"></div>
+          <div id="empty-title" class="m-empty-title"></div>
+          <p id="empty-detail" class="empty-detail"></p>
+          <code id="empty-cmd" class="cmd-snippet" hidden></code>
+          <div id="empty-actions" class="empty-actions" hidden>
+            <muon-button id="empty-refresh" variant="outline" size="sm">Refresh</muon-button>
+          </div>
+        </section>
+
+        <!-- Create PR state -->
+        <section id="view-create" class="m-stack m-gap-4" hidden>
+          <div class="surface">
+            <div class="route-row">
+              <span id="create-branch-pill" class="branch-pill">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <line x1="6" x2="6" y1="3" y2="15" />
+                  <circle cx="18" cy="6" r="3" />
+                  <circle cx="6" cy="18" r="3" />
+                  <path d="M18 9a9 9 0 0 1-9 9" />
+                </svg>
+                <span id="create-branch" class="m-truncate"></span>
+              </span>
+              <span class="route-arrow" aria-hidden="true">→</span>
+              <select id="base-select" class="m-select base-select" aria-label="Base branch"></select>
+            </div>
+
+            <div class="stats-row">
+              <span id="create-commits-count" class="m-tabular"></span>
+              <span aria-hidden="true">·</span>
+              <span id="create-files-count" class="m-tabular"></span>
+              <span id="create-diff-counts" class="stats-counts m-tabular" hidden>
+                <span id="create-add" class="stat-add"></span>
+                <span id="create-del" class="stat-del"></span>
+              </span>
+              <span class="stats-right">
+                <span id="create-push-state" class="m-text-xs"></span>
+                <button id="toggle-details" type="button" class="disclosure-btn" aria-expanded="false" hidden>
+                  <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="m9 18 6-6-6-6" />
+                  </svg>
+                  <span>Changes</span>
+                </button>
+              </span>
+            </div>
+
+            <div id="details-drawer" class="details-drawer" hidden>
+              <div id="drawer-commits-section" hidden>
+                <div class="drawer-section-label">Commits</div>
+                <ul id="drawer-commits" class="commit-list"></ul>
+              </div>
+              <div id="drawer-files-section" hidden>
+                <div class="drawer-section-label">Files</div>
+                <ul id="drawer-files" class="file-list"></ul>
+              </div>
+            </div>
+          </div>
+
+          <div id="create-notice" class="notice" hidden>
+            <span class="notice-dot" aria-hidden="true"></span>
+            <span id="create-notice-text"></span>
+          </div>
+
+          <form id="create-form" class="m-stack m-gap-3" novalidate>
+            <div class="field">
+              <label class="m-label" for="pr-title">Title</label>
+              <muon-input id="pr-title" placeholder="Summarize the change" required></muon-input>
+            </div>
+
+            <div class="field">
+              <div class="field-head">
+                <label class="m-label" for="pr-body">Description</label>
+                <div class="field-tools">
+                  <muon-button id="insert-commits" class="muted-btn" variant="ghost" size="xs" hidden>Insert commits</muon-button>
+                  <div class="m-tabs-list mini-tabs" role="tablist" aria-label="Description view">
+                    <button id="tab-write" type="button" class="m-tabs-trigger" role="tab" aria-selected="true">Write</button>
+                    <button id="tab-preview" type="button" class="m-tabs-trigger" role="tab" aria-selected="false">Preview</button>
+                  </div>
+                </div>
+              </div>
+              <muon-input
+                id="pr-body"
+                multiline
+                rows="5"
+                placeholder="Explain what changed, why, and how you tested it"
+              ></muon-input>
+              <div id="pr-preview-wrap" class="preview-box" hidden>
+                <muon-markdown id="pr-preview"></muon-markdown>
+                <span id="pr-preview-empty" class="m-muted m-text-sm" hidden>Nothing to preview.</span>
+              </div>
+            </div>
+
+            <div id="create-error" class="notice" data-tone="error" hidden>
+              <span class="notice-dot" aria-hidden="true"></span>
+              <span id="create-error-text"></span>
+            </div>
+
+            <div id="submit-status" class="submit-status" hidden>
+              <muon-status status="working"></muon-status>
+              <span id="submit-status-text"></span>
+            </div>
+
+            <div class="form-footer">
+              <div class="footer-row">
+                <muon-switch id="pr-draft">Draft</muon-switch>
+                <div class="actions-row">
+                  <muon-button id="open-with-agent" variant="outline" size="sm">Open with agent</muon-button>
+                  <muon-button id="create-submit" type="submit" variant="primary" size="sm">Create PR</muon-button>
+                </div>
+              </div>
+            </div>
+          </form>
+        </section>
+
+        <!-- Existing PR state -->
+        <section id="view-pr" class="m-stack m-gap-4" hidden>
+          <div class="surface">
+            <div class="pr-header">
+              <div class="pr-meta-row">
+                <span id="pr-state-pill" class="state-pill">
+                  <span class="state-dot" aria-hidden="true"></span>
+                  <span id="pr-state-label"></span>
+                </span>
+                <span id="pr-number" class="m-mono m-text-xs m-muted"></span>
+                <span id="pr-review" class="review-text" hidden></span>
+              </div>
+              <a id="pr-title-link" class="pr-title-link" href="#"></a>
+              <div id="pr-route-line" class="m-row m-gap-2 m-text-xs m-muted" style="flex-wrap: wrap">
+                <span id="pr-refs" class="m-mono m-truncate"></span>
+                <span id="pr-diff-sep" aria-hidden="true" hidden>·</span>
+                <span id="pr-files-label" class="m-tabular" hidden></span>
+                <span id="pr-diff-counts" class="stats-counts m-tabular" hidden>
+                  <span id="pr-add" class="stat-add"></span>
+                  <span id="pr-del" class="stat-del"></span>
+                </span>
+              </div>
+              <div class="pr-actions">
+                <muon-button id="pr-open-github" variant="outline" size="sm">Open on GitHub</muon-button>
+                <muon-button id="pr-update-agent" variant="ghost" size="sm">Update with agent</muon-button>
+              </div>
+            </div>
+          </div>
+
+          <details id="pr-body-details" class="pr-body-details" hidden>
+            <summary>
+              <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m9 18 6-6-6-6" />
+              </svg>
+              <span>Description</span>
+            </summary>
+            <div class="pr-body-content">
+              <muon-markdown id="pr-body-md"></muon-markdown>
+            </div>
+          </details>
+
+          <div class="m-stack m-gap-2">
+            <div class="checks-head">
+              <span class="m-label">Checks</span>
+              <span id="pr-checks-summary" class="m-text-xs m-muted m-tabular"></span>
+            </div>
+            <ul id="pr-checks" class="m-list"></ul>
+          </div>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>
