@@ -79,7 +79,7 @@ export const STANDALONE_KINDS = ["threads", "fileTree", "changes", "artifacts", 
 export type StandaloneKind = (typeof STANDALONE_KINDS)[number];
 
 /** Kinds that open as a reusable preview until kept. */
-export const PREVIEW_KINDS: ReadonlySet<PanelKind> = new Set(["agent", "file", "diff", "process"]);
+export const PREVIEW_KINDS: ReadonlySet<PanelKind> = new Set(["agent", "file", "artifact", "diff", "process"]);
 
 /** Two specs with the same key show the same thing; opening one focuses the other. */
 export function panelKey(spec: PanelSpec): string {

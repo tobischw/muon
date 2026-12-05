@@ -12,6 +12,7 @@ import { artifactIcon } from "./icons";
 import { artifactKind, artifactLabel } from "./kind";
 import { Loaded } from "./Loaded";
 import { artifactMenu } from "./artifact-menu";
+import { startPanelDrag } from "@/features/workspace/drag";
 import { openArtifact } from "./open";
 import { useArtifactList } from "./use-artifact";
 
@@ -87,7 +88,10 @@ function ArtifactRow({
       <button
         type="button"
         title={file.path}
-        onClick={() => openArtifact(agentId, file.path)}
+        onClick={() => openArtifact(agentId, file.path, { keep: false })}
+        onDoubleClick={() => openArtifact(agentId, file.path)}
+        draggable
+        onDragStart={(e) => startPanelDrag(e, { kind: "artifact", agentId, path: file.path })}
         className="flex w-full items-center gap-2.5 rounded-md border border-dashed px-2.5 py-1.5 text-left transition-colors hover:bg-accent/50"
       >
         <Icon className="size-4 shrink-0 text-muted-foreground" />

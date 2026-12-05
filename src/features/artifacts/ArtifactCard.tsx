@@ -13,6 +13,7 @@ import type { PreviewKind } from "@/features/preview/kind";
 import { artifactKind, artifactLabel } from "./kind";
 import { Loaded } from "./Loaded";
 import { artifactMenu } from "./artifact-menu";
+import { startPanelDrag } from "@/features/workspace/drag";
 import { openArtifact } from "./open";
 import { isArtifactDeleted, threadAgents } from "./touches";
 import { htmlPreviewUrl } from "@/features/preview/html-frame";
@@ -43,6 +44,8 @@ export function ArtifactCard({
     <ContextMenuFor items={() => artifactMenu(agentId, path)}>
       <div
         onClick={open}
+        draggable
+        onDragStart={(e) => startPanelDrag(e, { kind: "artifact", agentId, path })}
         className={cn(
           "cursor-pointer overflow-hidden rounded-lg border border-dashed transition-colors hover:bg-accent/40",
           className,
