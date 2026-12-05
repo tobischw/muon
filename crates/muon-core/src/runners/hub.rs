@@ -547,6 +547,7 @@ impl HubInner {
             AgentEvent::PermissionRequested { request } => &request.id,
             AgentEvent::QuestionAsked { request } => &request.id,
             AgentEvent::ScheduleProposed { proposal } => &proposal.id,
+            AgentEvent::McpServerProposed { proposal } => &proposal.id,
             AgentEvent::ProcessUpdated { process } => &process.id,
             _ => return,
         };

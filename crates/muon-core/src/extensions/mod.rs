@@ -22,6 +22,7 @@ mod registry;
 mod state;
 mod subst;
 mod summary;
+pub mod user_mcp;
 mod validate;
 mod watch;
 
@@ -29,6 +30,8 @@ pub use claude_plugin::muon_matcher as claude_matcher;
 pub use effective::{ExtensionProvider, ExtensionSkillRoot};
 pub use registry::{Extension, Registry};
 pub use state::{DevLink, Installed, Overrides, State, Toggle, recommendations};
+pub use user_mcp::ID as USER_MCP;
+pub(crate) use validate::is_server_name;
 pub use watch::DevWatcher;
 
 /// Permissions a code extension may declare in its manifest (§8, §19),

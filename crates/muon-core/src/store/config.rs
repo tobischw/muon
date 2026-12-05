@@ -24,6 +24,10 @@ pub struct Config {
     /// Keyed by provider id (and external agent token keys).
     #[serde(default)]
     pub api_keys: BTreeMap<String, String>,
+    /// Secret values MCP servers reference as `${secret:NAME}`, by the
+    /// server they belong to (see `mcp::secrets`), then by name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mcp_secrets: BTreeMap<String, BTreeMap<String, String>>,
     /// The Anthropic key from before there were other providers; moved to
     /// `api_keys` when read.
     #[serde(default, skip_serializing)]
@@ -39,8 +43,14 @@ impl fmt::Debug for Config {
             .keys()
             .map(|name| (name.as_str(), HIDDEN))
             .collect();
+        let secrets: BTreeMap<&str, Vec<&str>> = self
+            .mcp_secrets
+            .iter()
+            .map(|(owner, values)| (owner.as_str(), values.keys().map(String::as_str).collect()))
+            .collect();
         f.debug_struct("Config")
             .field("api_keys", &keys)
+            .field("mcp_secrets", &secrets)
             .field("api_key", &self.api_key.as_ref().map(|_| HIDDEN))
             .finish()
     }

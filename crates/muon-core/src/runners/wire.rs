@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::protocol::{
-    AgentId, AgentOptions, AttachmentUpload, EngineEvent, Envelope, MessageMode,
+    AgentId, AgentOptions, AttachmentUpload, EngineEvent, Envelope, McpServerAdd, MessageMode,
     PermissionDecision, ProjectId, QuestionAnswer, ScheduleEdit, ScheduleRequest, SearchOptions,
     TaskOp,
 };
@@ -139,6 +139,11 @@ pub enum Command {
     ResolveScheduleProposal {
         proposal_id: String,
         edit: Option<ScheduleEdit>,
+    },
+    /// `add: None` cancels an agent's `add_mcp_server`.
+    ResolveMcpServerProposal {
+        proposal_id: String,
+        add: Option<McpServerAdd>,
     },
     EditTasks {
         agent_id: AgentId,
@@ -290,7 +295,8 @@ impl Command {
             ResolvePermission { request_id, .. } | AnswerQuestion { request_id, .. } => {
                 Subject::Pending(request_id)
             }
-            ResolveScheduleProposal { proposal_id, .. } => Subject::Pending(proposal_id),
+            ResolveScheduleProposal { proposal_id, .. }
+            | ResolveMcpServerProposal { proposal_id, .. } => Subject::Pending(proposal_id),
             ProcessOutput { process_id }
             | StopProcess { process_id }
             | WriteProcessInput { process_id, .. } => Subject::Pending(process_id),
@@ -313,9 +319,10 @@ impl Command {
             | ListProcesses { .. }
             | ProcessOutput { .. }
             | ListThreads => Action::View,
-            ResolvePermission { .. } | AnswerQuestion { .. } | ResolveScheduleProposal { .. } => {
-                Action::Approve
-            }
+            ResolvePermission { .. }
+            | AnswerQuestion { .. }
+            | ResolveScheduleProposal { .. }
+            | ResolveMcpServerProposal { .. } => Action::Approve,
             Delete { .. }
             | DiscardFileChanges { .. }
             | DeleteArtifact { .. }

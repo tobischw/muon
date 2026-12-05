@@ -31,6 +31,7 @@ import {
   type Schedule,
   type Snapshot,
   type ScheduleProposal,
+  type McpServerProposal,
   type SharedFile,
   type SkippedFile,
 } from "@/lib/protocol";
@@ -92,11 +93,15 @@ type ItemBody =
   | { kind: "scheduleProposal"; proposal: ScheduleProposal; state: ScheduleProposalState; threadId: AgentId | null }
   /** This scheduled thread's trigger was met (or it was run now) and it started. */
   | { kind: "scheduleFired"; reason: string }
+  /** The agent proposed adding an MCP server; `addedAs` is the name it was added under. */
+  | { kind: "mcpServerProposal"; proposal: McpServerProposal; state: McpServerProposalState; addedAs: string | null }
   | { kind: "outcome"; outcome: Outcome };
 
 export type QuestionState = "pending" | "answered" | "skipped";
 
 export type ScheduleProposalState = "pending" | "confirmed" | "cancelled";
+
+export type McpServerProposalState = "pending" | "added" | "cancelled";
 
 export interface WidgetRun {
   ok: boolean;
@@ -470,6 +475,14 @@ function reduceAgent(agent: AgentState, { event, seq, at }: Envelope): AgentStat
       return updateItem(agent, (item) =>
         item.kind === "scheduleProposal" && item.proposal.id === event.proposalId
           ? { ...item, state: event.threadId ? "confirmed" : "cancelled", threadId: event.threadId }
+          : null,
+      );
+    case "mcpServerProposed":
+      return push(agent, { kind: "mcpServerProposal", proposal: event.proposal, state: "pending", addedAs: null, ...meta });
+    case "mcpServerProposalResolved":
+      return updateItem(agent, (item) =>
+        item.kind === "mcpServerProposal" && item.proposal.id === event.proposalId
+          ? { ...item, state: event.addedAs ? "added" : "cancelled", addedAs: event.addedAs }
           : null,
       );
     case "finished":

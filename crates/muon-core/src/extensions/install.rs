@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow, bail};
 use sha2::{Digest, Sha256};
 
-use super::claude_plugin;
 use super::manifest::{self, FILE_NAME};
+use super::{claude_plugin, user_mcp};
 use super::validate::{self, relative};
 
 /// A `.tgz` at most (§5), however it arrives.
@@ -128,6 +128,16 @@ pub fn install_folder(
     commit(extensions_dir, &root, expected)
 }
 
+/// Install a manifest Muon wrote itself, such as `user.mcp`'s, validated
+/// like any other. Nothing else may install under its id.
+pub fn install_managed(extensions_dir: &Path, manifest: &serde_json::Value) -> Result<InstallReport> {
+    let staging = Staging::new(extensions_dir)?;
+    let root = staging.dir.join("package");
+    fs::create_dir_all(&root)?;
+    fs::write(root.join(FILE_NAME), serde_json::to_vec_pretty(manifest)?)?;
+    place(extensions_dir, &root, &Expected::default())
+}
+
 /// Delete an installed version and the extension's storage.
 pub fn uninstall(extensions_dir: &Path, id: &str, version: &str) -> Result<()> {
     for dir in [
@@ -143,6 +153,16 @@ pub fn uninstall(extensions_dir: &Path, id: &str, version: &str) -> Result<()> {
 
 /// Validate the unpacked package at `root` and move it into place.
 fn commit(extensions_dir: &Path, root: &Path, expected: &Expected) -> Result<InstallReport> {
+    let id = manifest::parse(&fs::read_to_string(root.join(FILE_NAME)).unwrap_or_default())
+        .map(|m| m.id)
+        .unwrap_or_default();
+    if id == user_mcp::ID {
+        bail!("{id} is kept by Muon for the MCP servers you add; it can't be installed");
+    }
+    place(extensions_dir, root, expected)
+}
+
+fn place(extensions_dir: &Path, root: &Path, expected: &Expected) -> Result<InstallReport> {
     let package = validate::load(root, false).map_err(|failure| {
         anyhow!(
             "The extension isn't valid:\n{}",

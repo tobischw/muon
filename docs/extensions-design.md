@@ -246,14 +246,25 @@ type McpServer =
 ```
 
 How it runs:
-- **Variables**: `${setting:<own key>}`, `${env:NAME}` and `${extensionPath}`. Arguments go to the program directly, never through a shell, so substituted values are data.
+- **Variables**: `${setting:<own key>}`, `${env:NAME}` and `${extensionPath}`. Arguments go to the program directly, never through a shell, so substituted values are data. `${secret:NAME}` is resolved only for `user.mcp` (below).
 - **Processes**: there's one client per (server, project), started lazily when the first thread in that project starts. Its cwd is the project path and its MCP `roots` is `[project path]`. It shuts down after 10 minutes with no running thread in the project, or when the extension is disabled, and on exit. A server that crashes is restarted up to 3 times in 60 seconds, then marked failed, with the last 2 KB of stderr shown on the extension page.
 - **Tool names**: `mcp__<server>__<tool>`, as in Claude Code, sanitized to `^[a-zA-Z0-9_-]{1,64}$`. If two extensions use the same server key, the second becomes `<extName>_<server>`.
-- **Caching**: a thread's tool set is captured when the thread starts, so tool definitions stay byte-stable. A `tools/list_changed` notification only affects threads started afterwards.
+- **Caching**: a thread's tool set is captured when the thread starts, so tool definitions stay byte-stable. A `tools/list_changed` notification only affects threads started afterwards. Adding a server (below) is the one exception: running threads in the projects it covers load their MCP tools again at the start of their next turn, never mid-turn.
 - **Output**: MCP text content becomes the tool result. The first image becomes `image_for_model`. Resources and prompts are not supported in v1.
 - **Permissions**: `ProjectRules` gains `tools: Vec<String>` (e.g. `"mcp__fetch__fetch"`), so "Always allow" works for MCP tools. An MCP annotation such as `readOnlyHint` is **not** trusted. Only the manifest's `readOnlyTools`, which the user saw at consent, counts.
 - **`unlessProviderTool`**: a thread whose model has that provider tool natively (see `providerTools`) doesn't get the server, and its runtime isn't set up for it. Web research's `fetch` uses `webFetch`, so with Claude or Gemini, which read pages themselves, uv is never installed. Decided when the thread's MCP tools are loaded, at its first step.
 - Implied permission: "Runs `uvx mcp-server-fetch` on your computer" (the full command line is shown), or for HTTP servers, "Connects to `mcp.linear.app`."
+
+#### Adding MCP servers (amended 2026-12-05)
+
+Besides extensions and hand-edited project files, servers are added in Muon, by the user or by an agent the user confirms. Both go through one engine operation, `add_mcp_server { projectId, add: { name, server, scope, secrets } }`:
+
+- `server` is a Claude Code `.mcp.json` entry, checked by the same parser that reads project files (stdio or streamable HTTP; SSE is refused). The name must be free where it goes: a clash with an extension's server, a project file's server or another added server is an error, not a rename.
+- **`scope: "project"`** writes the entry into the project's `.mcp.json`, creating it or merging into it (other entries, their order and the file's indentation are kept; no other file is touched). Writing it there is the user's approval of that exact definition, so it isn't asked again.
+- **`scope: "allProjects"`** writes it into **`user.mcp`**, a local extension Muon keeps under `~/.muon/extensions/user.mcp@1.0.0/` with `source: managed`. It's enabled, listed on the Extensions page, and can be turned off or deleted like any installed extension; adding a server turns it back on. Each added server is recorded as the consent `mcp:<name>` in its `granted`. Nothing else may install under the id `user.mcp`.
+- **Secrets** never go into `.mcp.json` (it may be committed) or the manifest. Env and header values name them as `${secret:NAME}` (never args or the URL, which are shown wherever the server is listed), and the values go to `config.json` under the server they belong to: `mcpSecrets["<project id>/<server>"]` or `mcpSecrets["user.mcp/<server>"]`. A reference resolves only from its own server's entry, so another project's file or another extension naming the same secret gets nothing. A project server whose secret isn't saved on this machine (a teammate's checkout) shows as invalid. Deleting `user.mcp` deletes its servers' secrets. Saved secret values also count as protected keys for other project servers.
+- **Agents** have `add_mcp_server { name, server, scope, reason }`, offered to threads (not subagents), like `schedule_thread`. It validates, then emits `mcpServerProposed`; the card shows what will run or connect, every env var and header with secrets marked, and the scope, and asks for each secret's value. **Add**, **Edit** (the same dialog as Settings, prefilled) or **Cancel** answer it through `resolve_mcp_server_proposal`, routed to the runner that owns the thread; `mcpServerProposalResolved` records the name it was added under, or none. No permission mode answers it, Auto-allow included, and the agent never supplies secret values: a literal value under a credential-looking env or header name is refused with a hint to use `${secret:NAME}`. The bundled `muon.mcp-setup` skill teaches agents where to find official install lines, stdio versus http, and checking the server afterwards.
+- **When tools arrive:** a new tool changes the request's tool list, which comes first in the prompt and so re-sends the whole conversation uncached. Rather than pay that mid-turn, running threads covered by the new server reload their MCP tools at the start of their next turn (`ToolSet::reload_mcp_tools_next_turn`, checked by `load_mcp_tools` when `turn_start` is set). The agent's tool result says so: "Its tools are available from the user's next message". New threads get them right away.
 
 #### `providerTools`: `(string | ProviderTool)[]`
 
@@ -1138,9 +1149,9 @@ flowchart LR
 2. **Writing style:** a picker, with existing edited text migrated into Custom instructions.
 3. **Hosting:** for now, the mock marketplace only. The real host and review process will be decided before going public.
 4. **Signing:** sha256 from an https index for now, with signing planned before a public marketplace.
-5. **Secrets:** `${env:…}` for now. The keychain-backed `secret` setting type comes later.
+5. **Secrets:** `${env:…}` for now. The keychain-backed `secret` setting type comes later. Amended 2026-12-05: MCP servers added in Muon reference values saved in `config.json` as `${secret:NAME}`, each bound to its own server (see "Adding MCP servers" in §6).
 6. **Claude Code plugin folders:** accepted by "Install from folder" and converted on install.
-7. **Project `.mcp.json`:** read, with a one-time approval per server before it starts.
+7. **Project `.mcp.json`:** read, with a one-time approval per server before it starts. Amended 2026-12-05: Muon also writes it when the user (or an agent they confirm) adds a project server, and that write counts as the approval (see "Adding MCP servers" in §6).
 8. **Agents suggesting extensions:** allowed through a widget. The user always clicks Install, and agents can never install.
 
 ## 17. Amendment: open marketplace protocol, multiple sources (2026-12-04)
@@ -1299,6 +1310,9 @@ Each Tauri command calls the `Engine` method of the same name (except `extension
 | `extension_apply_preset` (`extensionApplyPreset`) | `id, preset_id, project_id` | `()` | B |
 | `mcp_servers` (`mcpServers`) | `project_id` | `McpServerStatus[]` | B (added) |
 | `set_mcp_server_approval` (`setMcpServerApproval`) | `project_id, name, approved` | `()` | B (added) |
+| `add_mcp_server` (`addMcpServer`) | `project_id, add: McpServerAdd` | `()` | added 2026-12-05 |
+| `resolve_mcp_server_proposal` (`resolveMcpServerProposal`) | `proposal_id, add: McpServerAdd \| null` | `()` | added 2026-12-05, routed to the thread's runner |
+| `claude_code_mcp_servers` (`claudeCodeMcpServers`) | | `mcpServers` of `~/.claude.json` \| null | added 2026-12-05, read-only |
 | `extension_storage` (`extensionStorage`) | `id, op: StorageOp` | JSON | E |
 | `extension_fetch` (`extensionFetch`) | `id, request: FetchRequest` | `FetchResponse` | E |
 | `extension_shell` (`extensionShell`) | `id, agent_id, command` | `ExtensionCommandOutput` | E |
@@ -1513,7 +1527,7 @@ This amends WP-C. `docs/marketplace-protocol.md` is now `muon-marketplace/1.1`: 
 ### WP-B as built (2026-12-05)
 
 - **Where:** `mcp/` (`mod.rs`: `McpManager`, specs, `tool_name`; `client.rs`: one connection, its process group and stderr tail; `server.rs`: lazy start, restarts, idle stop, retirement; `tool.rs`: `McpTool` and result mapping; `project_file.rs`: `.mcp.json` and approvals; `fixture.rs` and `tests.rs`: tests), `engine/mcp.rs` (which servers a project gets, loading tools, approvals, events), `engine/commands/` (`mod.rs`: commands and presets; `shell.rs`: running a command line). `rmcp` is pinned by the lockfile at 3.11.0 (the newest release at least two weeks old), with `client`, `transport-child-process`, `transport-streamable-http-client-reqwest` and `reqwest`; dev builds add `server` and `transport-io` for the test server.
-- **Tools join a thread before its first step, not at `start_thread`:** starting servers is async and `start_thread` isn't (threads are restored synchronously in `Engine::open`). `ToolSet::standard(skills)` is unchanged; `ToolSet` gains `add_mcp_tools` (first call wins) and `has_mcp_tools`, and `runner::run_loop` calls `Inner::load_mcp_tools` before each step (a no-op after the first). So the list is fixed per agent for its life in this session, and restored threads start servers only when they next run. Context agents (`ToolSet::read_only`) never get MCP tools. Subagents capture their own list the same way.
+- **Tools join a thread before its first step, not at `start_thread`:** starting servers is async and `start_thread` isn't (threads are restored synchronously in `Engine::open`). `ToolSet::standard(skills)` is unchanged; `ToolSet` gains `add_mcp_tools` (first call wins) and `has_mcp_tools`, and `runner::run_loop` calls `Inner::load_mcp_tools` before each step (a no-op after the first). So the list is fixed per agent for its life in this session, and restored threads start servers only when they next run. (Amended 2026-12-05: `add_mcp_tools` became `set_mcp_tools`, and a server added in Muon makes covered agents reload the list at the start of their next turn; see "Adding MCP servers" in §6.) Context agents (`ToolSet::read_only`) never get MCP tools. Subagents capture their own list the same way.
 - **`Tool::name`/`description` return `&str`.** The existing tools' `&'static str` impls still satisfy it, so no tool file changed.
 - **Permissions:**
   - `permissions::evaluate(mode, access, subject: Subject, rules)`, with `Subject::Command(&str)` or `Subject::Tool(&str)`, replaces the `command: Option<&str>` argument.
@@ -1714,6 +1728,7 @@ Bundled extensions for v1, all under `src-tauri/resources/extensions/<id>/`:
 | `muon.guardrails` | the §20 guardrails hooks, enabled by default with a conservative list, as a first-party safety net |
 | `muon.screenshot` | the screenshot tool as a bundled MCP server, if WP-B's MCP support makes that cheap; otherwise it stays core for v1 |
 | `muon.web-research` | the §20 Web research demo: the `fetch` MCP server (pinned `mcp-server-fetch`, run with `uvx`) and the web-research skill |
+| `muon.mcp-setup` | the `mcp-setup` skill: finding a server's official install line, stdio versus http, naming secrets, and checking a server after `add_mcp_server` |
 | `muon.pr-helper` | the §20 PR helper demo: Open PR (composer action), status and push commands, and the Pull request panel (code tier, `gh`) |
 | `muon.cost-guard` | the §20 Cost guard demo: the Spend panel, today's spend in the title bar and an optional daily budget, off by default (code tier) |
 | `muon.ticket-board` | the §20 Ticket board demo, grown into the project's Board: every active thread's task list and its subagents', by status or by thread, with a "Board" button next to each task list (`taskListActions`) (code tier) |

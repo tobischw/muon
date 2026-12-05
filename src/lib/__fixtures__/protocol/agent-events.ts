@@ -585,6 +585,27 @@ export const agentEvents = [
     "threadId": "agent-3"
   },
   {
+    "type": "mcpServerProposed",
+    "proposal": {
+      "id": "mcp-1",
+      "name": "linear",
+      "server": {
+        "type": "http",
+        "url": "https://mcp.linear.app/mcp",
+        "headers": {
+          "Authorization": "Bearer ${secret:LINEAR_TOKEN}"
+        }
+      },
+      "scope": "allProjects",
+      "reason": "To read the ticket"
+    }
+  },
+  {
+    "type": "mcpServerProposalResolved",
+    "proposalId": "mcp-1",
+    "addedAs": "linear"
+  },
+  {
     "type": "finished",
     "outcome": {
       "kind": "done",

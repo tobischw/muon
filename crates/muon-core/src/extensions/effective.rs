@@ -1,7 +1,7 @@
 //! The effective set: what the active extensions contribute in one project,
 //! merged by the precedence rules in §9 and with variables substituted.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -11,7 +11,9 @@ use super::manifest::Manifest;
 use super::registry::Extension;
 use super::subst::{self, Vars};
 use super::validate::Package;
+use super::USER_MCP;
 use crate::hooks::{self, HookAction, HookOrigin, HookSpec};
+use crate::mcp::secrets::SecretStore;
 use crate::mcp::{self, ServerOrigin, ServerSpec, ServerTransport};
 use crate::preferences::{Prefs, keys};
 use crate::prompt::Role;
@@ -159,8 +161,14 @@ pub struct ExtensionPreset {
     pub preset: PresetContribution,
 }
 
-/// The effective set of `active` extensions (in install order) under `prefs`.
-pub fn build(active: &[&Extension], prefs: &Prefs, generation: u64) -> EffectiveSet {
+/// The effective set of `active` extensions (in install order) under
+/// `prefs`. `secrets` are the values `user.mcp`'s servers name.
+pub fn build(
+    active: &[&Extension],
+    prefs: &Prefs,
+    secrets: &SecretStore,
+    generation: u64,
+) -> EffectiveSet {
     let mut by_id: Vec<(&Extension, &Package)> = active
         .iter()
         .filter_map(|e| Some((*e, e.usable()?)))
@@ -180,7 +188,8 @@ pub fn build(active: &[&Extension], prefs: &Prefs, generation: u64) -> Effective
             extension_path: &package.dir,
         };
         set.providers.extend(providers(ext, package, &vars));
-        for (server, unless) in mcp_servers(package, &vars, &set.mcp_servers) {
+        let servers = mcp_servers(package, &vars, &set.mcp_servers, secrets, &mut set.problems);
+        for (server, unless) in servers {
             if let Some(tool) = unless {
                 set.mcp_servers_unless.insert(server.name.clone(), tool);
             }
@@ -349,17 +358,21 @@ fn provider_tools(m: &Manifest, prefs: &Prefs) -> Vec<ServerToolRequest> {
 
 /// A server key another extension already took becomes `<extName>_<server>`.
 /// Each server comes with the provider tool that makes it unneeded, if any.
+/// `user.mcp`'s servers get their `${secret:}` values; one whose secret
+/// isn't saved is left out, with a problem.
 fn mcp_servers(
     package: &Package,
     vars: &Vars,
     taken: &[ServerSpec],
+    secrets: &SecretStore,
+    problems: &mut Vec<(String, String)>,
 ) -> Vec<(ServerSpec, Option<String>)> {
     let m = &package.manifest;
     let taken: HashSet<&str> = taken.iter().map(|s| s.name.as_str()).collect();
     m.contributes
         .mcp_servers
         .iter()
-        .map(|(key, decl)| {
+        .filter_map(|(key, decl)| {
             let name = if taken.contains(key.as_str()) {
                 format!("{}_{key}", m.name())
             } else {
@@ -386,6 +399,18 @@ fn mcp_servers(
                     requires: decl.requires.clone(),
                 }
             };
+            let transport = if m.id == USER_MCP {
+                let own = secrets.get(&mcp::secrets::all_projects_owner(key));
+                match with_secrets(transport, own) {
+                    Ok(transport) => transport,
+                    Err(message) => {
+                        problems.push((m.id.clone(), format!("mcpServers.{key}: {message}")));
+                        return None;
+                    }
+                }
+            } else {
+                transport
+            };
             let spec = ServerSpec {
                 name,
                 origin: ServerOrigin::Extension(m.id.clone()),
@@ -396,9 +421,38 @@ fn mcp_servers(
                     .map_or(mcp::DEFAULT_TIMEOUT, Duration::from_secs)
                     .min(mcp::MAX_TIMEOUT),
             };
-            (spec, decl.unless_provider_tool.clone())
+            Some((spec, decl.unless_provider_tool.clone()))
         })
         .collect()
+}
+
+/// Secrets are only ever env and header values (`mcp::secrets::check_placement`).
+fn with_secrets(
+    transport: ServerTransport,
+    values: Option<&BTreeMap<String, String>>,
+) -> Result<ServerTransport, String> {
+    let resolve = |map: BTreeMap<String, String>| -> Result<BTreeMap<String, String>, String> {
+        map.into_iter()
+            .map(|(k, v)| Ok((k, mcp::secrets::resolve(&v, values)?)))
+            .collect()
+    };
+    Ok(match transport {
+        ServerTransport::Stdio {
+            command,
+            args,
+            env,
+            requires,
+        } => ServerTransport::Stdio {
+            command,
+            args,
+            env: resolve(env)?,
+            requires,
+        },
+        ServerTransport::Http { url, headers } => ServerTransport::Http {
+            url,
+            headers: resolve(headers)?,
+        },
+    })
 }
 
 /// Command lines are shell text, so they're never substituted: the

@@ -134,6 +134,7 @@ function agentMayHide(item: TranscriptItem): boolean {
     case "external":
     case "scheduleProposal":
     case "scheduleFired":
+    case "mcpServerProposal":
       return false;
   }
 }

@@ -30,6 +30,7 @@ mod external;
 mod file_focus;
 mod hooks;
 mod mcp;
+mod mcp_add;
 mod network_retries;
 mod notes;
 mod processes;

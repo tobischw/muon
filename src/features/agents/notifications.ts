@@ -30,7 +30,7 @@ export function notifyOnEvent(env: Envelope, before: AgentsState): void {
   }
 
   let kind: Kind | null = null;
-  if (event.type === "permissionRequested" || event.type === "scheduleProposed") kind = "needsYou";
+  if (event.type === "permissionRequested" || event.type === "scheduleProposed" || event.type === "mcpServerProposed") kind = "needsYou";
   else if (event.type === "questionAsked") kind = "question";
   else if (event.type === "finished" && event.outcome.kind === "done") kind = "done";
   else if (event.type === "finished" && event.outcome.kind === "failed") kind = "failed";
@@ -60,7 +60,9 @@ export function notifyOnEvent(env: Envelope, before: AgentsState): void {
           ? event.reason
           : event.type === "scheduleProposed"
             ? `Schedule: ${event.proposal.title}`
-            : undefined;
+            : event.type === "mcpServerProposed"
+              ? `Add MCP server: ${event.proposal.name}`
+              : undefined;
   // A thread that finished a turn can go straight to Done from here.
   const turnEnded = event.type === "status" && (agent.info.kind === "thread" || agent.info.kind === "fork") && !agent.archived;
   const moveToDone = turnEnded ? { label: "Move to Done", onClick: () => void archiveThread(env.agentId, true) } : undefined;

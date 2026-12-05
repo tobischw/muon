@@ -14,6 +14,7 @@ use crate::extensions::manifest::Manifest;
 use crate::extensions::migration::{self, BUILDING_EXTENSION};
 use crate::extensions::{
     DevLink, DevWatcher, Extension, ExtensionAsset, Installed, Overrides, Registry, State, Toggle,
+    USER_MCP,
 };
 use crate::protocol::{
     EngineEvent, ExtensionDetail, ExtensionList, ExtensionSource, ExtensionSummary,
@@ -256,7 +257,10 @@ impl Inner {
     }
 
     /// Change state.json under the lock, so concurrent changes are all kept.
-    fn update_state<T>(&self, change: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
+    pub(super) fn update_state<T>(
+        &self,
+        change: impl FnOnce(&mut State) -> Result<T>,
+    ) -> Result<T> {
         let _guard = self.extensions.state_lock.lock().expect("state lock");
         let dir = self.store.extensions_dir();
         let mut state = State::load(&dir);
@@ -462,6 +466,9 @@ impl Engine {
                     .update_state(|state| Ok(state.installed.remove(id)))?;
                 if let Some(entry) = removed {
                     install::uninstall(&dir, id, &entry.version)?;
+                }
+                if id == USER_MCP {
+                    self.inner.forget_secrets_of_all_projects_servers()?;
                 }
                 for project in self.projects() {
                     let path = self.inner.store.project_extensions_path(&project.id);

@@ -5,11 +5,17 @@
 //!
 //! Tools are named `mcp__<server>__<tool>`. Only a server's `read_only_tools`
 //! run without asking; MCP's own annotations aren't trusted.
+//!
+//! Users and agents add servers through `add.rs`: into the project's
+//! `.mcp.json`, or for all projects into the `user.mcp` extension. Secret
+//! values stay in `config.json` (`secrets.rs`).
 
+pub mod add;
 mod client;
 #[cfg(test)]
 pub(crate) mod fixture;
 pub mod project_file;
+pub mod secrets;
 mod server;
 #[cfg(test)]
 mod tests;

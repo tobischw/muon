@@ -2,6 +2,7 @@
 //! their tools, approving a project's own servers, and telling the UI when
 //! servers start, stop or fail.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,7 +12,7 @@ use tokio::sync::mpsc;
 
 use super::agent::Agent;
 use super::{Engine, Inner};
-use crate::mcp::project_file::{self, Approval, ProjectServer, ProtectedKeys};
+use crate::mcp::project_file::{self, Approval, ProjectSecrets, ProjectServer, ProtectedKeys};
 use crate::mcp::{ServerEvent, ServerOrigin, ServerSpec, ServerState};
 use crate::protocol::{
     AgentEvent, AgentKind, AgentStatus, EngineEvent, McpServerState, McpServerStatus, Project,
@@ -43,13 +44,15 @@ pub(super) fn start(inner: &Arc<Inner>, mut events: mpsc::UnboundedReceiver<Serv
 
 impl Inner {
     /// Give `agent` its MCP tools before its first step, starting the
-    /// project's servers if they aren't running. Done once per agent.
-    pub(super) async fn load_mcp_tools(&self, agent: &Agent) {
-        if agent.tools.has_mcp_tools() {
+    /// project's servers if they aren't running. Loaded again only at the
+    /// start of a turn (`turn_start`) after a server was added, since a
+    /// changed tool list re-sends the whole prompt uncached.
+    pub(super) async fn load_mcp_tools(&self, agent: &Agent, turn_start: bool) {
+        if !agent.tools.wants_mcp_tools(turn_start) {
             return;
         }
         let Ok(project) = self.project(&agent.info.project_id) else {
-            agent.tools.add_mcp_tools(Vec::new());
+            agent.tools.set_mcp_tools(Vec::new());
             return;
         };
         // Muon's uv (or another managed runtime) is set up on first need,
@@ -82,7 +85,7 @@ impl Inner {
             agent.set_status(&self.emitter, AgentStatus::Thinking, activity);
         }
         let tools = self.mcp.tools(Path::new(&project.path), &servers).await;
-        agent.tools.add_mcp_tools(tools);
+        agent.tools.set_mcp_tools(tools);
     }
 
     /// Stop servers that the extensions and approvals now in effect no longer
@@ -98,7 +101,7 @@ impl Inner {
     /// The servers `project`'s threads get: the active extensions' first, then
     /// the approved ones from the project's files. Also returns the names of
     /// project servers still waiting for approval.
-    fn mcp_servers_of(&self, project: &Project) -> (Vec<ServerSpec>, Vec<String>) {
+    pub(super) fn mcp_servers_of(&self, project: &Project) -> (Vec<ServerSpec>, Vec<String>) {
         let mut servers = self.extension_mcp_servers(project);
         let mut pending = Vec::new();
         for (key, server) in self.project_servers(project, &servers) {
@@ -118,13 +121,19 @@ impl Inner {
     /// The servers in the project's own files, each with the name it runs
     /// under (`project_<name>` when an extension's server has its name) and
     /// the user's decision about it.
-    fn project_servers(
+    pub(super) fn project_servers(
         &self,
         project: &Project,
         extension_servers: &[ServerSpec],
     ) -> Vec<(String, ProjectServer)> {
         let decisions = self.store.rules(&project.id).project_servers;
-        project_file::read(Path::new(&project.path), &decisions, &self.protected_keys())
+        let secrets = self.project_secrets(&project.id);
+        project_file::read(
+            Path::new(&project.path),
+            &decisions,
+            &self.protected_keys(),
+            &secrets,
+        )
             .into_iter()
             .map(|server| {
                 let key = if extension_servers.iter().any(|s| s.name == server.name) {
@@ -139,17 +148,32 @@ impl Inner {
 
     /// Muon's own credentials, which a project server gets only when the
     /// user approved that exact reference: every provider's key variable,
-    /// and the keys saved in `config.json` by value.
-    fn protected_keys(&self) -> ProtectedKeys {
+    /// and the keys and MCP secrets saved in `config.json` by value.
+    pub(super) fn protected_keys(&self) -> ProtectedKeys {
         let key_envs = self
             .providers()
             .summaries()
             .into_iter()
             .filter_map(|p| p.key_env);
-        ProtectedKeys::new(key_envs, self.store.config().api_keys.into_values())
+        let config = self.store.config();
+        let secrets = config.mcp_secrets.into_values().flat_map(BTreeMap::into_values);
+        ProtectedKeys::new(key_envs, config.api_keys.into_values().chain(secrets))
     }
 
-    fn extension_mcp_servers(&self, project: &Project) -> Vec<ServerSpec> {
+    /// The secrets saved for the servers in `project_id`'s `.mcp.json`.
+    pub(super) fn project_secrets(&self, project_id: &str) -> ProjectSecrets {
+        self.store
+            .config()
+            .mcp_secrets
+            .into_iter()
+            .filter_map(|(owner, values)| {
+                let (project, server) = owner.split_once('/')?;
+                (project == project_id).then(|| (server.to_owned(), values))
+            })
+            .collect()
+    }
+
+    pub(super) fn extension_mcp_servers(&self, project: &Project) -> Vec<ServerSpec> {
         let servers = self
             .extensions()
             .effective(Some(&project.id))
@@ -231,26 +255,38 @@ impl Engine {
         name: &str,
         approved: bool,
     ) -> Result<()> {
-        let inner = &self.inner;
-        let project = inner.project(project_id)?;
-        let decisions = inner.store.rules(&project.id).project_servers;
+        let project = self.inner.project(project_id)?;
+        self.inner.decide_project_server(&project, name, approved)
+    }
+}
+
+impl Inner {
+    /// Record the user's decision about the server `name` in the project's
+    /// files, as defined now, and start or stop it to match.
+    pub(super) fn decide_project_server(
+        &self,
+        project: &Project,
+        name: &str,
+        approved: bool,
+    ) -> Result<()> {
+        let decisions = self.store.rules(&project.id).project_servers;
         let server = project_file::read(
             Path::new(&project.path),
             &decisions,
-            &inner.protected_keys(),
+            &self.protected_keys(),
+            &self.project_secrets(&project.id),
         )
         .into_iter()
         .find(|s| s.name == name)
         .ok_or_else(|| anyhow!("This project's .mcp.json has no server called {name}"))?;
-        inner.store.update_rules(&project.id, |rules| {
+        self.store.update_rules(&project.id, |rules| {
             project_file::decide(&mut rules.project_servers, &server, approved);
             true
         })?;
-        let (servers, _) = inner.mcp_servers_of(&project);
-        inner.mcp.set_servers(Path::new(&project.path), &servers);
-        let project_id = project.id;
-        inner
-            .emitter
+        let (servers, _) = self.mcp_servers_of(project);
+        self.mcp.set_servers(Path::new(&project.path), &servers);
+        let project_id = project.id.clone();
+        self.emitter
             .engine_event(EngineEvent::McpServersChanged { project_id });
         Ok(())
     }

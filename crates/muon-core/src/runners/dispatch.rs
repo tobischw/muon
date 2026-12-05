@@ -107,6 +107,9 @@ async fn run(engine: &Engine, command: Command) -> Result<Value> {
         ResolveScheduleProposal { proposal_id, edit } => {
             json(engine.resolve_schedule_proposal(&proposal_id, edit).await?)
         }
+        ResolveMcpServerProposal { proposal_id, add } => {
+            json(engine.resolve_mcp_server_proposal(&proposal_id, add)?)
+        }
         EditTasks { agent_id, ops } => json(engine.edit_tasks(&agent_id, ops)?),
         SubmitWidget {
             agent_id,

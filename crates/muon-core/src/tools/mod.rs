@@ -25,7 +25,8 @@ mod skill;
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
 use serde::de::DeserializeOwned;
@@ -245,14 +246,32 @@ pub trait Tool: Send + Sync {
     }
 }
 
+/// The tools of an agent's MCP servers, shared by every clone of its set.
+type McpTools = Arc<[Arc<dyn Tool>]>;
+
 /// The set of tools available to an agent.
-#[derive(Clone)]
 pub struct ToolSet {
     tools: Vec<Arc<dyn Tool>>,
     /// Tools from MCP servers. They're known only once the servers have
     /// started, which is async, so the engine adds them before the agent's
-    /// first step; after that they're fixed, keeping definitions byte-stable.
-    mcp: OnceLock<Vec<Arc<dyn Tool>>>,
+    /// first step. After that they change only at the start of a turn, and
+    /// only once a server was added, keeping definitions byte-stable.
+    mcp: RwLock<Option<McpTools>>,
+    /// Agents that must not change anything never get MCP tools.
+    mcp_offered: bool,
+    /// A server was added since the MCP tools were loaded.
+    mcp_stale: AtomicBool,
+}
+
+impl Clone for ToolSet {
+    fn clone(&self) -> Self {
+        Self {
+            tools: self.tools.clone(),
+            mcp: RwLock::new(self.mcp_tools()),
+            mcp_offered: self.mcp_offered,
+            mcp_stale: AtomicBool::new(self.mcp_stale.load(Ordering::SeqCst)),
+        }
+    }
 }
 
 impl ToolSet {
@@ -273,7 +292,9 @@ impl ToolSet {
         }
         Self {
             tools,
-            mcp: OnceLock::new(),
+            mcp: RwLock::new(None),
+            mcp_offered: true,
+            mcp_stale: AtomicBool::new(false),
         }
     }
 
@@ -286,34 +307,61 @@ impl ToolSet {
                 Arc::new(search::Glob),
                 Arc::new(search::Grep),
             ],
-            mcp: OnceLock::from(Vec::new()),
+            mcp: RwLock::new(None),
+            mcp_offered: false,
+            mcp_stale: AtomicBool::new(false),
         }
     }
 
-    /// Whether MCP tools were added (possibly none), or never will be.
-    pub fn has_mcp_tools(&self) -> bool {
-        self.mcp.get().is_some()
+    /// Whether the MCP tools should be (re)loaded now: before the first
+    /// step, and at the start of a turn (`turn_start`) after a server was
+    /// added. Mid-turn they stay as they are.
+    pub fn wants_mcp_tools(&self, turn_start: bool) -> bool {
+        if !self.mcp_offered {
+            return false;
+        }
+        let loaded = self.mcp.read().expect("mcp tools lock").is_some();
+        !loaded || (turn_start && self.mcp_stale.swap(false, Ordering::SeqCst))
     }
 
-    /// Add the tools of the agent's MCP servers. Only the first call counts.
-    pub fn add_mcp_tools(&self, tools: Vec<Arc<dyn Tool>>) {
-        let _ = self.mcp.set(tools);
+    /// Set the tools of the agent's MCP servers, replacing any earlier list.
+    pub fn set_mcp_tools(&self, tools: Vec<Arc<dyn Tool>>) {
+        if self.mcp_offered {
+            *self.mcp.write().expect("mcp tools lock") = Some(tools.into());
+        }
     }
 
-    fn all(&self) -> impl Iterator<Item = &Arc<dyn Tool>> {
+    /// A server was added: reload the MCP tools at the next turn's start.
+    pub fn reload_mcp_tools_next_turn(&self) {
+        self.mcp_stale.store(true, Ordering::SeqCst);
+    }
+
+    fn mcp_tools(&self) -> Option<McpTools> {
+        self.mcp.read().expect("mcp tools lock").clone()
+    }
+
+    fn all(&self) -> Vec<Arc<dyn Tool>> {
+        let mcp = self.mcp_tools();
         self.tools
             .iter()
-            .chain(self.mcp.get().into_iter().flatten())
+            .chain(mcp.iter().flat_map(|tools| tools.iter()))
+            .cloned()
+            .collect()
     }
 
-    pub fn get(&self, name: &str) -> Option<&Arc<dyn Tool>> {
-        self.all().find(|t| t.name() == name)
+    pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
+        if let Some(tool) = self.tools.iter().find(|t| t.name() == name) {
+            return Some(tool.clone());
+        }
+        let mcp = self.mcp_tools()?;
+        mcp.iter().find(|t| t.name() == name).cloned()
     }
 
     /// Definitions for the Messages API `tools` array, as they read with
     /// efficient reads on or off.
     pub fn definitions(&self, efficient_reads: bool) -> Vec<Value> {
         self.all()
+            .into_iter()
             .map(|t| {
                 efficient_reads
                     .then(|| t.efficient_definition())

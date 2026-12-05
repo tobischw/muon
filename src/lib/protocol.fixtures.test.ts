@@ -81,6 +81,8 @@ const AGENT_EVENT_TAGS: Record<AgentEvent["type"], true> = {
   scheduleFired: true,
   scheduleProposed: true,
   scheduleProposalResolved: true,
+  mcpServerProposed: true,
+  mcpServerProposalResolved: true,
   finished: true,
 };
 

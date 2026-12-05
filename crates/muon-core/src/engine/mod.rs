@@ -25,6 +25,7 @@ mod extensions;
 mod external;
 mod marketplace;
 mod mcp;
+mod mcp_add;
 mod new_project;
 mod notes;
 mod processes;
@@ -124,6 +125,8 @@ pub(crate) struct Inner {
     runtimes: runtimes::RuntimeState,
     /// Scheduled threads waiting to start, and agents' proposals for them.
     schedules: schedule::Scheduler,
+    /// Agents' `add_mcp_server` proposals waiting for the user.
+    mcp_proposals: mcp_add::Proposals,
 }
 
 /// A new thread's first message, and who it goes to when it mentions
@@ -771,6 +774,7 @@ impl Engine {
             external: Default::default(),
             runtimes: runtimes::RuntimeState::new(store.runtimes_dir()),
             schedules,
+            mcp_proposals: mcp_add::Proposals::default(),
             store,
         });
         inner.hooks.bind(&inner);

@@ -589,6 +589,30 @@ describe("scheduled threads", () => {
   });
 });
 
+describe("MCP server proposals", () => {
+  it("fold a proposal and its answer into one transcript item", () => {
+    const proposal = { id: "mp1", name: "linear", server: { type: "http", url: "https://mcp.linear.app/mcp" }, scope: "allProjects" as const, reason: "Tickets" };
+    const proposed = stream(
+      ["t1", 0, { type: "spawned", agent: info("t1") }],
+      ["t1", 1, { type: "mcpServerProposed", proposal }],
+    );
+    expect(applyEvents(initialAgentsState, proposed).agents.t1.transcript[0]).toMatchObject({ kind: "mcpServerProposal", state: "pending", addedAs: null });
+
+    const added = applyEvents(initialAgentsState, [
+      ...proposed,
+      { seq: 3, agentId: "t1", at: 2, event: { type: "mcpServerProposalResolved", proposalId: "mp1", addedAs: "linear-team" } },
+    ]);
+    expect(added.agents.t1.transcript).toHaveLength(1);
+    expect(added.agents.t1.transcript[0]).toMatchObject({ state: "added", addedAs: "linear-team" });
+
+    const cancelled = applyEvents(initialAgentsState, [
+      ...proposed,
+      { seq: 3, agentId: "t1", at: 2, event: { type: "mcpServerProposalResolved", proposalId: "mp1", addedAs: null } },
+    ]);
+    expect(cancelled.agents.t1.transcript[0]).toMatchObject({ state: "cancelled" });
+  });
+});
+
 describe("finishedTurn after the user writes", () => {
   it("is gone once the user writes after the turn ended, e.g. only to an external agent", () => {
     const info = { id: "t", parentId: null, rootId: "t", projectId: "p", kind: "thread", title: "T", color: 0, options: { model: "m", effort: "high", mode: "autoEdit" }, cwd: "/", branch: null, forkedFrom: null, createdAt: 1 } as const;

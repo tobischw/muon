@@ -116,6 +116,9 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         extension_apply_preset,
         mcp_servers,
         set_mcp_server_approval,
+        add_mcp_server,
+        resolve_mcp_server_proposal,
+        claude_code_mcp_servers,
         setup_runtime,
         project_hooks,
         set_project_hooks_approval,
@@ -932,6 +935,33 @@ fn set_mcp_server_approval(
     engine
         .set_mcp_server_approval(&project_id, &name, approved)
         .map_err(ui_error)
+}
+
+/// Adds a server to the project's `.mcp.json` or for all projects.
+#[tauri::command]
+fn add_mcp_server(
+    engine: State<Engine>,
+    project_id: String,
+    add: muon_core::protocol::McpServerAdd,
+) -> Result<()> {
+    engine.add_mcp_server(&project_id, add).map_err(ui_error)
+}
+
+/// `add: null` cancels an agent's `add_mcp_server`; otherwise adds it as
+/// given, on the runner whose agent proposed it.
+#[tauri::command]
+async fn resolve_mcp_server_proposal(
+    hub: State<'_, Hub>,
+    proposal_id: String,
+    add: Option<muon_core::protocol::McpServerAdd>,
+) -> Result<Value> {
+    on_runner(&hub, Command::ResolveMcpServerProposal { proposal_id, add }).await
+}
+
+/// Claude Code's user-scope MCP servers, for importing; the file is only read.
+#[tauri::command]
+fn claude_code_mcp_servers(engine: State<Engine>) -> Result<Option<Value>> {
+    engine.claude_code_mcp_servers().map_err(ui_error)
 }
 
 #[tauri::command]

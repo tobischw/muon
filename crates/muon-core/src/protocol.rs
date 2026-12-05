@@ -382,6 +382,16 @@ pub enum AgentEvent {
         proposal_id: String,
         thread_id: Option<AgentId>,
     },
+    /// The agent proposed adding an MCP server (`add_mcp_server`); the user
+    /// adds it, edits it first, or cancels.
+    McpServerProposed {
+        proposal: McpServerProposal,
+    },
+    /// The user answered: the name the server was added under, or `None` if cancelled.
+    McpServerProposalResolved {
+        proposal_id: String,
+        added_as: Option<String>,
+    },
     /// Terminal for subagents. Threads emit this only when cancelled or failed;
     /// a thread that finished its turn goes `Idle` and can continue.
     Finished {
@@ -1481,6 +1491,9 @@ pub enum ExtensionSource {
     Folder { path: String },
     /// A linked development folder, reloaded whenever it changes.
     Dev { path: String },
+    /// Written and kept by Muon: `user.mcp`, the MCP servers the user added
+    /// for all projects.
+    Managed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1735,6 +1748,42 @@ pub struct McpServerDetail {
     pub text: String,
     /// It sends one of Muon's own credentials (a provider key).
     pub warning: bool,
+}
+
+/// Where an added MCP server goes: the project's `.mcp.json`, or `user.mcp`,
+/// the extension Muon keeps for servers every project gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum McpScope {
+    Project,
+    AllProjects,
+}
+
+/// An MCP server to add (`add_mcp_server`). `server` is a Claude Code
+/// `.mcp.json` entry; its env and header values may name secrets as
+/// `${secret:NAME}`, whose values are in `secrets` and are saved only in
+/// `config.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpServerAdd {
+    pub name: String,
+    pub server: serde_json::Value,
+    pub scope: McpScope,
+    #[serde(default)]
+    pub secrets: BTreeMap<String, String>,
+}
+
+/// An agent's `add_mcp_server` call. It never carries secret values: the
+/// user types those into the card.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpServerProposal {
+    pub id: String,
+    pub name: String,
+    pub server: serde_json::Value,
+    pub scope: McpScope,
+    /// Why the agent wants it, in its words.
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

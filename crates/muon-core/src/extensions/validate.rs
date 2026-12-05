@@ -114,6 +114,11 @@ static CSS_COLOR: LazyLock<Regex> =
 static HEX_COLOR: LazyLock<Regex> = LazyLock::new(|| regex(r"^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"));
 static NETWORK_ORIGIN: LazyLock<Regex> = LazyLock::new(|| regex(r"^(\*|https?://[^/\s?#]+)$"));
 
+/// Whether `name` may key an MCP server: tools are `mcp__<name>__<tool>`.
+pub(crate) fn is_server_name(name: &str) -> bool {
+    SERVER_NAME.is_match(name)
+}
+
 /// A valid extension, with the file contents the engine reads.
 #[derive(Debug, Clone)]
 pub struct Package {

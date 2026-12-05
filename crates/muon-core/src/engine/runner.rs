@@ -12,7 +12,9 @@ use super::agent::{Agent, UserMessage};
 use super::external::tool as ask_external;
 use super::hook_points::{self, StopGate};
 use super::step_stream::StepStream;
-use super::{api_errors, ask, collapse, compaction, delegate, schedule, scout, tasks, widgets};
+use super::{
+    api_errors, ask, collapse, compaction, delegate, mcp_add, schedule, scout, tasks, widgets,
+};
 use crate::git;
 use crate::hooks::Hooks;
 use crate::image_fit;
@@ -263,7 +265,7 @@ pub(crate) async fn run_loop(
             }
             deliver_steering(inner, agent).await;
         }
-        inner.load_mcp_tools(agent).await;
+        inner.load_mcp_tools(agent, turn_start).await;
         inner.note_provider_tools(agent).await;
         let hooks = inner.hooks_for(agent);
         agent.set_status(
@@ -440,6 +442,9 @@ fn tool_definitions(inner: &Inner, agent: &Agent) -> Vec<Value> {
         definitions.push(schedule::definition());
         definitions.push(schedule::list_definition());
     }
+    if mcp_add::offered(agent) {
+        definitions.push(mcp_add::definition());
+    }
     definitions
 }
 
@@ -521,6 +526,9 @@ async fn run_call(
     if schedule::offered(agent) && call.name == schedule::LIST_TOOL_NAME {
         return schedule::list_threads(inner, agent, call).await;
     }
+    if mcp_add::offered(agent) && call.name == mcp_add::TOOL_NAME {
+        return mcp_add::run(inner, agent, call, cancel).await;
+    }
     if call.name == delegate::TOOL_NAME {
         if !delegate::can_delegate(inner, agent) {
             let message = "Subagents can't be nested any deeper. Do this part yourself.";
@@ -534,7 +542,7 @@ async fn run_call(
     if call.name == scout::TOOL_NAME {
         return scout::run(inner, agent, call, cancel).await;
     }
-    let Some(tool) = agent.tools.get(&call.name).cloned() else {
+    let Some(tool) = agent.tools.get(&call.name) else {
         return ToolOutput::error(format!("Unknown tool {}.", call.name));
     };
 

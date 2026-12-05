@@ -215,6 +215,8 @@ fn agent_event_tag(event: &AgentEvent) -> &'static str {
         AgentEvent::ScheduleFired { .. } => "scheduleFired",
         AgentEvent::ScheduleProposed { .. } => "scheduleProposed",
         AgentEvent::ScheduleProposalResolved { .. } => "scheduleProposalResolved",
+        AgentEvent::McpServerProposed { .. } => "mcpServerProposed",
+        AgentEvent::McpServerProposalResolved { .. } => "mcpServerProposalResolved",
         AgentEvent::Finished { .. } => "finished",
     }
 }
@@ -561,6 +563,23 @@ fn agent_event_samples() -> Vec<AgentEvent> {
         AgentEvent::ScheduleProposalResolved {
             proposal_id: "proposal-1".into(),
             thread_id: Some("agent-3".into()),
+        },
+        AgentEvent::McpServerProposed {
+            proposal: McpServerProposal {
+                id: "mcp-1".into(),
+                name: "linear".into(),
+                server: json!({
+                    "type": "http",
+                    "url": "https://mcp.linear.app/mcp",
+                    "headers": { "Authorization": "Bearer ${secret:LINEAR_TOKEN}" }
+                }),
+                scope: McpScope::AllProjects,
+                reason: "To read the ticket".into(),
+            },
+        },
+        AgentEvent::McpServerProposalResolved {
+            proposal_id: "mcp-1".into(),
+            added_as: Some("linear".into()),
         },
         AgentEvent::Finished {
             outcome: Outcome::Done {

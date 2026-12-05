@@ -14,7 +14,7 @@ use super::contributions;
 use super::effective::{self, EffectiveSet};
 use super::state::{Overrides, State};
 use super::validate::{self, Header, Package, camel_name};
-use super::{ExtensionAsset, install, subst};
+use super::{ExtensionAsset, USER_MCP, install, subst};
 use crate::preferences::{self, Additions};
 use crate::protocol::{EnumOption, ExtensionSource, Millis, ProjectId, ThemeAppearance, now_ms};
 use crate::store::Store;
@@ -179,7 +179,12 @@ impl Registry {
         let active = self.active(&self.overrides(project));
         let additions = self.additions(&active);
         let prefs = preferences::load(&self.store.settings_text(), &additions).prefs;
-        Arc::new(effective::build(&active, &prefs, self.generation))
+        // Only `user.mcp` reads secrets, so config.json is read only for it.
+        let secrets = match active.iter().any(|e| e.id == USER_MCP) {
+            true => self.store.config().mcp_secrets,
+            false => Default::default(),
+        };
+        Arc::new(effective::build(&active, &prefs, &secrets, self.generation))
     }
 
     fn active(&self, overrides: &Overrides) -> Vec<&Extension> {
@@ -868,6 +873,7 @@ mod tests {
         let active = active_ids(&registry, None);
         for id in [
             "muon.web-research",
+            "muon.mcp-setup",
             "muon.pr-helper",
             "muon.cost-guard",
             "muon.ticket-board",

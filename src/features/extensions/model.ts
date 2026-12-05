@@ -262,6 +262,8 @@ export function sourceDescription(source: ExtensionSource, sources: readonly Mar
       return `From ${source.path}`;
     case "dev":
       return "Development";
+    case "managed":
+      return "Added in Muon";
   }
 }
 

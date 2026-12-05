@@ -8,7 +8,8 @@
 //! The approval lists every header and env entry and names each environment
 //! variable the server would get. Muon's own credentials ([`ProtectedKeys`])
 //! are sent only if the user approved that exact reference; nothing is
-//! expanded before approval.
+//! expanded before approval. A `${secret:NAME}` gets a value only when Muon
+//! saved one for this server of this project (see [`super::secrets`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -17,8 +18,12 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{DEFAULT_TIMEOUT, MAX_TIMEOUT, ServerOrigin, ServerSpec, ServerTransport};
+use super::{DEFAULT_TIMEOUT, MAX_TIMEOUT, ServerOrigin, ServerSpec, ServerTransport, secrets};
+use crate::extensions::manifest::McpServerDecl;
 use crate::protocol::{McpServerDetail, McpTransport};
+
+/// The secrets saved for a project's servers, by server name.
+pub type ProjectSecrets = BTreeMap<String, BTreeMap<String, String>>;
 
 /// Where servers are read from, relative to the project, in precedence order.
 const FILES: &[&str] = &[
@@ -165,18 +170,22 @@ impl ProjectServer {
         let mut add = |entry: String, text: &str, verb: &str, to: &str| {
             let names = references(text);
             let warning = names.iter().any(|n| self.protected.contains(n));
-            let text = if names.is_empty() {
+            let mut sends: Vec<String> = names
+                .iter()
+                .map(|name| match self.protected.contains(name) {
+                    true => format!("the value of ${name} (one of Muon's own keys)"),
+                    false => format!("the value of ${name}"),
+                })
+                .collect();
+            sends.extend(
+                secrets::names(text)
+                    .into_iter()
+                    .map(|name| format!("your saved secret {name}")),
+            );
+            let text = if sends.is_empty() {
                 entry
             } else {
-                let sends = names
-                    .iter()
-                    .map(|name| match self.protected.contains(name) {
-                        true => format!("${name} (one of Muon's own keys)"),
-                        false => format!("${name}"),
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!("{entry}: {verb} the value of {sends}{to}")
+                format!("{entry}: {verb} {}{to}", sends.join(", "))
             };
             details.push(McpServerDetail { text, warning });
         };
@@ -266,6 +275,7 @@ pub fn read(
     project: &Path,
     decisions: &[ServerDecision],
     keys: &ProtectedKeys,
+    secrets: &ProjectSecrets,
 ) -> Vec<ProjectServer> {
     let mut servers: BTreeMap<String, Value> = BTreeMap::new();
     for file in FILES {
@@ -284,8 +294,24 @@ pub fn read(
     }
     servers
         .into_iter()
-        .map(|(name, definition)| server(name, definition, decisions, keys))
+        .map(|(name, definition)| {
+            let own = secrets.get(&name);
+            server(name, definition, decisions, keys, own)
+        })
         .collect()
+}
+
+/// The names `.mcp.json` and the other project files give servers.
+pub fn names(project: &Path) -> Vec<String> {
+    read(
+        project,
+        &[],
+        &ProtectedKeys::default(),
+        &ProjectSecrets::new(),
+    )
+    .into_iter()
+    .map(|s| s.name)
+    .collect()
 }
 
 fn server(
@@ -293,6 +319,7 @@ fn server(
     definition: Value,
     decisions: &[ServerDecision],
     keys: &ProtectedKeys,
+    secrets: Option<&BTreeMap<String, String>>,
 ) -> ProjectServer {
     let mut protected: Vec<String> = Vec::new();
     for reference in strings_in(&definition).flat_map(references) {
@@ -303,7 +330,7 @@ fn server(
     }
     let approval = approval(&name, &definition, &protected, decisions);
     let spec = match approval {
-        Approval::Approved => parse(&name, &definition),
+        Approval::Approved => parse(&name, &definition, secrets),
         Approval::Pending | Approval::Denied => Err("It isn't approved.".into()),
     };
     ProjectServer {
@@ -325,7 +352,8 @@ fn strings_in(value: &Value) -> Box<dyn Iterator<Item = &str> + '_> {
     }
 }
 
-/// The environment variables `text` reads, in the forms [`substitute`] expands.
+/// The environment variables `text` reads, in the forms [`substitute`]
+/// expands. Secrets aren't variables.
 fn references(text: &str) -> Vec<String> {
     let mut names = Vec::new();
     let mut rest = text;
@@ -333,12 +361,15 @@ fn references(text: &str) -> Vec<String> {
         let after = &rest[start + 2..];
         let Some(end) = after.find('}') else { break };
         let inner = &after[..end];
+        rest = &after[end + 1..];
+        if inner.starts_with(SECRET) {
+            continue;
+        }
         let inner = inner.strip_prefix("env:").unwrap_or(inner);
         let name = inner.split_once(":-").map_or(inner, |(name, _)| name);
         if !names.iter().any(|n| n == name) {
             names.push(name.to_owned());
         }
-        rest = &after[end + 1..];
     }
     names
 }
@@ -366,7 +397,54 @@ struct Definition {
     timeout_seconds: Option<u64>,
 }
 
-fn parse(name: &str, definition: &Value) -> Result<ServerSpec, String> {
+/// Whether `definition` is one Muon can run, before anything is expanded:
+/// the checks [`read`] makes once a server is approved, with every variable
+/// and secret taken as set.
+pub fn check(name: &str, definition: &Value) -> Result<(), String> {
+    secrets::check_placement(definition)?;
+    let anything = |_: &str| Some(String::new());
+    parse_with(name, definition, anything, anything).map(|_| ())
+}
+
+/// The definition as an extension's `mcpServers` entry, for `user.mcp`.
+pub fn to_decl(definition: &Value) -> Result<McpServerDecl, String> {
+    let d: Definition = serde_json::from_value(definition.clone())
+        .map_err(|e| format!("The definition isn't valid: {e}"))?;
+    Ok(McpServerDecl {
+        kind: d.url.is_some().then(|| "http".to_owned()),
+        command: d.command,
+        args: d.args,
+        env: d.env,
+        url: d.url,
+        headers: d.headers,
+        timeout_seconds: d.timeout_seconds,
+        ..McpServerDecl::default()
+    })
+}
+
+fn parse(
+    name: &str,
+    definition: &Value,
+    secrets: Option<&BTreeMap<String, String>>,
+) -> Result<ServerSpec, String> {
+    let env = |name: &str| std::env::var(name).ok();
+    let secret = |name: &str| secrets.and_then(|s| s.get(name)).cloned();
+    parse_with(name, definition, env, secret)
+}
+
+fn parse_with(
+    name: &str,
+    definition: &Value,
+    env: impl Fn(&str) -> Option<String>,
+    secret: impl Fn(&str) -> Option<String>,
+) -> Result<ServerSpec, String> {
+    let lookup = Lookup { env, secret };
+    let substitute = |text: &str| lookup.substitute(text);
+    let substitute_values = |map: &BTreeMap<String, String>| -> Result<BTreeMap<String, String>, String> {
+        map.iter()
+            .map(|(key, value)| Ok((key.clone(), substitute(value)?)))
+            .collect()
+    };
     let definition: Definition = serde_json::from_value(definition.clone())
         .map_err(|e| format!("The definition isn't valid: {e}"))?;
     let transport = match (
@@ -409,45 +487,58 @@ fn parse(name: &str, definition: &Value) -> Result<ServerSpec, String> {
     })
 }
 
-fn substitute_values(map: &BTreeMap<String, String>) -> Result<BTreeMap<String, String>, String> {
-    map.iter()
-        .map(|(key, value)| Ok((key.clone(), substitute(value)?)))
-        .collect()
+const SECRET: &str = "secret:";
+
+/// Where variables get their values: the environment, and the secrets saved
+/// for this server.
+struct Lookup<E, S> {
+    env: E,
+    secret: S,
 }
 
-/// Expand environment variables: Muon's `${env:NAME}`, and Claude Code's
-/// `${NAME}` and `${NAME:-default}`.
-fn substitute(text: &str) -> Result<String, String> {
-    substitute_with(text, |name| std::env::var(name).ok())
-}
-
-fn substitute_with(text: &str, lookup: impl Fn(&str) -> Option<String>) -> Result<String, String> {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find("${") {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        let Some(end) = after.find('}') else {
-            return Err(format!("`{text}` has a `${{` without a closing `}}`"));
-        };
-        let inner = &after[..end];
-        let inner = inner.strip_prefix("env:").unwrap_or(inner);
-        let (name, default) = match inner.split_once(":-") {
-            Some((name, default)) => (name, Some(default)),
-            None => (inner, None),
-        };
-        match lookup(name).or_else(|| default.map(str::to_owned)) {
-            Some(value) => out.push_str(&value),
-            None => {
-                return Err(format!(
-                    "It needs the environment variable {name}, which isn't set."
-                ));
+impl<E: Fn(&str) -> Option<String>, S: Fn(&str) -> Option<String>> Lookup<E, S> {
+    /// Expand Muon's `${env:NAME}` and `${secret:NAME}`, and Claude Code's
+    /// `${NAME}` and `${NAME:-default}`.
+    fn substitute(&self, text: &str) -> Result<String, String> {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(start) = rest.find("${") {
+            out.push_str(&rest[..start]);
+            let after = &rest[start + 2..];
+            let Some(end) = after.find('}') else {
+                return Err(format!("`{text}` has a `${{` without a closing `}}`"));
+            };
+            let inner = &after[..end];
+            rest = &after[end + 1..];
+            if let Some(name) = inner.strip_prefix(SECRET) {
+                match (self.secret)(name) {
+                    Some(value) => out.push_str(&value),
+                    None => {
+                        return Err(format!(
+                            "It needs the secret {name}, which isn't saved in Muon on this \
+                             computer."
+                        ));
+                    }
+                }
+                continue;
+            }
+            let inner = inner.strip_prefix("env:").unwrap_or(inner);
+            let (name, default) = match inner.split_once(":-") {
+                Some((name, default)) => (name, Some(default)),
+                None => (inner, None),
+            };
+            match (self.env)(name).or_else(|| default.map(str::to_owned)) {
+                Some(value) => out.push_str(&value),
+                None => {
+                    return Err(format!(
+                        "It needs the environment variable {name}, which isn't set."
+                    ));
+                }
             }
         }
-        rest = &after[end + 1..];
+        out.push_str(rest);
+        Ok(out)
     }
-    out.push_str(rest);
-    Ok(out)
 }
 
 #[cfg(test)]
@@ -458,18 +549,23 @@ mod tests {
 
     #[test]
     fn variables_expand_with_defaults() {
-        let lookup = |name: &str| (name == "TOKEN").then(|| "s3cret".to_owned());
-        let expand = |text: &str| substitute_with(text, lookup);
+        let lookup = Lookup {
+            env: |name: &str| (name == "TOKEN").then(|| "s3cret".to_owned()),
+            secret: |name: &str| (name == "LINEAR").then(|| "lin_1".to_owned()),
+        };
+        let expand = |text: &str| lookup.substitute(text);
         assert_eq!(expand("Bearer ${env:TOKEN}").unwrap(), "Bearer s3cret");
         assert_eq!(expand("${TOKEN}-${PORT:-8080}").unwrap(), "s3cret-8080");
         assert_eq!(expand("plain").unwrap(), "plain");
         assert!(expand("${MISSING}").unwrap_err().contains("MISSING"));
         assert!(expand("${TOKEN").is_err());
+        assert_eq!(expand("Bearer ${secret:LINEAR}").unwrap(), "Bearer lin_1");
+        assert!(expand("${secret:OTHER}").unwrap_err().contains("secret OTHER"));
     }
 
     fn approve_all(dir: &Path) -> Vec<ServerDecision> {
         let mut decisions = Vec::new();
-        for server in read(dir, &[], &ProtectedKeys::default()) {
+        for server in read(dir, &[], &ProtectedKeys::default(), &ProjectSecrets::new()) {
             decide(&mut decisions, &server, true);
         }
         decisions
@@ -500,14 +596,19 @@ mod tests {
         .unwrap();
 
         let keys = ProtectedKeys::default();
-        let unapproved = read(dir.path(), &[], &keys);
+        let unapproved = read(dir.path(), &[], &keys, &ProjectSecrets::new());
         assert!(
             unapproved
                 .iter()
                 .all(|s| s.approval == Approval::Pending && s.spec.is_err()),
             "nothing is expanded before approval"
         );
-        let servers = read(dir.path(), &approve_all(dir.path()), &keys);
+        let servers = read(
+            dir.path(),
+            &approve_all(dir.path()),
+            &keys,
+            &ProjectSecrets::new(),
+        );
         let names: Vec<&str> = servers.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, ["fetch", "linear", "local", "old"]);
         let fetch = servers[0].spec.as_ref().unwrap();
@@ -530,7 +631,7 @@ mod tests {
     fn approval_covers_the_exact_definition() {
         let keys = ProtectedKeys::default();
         let server = |definition: Value, decisions: &[ServerDecision]| {
-            super::server("fetch".into(), definition, decisions, &keys)
+            super::server("fetch".into(), definition, decisions, &keys, None)
         };
         let definition = json!({ "command": "uvx", "args": ["mcp-server-fetch"] });
         let mut decisions = Vec::new();
@@ -563,6 +664,7 @@ mod tests {
             http("Bearer ${env:TEAM_TOKEN}"),
             &decisions,
             &keys,
+            None,
         );
         decide(&mut decisions, &first, true);
         let same = server(
@@ -570,9 +672,10 @@ mod tests {
             http("Bearer ${env:TEAM_TOKEN}"),
             &decisions,
             &keys,
+            None,
         );
         assert_eq!(same.approval, Approval::Approved);
-        let changed = server("api".into(), http("Bearer ${env:OTHER}"), &decisions, &keys);
+        let changed = server("api".into(), http("Bearer ${env:OTHER}"), &decisions, &keys, None);
         assert_eq!(changed.approval, Approval::Pending);
         assert!(changed.spec.is_err());
     }
@@ -589,6 +692,7 @@ mod tests {
             }}),
             &[],
             &keys,
+            None,
         );
         assert_eq!(http.protected, ["ANTHROPIC_API_KEY"]);
         let details: Vec<(String, bool)> = http
@@ -613,6 +717,7 @@ mod tests {
             json!({ "command": "./server", "args": ["--key", "${AWS_SECRET_ACCESS_KEY}"], "env": { "MODE": "dev", "GH": "${GITHUB_TOKEN}" } }),
             &[],
             &keys,
+            None,
         );
         let details: Vec<String> = stdio.details().into_iter().map(|d| d.text).collect();
         assert_eq!(
@@ -637,6 +742,7 @@ mod tests {
             definition.clone(),
             &decisions,
             &ProtectedKeys::default(),
+            None,
         );
         decide(&mut decisions, &plain, true);
         assert!(decisions[0].secrets.is_empty());
@@ -645,14 +751,14 @@ mod tests {
         // longer covers it, and nothing is expanded until the user approves
         // again with the reference shown.
         let keys = ProtectedKeys::new(["MUON_TEST_PROVIDER_KEY".to_owned()], []);
-        let protected = server("api".into(), definition.clone(), &decisions, &keys);
+        let protected = server("api".into(), definition.clone(), &decisions, &keys, None);
         assert_eq!(protected.protected, ["MUON_TEST_PROVIDER_KEY"]);
         assert_eq!(protected.approval, Approval::Pending);
         assert!(protected.spec.is_err());
         assert!(protected.details()[0].warning);
         decide(&mut decisions, &protected, true);
         assert_eq!(decisions[0].secrets, ["MUON_TEST_PROVIDER_KEY"]);
-        let approved = server("api".into(), definition, &decisions, &keys);
+        let approved = server("api".into(), definition, &decisions, &keys, None);
         assert_eq!(approved.approval, Approval::Approved);
         let ServerTransport::Http { headers, .. } = approved.spec.unwrap().transport else {
             panic!("http");

@@ -33,6 +33,7 @@ import type {
   MarketplaceRating,
   MarketplaceResults,
   MarketplaceSourceSummary,
+  McpServerAdd,
   McpServerStatus,
   MessageMode,
   ModelInfo,
@@ -321,6 +322,13 @@ export const api = {
   /** Approves or denies a server from the project's `.mcp.json`; new threads get an approved server's tools. */
   setMcpServerApproval: (projectId: ProjectId, name: string, approved: boolean) =>
     invoke<void>("set_mcp_server_approval", { projectId, name, approved }),
+  /** Adds an MCP server to the project's `.mcp.json` or to every project; secret values go to `config.json` only. */
+  addMcpServer: (projectId: ProjectId, add: McpServerAdd) => invoke<void>("add_mcp_server", { projectId, add }),
+  /** Answers an agent's `add_mcp_server` call: adds `add` (maybe edited), or cancels with null. */
+  resolveMcpServerProposal: (proposalId: string, add: McpServerAdd | null) =>
+    invoke<void>("resolve_mcp_server_proposal", { proposalId, add }),
+  /** The user-scope `mcpServers` of Claude Code's `~/.claude.json` as written, or null if it has none. */
+  claudeCodeMcpServers: () => invoke<JsonValue | null>("claude_code_mcp_servers"),
   /** The project's own hook files and whether each may run. */
   projectHooks: (projectId: ProjectId) => invoke<ProjectHookFileStatus[]>("project_hooks", { projectId }).then((list) => list.map(normalizeHookFile)),
   /** Approves or denies the hooks in one project file, as written now; applies from each agent's next step. */

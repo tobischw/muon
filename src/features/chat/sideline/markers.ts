@@ -178,6 +178,11 @@ function fieldsOf(item: TranscriptItem, ctx: MarkerContext): Fields | null {
       const detail = waiting ? "Waiting for you" : item.state === "confirmed" ? "Scheduled" : "Cancelled";
       return { kind: "question", title: `Schedule: ${item.proposal.title}`, detail, tone: waiting ? "waiting" : "neutral" };
     }
+    case "mcpServerProposal": {
+      const waiting = item.state === "pending" && ctx.active;
+      const detail = waiting ? "Waiting for you" : item.state === "added" ? "Added" : "Cancelled";
+      return { kind: "question", title: `Add MCP server: ${item.proposal.name}`, detail, tone: waiting ? "waiting" : "neutral" };
+    }
     case "text":
     case "thinking":
     case "notice":

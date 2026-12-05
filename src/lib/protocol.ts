@@ -178,6 +178,10 @@ export type AgentEvent =
   | { type: "scheduleProposed"; proposal: ScheduleProposal }
   /** The user answered a proposal: the thread it created, or null if cancelled. */
   | { type: "scheduleProposalResolved"; proposalId: string; threadId: AgentId | null }
+  /** The agent proposed adding an MCP server (`add_mcp_server`); the user adds it, edits it first, or cancels. */
+  | { type: "mcpServerProposed"; proposal: McpServerProposal }
+  /** The user answered: the name the server was added under, or null if cancelled. */
+  | { type: "mcpServerProposalResolved"; proposalId: string; addedAs: string | null }
   | { type: "finished"; outcome: Outcome };
 
 export interface AgentInfo {
@@ -745,7 +749,9 @@ export type ExtensionSource =
   /** Copied from a folder: a Muon extension, or a converted Claude Code plugin. */
   | { kind: "folder"; path: string }
   /** A linked development folder, reloaded whenever it changes. */
-  | { kind: "dev"; path: string };
+  | { kind: "dev"; path: string }
+  /** Written and kept by Muon: `user.mcp`, the MCP servers the user added for all projects. */
+  | { kind: "managed" };
 
 export type ExtensionStatus = "active" | "disabled" | "error" | "incompatible" | "missing";
 
@@ -1076,6 +1082,30 @@ export interface McpServerDetail {
   text: string;
   /** It sends one of Muon's own credentials (a provider key). */
   warning: boolean;
+}
+
+/** Where an added MCP server goes: the project's `.mcp.json`, or `user.mcp`, the extension every project gets. */
+export type McpScope = "project" | "allProjects";
+
+/**
+ * An MCP server to add. `server` is a Claude Code `.mcp.json` entry; its env and header values may name
+ * secrets as `${secret:NAME}`, whose values are in `secrets` and are saved only in `config.json`.
+ */
+export interface McpServerAdd {
+  name: string;
+  server: JsonValue;
+  scope: McpScope;
+  secrets: Record<string, string>;
+}
+
+/** An agent's `add_mcp_server` call. It never carries secret values; the user types those into the card. */
+export interface McpServerProposal {
+  id: string;
+  name: string;
+  server: JsonValue;
+  scope: McpScope;
+  /** Why the agent wants it, in its words. */
+  reason: string;
 }
 
 export type McpServerState =

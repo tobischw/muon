@@ -1,0 +1,32 @@
+{
+  "$schema": "../../../../docs/schemas/muon-extension.schema.json",
+  "manifestVersion": 1,
+  "id": "muon.mcp-setup",
+  "version": "1.0.0",
+  "engines": {
+    "muon": ">=0.1.0"
+  },
+  "displayName": "MCP setup",
+  "description": "Teaches agents how to find, add and check MCP servers when you ask to connect a service such as Linear, GitHub or a database.",
+  "icon": "lucide:plug",
+  "categories": [
+    "skills",
+    "tools"
+  ],
+  "keywords": [
+    "mcp",
+    "tools",
+    "servers",
+    "integrations"
+  ],
+  "publisher": {
+    "displayName": "Muon"
+  },
+  "license": "MIT",
+  "readme": "README.md",
+  "contributes": {
+    "skills": [
+      "skills/mcp-setup"
+    ]
+  }
+}
