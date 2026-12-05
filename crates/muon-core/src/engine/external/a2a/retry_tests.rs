@@ -39,7 +39,10 @@ impl Agent {
 
     /// Answer on `port` from now on.
     async fn serve_on(&self, port: u16) {
-        let listener = TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+        self.serve_with(TcpListener::bind(("127.0.0.1", port)).await.unwrap());
+    }
+
+    fn serve_with(&self, listener: TcpListener) {
         let agent = self.clone();
         tokio::spawn(async move {
             while let Ok((socket, _)) = listener.accept().await {
@@ -48,10 +51,13 @@ impl Agent {
         });
     }
 
+    /// Listens on a port of its own: binding port 0 and keeping the listener, so a test running
+    /// alongside can't take the port between choosing it and binding it.
     async fn start(answers: Vec<Answer>) -> (Self, Endpoint) {
         let agent = Self::new(answers);
-        let port = free_port();
-        agent.serve_on(port).await;
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        agent.serve_with(listener);
         (agent, endpoint(port))
     }
 

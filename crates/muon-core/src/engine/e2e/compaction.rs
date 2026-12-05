@@ -228,8 +228,7 @@ fn compactions(run: &Run) -> Vec<Option<String>> {
 
 async fn stored_messages(run: &Run) -> Vec<Value> {
     let agent = run.engine.inner.agent(&run.thread).unwrap();
-    let messages = agent.conversation.lock().await.messages.clone();
-    messages
+    agent.conversation.lock().await.messages.clone()
 }
 
 async fn compacts_with_the_fast_model(api: &str) -> Run {
@@ -655,6 +654,5 @@ async fn a_superseded_read_is_cleared_instead_of_summarizing() {
 
 async fn stored_history(run: &Run2, thread: &str) -> Vec<Value> {
     let agent = run.engine.inner.agent(thread).unwrap();
-    let messages = agent.conversation.lock().await.messages.clone();
-    messages
+    agent.conversation.lock().await.messages.clone()
 }
