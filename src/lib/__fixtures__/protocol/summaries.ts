@@ -398,7 +398,8 @@ export const externalAgentSummary = {
     ],
     "notes": [],
     "fetchedAt": 1700000000000,
-    "stale": null
+    "stale": null,
+    "movedEndpoint": null
   }
 } satisfies ExternalAgentSummary;
 
@@ -476,7 +477,8 @@ export const discoveredAgent = {
     ],
     "notes": [],
     "fetchedAt": 1700000000000,
-    "stale": null
+    "stale": null,
+    "movedEndpoint": null
   },
   "existing": null
 } satisfies DiscoveredAgent;

@@ -167,6 +167,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         discover_external_agent,
         add_external_agent,
         refresh_external_agent_card,
+        accept_external_agent_endpoint,
     ]
 }
 
@@ -1377,6 +1378,14 @@ async fn refresh_external_agent_card(engine: State<'_, Engine>, id: String) -> R
         .refresh_external_agent_card(&id)
         .await
         .map_err(ui_error)
+}
+
+#[tauri::command]
+async fn accept_external_agent_endpoint(engine: State<'_, Engine>, id: String) -> Result<()> {
+    off_main(&engine, move |engine| {
+        engine.accept_external_agent_endpoint(&id)
+    })
+    .await
 }
 
 #[tauri::command]

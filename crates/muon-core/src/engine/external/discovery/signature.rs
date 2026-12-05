@@ -15,14 +15,16 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Map, Value};
 
 use crate::extensions::external_agents::host;
+use crate::http_guard;
 use crate::protocol::{CardSignature, SignatureState};
 
 const KEYS_TIMEOUT: Duration = Duration::from_secs(10);
 /// A JWK set larger than this isn't read.
 const MAX_KEYS_BYTES: usize = 64 * 1024;
 
-/// Check the card's signatures: verified when any one checks out.
-pub async fn check(card: &Value, client: &reqwest::Client) -> CardSignature {
+/// Check the card read at `card_url`'s signatures: verified when any one
+/// checks out.
+pub async fn check(card: &Value, card_url: &str) -> CardSignature {
     let Some(signatures) = card["signatures"].as_array().filter(|s| !s.is_empty()) else {
         return CardSignature::default();
     };
@@ -32,7 +34,7 @@ pub async fn check(card: &Value, client: &reqwest::Client) -> CardSignature {
     }
     let mut outcomes = Vec::new();
     for signature in signatures {
-        let outcome = check_one(signature, &payload, client).await;
+        let outcome = check_one(signature, &payload, card_url).await;
         if outcome.state == SignatureState::Verified {
             return outcome;
         }
@@ -43,7 +45,7 @@ pub async fn check(card: &Value, client: &reqwest::Client) -> CardSignature {
     outcomes.swap_remove(0)
 }
 
-async fn check_one(signature: &Value, payload: &Value, client: &reqwest::Client) -> CardSignature {
+async fn check_one(signature: &Value, payload: &Value, card_url: &str) -> CardSignature {
     let unverified = |detail: String| CardSignature {
         state: SignatureState::Unverified,
         detail: Some(detail),
@@ -73,7 +75,7 @@ async fn check_one(signature: &Value, payload: &Value, client: &reqwest::Client)
         return unverified("it names no key URL (jku), and Muon keeps no trusted keys".into());
     };
     let kid = header["kid"].as_str();
-    let key = match fetch_key(client, jku, kid).await {
+    let key = match fetch_key(card_url, jku, kid).await {
         Ok(key) => key,
         Err(e) => return unverified(format!("its key couldn't be fetched: {e}")),
     };
@@ -102,30 +104,22 @@ async fn check_one(signature: &Value, payload: &Value, client: &reqwest::Client)
 }
 
 /// The JWK with `kid` (or the only one) in the set at `jku`.
-async fn fetch_key(
-    client: &reqwest::Client,
-    jku: &str,
-    kid: Option<&str>,
-) -> Result<Value, String> {
-    if !(jku.starts_with("https://")
-        || jku.starts_with("http://localhost")
-        || jku.starts_with("http://127.0.0.1"))
-    {
+async fn fetch_key(card_url: &str, jku: &str, kid: Option<&str>) -> Result<Value, String> {
+    if !is_key_url(jku) {
         return Err("its key URL isn't https".into());
     }
-    let response = client
+    let response = super::client_for(card_url, jku)?
         .get(jku)
         .timeout(KEYS_TIMEOUT)
         .send()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| crate::net::describe(&e))?;
     if !response.status().is_success() {
         return Err(format!("HTTP {}", response.status().as_u16()));
     }
-    let bytes = response.bytes().await.map_err(|e| e.to_string())?;
-    if bytes.len() > MAX_KEYS_BYTES {
-        return Err("the key set is too large".into());
-    }
+    let bytes = http_guard::read_capped(response, MAX_KEYS_BYTES)
+        .await
+        .map_err(|e| format!("the key set: {e}"))?;
     let set: Value =
         serde_json::from_slice(&bytes).map_err(|_| "the key set isn't JSON".to_owned())?;
     let keys = set["keys"].as_array().ok_or("the key set has no keys")?;
@@ -137,6 +131,16 @@ async fn fetch_key(
     found
         .cloned()
         .ok_or_else(|| format!("no key {} in the set", kid.unwrap_or("")))
+}
+
+/// https, or plain http to this computer (for local development), with the
+/// host parsed: `http://localhost.example.com` isn't local.
+fn is_key_url(url: &str) -> bool {
+    match reqwest::Url::parse(url) {
+        Ok(url) if url.scheme() == "https" => true,
+        Ok(url) => url.scheme() == "http" && http_guard::is_loopback_url(&url),
+        Err(_) => false,
+    }
 }
 
 enum Verifier {
@@ -339,6 +343,17 @@ pub(super) mod tests {
                 json!([{ "protected": protected, "signature": URL_SAFE_NO_PAD.encode(signature) }]);
             signed
         }
+    }
+
+    #[test]
+    fn key_urls_are_https_or_this_computer_by_parsed_host() {
+        assert!(is_key_url("https://keys.example.com/jwks.json"));
+        assert!(is_key_url("http://localhost:8080/jwks.json"));
+        assert!(is_key_url("http://127.0.0.1/jwks.json"));
+        assert!(!is_key_url("http://localhost.evil.com/jwks.json"));
+        assert!(!is_key_url("http://127.0.0.1.evil.com/jwks.json"));
+        assert!(!is_key_url("http://keys.example.com/jwks.json"));
+        assert!(!is_key_url("file:///jwks.json"));
     }
 
     #[test]

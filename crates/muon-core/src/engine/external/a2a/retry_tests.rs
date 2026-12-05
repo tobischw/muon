@@ -186,6 +186,7 @@ fn endpoint(port: u16) -> Endpoint {
         streaming: true,
         tenant: None,
         accepts: Vec::new(),
+        public_only: false,
     }
 }
 

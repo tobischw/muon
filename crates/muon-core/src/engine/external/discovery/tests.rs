@@ -207,7 +207,7 @@ async fn finds_the_card_at_the_well_known_path_of_a_base_url() {
     let found = candidates(&server.base).unwrap();
     let record = refresh(&found, &none(), None, None, false).await.unwrap();
     assert_eq!(record.url, server.url(WELL_KNOWN));
-    let endpoint = endpoint_for(&parsed(&record), None).unwrap();
+    let endpoint = endpoint_for(&parsed(&record), None, &record.url).unwrap();
     assert_eq!(endpoint.url, server.url("/a2a"));
     assert_eq!(endpoint.dialect, Dialect::V1);
     assert!(endpoint.streaming);
@@ -224,7 +224,7 @@ async fn finds_the_card_at_the_well_known_path_of_a_base_url() {
     );
     assert_eq!(
         skills_line(&parsed(&record)).as_deref(),
-        Some("skills: Review (Reviews code), e.g. \"Review the cart\"")
+        Some("skills, from its card: \"Review (Reviews code), e.g. 'Review the cart'\"")
     );
 }
 
@@ -251,7 +251,7 @@ async fn reads_a_direct_card_url_and_falls_back_to_the_legacy_path() {
     );
     let record = refresh(&found, &none(), None, None, false).await.unwrap();
     assert_eq!(record.url, server.url(LEGACY_WELL_KNOWN));
-    let endpoint = endpoint_for(&parsed(&record), None).unwrap();
+    let endpoint = endpoint_for(&parsed(&record), None, &record.url).unwrap();
     assert_eq!(
         (endpoint.dialect, endpoint.streaming),
         (Dialect::V03, false)
@@ -288,7 +288,7 @@ async fn sends_message_without_streaming_when_the_card_says_so() {
             "artifacts": [{ "artifactId": "a", "parts": [{ "text": "Looks good." }] }] } }),
         )
     });
-    let endpoint = endpoint_for(&card::parse(&card).0.unwrap(), None).unwrap();
+    let endpoint = endpoint_for(&card::parse(&card).0.unwrap(), None, &server.base).unwrap();
     let (reply, learned) = ask(&endpoint).await;
     assert_eq!(reply.text, "Looks good.");
     assert!(learned.is_none());
@@ -308,7 +308,12 @@ async fn asks_again_without_streaming_when_the_agent_refuses_to_stream() {
             json!({ "message": { "messageId": "m", "role": "ROLE_AGENT", "parts": [{ "text": "Hi." }] } }),
         ),
     });
-    let endpoint = endpoint_for(&card::parse(&v1_card(&server.base)).0.unwrap(), None).unwrap();
+    let endpoint = endpoint_for(
+        &card::parse(&v1_card(&server.base)).0.unwrap(),
+        None,
+        &server.base,
+    )
+    .unwrap();
     let (reply, learned) = ask(&endpoint).await;
     assert_eq!(reply.status, ExternalReplyStatus::Done);
     assert_eq!(reply.text, "Hi.");

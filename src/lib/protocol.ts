@@ -1522,6 +1522,8 @@ export interface AgentCardInfo {
   fetchedAt: number;
   /** Why this is an older copy: the last read failed (e.g. offline). */
   stale: string | null;
+  /** The endpoint the card now names, when it moved off the origin the user agreed to; Muon sends nothing there until the user accepts it. */
+  movedEndpoint: string | null;
 }
 
 export interface AgentProviderInfo {

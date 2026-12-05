@@ -5,6 +5,7 @@
 mod a2a;
 mod auth;
 mod discovery;
+mod fence;
 mod files;
 mod mentions;
 mod paths;
@@ -599,7 +600,8 @@ impl Inner {
             url: base_url,
             ..endpoint.clone()
         };
-        self.external.remember(&agent.id, (!failed).then_some(remembered));
+        self.external
+            .remember(&agent.id, (!failed).then_some(remembered));
         if reply.status == ExternalReplyStatus::Cancelled
             && let Some(task) = reply.task_id.clone()
         {
@@ -923,13 +925,10 @@ impl Answer {
         )
     }
 
+    /// What the thread's agent reads: the reply fenced as third-party data
+    /// (see [`fence`]), then Muon's own notes on the files.
     fn note(&self, agent: &ExternalAgentSpec) -> String {
-        let mut note = format!(
-            "[{}, external agent at {}]: {}",
-            agent.name,
-            agent.source(),
-            self.text.trim()
-        );
+        let mut note = fence::fence(&agent.name, &agent.source(), self.text.trim());
         if !self.sent.is_empty() {
             let paths: Vec<&str> = self.sent.iter().map(|f| f.path.as_str()).collect();
             note.push_str(&format!(

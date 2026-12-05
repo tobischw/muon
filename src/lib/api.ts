@@ -400,6 +400,8 @@ export const api = {
   addExternalAgent: (cardUrl: string, id: string, name: string) => invoke<string>("add_external_agent", { cardUrl, id, name }),
   /** Reads an agent's card again now, whatever its caching headers say. */
   refreshExternalAgentCard: (id: string) => invoke<void>("refresh_external_agent_card", { id }),
+  /** Use the endpoint the agent's card moved to (`AgentCardInfo.movedEndpoint`). */
+  acceptExternalAgentEndpoint: (id: string) => invoke<void>("accept_external_agent_endpoint", { id }),
   /** Answers a file request; `glob` replaces the suggested one for `allowAlways`. */
   resolveExternalFiles: (requestId: string, decision: FileShareDecision, glob: string | null = null) =>
     invoke<void>("resolve_external_files", { requestId, decision, glob }),

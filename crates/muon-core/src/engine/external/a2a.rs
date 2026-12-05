@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+use crate::http_guard;
 use crate::net::{self, Retries, RetryPolicy};
 use crate::protocol::ExternalReplyStatus;
 use crate::provider::sse::SseDecoder;
@@ -35,9 +36,30 @@ const UNSUPPORTED_OPERATION: i64 = -32004;
 /// `VersionNotSupportedError` (1.0): the agent doesn't speak the `A2A-Version` sent.
 const VERSION_NOT_SUPPORTED: i64 = -32009;
 
+/// The most of one reply read off the wire, files included, so an agent
+/// can't fill memory with an endless stream.
+const MAX_REPLY_BYTES: usize = 32 * 1024 * 1024;
+/// The most of a task or extended card read in one response.
+const MAX_RESULT_BYTES: usize = 4 * 1024 * 1024;
+
+/// For URLs the user or an extension gave: they may be on this computer.
+/// Redirects stay on their origin, so credentials never follow to another.
 pub(super) fn client() -> &'static reqwest::Client {
     static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
-        reqwest::Client::builder()
+        http_guard::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .build()
+            .expect("HTTP client configuration is valid")
+    });
+    &HTTP
+}
+
+/// For URLs only an Agent Card gave, on another host than the card's: it
+/// reaches public addresses only, so a card can't point Muon at this
+/// computer, the local network or a cloud metadata service.
+pub(super) fn public_client() -> &'static reqwest::Client {
+    static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
+        http_guard::public_builder()
             .connect_timeout(CONNECT_TIMEOUT)
             .build()
             .expect("HTTP client configuration is valid")
@@ -99,6 +121,17 @@ pub struct Endpoint {
     pub tenant: Option<String>,
     /// The media types its card accepts; empty when it doesn't say.
     pub accepts: Vec<String>,
+    /// Only its card named it, on another host: see [`public_client`].
+    pub public_only: bool,
+}
+
+impl Endpoint {
+    fn client(&self) -> &'static reqwest::Client {
+        match self.public_only {
+            true => public_client(),
+            false => client(),
+        }
+    }
 }
 
 /// The agent's extended card (`GetExtendedAgentCard`), for a client that
@@ -119,7 +152,8 @@ pub async fn extended_card(
             other => format!("{other:?}"),
         });
     }
-    let envelope: Value = response.json().await.map_err(|e| e.to_string())?;
+    let body = http_guard::read_capped(response, MAX_RESULT_BYTES).await?;
+    let envelope: Value = serde_json::from_slice(&body).map_err(|e| e.to_string())?;
     match rpc_result(&envelope) {
         Ok(card) if card.is_object() => Ok(card),
         Ok(_) => Err("it answered without a card".into()),
@@ -272,7 +306,8 @@ fn post(
     body: &Value,
     stream: bool,
 ) -> reqwest::RequestBuilder {
-    let mut request = client()
+    let mut request = endpoint
+        .client()
         .post(&endpoint.url)
         .header("A2A-Version", endpoint.dialect.header())
         .header(
@@ -389,6 +424,7 @@ impl Call<'_> {
         let mut bytes = response.bytes_stream();
         let mut decoder = SseDecoder::default();
         let mut body = Vec::new();
+        let mut read = 0;
         loop {
             let idle = (Instant::now() + IDLE_TIMEOUT).min(self.deadline);
             let chunk = tokio::select! {
@@ -400,11 +436,18 @@ impl Call<'_> {
             let chunk = chunk.map_err(|e| {
                 tracing::info!(
                     "the reply from {} broke off: {}",
-                    self.endpoint.url,
+                    http_guard::loggable(&self.endpoint.url),
                     net::describe(&e)
                 );
                 Failure::Dropped
             })?;
+            read += chunk.len();
+            if read > MAX_REPLY_BYTES {
+                let limit = MAX_REPLY_BYTES >> 20;
+                return Err(Failure::Message(format!(
+                    "the reply is larger than {limit} MB"
+                )));
+            }
             if !is_stream {
                 body.extend_from_slice(&chunk);
                 continue;
@@ -468,8 +511,10 @@ impl Call<'_> {
         let body = rpc(self.endpoint, Method::GetTask, json!({ "id": task }));
         let result = async {
             let response = self.open(&body, false).await?;
+            let read = http_guard::read_capped(response, MAX_RESULT_BYTES);
             let envelope = tokio::select! {
-                envelope = response.json::<Value>() => envelope.map_err(|_| Failure::Dropped)?,
+                body = read => serde_json::from_slice::<Value>(&body.map_err(|_| Failure::Dropped)?)
+                    .map_err(|_| Failure::Dropped)?,
                 _ = tokio::time::sleep_until(self.deadline) => return Err(Failure::TimedOut),
                 _ = self.cancel.cancelled() => return Err(Failure::Cancelled),
             };
@@ -500,7 +545,7 @@ impl Call<'_> {
         }
         tracing::info!(
             "retrying {} in {:?} after {failure:?}",
-            self.endpoint.url,
+            http_guard::loggable(&self.endpoint.url),
             wait.delay
         );
         if !net::wait(wait.delay, self.cancel).await {

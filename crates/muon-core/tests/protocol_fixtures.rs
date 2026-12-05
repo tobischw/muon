@@ -1192,5 +1192,6 @@ fn agent_card_info() -> AgentCardInfo {
         notes: vec![],
         fetched_at: 1_700_000_000_000,
         stale: None,
+        moved_endpoint: None,
     }
 }

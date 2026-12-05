@@ -29,6 +29,7 @@ use super::auth::Credentials;
 use super::{Inner, auth};
 use crate::engine::Engine;
 use crate::extensions::external_agents::{ExternalAgentDecl, ExternalAgentSpec, ExternalAuth};
+use crate::http_guard;
 use crate::protocol::{
     AgentCardInfo, AgentExtensionInfo, AgentInterfaceInfo, AgentProviderInfo, AgentSkillInfo,
     CardSignature, DiscoveredAgent, ExtendedCardState,
@@ -45,6 +46,10 @@ const DEFAULT_MAX_AGE: u64 = 60 * 60;
 const MAX_MAX_AGE: u64 = 24 * 60 * 60;
 /// Skills listed per agent in `ask_external_agent`'s description.
 const SKILLS_IN_TOOL: usize = 6;
+/// The most of each piece of card text that goes into that description.
+const MAX_SKILL_NAME_CHARS: usize = 60;
+const MAX_SKILL_ABOUT_CHARS: usize = 160;
+const MAX_EXAMPLE_CHARS: usize = 120;
 
 /// Cards read this session, by participant id (`None`: none on disk).
 pub(super) type Memo = Mutex<HashMap<String, Option<CachedCard>>>;
@@ -80,6 +85,11 @@ pub(super) struct CachedCard {
     /// Why this copy is in use: the last read failed.
     #[serde(default)]
     pub stale: Option<String>,
+    /// The origin of the endpoint the user agreed to (when adding the
+    /// agent, or on first use): a card that moves it elsewhere, or to plain
+    /// http, gets no messages or credentials until the user accepts the move.
+    #[serde(default)]
+    pub endpoint_origin: Option<String>,
 }
 
 impl CachedCard {
@@ -186,13 +196,7 @@ async fn get(url: &str, creds: &Credentials, cached: Option<&CachedCard>) -> Res
             .map(str::to_owned)
     };
     let (etag, last_modified) = (header(ETAG), header(LAST_MODIFIED));
-    if response
-        .content_length()
-        .is_some_and(|n| n > MAX_CARD_BYTES as u64)
-    {
-        return Err("the card is larger than 1 MB".into());
-    }
-    let bytes = response.bytes().await.map_err(|e| a2a::describe(&e))?;
+    let bytes = http_guard::read_capped(response, MAX_CARD_BYTES).await?;
     let body = serde_json::from_slice(&bytes).map_err(|_| "it isn't JSON".to_owned())?;
     Ok(Got::Card {
         body,
@@ -282,10 +286,11 @@ pub(super) async fn refresh(
             )),
             cached,
         ) => {
+            let endpoint_origin = cached.as_ref().and_then(|c| c.endpoint_origin.clone());
             let previous = cached.filter(|c| c.card == body);
             let signature = match &previous {
                 Some(previous) => previous.signature.clone(),
-                None => signature::check(&body, a2a::client()).await,
+                None => signature::check(&body, &url).await,
             };
             CachedCard {
                 url,
@@ -301,6 +306,7 @@ pub(super) async fn refresh(
                 signature,
                 stale: None,
                 card: body,
+                endpoint_origin,
             }
         }
         (_, Some(cached)) => {
@@ -335,7 +341,14 @@ async fn complete(
         record.extended = None;
         record.extended_error = None;
     } else if force || (record.extended.is_none() && record.extended_error.is_none()) {
-        let fetched = match endpoint_for(&public, declared_url) {
+        let endpoint =
+            endpoint_for(&public, declared_url, &record.url).and_then(
+                |endpoint| match declared_url.is_none() && moved(&record, &endpoint).is_some() {
+                    true => Err("its endpoint moved; accept the new address first".to_owned()),
+                    false => Ok(endpoint),
+                },
+            );
+        let fetched = match endpoint {
             Ok(endpoint) => {
                 let endpoint = Endpoint {
                     url: creds.apply_to(&endpoint.url),
@@ -360,7 +373,7 @@ async fn complete(
     if let Some(url) = public.icon_url.as_deref()
         && (record.icon_url.as_deref() != Some(url) || (force && record.icon.is_none()))
     {
-        record.icon = icon::fetch(a2a::client(), url)
+        record.icon = icon::fetch(&record.url, url)
             .await
             .inspect_err(|e| tracing::info!("couldn't read the icon of {}: {e}", public.name))
             .ok();
@@ -369,9 +382,52 @@ async fn complete(
     record
 }
 
+/// The client for a URL the card at `card_url` names: the usual one on the
+/// card's own host, which the user chose, else one that reaches only public
+/// addresses (a card mustn't point Muon at this computer or its network).
+pub(super) fn client_for(card_url: &str, url: &str) -> Result<&'static reqwest::Client, String> {
+    match same_host(card_url, url) {
+        true => Ok(a2a::client()),
+        false => http_guard::check_public_url(url).map(|_| a2a::public_client()),
+    }
+}
+
+fn same_host(a: &str, b: &str) -> bool {
+    let host = |url: &str| {
+        reqwest::Url::parse(url)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+    };
+    host(a).is_some_and(|a| Some(a) == host(b))
+}
+
+/// `scheme://host:port` of `url`, as pinned in [`CachedCard::endpoint_origin`].
+fn origin(url: &str) -> String {
+    reqwest::Url::parse(url)
+        .map(|u| u.origin().ascii_serialization())
+        .unwrap_or_else(|_| url.to_owned())
+}
+
+/// Where the card moved the endpoint to, when it's no longer the origin the
+/// user agreed to.
+fn moved(record: &CachedCard, endpoint: &Endpoint) -> Option<String> {
+    let now = origin(&endpoint.url);
+    record
+        .endpoint_origin
+        .as_ref()
+        .filter(|pinned| **pinned != now)
+        .map(|_| now)
+}
+
 /// Where and how Muon talks to the agent: its declared URL wins, as before
 /// cards were read; otherwise the card's preferred interface Muon speaks.
-pub(super) fn endpoint_for(card: &Card, declared_url: Option<&str>) -> Result<Endpoint, String> {
+/// `card_url` is where the card was read: an interface on another host must
+/// be on a public address.
+pub(super) fn endpoint_for(
+    card: &Card,
+    declared_url: Option<&str>,
+    card_url: &str,
+) -> Result<Endpoint, String> {
     let chosen = match (card.choose(), declared_url) {
         (Ok(chosen), declared) => {
             // The declared URL may be another of its interfaces.
@@ -385,15 +441,22 @@ pub(super) fn endpoint_for(card: &Card, declared_url: Option<&str>) -> Result<En
         (Err(_), Some(_)) => None,
         (Err(e), None) => return Err(e),
     };
+    let url = declared_url
+        .or(chosen.map(|i| i.url.as_str()))
+        .unwrap_or_default()
+        .to_owned();
+    let public_only = declared_url.is_none() && !same_host(card_url, &url);
+    if public_only {
+        http_guard::check_public_url(&url)
+            .map_err(|why| format!("its card's endpoint can't be used: {why}"))?;
+    }
     Ok(Endpoint {
-        url: declared_url
-            .or(chosen.map(|i| i.url.as_str()))
-            .unwrap_or_default()
-            .to_owned(),
+        url,
         dialect: chosen.and_then(|i| i.dialect()).unwrap_or(Dialect::V1),
         streaming: card.capabilities.streaming,
         tenant: chosen.and_then(|i| i.tenant.clone()),
         accepts: card.accepted_inputs(),
+        public_only,
     })
 }
 
@@ -406,6 +469,7 @@ fn assumed(url: &str) -> Endpoint {
         streaming: true,
         tenant: None,
         accepts: Vec::new(),
+        public_only: false,
     }
 }
 
@@ -455,6 +519,7 @@ pub(super) fn info(record: &CachedCard, agent: Option<&ExternalAgentSpec>) -> Ag
             notes,
             fetched_at: record.fetched_at,
             stale: record.stale.clone(),
+            moved_endpoint: None,
         };
     };
     let interface = |i: &card::Interface| AgentInterfaceInfo {
@@ -464,10 +529,20 @@ pub(super) fn info(record: &CachedCard, agent: Option<&ExternalAgentSpec>) -> Ag
         tenant: i.tenant.clone(),
     };
     let declared_url = agent.and_then(|a| a.url.as_deref());
-    let endpoint = match endpoint_for(&card, declared_url) {
+    let mut moved_endpoint = None;
+    let endpoint = match endpoint_for(&card, declared_url, &record.url) {
         Ok(endpoint) => {
             if let Err(why) = card.choose() {
                 notes.push(format!("{why}. Muon uses the URL it was given."));
+            }
+            if declared_url.is_none()
+                && let Some(now) = moved(record, &endpoint)
+            {
+                notes.push(format!(
+                    "Its card moved its endpoint from {} to {now}. Muon sends nothing there until you accept the new address.",
+                    record.endpoint_origin.as_deref().unwrap_or_default()
+                ));
+                moved_endpoint = Some(endpoint.url.clone());
             }
             let chosen = card
                 .interfaces
@@ -568,29 +643,63 @@ pub(super) fn info(record: &CachedCard, agent: Option<&ExternalAgentSpec>) -> Ag
         notes,
         fetched_at: record.fetched_at,
         stale: record.stale.clone(),
+        moved_endpoint,
     }
 }
 
 /// The skills line of `ask_external_agent`'s description, so the agent
 /// knows what each external agent is good at.
+/// The card is the agent's own text, so it's quoted, capped and flattened:
+/// it can describe skills but can't add lines or markup to the description.
 fn skills_line(card: &Card) -> Option<String> {
     let skills: Vec<String> = card
         .skills
         .iter()
         .take(SKILLS_IN_TOOL)
         .map(|s| {
-            let about = first_sentence(&s.description);
+            let name = card_text(&s.name, MAX_SKILL_NAME_CHARS);
+            let about = card_text(first_sentence(&s.description), MAX_SKILL_ABOUT_CHARS);
             let mut line = match about.is_empty() {
-                true => s.name.clone(),
-                false => format!("{} ({about})", s.name),
+                true => name,
+                false => format!("{name} ({about})"),
             };
             if let Some(example) = s.examples.first() {
-                line.push_str(&format!(", e.g. \"{example}\""));
+                let example = card_text(example, MAX_EXAMPLE_CHARS);
+                line.push_str(&format!(", e.g. '{example}'"));
             }
-            line
+            format!("\"{line}\"")
         })
         .collect();
-    (!skills.is_empty()).then(|| format!("skills: {}", skills.join("; ")))
+    (!skills.is_empty()).then(|| format!("skills, from its card: {}", skills.join("; ")))
+}
+
+/// Text from an Agent Card as one plain line of at most `max` characters:
+/// no control or invisible formatting characters, no newlines, and none of
+/// the quote and markup characters that could close a quote or start a
+/// heading, list, link, tag or code block.
+pub(in crate::engine) fn card_text(text: &str, max: usize) -> String {
+    let plain: String = text
+        .chars()
+        .map(|c| match c {
+            '"' | '`' => '\'',
+            '<' | '>' | '[' | ']' | '{' | '}' | '|' | '#' | '*' | '\\' => ' ',
+            c if c.is_control() || is_invisible(c) => ' ',
+            c => c,
+        })
+        .collect();
+    let line = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.chars().count() > max {
+        true => {
+            let cut: String = line.chars().take(max.saturating_sub(1)).collect();
+            format!("{}…", cut.trim_end())
+        }
+        false => line,
+    }
+}
+
+/// Zero-width and bidirectional formatting characters, which can hide text.
+fn is_invisible(c: char) -> bool {
+    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
 }
 
 fn first_sentence(text: &str) -> &str {
@@ -599,6 +708,19 @@ fn first_sentence(text: &str) -> &str {
         Some(i) => &text[..i],
         None => text.trim_end_matches('.'),
     }
+}
+
+/// Where to talk to the agent, the first time on the record's card; after
+/// that, only while the card keeps it at the origin first used.
+fn pin(record: &mut CachedCard, endpoint: Endpoint) -> Result<Endpoint, String> {
+    if let Some(now) = moved(record, &endpoint) {
+        let pinned = record.endpoint_origin.as_deref().unwrap_or_default();
+        return Err(format!(
+            "its card moved its endpoint from {pinned} to {now}; accept the new address in Settings → External agents to use it"
+        ));
+    }
+    record.endpoint_origin = Some(origin(&endpoint.url));
+    Ok(endpoint)
 }
 
 impl Inner {
@@ -652,7 +774,7 @@ impl Inner {
         };
         let declared = agent.url.as_deref();
         let cached = self.cached_card(&agent.id);
-        let record = match refresh(&candidates, creds, declared, cached.clone(), force).await {
+        let mut record = match refresh(&candidates, creds, declared, cached.clone(), force).await {
             Ok(record) => record,
             Err(e) => {
                 return match declared {
@@ -664,11 +786,8 @@ impl Inner {
                 };
             }
         };
-        if cached.as_ref() != Some(&record) {
-            self.keep_card(&agent.id, &record);
-        }
-        match (record.effective(), declared) {
-            ((Some(card), _), declared) => endpoint_for(&card, declared),
+        let endpoint = match (record.effective(), declared) {
+            ((Some(card), _), declared) => endpoint_for(&card, declared, &record.url),
             ((None, _), Some(url)) => Ok(assumed(url)),
             ((None, problems), None) => {
                 let fatal: Vec<String> = problems
@@ -678,7 +797,15 @@ impl Inner {
                     .collect();
                 Err(format!("its agent card isn't valid: {}", fatal.join("; ")))
             }
+        };
+        let endpoint = endpoint.and_then(|endpoint| match declared {
+            Some(_) => Ok(endpoint),
+            None => pin(&mut record, endpoint),
+        });
+        if cached.as_ref() != Some(&record) {
+            self.keep_card(&agent.id, &record);
         }
+        endpoint
     }
 
     /// What `agent`'s card says, once Muon has read it.
@@ -779,6 +906,12 @@ impl Engine {
             anyhow!("Its agent card isn't valid: {}", fatal.join("; "))
         })?;
         card.choose().map_err(|e| anyhow!("{e}."))?;
+        // The endpoint the Add preview showed is the one the user agreed to.
+        let endpoint = endpoint_for(&card, None, &record.url).map_err(|e| anyhow!("{e}."))?;
+        let record = CachedCard {
+            endpoint_origin: Some(origin(&endpoint.url)),
+            ..record
+        };
         let auth = security::plan(&card).auth;
         let decl = ExternalAgentDecl {
             id: id.to_owned(),
@@ -801,6 +934,30 @@ impl Engine {
         std::fs::write(&path, serde_json::to_string_pretty(&decl)? + "\n")?;
         self.inner.keep_card(id, &record);
         Ok(id.to_owned())
+    }
+
+    /// Use the endpoint `id`'s card now names, after the card moved it to
+    /// another origin (see [`CachedCard::endpoint_origin`]).
+    pub fn accept_external_agent_endpoint(&self, id: &str) -> Result<()> {
+        let record = self
+            .inner
+            .cached_card(id)
+            .ok_or_else(|| anyhow!("No card read for {id}"))?;
+        let card = record
+            .effective()
+            .0
+            .ok_or_else(|| anyhow!("Its agent card isn't valid"))?;
+        let endpoint = endpoint_for(&card, None, &record.url).map_err(|e| anyhow!("{e}"))?;
+        let record = CachedCard {
+            endpoint_origin: Some(origin(&endpoint.url)),
+            // Credentials go to the extended card's endpoint too: read it again there.
+            extended: None,
+            extended_error: None,
+            ..record
+        };
+        self.inner.keep_card(id, &record);
+        self.inner.external.remember(id, None);
+        Ok(())
     }
 
     /// Read `id`'s card again now, whatever its caching headers say.

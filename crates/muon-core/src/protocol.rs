@@ -2887,6 +2887,10 @@ pub struct AgentCardInfo {
     pub fetched_at: u64,
     /// Why this is an older copy: the last read failed (e.g. offline).
     pub stale: Option<String>,
+    /// The endpoint the card now names, when it moved off the origin the
+    /// user agreed to; Muon sends nothing there until the user accepts it.
+    #[serde(default)]
+    pub moved_endpoint: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

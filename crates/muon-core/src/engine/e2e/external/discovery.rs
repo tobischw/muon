@@ -133,6 +133,86 @@ async fn adds_an_agent_from_its_base_url_with_the_credential_its_card_asks_for()
     assert_eq!(found_again.existing.as_deref(), Some("river"));
 }
 
+/// Serves a card without auth whose endpoint is wherever `endpoint` says,
+/// fresh on every read.
+async fn moving_card_server(endpoint: Arc<Mutex<String>>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let mut buffer = Vec::new();
+            let mut chunk = [0u8; 4096];
+            while !buffer.windows(4).any(|w| w == b"\r\n\r\n") {
+                match socket.read(&mut chunk).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => buffer.extend_from_slice(&chunk[..n]),
+                }
+            }
+            let mut body = card(&endpoint.lock().unwrap());
+            body.as_object_mut().unwrap().remove("securityRequirements");
+            let body = body.to_string();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = socket.write_all(response.as_bytes()).await;
+        }
+    });
+    base
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_card_that_moves_the_endpoint_needs_the_users_ok() {
+    let home = tempfile::tempdir().unwrap();
+    let engine = Engine::open(
+        home.path().to_path_buf(),
+        bundled_extensions(),
+        Arc::new(Sink::default()),
+    )
+    .unwrap();
+    let endpoint = Arc::new(Mutex::new(String::new()));
+    let base = moving_card_server(endpoint.clone()).await;
+    *endpoint.lock().unwrap() = base.clone();
+    let found = engine.discover_external_agent(&base).await.unwrap();
+    engine
+        .add_external_agent(&found.card.card_url, "river", "River")
+        .await
+        .unwrap();
+    engine.refresh_external_agent_card("river").await.unwrap();
+    let card = |engine: &Engine| {
+        let river = engine
+            .external_agents(None)
+            .into_iter()
+            .find(|a| a.id == "river");
+        river.unwrap().card.unwrap()
+    };
+    assert_eq!(card(&engine).moved_endpoint, None);
+
+    // The card now points somewhere else: nothing goes there until accepted.
+    let elsewhere = "http://127.0.0.1:9".to_owned();
+    *endpoint.lock().unwrap() = elsewhere.clone();
+    let refused = engine
+        .refresh_external_agent_card("river")
+        .await
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("moved its endpoint"),
+        "{refused}"
+    );
+    let moved = card(&engine);
+    assert_eq!(moved.moved_endpoint, Some(format!("{elsewhere}/a2a")));
+    assert!(
+        moved
+            .notes
+            .iter()
+            .any(|n| n.contains("Muon sends nothing there"))
+    );
+
+    engine.accept_external_agent_endpoint("river").unwrap();
+    assert_eq!(card(&engine).moved_endpoint, None);
+    engine.refresh_external_agent_card("river").await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn files_its_card_doesnt_accept_stay_behind() {
     let (engine, sink, _model, _received, thread, _dirs) = setup(false).await;

@@ -14,6 +14,7 @@ use super::event_stream::EventStreamDecoder;
 use super::sse::{SseDecoder, SseMessage};
 use super::{ListedModel, ModelResponse, ProviderError, StreamEvent};
 use super::{aws, limits};
+use crate::http_guard;
 use crate::net::{self, Failure, Retries, RetryPolicy};
 use crate::protocol::now_ms;
 
@@ -23,6 +24,10 @@ const FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(300);
 /// Give up if the stream goes silent this long between chunks (the APIs send
 /// keep-alives). Neither limit caps a long reply's total time.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+/// How long an error response's body may take, and how much of it is read:
+/// it only feeds the error message.
+const ERROR_BODY_TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
 /// Error types (Anthropic, OpenAI) and statuses (Gemini) that mean the
 /// request itself is wrong or not allowed: sending it again gets the same answer.
 const FATAL_ERROR_TYPES: &[&str] = &[
@@ -44,12 +49,24 @@ const REGION_PLACEHOLDER: &str = "{region}";
 
 fn client() -> &'static reqwest::Client {
     static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
-        reqwest::Client::builder()
+        // Same-origin redirects only: a key header must never follow a
+        // redirect to another host.
+        http_guard::builder()
             .connect_timeout(Duration::from_secs(30))
             .build()
             .expect("HTTP client configuration is valid")
     });
     &HTTP
+}
+
+/// An error response's body, for its message: what arrives within
+/// [`ERROR_BODY_TIMEOUT`], up to [`MAX_ERROR_BODY_BYTES`].
+async fn error_body(response: reqwest::Response) -> String {
+    let read = http_guard::read_capped(response, MAX_ERROR_BODY_BYTES);
+    match tokio::time::timeout(ERROR_BODY_TIMEOUT, read).await {
+        Ok(Ok(bytes)) => String::from_utf8_lossy(&bytes).into_owned(),
+        _ => String::new(),
+    }
 }
 
 /// A provider definition bound to its credentials and the models it offers.
@@ -124,6 +141,12 @@ impl Endpoint {
         let mut builder = client().request(method, url);
         if let Some(auth) = &self.def.auth {
             match (&self.key, &self.aws) {
+                (Some(_), _) if http_guard::is_plain_http_off_loopback(url) => {
+                    return Err(ProviderError::Api(format!(
+                        "{}: Muon sends API keys only over https (or plain http to this computer). Use an https baseUrl.",
+                        self.def.name
+                    )));
+                }
                 (Some(key), _) => {
                     builder = builder.header(&auth.header, format!("{}{key}", auth.prefix));
                 }
@@ -308,7 +331,7 @@ impl Endpoint {
         let status = response.status();
         if !status.is_success() {
             let retry_after = retry_after(&response);
-            let text = response.text().await.unwrap_or_default();
+            let text = error_body(response).await;
             return Err(self.status_failed(status.as_u16(), &text, retry_after));
         }
 
@@ -600,6 +623,41 @@ mod tests {
             let retried = is_retried(&classify(passing.into(), true));
             assert_eq!(retried, Some((Failure::Transient, None, true)), "{passing}");
         }
+    }
+
+    #[test]
+    fn keys_go_over_https_or_to_this_computer_only() {
+        let def = super::super::definition::parse(
+            r#"{"id":"x","name":"X","api":"anthropic-messages","baseUrl":"http://localhost:1","auth":{"header":"x-api-key"}}"#,
+        )
+        .unwrap();
+        let keyed = Endpoint::new(Arc::new(def), Some("sk".into()), None, Arc::default());
+        assert!(
+            keyed
+                .request_url(Method::POST, "http://10.0.0.5:8080/v1")
+                .is_err()
+        );
+        assert!(
+            keyed
+                .request_url(Method::POST, "http://localhost.evil.com/v1")
+                .is_err()
+        );
+        assert!(
+            keyed
+                .request_url(Method::POST, "http://localhost:8080/v1")
+                .is_ok()
+        );
+        assert!(
+            keyed
+                .request_url(Method::POST, "https://api.example.com/v1")
+                .is_ok()
+        );
+        // Without a key, a plain-http server on the network is fine.
+        assert!(
+            endpoint()
+                .request_url(Method::POST, "http://10.0.0.5:8080/v1")
+                .is_ok()
+        );
     }
 
     #[test]

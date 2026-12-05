@@ -8,8 +8,9 @@ import { reloadExternalAgents } from "./store";
 const LINK = "shrink-0 underline-offset-2 hover:text-foreground hover:underline";
 
 /**
- * An agent's Agent Card in Settings: one summary line and what needs attention, with the skills,
- * endpoint and spec problems behind "Details", and "Refresh card".
+ * An agent's Agent Card in Settings: one summary line and what needs attention (with "Use new
+ * address" when its card moved the endpoint), the skills, endpoint and spec problems behind
+ * "Details", and "Refresh card".
  */
 export function AgentCardDetails({ agent }: { agent: ExternalAgentSummary }) {
   const [open, setOpen] = useState(false);
@@ -24,6 +25,15 @@ export function AgentCardDetails({ agent }: { agent: ExternalAgentSummary }) {
       toast.error("Couldn't refresh the card", { description: String(err) });
     } finally {
       setRefreshing(false);
+      reloadExternalAgents();
+    }
+  };
+  const acceptMove = async () => {
+    try {
+      await api.acceptExternalAgentEndpoint(agent.id);
+    } catch (err) {
+      toast.error("Couldn't switch to the new address", { description: String(err) });
+    } finally {
       reloadExternalAgents();
     }
   };
@@ -54,6 +64,16 @@ export function AgentCardDetails({ agent }: { agent: ExternalAgentSummary }) {
           {note}
         </p>
       ))}
+      {card.movedEndpoint && (
+        <p className="flex min-w-0 items-baseline gap-2">
+          <span className="selectable min-w-0 truncate font-mono" title={card.movedEndpoint}>
+            {card.movedEndpoint}
+          </span>
+          <button type="button" onClick={() => void acceptMove()} className={LINK}>
+            Use new address
+          </button>
+        </p>
+      )}
       {open && <CardBody card={card} />}
     </div>
   );

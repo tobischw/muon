@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use ignore::WalkBuilder;
+use ignore::gitignore::Gitignore;
 
 use super::a2a::{InFile, OutFile};
 use super::share;
@@ -30,6 +31,8 @@ const RECEIVED_FOLDER: &str = "external";
 
 /// The reason for a requested path that matched no file.
 pub const NO_MATCH: &str = "no such file";
+/// The reason for a path `.gitignore` leaves out.
+const IGNORED: &str = "ignored by .gitignore";
 
 /// A file that may be sent: worktree-relative (or `artifact:`) path and contents.
 #[derive(Debug, Clone)]
@@ -76,7 +79,8 @@ impl Found {
 
 /// Files that are almost never meant to leave the machine: the guardrails
 /// extension's protected files (`muon.guardrails/hooks/guard.mjs`), other key
-/// and credential files, and its `extraProtectedPaths` setting.
+/// and credential files, and its `extraProtectedPaths` setting. Matched
+/// ignoring case, as macOS's file system does: `.ENV` is `.env`.
 pub struct Secrets {
     extra_paths: GlobSet,
     extra_names: GlobSet,
@@ -88,7 +92,11 @@ impl Secrets {
     pub fn new(extra: &str) -> Self {
         let (mut paths, mut names) = (GlobSetBuilder::new(), GlobSetBuilder::new());
         for line in extra.lines().map(str::trim).filter(|l| !l.is_empty()) {
-            let Ok(glob) = GlobBuilder::new(line).literal_separator(true).build() else {
+            let glob = GlobBuilder::new(line)
+                .literal_separator(true)
+                .case_insensitive(true)
+                .build();
+            let Ok(glob) = glob else {
                 continue;
             };
             if line.contains('/') {
@@ -105,6 +113,7 @@ impl Secrets {
 
     pub fn matches(&self, path: &str) -> bool {
         let path = path.strip_prefix(ARTIFACT_PREFIX).unwrap_or(path);
+        let path = &path.to_lowercase();
         let name = path.rsplit('/').next().unwrap_or(path);
         let env_file = (name == ".env" || name.starts_with(".env."))
             && !matches!(name, ".env.example" | ".env.sample" | ".env.template");
@@ -232,10 +241,47 @@ fn exact(roots: &Roots, raw: &str) -> Result<(String, PathBuf), String> {
         return Err(NO_MATCH.into());
     }
     let path = roots.display(&absolute).replace('\\', "/");
-    if path.split('/').any(|part| part == ".git") {
+    if path.split('/').any(is_git_dir) {
         return Err("inside .git".into());
     }
+    if !path.starts_with(ARTIFACT_PREFIX) && is_ignored(&roots.cwd, &path) {
+        return Err(IGNORED.into());
+    }
     Ok((path, absolute))
+}
+
+/// `.git` in any case: on a case-insensitive disk, `.GIT/config` is `.git/config`.
+fn is_git_dir(name: &str) -> bool {
+    name.eq_ignore_ascii_case(".git")
+}
+
+/// Whether the worktree's `.gitignore` files (and `.git/info/exclude`)
+/// ignore `path`, as they leave it out of a glob's walk. The deepest file
+/// with a say wins, so a nested `!keep.txt` re-includes.
+fn is_ignored(root: &Path, path: &str) -> bool {
+    let absolute = root.join(path);
+    let mut ignored = false;
+    let mut check = |file: PathBuf| {
+        if !file.is_file() {
+            return;
+        }
+        let (rules, _) = Gitignore::new(&file);
+        let found = rules.matched_path_or_any_parents(&absolute, false);
+        if found.is_ignore() {
+            ignored = true;
+        } else if found.is_whitelist() {
+            ignored = false;
+        }
+    };
+    check(root.join(".git/info/exclude"));
+    let mut dir = root.to_path_buf();
+    check(dir.join(".gitignore"));
+    let folders: Vec<&str> = path.split('/').collect();
+    for folder in &folders[..folders.len().saturating_sub(1)] {
+        dir.push(folder);
+        check(dir.join(".gitignore"));
+    }
+    ignored
 }
 
 /// The files a glob matches, in path order. Ignored files (`.gitignore`) and
@@ -265,7 +311,7 @@ fn glob(roots: &Roots, pattern: &str, found: &mut Found) -> Result<Vec<(String, 
         .require_git(false)
         .follow_links(false)
         .sort_by_file_name(|a, b| a.cmp(b))
-        .filter_entry(|entry| entry.file_name() != ".git")
+        .filter_entry(|entry| !entry.file_name().to_str().is_some_and(is_git_dir))
         .build();
     let mut matches = Vec::new();
     let mut more = 0;
@@ -334,7 +380,8 @@ pub fn in_text(roots: &Roots, text: &str) -> Vec<String> {
 }
 
 /// The glob "Always allow" offers for `paths`: the one file, or everything
-/// under the folder they share (`**` when they share none).
+/// under the deepest folder they share. Never `**`: allowing every file
+/// takes its own dialog, so files without a shared folder get no suggestion.
 pub fn suggest_glob(paths: &[&str]) -> Option<String> {
     let (first, rest) = paths.split_first()?;
     if rest.iter().all(|p| p == first) {
@@ -352,10 +399,7 @@ pub fn suggest_glob(paths: &[&str]) -> Option<String> {
             .count();
         common.truncate(shared);
     }
-    Some(match common.is_empty() {
-        true => "**".to_owned(),
-        false => format!("{}/**", common.join("/")),
-    })
+    (!common.is_empty()).then(|| format!("{}/**", common.join("/")))
 }
 
 /// Save what an agent sent under `artifact:external/<agent>/`. Also says,
@@ -501,6 +545,12 @@ mod tests {
         assert!(found.files.iter().all(|f| f.secret), "{:?}", paths(&found));
         for path in [
             ".env.local",
+            ".ENV",
+            "config/.Env.Production",
+            "ID_RSA",
+            "deploy/KEY.PEM",
+            "home/.SSH/config",
+            "X.SECRET",
             "deploy/key.pem",
             "home/.ssh/config",
             "id_ed25519.pub",
@@ -518,6 +568,34 @@ mod tests {
         ] {
             assert!(!secrets.matches(path), "{path}");
         }
+    }
+
+    #[test]
+    fn exact_paths_skip_ignored_files_and_git_in_any_case() {
+        let (dir, roots) = worktree();
+        let root = dir.path();
+        std::fs::write(root.join(".gitignore"), "node_modules\n*.log\n").unwrap();
+        std::fs::create_dir_all(root.join("logs")).unwrap();
+        std::fs::write(root.join("logs/.gitignore"), "!keep.log\n").unwrap();
+        for file in ["debug.log", "logs/keep.log", "logs/other.log"] {
+            std::fs::write(root.join(file), "x\n").unwrap();
+        }
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::write(root.join(".git/config"), "[core]\n").unwrap();
+        let patterns = [
+            "node_modules/x/index.js",
+            "debug.log",
+            "logs/other.log",
+            "logs/keep.log",
+            ".GIT/config",
+        ]
+        .map(String::from);
+        let found = find(&roots, &patterns, &Secrets::new(""));
+        assert_eq!(paths(&found), ["logs/keep.log"]);
+        assert_eq!(reason(&found, "node_modules/x/index.js"), IGNORED);
+        assert_eq!(reason(&found, "debug.log"), IGNORED);
+        assert_eq!(reason(&found, "logs/other.log"), IGNORED);
+        assert_ne!(reason(&found, ".GIT/config"), "not skipped");
     }
 
     #[test]
@@ -562,10 +640,9 @@ mod tests {
             suggest_glob(&["src/store/a.ts", "src/store/b/c.ts"]).as_deref(),
             Some("src/store/**")
         );
-        assert_eq!(
-            suggest_glob(&["src/a.ts", "docs/b.md"]).as_deref(),
-            Some("**")
-        );
+        // Files in different folders, or at the top, share none: no `**`.
+        assert_eq!(suggest_glob(&["src/a.ts", "docs/b.md"]), None);
+        assert_eq!(suggest_glob(&["a.ts", "b.ts"]), None);
         assert_eq!(suggest_glob(&[]), None);
     }
 

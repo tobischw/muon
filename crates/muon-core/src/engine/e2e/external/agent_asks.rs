@@ -199,10 +199,10 @@ async fn ask_shows_a_card_and_allow_sends_continuing_the_conversation() {
         .resolve_permission(&card.id, PermissionDecision::AllowOnce)
         .unwrap();
     let results = s.model.wait_for_results(1).await;
-    assert_eq!(
-        results[0],
-        ("River replied:\n\nUse a fake clock (1).".to_owned(), false)
-    );
+    let (result, error) = &results[0];
+    assert!(!error);
+    assert!(result.starts_with("River replied:\n\n[Muon] "), "{result}");
+    assert_eq!(super::fenced_reply(result), "Use a fake clock (1).");
     let events = s.sink.events();
     assert!(events.iter().any(|e| matches!(&e.event,
         AgentEvent::ParticipantJoined { participant } if participant.id == RIVER)));
@@ -349,6 +349,27 @@ async fn allow_chosen_by_the_user_asks_without_a_card() {
     assert!(s.cards().is_empty());
     assert!(s.sink.events().iter().any(|e| matches!(&e.event,
         AgentEvent::ParticipantJoined { participant } if participant.id == RIVER)));
+    assert_eq!(s.streamed().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_the_user_stops_sharing_only_they_can_share_again() {
+    let s = asking_setup(false).await;
+    s.set_contact(AgentContact::Allow);
+    s.ask(json!([{ "agent": "River", "message": "Quick one" }]));
+    s.model.wait_for_results(1).await;
+    assert!(s.cards().is_empty());
+
+    s.engine.remove_participant(&s.thread, RIVER).unwrap();
+    s.ask(json!([{ "agent": "River", "message": "One more" }]));
+    let card = s.card(0).await;
+    assert!(card.external_ask.as_ref().unwrap().joins);
+    assert_eq!(s.streamed().len(), 1, "nothing sent before the user agrees");
+    s.engine
+        .resolve_permission(&card.id, PermissionDecision::Deny)
+        .unwrap();
+    let results = s.model.wait_for_results(2).await;
+    assert!(results[1].1, "declined: {}", results[1].0);
     assert_eq!(s.streamed().len(), 1);
 }
 
