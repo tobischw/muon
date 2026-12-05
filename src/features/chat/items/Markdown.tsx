@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 import { DiffBlock } from "@/features/diffs/DiffBlock";
 import { MermaidDiagram } from "@/features/mermaid/MermaidDiagram";
 import { citationTitle } from "./citations";
+import { markdownBlocks } from "./markdown-blocks";
 import { NO_FILES, isImagePath, resolveFileRef, splitFileRefs } from "./media/file-refs";
 import { FileLink } from "./media/FileLink";
 import { ImageStrip } from "./media/ImageStrip";
@@ -113,13 +114,25 @@ const components: Components = {
 /** GitHub-flavored markdown: tables, task lists, strikethrough, bare-URL links. */
 const REMARK_PLUGINS = [remarkGfm];
 
-/** Parsing is the costly part of a transcript render; memoized so unchanged text is never parsed again. */
+/**
+ * Parsing is the costly part of a transcript render, so unchanged text is never parsed again: the
+ * whole is memoized on its text, and each top-level block on its own, so text being streamed
+ * re-parses only its last block. Blocks render without wrappers: the DOM is as if parsed whole.
+ */
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   return (
     <div className="markdown selectable">
-      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components}>
-        {text}
-      </ReactMarkdown>
+      {markdownBlocks(text).map((block, i) => (
+        <MarkdownBlock key={i} text={block} />
+      ))}
     </div>
+  );
+});
+
+const MarkdownBlock = memo(function MarkdownBlock({ text }: { text: string }) {
+  return (
+    <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components}>
+      {text}
+    </ReactMarkdown>
   );
 });

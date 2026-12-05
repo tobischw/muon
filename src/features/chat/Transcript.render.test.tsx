@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Streaming into a long transcript re-renders only what changed: earlier messages keep their
-// rendered Markdown, and the reply being written is parsed once per update.
+// rendered Markdown, and of the reply being written only its last block is parsed again.
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -71,7 +71,8 @@ describe("Transcript while streaming", () => {
     useAgents.setState(streamingThread(33));
     expect(useAgents.getState().agents[FIXTURE_AGENT].transcript.length).toBeGreaterThanOrEqual(100);
     const { rerender } = render(view());
-    expect(counts.markdown).toBe(34);
+    // Each reply parses block by block: six top-level blocks each.
+    expect(counts.markdown).toBe(34 * 6);
 
     counts.markdown = counts.tool = counts.user = 0;
     act(() => useAgents.setState((s) => applyEvent(s, nextDelta(s))));
