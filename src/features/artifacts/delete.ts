@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { create } from "zustand";
 import { api } from "@/lib/api";
 import type { AgentId } from "@/lib/protocol";
-import { mountedDock } from "@/features/workspace/dock-registry";
+import { mountedDocks } from "@/features/workspace/dock-registry";
 import { isPanelParams } from "@/features/workspace/panels";
 import { artifactLabel } from "./kind";
 
@@ -31,8 +31,10 @@ export async function deleteArtifact(agentId: AgentId, path: string): Promise<bo
     toast.error(`Couldn't delete ${artifactLabel(path)}`, { description: String(err) });
     return false;
   }
-  mountedDock()
-    ?.api.panels.filter((panel) => isPanelParams(panel.params) && panel.params.kind === "artifact" && panel.params.path === path)
-    .forEach((panel) => panel.api.close());
+  for (const dock of mountedDocks().values()) {
+    dock.panels
+      .filter((panel) => isPanelParams(panel.params) && panel.params.kind === "artifact" && panel.params.path === path)
+      .forEach((panel) => panel.api.close());
+  }
   return true;
 }

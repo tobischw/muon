@@ -2,7 +2,7 @@
 import { StrictMode } from "react";
 import { render, waitFor } from "@testing-library/react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { mountedDock } from "./dock-registry";
+import { mountedDocks } from "./dock-registry";
 import { paramsOf, placePanel } from "./placement";
 import { Workspace } from "./Workspace";
 
@@ -26,16 +26,16 @@ describe("Workspace", () => {
     // still be registered afterwards, or every "open" request waits forever.
     render(
       <StrictMode>
-        <Workspace tab={{ id: "project:p1", kind: "project", projectId: "p1" }} />
+        <Workspace tab={{ id: "project:p1", kind: "project", projectId: "p1" }} shown />
       </StrictMode>,
     );
-    await waitFor(() => expect(mountedDock()?.tabId).toBe("project:p1"));
+    await waitFor(() => expect(mountedDocks().has("project:p1")).toBe(true));
   });
 
   it("keeps pinned tabs at the start of their group", async () => {
-    render(<Workspace tab={{ id: "project:p2", kind: "project", projectId: "p2" }} />);
-    await waitFor(() => expect(mountedDock()?.tabId).toBe("project:p2"));
-    const api = mountedDock()!.api;
+    render(<Workspace tab={{ id: "project:p2", kind: "project", projectId: "p2" }} shown />);
+    await waitFor(() => expect(mountedDocks().has("project:p2")).toBe(true));
+    const api = mountedDocks().get("project:p2")!;
     // Kept, so the second doesn't replace the first as a preview would.
     const a = placePanel(api, { kind: "diff", agentId: "t", path: "a" }, { keep: true });
     const b = placePanel(api, { kind: "diff", agentId: "t", path: "b" }, { keep: true });

@@ -6,7 +6,7 @@ import type { AgentId } from "@/lib/protocol";
 import { useAgents } from "@/store/agents-store";
 import { useFocus } from "@/store/focus";
 import { newThreadKey } from "@/features/chat/attachments/store";
-import { mountedDock } from "@/features/workspace/dock-registry";
+import { activeDock } from "@/features/workspace/dock-registry";
 import { openAgent, openNewThread, openPanel } from "@/features/workspace/open";
 import { isPanelParams } from "@/features/workspace/panels";
 import { useFocusDrafts } from "./store";
@@ -31,7 +31,7 @@ export function chatAboutFile(agentId: AgentId, path: string, where: "newThread"
 
 /** The file whose tab is in front in the active dock, if a file's is. */
 export function frontFile(): { agentId: AgentId; path: string } | null {
-  const params = mountedDock()?.api.activePanel?.params;
+  const params = activeDock()?.api.activePanel?.params;
   return isPanelParams(params) && params.kind === "file" ? { agentId: params.agentId, path: params.path } : null;
 }
 

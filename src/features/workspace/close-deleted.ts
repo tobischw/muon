@@ -1,8 +1,8 @@
 // Tabs and panels that belong to an agent close when its thread is deleted or moved to Done,
-// wherever they are: the mounted dock, moved-out top tabs, and other tabs' saved layouts.
+// wherever they are: mounted docks, moved-out top tabs, and other tabs' saved layouts.
 import type { AgentId } from "@/lib/protocol";
 import { useAgents } from "@/store/agents-store";
-import { mountedDock } from "./dock-registry";
+import { mountedDocks } from "./dock-registry";
 import { loadLayout, saveLayout } from "./layout-storage";
 import { isPanelParams } from "./panels";
 import { sanitizeLayout } from "./sanitize-layout";
@@ -54,16 +54,16 @@ function closeAgents(removed: ReadonlySet<AgentId>) {
   }
 }
 
-/** Closes every panel whose params match, wherever it is: the mounted dock, moved-out top tabs and other tabs' saved layouts. */
+/** Closes every panel whose params match, wherever it is: mounted docks, moved-out top tabs and other tabs' saved layouts. */
 export function closePanelsWhere(matches: (params: unknown) => boolean): void {
-  const dock = mountedDock();
-  dock?.api.panels.filter((panel) => matches(panel.params)).forEach((panel) => panel.api.close());
+  const docks = mountedDocks();
+  for (const dock of docks.values()) dock.panels.filter((panel) => matches(panel.params)).forEach((panel) => panel.api.close());
 
   const tabs = useTabs.getState();
   tabs.tabs.filter((tab) => tab.kind === "detached" && matches(tab.panel)).forEach((tab) => tabs.close(tab.id));
   // Tabs that aren't mounted keep their layout in storage; drop the panels there too.
   for (const tab of useTabs.getState().tabs) {
-    if (tab.id === dock?.tabId) continue;
+    if (docks.has(tab.id)) continue;
     const saved = loadLayout(tab.id);
     if (!saved) continue;
     const kept = sanitizeLayout(saved, (_, params) => !matches(params));

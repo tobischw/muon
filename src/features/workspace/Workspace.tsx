@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   DockviewReact,
   positionToDirection,
@@ -11,6 +11,7 @@ import "dockview-react/dist/styles/dockview.css";
 import "./dock-theme.css";
 import { applyDetachedLayout, applyProjectLayout } from "./default-layout";
 import { registerDock, unregisterDock } from "./dock-registry";
+import { DockShownContext } from "./dock-shown";
 import { hasPanelDrag, isOverReferenceDrop, readPanelDrag } from "./drag";
 import { GroupNewThread } from "./GroupNewThread";
 import { GroupPanelsMenu } from "./GroupPanelsMenu";
@@ -27,9 +28,16 @@ import { Watermark } from "./Watermark";
 const TAB_COMPONENTS = { panel: PanelTab };
 const SAVE_DELAY_MS = 300;
 
+interface WorkspaceProps {
+  tab: TopTab;
+  /** False while it's kept mounted behind another tab (see `kept-tabs`). */
+  shown: boolean;
+}
+
 /** The dock of one top-level tab. Its layout is restored on mount and saved as it changes. */
-export function Workspace({ tab }: { tab: TopTab }) {
+export function Workspace({ tab, shown }: WorkspaceProps) {
   const [dock, setDock] = useState<DockviewApi | null>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
 
   // dockview keeps one instance across React's StrictMode remount and calls onReady only
   // once, so onReady just restores the layout; registration and listeners live in an
@@ -61,25 +69,34 @@ export function Workspace({ tab }: { tab: TopTab }) {
     return () => {
       clearTimeout(saveTimer);
       subscriptions.forEach((s) => s.dispose());
-      // Save now: a pending debounced save would be lost.
-      saveLayout(tab.id, dock.toJSON());
+      // Save now: a pending debounced save would be lost. A closed tab's layout is gone for good.
+      if (useTabs.getState().tabs.some((t) => t.id === tab.id)) saveLayout(tab.id, dock.toJSON());
       unregisterDock(tab.id);
     };
   }, [dock, tab.id]);
 
+  // Hidden, the dock skips resizes. Catch up before it shows, not a frame later; a no-op when the
+  // size is unchanged.
+  useLayoutEffect(() => {
+    const frame = frameRef.current;
+    if (dock && shown && frame) dock.layout(frame.clientWidth, frame.clientHeight);
+  }, [dock, shown]);
+
   return (
-    <div className="muon-dock h-full">
-      <DockviewReact
-        key={tab.id}
-        theme={themeLight}
-        components={PANEL_COMPONENTS}
-        tabComponents={TAB_COMPONENTS}
-        watermarkComponent={Watermark}
-        leftHeaderActionsComponent={GroupNewThread}
-        rightHeaderActionsComponent={GroupPanelsMenu}
-        onReady={onReady}
-        onDidDrop={onDidDrop}
-      />
+    <div ref={frameRef} className="muon-dock h-full">
+      <DockShownContext value={shown}>
+        <DockviewReact
+          key={tab.id}
+          theme={themeLight}
+          components={PANEL_COMPONENTS}
+          tabComponents={TAB_COMPONENTS}
+          watermarkComponent={Watermark}
+          leftHeaderActionsComponent={GroupNewThread}
+          rightHeaderActionsComponent={GroupPanelsMenu}
+          onReady={onReady}
+          onDidDrop={onDidDrop}
+        />
+      </DockShownContext>
     </div>
   );
 }

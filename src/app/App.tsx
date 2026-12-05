@@ -14,11 +14,13 @@ import { ExtensionHost } from "@/features/extensions/host";
 import { CommandPalette } from "@/features/palette/CommandPalette";
 import { StartScreen } from "@/features/projects/StartScreen";
 import { PreferencesPage, useApplyPreferences } from "@/features/preferences";
+import { useKeptDockTabs } from "@/features/workspace/kept-tabs";
 import { useActiveTab } from "@/features/workspace/tabs-store";
 import { StaleEngineBanner } from "@/features/handshake/StaleEngineBanner";
 import { followDeletedAgents } from "@/features/workspace/close-deleted";
 import { followTurnedOffExtensions } from "@/features/workspace/close-extension-panels";
 import { Workspace } from "@/features/workspace/Workspace";
+import { cn } from "@/lib/utils";
 import { startSync } from "@/store/sync";
 import { useWorkspace } from "@/store/workspace";
 import { PaneBoundary } from "./PaneBoundary";
@@ -79,24 +81,28 @@ export function App() {
 }
 
 /**
- * Only the active top-level tab's dock is mounted; the others are restored from their saved
- * layouts. Each tab's content fades in as it's switched to.
+ * The active top-level tab. The docks of the last few tabs shown stay mounted and hidden, so
+ * switching back is instant; older ones are restored from their saved layouts. The start screen,
+ * Settings and Extensions fade in as they're switched to.
  */
 function ActiveWorkspace() {
   const tab = useActiveTab();
+  const docks = useKeptDockTabs();
+  const page = !tab ? <StartScreen /> : tab.kind === "settings" ? <PreferencesPage /> : tab.kind === "extensions" ? <ExtensionsPage /> : null;
   return (
-    <div key={tab?.id ?? "start"} className="h-full animate-fade-in">
-      {!tab ? (
-        <StartScreen />
-      ) : tab.kind === "settings" ? (
-        <PreferencesPage />
-      ) : tab.kind === "extensions" ? (
-        <ExtensionsPage />
-      ) : (
-        <PaneBoundary>
-          <Workspace tab={tab} />
-        </PaneBoundary>
+    <>
+      {docks.map((dockTab) => (
+        <div key={dockTab.id} className={cn("h-full", dockTab.id !== tab?.id && "hidden")}>
+          <PaneBoundary>
+            <Workspace tab={dockTab} shown={dockTab.id === tab?.id} />
+          </PaneBoundary>
+        </div>
+      ))}
+      {page && (
+        <div key={tab?.id ?? "start"} className="h-full animate-fade-in">
+          {page}
+        </div>
       )}
-    </div>
+    </>
   );
 }

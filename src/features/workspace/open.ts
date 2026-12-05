@@ -4,7 +4,7 @@ import type { AgentId, ProjectId } from "@/lib/protocol";
 import { useAgents } from "@/store/agents-store";
 import { useFocus } from "@/store/focus";
 import { applyProjectLayout } from "./default-layout";
-import { mountedDock, withDock } from "./dock-registry";
+import { activeDock, mountedDocks, withDock } from "./dock-registry";
 import { layoutHasPanel } from "./layout-storage";
 import { panelTitle, type FileTarget, type PanelParams, type PanelSpec } from "./panels";
 import { paramsOf, placePanel, type OpenOptions } from "./placement";
@@ -99,9 +99,9 @@ export function resetLayout(): void {
   withDock(tab.id, (api) => applyProjectLayout(api, tabs.activeAgent[tab.id] ?? null));
 }
 
-/** Moves a panel of the mounted dock into a top-level tab of its own. */
+/** Moves a panel of the dock on screen into a top-level tab of its own. */
 export function detachDockPanel(panelId: string): void {
-  const dock = mountedDock();
+  const dock = activeDock();
   const panel = dock?.api.getPanel(panelId);
   const params = panel ? paramsOf(panel) : null;
   const projectId = dock ? tabProject(dock.tabId) : null;
@@ -137,23 +137,28 @@ function tabProject(tabId: string): ProjectId | null {
   return projectOf(useTabs.getState().tabs.find((t) => t.id === tabId));
 }
 
-/** The mounted tab if it shows the agent or is the agent's project tab; else any tab whose saved layout shows it. */
+/** The current tab if it shows the agent or is the agent's project tab; else any other tab that shows it. */
 function tabShowing(agentId: AgentId): string | null {
   const shows = (p: PanelParams) => p.kind === "agent" && p.agentId === agentId;
-  const dock = mountedDock();
+  const dock = activeDock();
   const projectId = useAgents.getState().agents[agentId]?.info.projectId;
   const tabs = useTabs.getState().tabs;
   // 1. The current tab already shows it.
-  if (dock?.api.panels.some((p) => {
-    const params = paramsOf(p);
-    return params !== null && shows(params);
-  })) {
-    return dock.tabId;
-  }
+  if (dock && tabHasPanel(dock.tabId, shows)) return dock.tabId;
   // 2. Another tab shows it (e.g. a thread moved into its own tab): switch there.
-  const elsewhere = tabs.find((t) => t.id !== dock?.tabId && layoutHasPanel(t.id, shows));
+  const elsewhere = tabs.find((t) => t.id !== dock?.tabId && tabHasPanel(t.id, shows));
   if (elsewhere) return elsewhere.id;
   // 3. The current tab is the agent's project tab: open it here.
   const current = tabs.find((t) => t.id === dock?.tabId);
   return current?.kind === "project" && current.projectId === projectId ? current.id : null;
+}
+
+/** Whether a tab's dock has a matching panel: live when it's mounted, else in its saved layout. */
+function tabHasPanel(tabId: string, test: (params: PanelParams) => boolean): boolean {
+  const dock = mountedDocks().get(tabId);
+  if (!dock) return layoutHasPanel(tabId, test);
+  return dock.panels.some((panel) => {
+    const params = paramsOf(panel);
+    return params !== null && test(params);
+  });
 }

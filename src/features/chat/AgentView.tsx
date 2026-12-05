@@ -1,5 +1,6 @@
+import { memo } from "react";
 import type { AgentId } from "@/lib/protocol";
-import { useAgents } from "@/store/agents-store";
+import type { AgentState } from "@/store/agents";
 import { TaskDock } from "@/features/tasks/TaskDock";
 import { isPendingSchedule } from "@/features/schedule/schedule";
 import { SchedulePlan } from "@/features/schedule/SchedulePlan";
@@ -12,6 +13,7 @@ import { SubagentComposer } from "./SubagentComposer";
 import { ThreadComposer } from "./ThreadComposer";
 import { TranscriptAgentContext } from "./transcript-agent";
 import { Transcript } from "./Transcript";
+import { useShownAgent } from "./use-shown-agent";
 
 interface AgentViewProps {
   agentId: AgentId;
@@ -20,8 +22,13 @@ interface AgentViewProps {
 }
 
 export function AgentView({ agentId, onSent }: AgentViewProps) {
-  const agent = useAgents((s) => s.agents[agentId]);
-  if (!agent) return null;
+  const agent = useShownAgent(agentId);
+  return agent ? <AgentViewOf agent={agent} onSent={onSent} /> : null;
+}
+
+/** Memoized: showing or hiding its dock re-renders `AgentView`, not all of this, unless the agent changed meanwhile. */
+const AgentViewOf = memo(function AgentViewOf({ agent, onSent }: { agent: AgentState; onSent?: () => void }) {
+  const agentId = agent.info.id;
   // Before it starts, a scheduled thread shows its plan instead of a conversation.
   if (isPendingSchedule(agent)) return <SchedulePlan agent={agent} />;
 
@@ -52,4 +59,4 @@ export function AgentView({ agentId, onSent }: AgentViewProps) {
       {view}
     </FileDropZone>
   );
-}
+});

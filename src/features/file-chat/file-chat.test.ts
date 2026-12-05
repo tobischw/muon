@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DockviewApi } from "dockview-react";
 import type { AgentState } from "@/store/agents";
@@ -13,6 +14,7 @@ vi.mock("sonner", () => ({ toast }));
 const { useAgents } = await import("@/store/agents-store");
 const { useFocus } = await import("@/store/focus");
 const { registerDock, unregisterDock } = await import("@/features/workspace/dock-registry");
+const { useTabs } = await import("@/features/workspace/tabs-store");
 const { chatAboutFile, discardFile, dismissDiscardFile, frontFile, openFileChanges, requestDiscardFile, showFileChanges, useDiscardRequest } =
   await import("./actions");
 const { discardItem, fileChatItems } = await import("./menu");
@@ -76,7 +78,9 @@ describe("chatAboutFile", () => {
 describe("frontFile", () => {
   const dock = (params: unknown) => ({ activePanel: params === undefined ? undefined : { params } }) as unknown as DockviewApi;
 
-  it("is the file in front of the mounted dock, else null", () => {
+  it("is the file in front of the dock on screen, else null", () => {
+    registerDock("hidden", dock({ kind: "file", agentId: "root", path: "src/b.ts", preview: true }));
+    useTabs.setState({ activeTabId: "t" });
     registerDock("t", dock({ kind: "file", agentId: "root", path: "src/a.ts", preview: true }));
     expect(frontFile()).toEqual({ agentId: "root", path: "src/a.ts" });
     registerDock("t", dock({ kind: "diff", agentId: "root", path: "src/a.ts", preview: true }));
@@ -87,6 +91,7 @@ describe("frontFile", () => {
     expect(frontFile()).toBeNull();
     unregisterDock("t");
     expect(frontFile()).toBeNull();
+    unregisterDock("hidden");
   });
 });
 
