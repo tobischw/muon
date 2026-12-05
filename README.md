@@ -1,48 +1,90 @@
-# Muon
+<p align="center">
+  <img src="src-tauri/icons/icon.png" alt="Muon icon" width="112" height="112" />
+</p>
 
-A desktop harness for coding agents, built around following what agents are doing: a live tree of threads, subagents and forks, each with its status, current activity, elapsed time and cost.
+<h1 align="center">Muon</h1>
 
-## Develop
+<p align="center">
+  <strong>Run many agents. Follow every one.</strong><br />
+  A desktop app for coding agents. Each task gets its own thread, git branch, and subagents.
+</p>
 
-```sh
-pnpm install
-pnpm tauri dev          # run the app
-cargo test --workspace  # engine tests (includes an end-to-end scripted run)
-pnpm test               # UI reducer and formatter tests
-pnpm site:dev           # the landing page in site/ (port 1430); pnpm site:build for site/dist
-pnpm marketplace        # the local extension marketplace on :7338/v1, with search and publishing (tools/marketplace); the default source in dev builds only
-pnpm mock-marketplace   # the static test marketplace on :7337/v1 (neither starts with tauri dev; tests: pnpm test:marketplace)
-```
-
-Add an API key in Settings, or set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` or `OPENROUTER_API_KEY`. To add other model providers (Ollama, LM Studio, a proxy), see [docs/providers.md](docs/providers.md).
-
-## Layout
-
-```text
-crates/muon-core/   the agent engine. No UI code; everything is testable without Tauri.
-  protocol.rs       the event and command types shared with the UI (mirrored in src/lib/protocol.ts)
-  engine/           Engine (the public API), the agent loop, subagent delegation, recovery
-  provider/         model providers: definition files, model lists, one translator per wire API
-  tools/            read/write/edit files, glob, grep, bash, skills
-  permissions.rs    when to ask, and "Always allow" rules
-  git.rs            worktrees, checkpoints, diffs, commit, merge
-  store.rs          ~/.muon on disk
-  extensions/       extension registry: manifests, enablement, installs, the effective set
-src-tauri/          thin Tauri shell: commands call the engine; events go to the window
-  resources/extensions/  bundled first-party extensions (muon.providers, muon.building, …)
-src/                React UI
-  lib/              protocol types and typed command wrappers
-  store/            a pure reducer that folds engine events into agent state
-  features/         agents tree, chat transcript, inspector (changes, files)
-```
+<p align="center">
+  <a href="#how-it-works">How it works</a> &middot; <a href="#get-started">Get started</a> &middot; <a href="#architecture">Architecture</a> &middot; <a href="#docs">Docs</a>
+</p>
 
 ## How it works
 
-- **Everything is an event.** The engine publishes every change as an `Envelope` (spawned, status + activity, text and thinking deltas, tool started/finished, permission asked/answered, checkpoint, finished). The UI never polls; it folds the stream. The same events are appended to `~/.muon/threads/<id>/events.jsonl`, so reopening the app replays exactly what you saw.
-- **One worktree per thread.** In a git repository, each thread works on its own branch in `~/.muon/worktrees/`, so threads never trample each other or your checkout. Commit and merge when you're happy.
-- **Checkpoints and forks.** At the end of every turn the worktree is saved as a commit (from a throwaway index, so your branch and index are untouched). Forking a thread at a turn starts a new worktree from that checkpoint with the conversation up to that point.
-- **Subagents.** The `task` tool starts subagents that run in parallel, each a full agent in the tree with its own transcript. Stopping a thread stops its subagents.
-- **Permissions.** Reads and known read-only commands never ask. Modes: Ask, Auto-edit, Auto-allow. "Always allow" saves a project rule such as `pnpm test *`; rules never match commands that chain or redirect.
-- **Compatible with Claude Code setups.** `CLAUDE.md`, `AGENTS.md` and skills in `.claude/skills` and `~/.claude/skills` are picked up as-is.
-- **MCP servers.** Add one in Settings → MCP servers: paste a Claude Code snippet or fill in the form, pick "This project" (written to `.mcp.json`) or "All projects", and see what it runs before saving. "Import from Claude Code" brings over the servers in `~/.claude.json`. Ask an agent to "connect Linear" and it proposes a server in the transcript for you to add, edit or cancel. Tokens you type are kept in `~/.muon/config.json`, never in `.mcp.json`. A running thread gets new tools with your next message. Servers in a project's own `.mcp.json` run once you approve them.
-- **Nothing is lost on quit.** History is saved after every tool round; a turn interrupted by quitting is summarized back to the model from the event log when you continue.
+Most AI tools put all your work in one long chat. Muon gives each task a separate thread with its own branch, subagents, and event log.
+
+| Feature | How it works |
+| :--- | :--- |
+| **Threads** | Start a thread for each task. Threads run side by side with separate context. |
+| **Subagents** | Agents split work across parallel subagents, each with its own transcript, status, and cost. |
+| **Git worktrees** | Each thread works on a `muon/*` branch under `~/.muon/worktrees/`. Your checkout stays untouched. |
+| **Checkpoints and forks** | Every turn saves a checkpoint commit. Fork from any turn to test another approach. |
+| **Permissions** | Choose Ask, Auto-edit, or Auto-allow. Reads never ask, and approved rules save per project. |
+| **Models and MCP** | Anthropic, OpenAI, Gemini, OpenRouter, and Bedrock are built in. Add local models or MCP servers in Settings; tokens stay in `~/.muon/config.json`. |
+| **Local and remote runners** | Run threads on this machine or on a remote `muon-runner` host from the same window. |
+
+### Built for the whole workday
+
+- **Task lists and mid-run steering:** Watch and edit an agent's live plan, or send guidance while it works.
+- **Questions, widgets, and screenshots:** Answer multiple-choice prompts, use live forms and previews, and let agents inspect screenshots.
+- **Diffs, editor, and processes:** Review git diffs, edit files in Monaco, and watch live output from dev servers.
+- **Claude Code compatibility:** `CLAUDE.md`, `AGENTS.md`, `.claude/skills`, and MCP imports from `~/.claude.json` work as they are.
+- **Nothing lost on quit:** Every change appends to `events.jsonl`. Reopening Muon restores every thread and resumes interrupted turns.
+
+## Get started
+
+Install Rust, Node.js, pnpm, and the [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/).
+
+```sh
+pnpm install
+pnpm tauri dev
+```
+
+Add an API key in **Settings**, or set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, or `OPENROUTER_API_KEY`. For Amazon Bedrock, use your standard AWS credentials. To add Ollama, LM Studio, or a proxy, read [`docs/providers.md`](docs/providers.md).
+
+### Commands
+
+| Command | Action |
+| :--- | :--- |
+| `pnpm tauri dev` | Run the desktop app with hot reload. |
+| `pnpm dev:steady` | Run the app without hot reload or Rust rebuilds. |
+| `pnpm exec tsc --noEmit && pnpm test` | Run TypeScript checks and UI tests. |
+| `cargo test --workspace` | Run Rust tests, including scripted end-to-end runs. |
+| `cargo clippy --workspace --all-targets` | Run Rust lints across the workspace. |
+| `pnpm site:dev` | Run the landing page in `site/` on port `1430`. |
+| `pnpm marketplace` | Run the local extension marketplace on port `7338`. |
+
+## Architecture
+
+Muon is a Tauri 2 shell around a Rust engine and a React 19 UI. The engine writes `Envelope` events to `~/.muon/threads/<id>/events.jsonl`, and the UI folds that stream in a pure reducer.
+
+```text
+crates/muon-core/   Agent engine without Tauri or UI code.
+  protocol.rs       Wire types shared with the UI (mirrored in src/lib/protocol.ts).
+  engine/           Agent loop, tools, subagents, tasks, scheduling, and compaction.
+  provider/         Model definitions and translators for Anthropic, OpenAI, Gemini, and Bedrock.
+  runners/          Unified hub for local and remote runners.
+  extensions/       Extension registry, manifests, and marketplace client.
+  mcp/, hooks/      MCP client, secrets, and lifecycle hooks.
+  git.rs, store.rs  Worktrees, checkpoints, diffs, and ~/.muon storage.
+crates/muon-runner/ Standalone host binary for remote runners.
+src-tauri/          Thin Tauri shell and bundled first-party extensions.
+src/                React 19 UI, pure event reducer, dock panels, and features.
+site/               Landing page.
+tools/              Brand generators, UI harness, and local marketplace server.
+```
+
+## Docs
+
+| Document | Topic |
+| :--- | :--- |
+| [`docs/providers.md`](docs/providers.md) | Model providers, local models, and proxies |
+| [`docs/extensions-design.md`](docs/extensions-design.md) | Extension architecture, manifest, and SDK |
+| [`docs/remote-runners.md`](docs/remote-runners.md) | Local and remote runner hub |
+| [`docs/scheduled-threads.md`](docs/scheduled-threads.md) | Scheduled threads |
+| [`docs/external-agents.md`](docs/external-agents.md) | External agents |
+| [`docs/marketplace-protocol.md`](docs/marketplace-protocol.md) | Extension marketplace protocol |
