@@ -4,6 +4,8 @@
 // `?view=subagent` shows a running subagent instead; `?measure=1` writes the column's edges and
 // any element that scrolls sideways as JSON into `#measure`, for `--dump-dom`. `?repeats=1` starts
 // with a finished turn of repeated finds and reads (folded), and `?open=1` opens every fold.
+// `?processes=1` runs a dev server and a long build (`?processes=one` just the server) in the
+// process dock, and `?docks=open` opens it and the task dock.
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -12,7 +14,9 @@ import { useSideline } from "@/features/chat/sideline/store";
 import { tidyTranscript } from "@/features/chat/tidy/groups";
 import { useTidy } from "@/features/chat/tidy/store";
 import { useExtensions } from "@/features/extensions/store";
-import type { AgentInfo, ModelInfo, ToolCall, UiContributions } from "@/lib/protocol";
+import { useProcessDock } from "@/features/processes/dock-store";
+import { useTaskDock } from "@/features/tasks/dock-store";
+import type { AgentInfo, ModelInfo, ProcessInfo, ToolCall, UiContributions } from "@/lib/protocol";
 import type { AgentState, TranscriptItem } from "@/store/agents";
 import { useAgents } from "@/store/agents-store";
 import { useWorkspace } from "@/store/workspace";
@@ -106,8 +110,31 @@ const contributions: UiContributions = {
   granted: {},
 };
 
+const proc = (id: string, command: string, fields: Partial<ProcessInfo>): ProcessInfo => ({
+  id,
+  agentId: ID,
+  threadId: info.rootId,
+  callId: null,
+  command,
+  cwd: "/Users/dev/muon",
+  background: false,
+  pid: 4242,
+  startedAt: now - 30_000,
+  endedAt: null,
+  status: { state: "running" },
+  ports: [],
+  ...fields,
+});
+const processes: ProcessInfo[] = [
+  proc("p-dev", "cd /Users/dev/muon && pnpm dev", { background: true, startedAt: now - 132_000, ports: [5173] }),
+  proc("p-build", "cargo build --workspace --release", { startedAt: now - 47_000 }),
+];
+const shownProcesses = { "1": processes, one: processes.slice(0, 1) }[params.get("processes") ?? ""] ?? [];
+
 useWorkspace.setState({ models: [...MODELS, GEMINI], projects: [{ id: PROJECT, name: "muon", path: "/Users/dev/muon", isGit: true }] });
-useAgents.setState({ agents: { ...AGENTS, [ID]: agent }, lastSeq: 1 });
+useAgents.setState({ agents: { ...AGENTS, [ID]: agent }, processes: Object.fromEntries(shownProcesses.map((p) => [p.id, p])), lastSeq: 1 });
+useProcessDock.setState({ open: params.get("docks") === "open" });
+useTaskDock.setState({ open: params.get("docks") === "open" });
 useExtensions.setState({ contributions });
 if (params.get("open")) {
   const groups = tidyTranscript(transcript, [], { auto: true, repeats: { working: true } }).flatMap((e) => (e.kind === "group" ? [e.group] : []));

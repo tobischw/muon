@@ -1,8 +1,8 @@
-// A thread view is one column. The transcript and its live line, the running commands, the task
-// dock and the composer all take their edges from here, so leading icons start on one line and
+// A thread view is one column. The transcript and its live line, the stack of docks above the
+// composer (running processes, tasks) and the composer all take their edges from here, so leading icons start on one line and
 // right-aligned meta (a step's summary, "Esc to stop", the task count) ends on one line.
 
-/** Centered: up to 48rem wide inside a 1rem gutter. Bordered boxes (task dock, composer) fill it. */
+/** Centered: up to 48rem wide inside a 1rem gutter. Bordered boxes (the docks, the composer) fill it. */
 export const COLUMN = "mx-auto w-full max-w-[50rem] px-4";
 
 /**

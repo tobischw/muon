@@ -4,7 +4,7 @@ import type { AgentState } from "@/store/agents";
 import { TaskDock } from "@/features/tasks/TaskDock";
 import { isPendingSchedule } from "@/features/schedule/schedule";
 import { SchedulePlan } from "@/features/schedule/SchedulePlan";
-import { RunningBar } from "@/features/processes/RunningBar";
+import { ProcessDock } from "@/features/processes/ProcessDock";
 import { PinnedWidgets } from "@/features/widgets/PinnedWidgets";
 import { RunnerNotice } from "@/features/runners/RunnerNotice";
 import { DoneBanner } from "./DoneBanner";
@@ -40,10 +40,10 @@ const AgentViewOf = memo(function AgentViewOf({ agent, onSent }: { agent: AgentS
       <main className="relative flex h-full min-h-0 flex-col">
         <DoneBanner rootId={agent.info.rootId} />
         <PinnedWidgets agent={agent} />
-        <RunningBar threadId={agent.info.rootId} />
         <TranscriptAgentContext value={agentId}>
           <Transcript agent={agent} />
         </TranscriptAgentContext>
+        <ProcessDock threadId={agent.info.rootId} />
         <TaskDock agent={agent} />
         <RunnerNotice runnerId={agent.info.runner} />
         {agent.info.kind === "subagent" ? (
