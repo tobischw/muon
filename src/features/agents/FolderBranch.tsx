@@ -12,7 +12,7 @@ import { folderMenu } from "./folder-menu";
 import { dropZone, folderActivity, type FolderNode } from "./folders";
 import { renameFolder, startRenaming, useCollapsedFolders, useFolders } from "./folders-store";
 import { TREE_INDENT, ROW_FOCUS, rowSurface } from "./tree";
-import { TreeGuide } from "./TreeGuide";
+import { TreeChild } from "./TreeGuide";
 import { useFolderDrop } from "./use-folder-drop";
 
 interface FolderBranchProps {
@@ -26,6 +26,9 @@ interface FolderBranchProps {
   matchHints?: ReadonlyMap<AgentId, string | null>;
 }
 
+
+/** A thread or folder row's glyph center, from the row's top (its 8px padding plus half a line). */
+const TOP_GLYPH_Y = 19;
 /** A folder's name: a quiet header, a step below thread titles. */
 const FOLDER_NAME = "text-sm font-medium leading-5 text-foreground/75";
 
@@ -101,25 +104,26 @@ export function FolderBranch({ node, projectId, folders, forceExpanded = false, 
       </ContextMenuFor>
       {!collapsed && (node.folders.length > 0 || node.threads.length > 0) && (
         <div className="relative flex flex-col gap-1">
-          <TreeGuide level={depth} />
-          {node.folders.map((child) => (
-            <FolderBranch
+          {node.folders.map((child, i) => (
+            <TreeChild
               key={child.folder.id}
-              node={child}
-              projectId={projectId}
-              folders={folders}
-              forceExpanded={forceExpanded}
-              matchHints={matchHints}
-            />
+              level={depth}
+              last={i === node.folders.length - 1 && node.threads.length === 0}
+              glyphY={TOP_GLYPH_Y}
+            >
+              <FolderBranch
+                node={child}
+                projectId={projectId}
+                folders={folders}
+                forceExpanded={forceExpanded}
+                matchHints={matchHints}
+              />
+            </TreeChild>
           ))}
-          {node.threads.map((thread) => (
-            <AgentBranch
-              key={thread.info.id}
-              agent={thread}
-              depth={0}
-              indent={depth + 1}
-              matchHint={matchHints?.get(thread.info.id)}
-            />
+          {node.threads.map((thread, i) => (
+            <TreeChild key={thread.info.id} level={depth} last={i === node.threads.length - 1} glyphY={TOP_GLYPH_Y}>
+              <AgentBranch agent={thread} depth={0} indent={depth + 1} matchHint={matchHints?.get(thread.info.id)} />
+            </TreeChild>
           ))}
         </div>
       )}
