@@ -36,6 +36,7 @@ import { PermissionCard } from "./items/PermissionCard";
 import { QuestionCard } from "./items/QuestionCard";
 import { isScheduleCall } from "@/features/schedule/schedule";
 import { ScheduleFiredRow } from "@/features/schedule/ScheduleFiredRow";
+import { ReminderFiredRow } from "@/features/schedule/ReminderFiredRow";
 import { ScheduleProposalCard } from "@/features/schedule/ScheduleProposalCard";
 import { McpServerProposalCard } from "@/features/mcp-add/McpServerProposalCard";
 import { isAskUserCall } from "./items/questions";
@@ -294,6 +295,8 @@ const Item = memo(function Item({ item, info, everJoined, isFirst, ...facts }: I
       return <McpServerProposalCard projectId={info.projectId} proposal={item.proposal} state={item.state} addedAs={item.addedAs} />;
     case "scheduleFired":
       return <ScheduleFiredRow reason={item.reason} />;
+    case "reminder":
+      return <ReminderFiredRow message={item.message} />;
     case "widget":
       return <WidgetView agentId={id} item={item} />;
     case "mention": {

@@ -34,6 +34,10 @@ export function cancelSchedule(threadId: AgentId): Promise<void | undefined> {
   return attempt("Couldn’t cancel it", () => api.cancelSchedule(threadId));
 }
 
+export function cancelReminder(threadId: AgentId, reminderId: string): Promise<void | undefined> {
+  return attempt("Couldn’t cancel the reminder", () => api.cancelReminder(threadId, reminderId));
+}
+
 /** Confirms a proposal (with the user's edits, if any) or cancels it with `null`. */
 export function resolveProposal(proposalId: string, edit: ScheduleEdit | null): Promise<AgentId | null | undefined> {
   return attempt(edit ? "Couldn’t schedule it" : "Couldn’t cancel it", () => api.resolveScheduleProposal(proposalId, edit));

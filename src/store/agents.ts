@@ -28,6 +28,7 @@ import {
   type FileShareRequest,
   type Participant,
   type ReceivedFile,
+  type Reminder,
   type Schedule,
   type Snapshot,
   type ScheduleProposal,
@@ -94,6 +95,8 @@ type ItemBody =
   | { kind: "scheduleProposal"; proposal: ScheduleProposal; state: ScheduleProposalState; threadId: AgentId | null }
   /** This scheduled thread's trigger was met (or it was run now) and it started. */
   | { kind: "scheduleFired"; reason: string }
+  /** A reminder this thread's agent set went off. */
+  | { kind: "reminder"; message: string }
   /** The agent proposed adding an MCP server; `addedAs` is the name it was added under. */
   | { kind: "mcpServerProposal"; proposal: McpServerProposal; state: McpServerProposalState; addedAs: string | null }
   | { kind: "outcome"; outcome: Outcome };
@@ -169,6 +172,8 @@ export interface AgentState {
   everJoined: Record<string, Participant>;
   /** Set for a scheduled thread: waiting for its trigger, blocked, or (state "fired") started. */
   schedule: Schedule | null;
+  /** Reminders its agent set that haven't gone off. */
+  reminders: Reminder[];
 }
 
 /** Muon asking before sending files to an external agent; `decision` is null while unanswered. */
@@ -283,6 +288,7 @@ function spawn(info: AgentInfo, seq: number, at: number): AgentState {
     participants: [],
     everJoined: {},
     schedule: null,
+    reminders: [],
   };
 }
 
@@ -480,6 +486,18 @@ function reduceAgent(agent: AgentState, { event, seq, at }: Envelope): AgentStat
           ? { ...item, state: event.threadId ? "confirmed" : "cancelled", threadId: event.threadId }
           : null,
       );
+    case "reminderSet": {
+      const { reminder } = event;
+      const known = agent.reminders.some((r) => r.id === reminder.id);
+      const reminders = known ? agent.reminders.map((r) => (r.id === reminder.id ? reminder : r)) : [...agent.reminders, reminder];
+      return { ...agent, reminders };
+    }
+    case "reminderFired": {
+      const reminders = agent.reminders.filter((r) => r.id !== event.reminderId);
+      return push({ ...agent, reminders }, { kind: "reminder", message: event.message, ...meta });
+    }
+    case "reminderCancelled":
+      return { ...agent, reminders: agent.reminders.filter((r) => r.id !== event.reminderId) };
     case "mcpServerProposed":
       return push(agent, { kind: "mcpServerProposal", proposal: event.proposal, state: "pending", addedAs: null, ...meta });
     case "mcpServerProposalResolved":

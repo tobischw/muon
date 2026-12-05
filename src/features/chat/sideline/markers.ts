@@ -193,6 +193,7 @@ function fieldsOf(item: TranscriptItem, ctx: MarkerContext): Fields | null {
     case "focus":
     case "discarded":
     case "scheduleFired":
+    case "reminder":
       return null;
   }
 }

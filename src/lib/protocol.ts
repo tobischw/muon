@@ -180,6 +180,12 @@ export type AgentEvent =
   | { type: "scheduleProposed"; proposal: ScheduleProposal }
   /** The user answered a proposal: the thread it created, or null if cancelled. */
   | { type: "scheduleProposalResolved"; proposalId: string; threadId: AgentId | null }
+  /** The thread's agent set a reminder, or it changed: blocked, unblocked, or a deleted thread dropped. The whole reminder. */
+  | { type: "reminderSet"; reminder: Reminder }
+  /** A reminder's trigger was met: the user is notified with its message, and nothing runs. */
+  | { type: "reminderFired"; reminderId: string; message: string; reason: string }
+  /** The user cancelled a reminder before it fired. */
+  | { type: "reminderCancelled"; reminderId: string }
   /** The agent proposed adding an MCP server (`add_mcp_server`); the user adds it, edits it first, or cancels. */
   | { type: "mcpServerProposed"; proposal: McpServerProposal }
   /** The user answered: the name the server was added under, or null if cancelled. */
@@ -1740,6 +1746,18 @@ export interface ScheduleEdit {
   title?: string | null;
   prompt?: string | null;
   trigger?: ScheduleCondition[] | null;
+}
+
+/** A message for the user once its trigger is met, set by a thread's agent; nothing runs (docs/scheduled-threads.md §8). */
+export interface Reminder {
+  id: string;
+  message: string;
+  /** It fires once every condition holds, by the same rules as a scheduled thread. */
+  trigger: ScheduleCondition[];
+  /** "waiting" or "blocked"; one that fired is gone. */
+  state: ScheduleState;
+  /** Why it waits for the user, while `state` is "blocked". */
+  blockedReason?: string;
 }
 
 /** What the running engine was built from (`api.engineInfo`), for the protocol handshake. */

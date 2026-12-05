@@ -16,7 +16,7 @@ use super::emitter::Emitter;
 use crate::attachments::Attached;
 use crate::extensions::external_agents::ExternalAgentSpec;
 use crate::protocol::{
-    AgentEvent, AgentInfo, AgentOptions, AgentStatus, Millis, Schedule, Usage, now_ms,
+    AgentEvent, AgentInfo, AgentOptions, AgentStatus, Millis, Reminder, Schedule, Usage, now_ms,
 };
 use crate::store::ThreadRecord;
 use crate::tools::{ReadLedger, ToolSet};
@@ -40,6 +40,8 @@ pub(crate) struct Conversation {
     pub folder_locked: bool,
     /// What it waits for before it starts, for a scheduled thread (see `schedule`).
     pub schedule: Option<Schedule>,
+    /// Reminders its agent set that haven't fired (threads only).
+    pub reminders: Vec<Reminder>,
 }
 
 /// The result recorded for a tool call whose real result was never saved.
@@ -63,6 +65,7 @@ impl Conversation {
             folder_id: record.folder_id,
             folder_locked: record.folder_locked,
             schedule: record.schedule,
+            reminders: record.reminders,
         };
         (record.info, conversation)
     }
@@ -676,6 +679,7 @@ impl Agent {
             folder_id: conversation.folder_id.clone(),
             folder_locked: conversation.folder_locked,
             schedule: conversation.schedule.clone(),
+            reminders: conversation.reminders.clone(),
         }
     }
 }

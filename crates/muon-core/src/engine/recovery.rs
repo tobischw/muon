@@ -363,6 +363,7 @@ mod tests {
             folder_id: None,
             folder_locked: false,
             schedule: None,
+            reminders: Vec::new(),
         };
         let (_, mut conversation) = Conversation::restore(record);
         recover_interrupted_turn(&lost_turn_log(), &"t".to_string(), &mut conversation);

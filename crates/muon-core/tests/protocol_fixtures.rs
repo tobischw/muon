@@ -216,6 +216,9 @@ fn agent_event_tag(event: &AgentEvent) -> &'static str {
         AgentEvent::ScheduleFired { .. } => "scheduleFired",
         AgentEvent::ScheduleProposed { .. } => "scheduleProposed",
         AgentEvent::ScheduleProposalResolved { .. } => "scheduleProposalResolved",
+        AgentEvent::ReminderSet { .. } => "reminderSet",
+        AgentEvent::ReminderFired { .. } => "reminderFired",
+        AgentEvent::ReminderCancelled { .. } => "reminderCancelled",
         AgentEvent::McpServerProposed { .. } => "mcpServerProposed",
         AgentEvent::McpServerProposalResolved { .. } => "mcpServerProposalResolved",
         AgentEvent::Finished { .. } => "finished",
@@ -568,6 +571,23 @@ fn agent_event_samples() -> Vec<AgentEvent> {
         AgentEvent::ScheduleProposalResolved {
             proposal_id: "proposal-1".into(),
             thread_id: Some("agent-3".into()),
+        },
+        AgentEvent::ReminderSet {
+            reminder: Reminder {
+                id: "r_1".into(),
+                message: "Check the deploy".into(),
+                trigger: schedule_trigger(),
+                state: ScheduleState::Blocked,
+                blocked_reason: Some("UI refactor failed".into()),
+            },
+        },
+        AgentEvent::ReminderFired {
+            reminder_id: "r_1".into(),
+            message: "Check the deploy".into(),
+            reason: "UI refactor finished".into(),
+        },
+        AgentEvent::ReminderCancelled {
+            reminder_id: "r_1".into(),
         },
         AgentEvent::McpServerProposed {
             proposal: McpServerProposal {

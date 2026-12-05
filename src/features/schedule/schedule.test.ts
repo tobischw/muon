@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AgentEvent, AgentInfo, Envelope, Schedule } from "@/lib/protocol";
+import type { AgentEvent, AgentInfo, Envelope, Reminder, Schedule } from "@/lib/protocol";
 import { applyEvents, initialAgentsState, type AgentsState } from "@/store/agents";
 import {
   baseLine,
@@ -7,7 +7,9 @@ import {
   dependencyStatus,
   dependencySummary,
   formatAt,
+  pendingReminders,
   scheduleLine,
+  selectReminderThreads,
   selectScheduledThreads,
 } from "./schedule";
 
@@ -155,6 +157,34 @@ describe("selectScheduledThreads", () => {
       ["d", { type: "spawned", agent: info("d") }],
     );
     expect(selectScheduledThreads(state, "p1").map((a) => a.info.id)).toEqual(["b", "a"]);
+  });
+});
+
+describe("reminders", () => {
+  const at = (time: number) => [{ type: "at" as const, time }];
+  const reminder = (id: string, time: number): Reminder => ({ id, message: `Say ${id}`, trigger: at(time), state: "waiting" });
+
+  it("lists every thread's reminders, Done's too, blocked first, then the soonest", () => {
+    const state = build(
+      ["a", { type: "spawned", agent: info("a") }],
+      ["a", { type: "reminderSet", reminder: reminder("late", 3_000) }],
+      ["a", { type: "reminderSet", reminder: reminder("soon", 2_000) }],
+      ["b", { type: "spawned", agent: info("b") }],
+      ["b", { type: "reminderSet", reminder: reminder("missed", 1_000) }],
+      ["b", { type: "reminderSet", reminder: { ...reminder("missed", 1_000), state: "blocked", blockedReason: "Its time passed" } }],
+      ["b", { type: "archived", archived: true, automatic: true }],
+      ["c", { type: "spawned", agent: info("c") }],
+      ["c", { type: "reminderSet", reminder: reminder("gone", 500) }],
+      ["c", { type: "reminderCancelled", reminderId: "gone" }],
+    );
+    const listed = pendingReminders(selectReminderThreads(state, "p1"));
+    expect(listed.map((r) => [r.threadId, r.reminder.id])).toEqual([["b", "missed"], ["a", "soon"], ["a", "late"]]);
+  });
+
+  it("reads like a scheduled thread's line", () => {
+    const now = new Date(2026, 11, 5, 12, 0).getTime();
+    const time = new Date(2026, 11, 5, 18, 10).getTime();
+    expect(scheduleLine(reminder("hi", time), {}, now)).toBe("At 18:10");
   });
 });
 

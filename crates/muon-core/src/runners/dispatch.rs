@@ -114,6 +114,10 @@ async fn run(engine: &Engine, command: Command) -> Result<Value> {
         } => json(engine.schedule_thread(&project_id, request).await?),
         UpdateSchedule { thread_id, edit } => json(engine.update_schedule(&thread_id, edit).await?),
         CancelSchedule { thread_id } => json(engine.cancel_schedule(&thread_id).await?),
+        CancelReminder {
+            thread_id,
+            reminder_id,
+        } => json(engine.cancel_reminder(&thread_id, &reminder_id).await?),
         RunNow { thread_id } => json(engine.run_now(&thread_id).await?),
         ResolveScheduleProposal { proposal_id, edit } => {
             json(engine.resolve_schedule_proposal(&proposal_id, edit).await?)

@@ -29,6 +29,7 @@ vi.mock("@/features/preferences", () => ({ nativeNotificationsEnabled: mocks.nat
 vi.mock("./done-store", () => ({ DONE_TOAST_MS: 12_000, useDone: { getState: () => ({ setSectionOpen: mocks.setSectionOpen }) } }));
 
 const { notifyOnEvent } = await import("./notifications");
+const { seenAt } = await import("@/features/schedule/missed-reminders");
 
 interface AgentFields {
   kind?: AgentState["info"]["kind"];
@@ -85,6 +86,17 @@ afterEach(() => {
 });
 
 describe("in-app notifications", () => {
+  it("shows a reminder's message, quietly, and remembers it was announced", () => {
+    const fired = { type: "reminderFired", reminderId: "r1", message: "Hi", reason: "It's 18:10" } as AgentEvent;
+    notifyOnEvent({ ...env("a", fired), at: 1234 }, state(["a", { status: "idle" }]));
+    expect(toast).toHaveBeenCalledTimes(1);
+    const [headline, options] = toast.mock.calls[0] as [string, { description: string; action: { label: string; onClick: () => void } }];
+    expect({ headline, description: options.description, label: options.action.label }).toEqual({ headline: "Hi", description: "Reminder", label: "Open" });
+    options.action.onClick();
+    expect(mocks.openAgent).toHaveBeenCalledWith("a");
+    expect(seenAt()).toBe(1234);
+  });
+
   it("ignores events of agents it doesn't know", () => {
     notifyOnEvent(env("x", permission("Run tests")), state());
     nothingShown();

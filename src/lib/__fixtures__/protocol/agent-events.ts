@@ -589,6 +589,38 @@ export const agentEvents = [
     "threadId": "agent-3"
   },
   {
+    "type": "reminderSet",
+    "reminder": {
+      "id": "r_1",
+      "message": "Check the deploy",
+      "trigger": [
+        {
+          "type": "afterThreads",
+          "threadIds": [
+            "agent-1"
+          ],
+          "when": "allDone"
+        },
+        {
+          "type": "at",
+          "time": 1700000000000
+        }
+      ],
+      "state": "blocked",
+      "blockedReason": "UI refactor failed"
+    }
+  },
+  {
+    "type": "reminderFired",
+    "reminderId": "r_1",
+    "message": "Check the deploy",
+    "reason": "UI refactor finished"
+  },
+  {
+    "type": "reminderCancelled",
+    "reminderId": "r_1"
+  },
+  {
     "type": "mcpServerProposed",
     "proposal": {
       "id": "mcp-1",

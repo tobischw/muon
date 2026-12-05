@@ -76,6 +76,9 @@ pub struct ThreadRecord {
     /// What a scheduled thread waits for (docs/scheduled-threads.md).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedule: Option<crate::protocol::Schedule>,
+    /// Reminders its agent set that haven't fired (docs/scheduled-threads.md §8).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reminders: Vec<crate::protocol::Reminder>,
 }
 
 /// A subagent's conversation and how it ended, kept so it can be resumed.

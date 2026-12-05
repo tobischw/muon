@@ -31,22 +31,35 @@ pub(crate) fn definition() -> Value {
         "Schedule a new thread that starts later: after other threads finish, at a time, or \
          both. Use it when the user asks for work to happen after other work (\"after the UI \
          refactor finishes, run a linter audit\") or at a given time, instead of doing it now. \
-         Find the threads with `list_threads` first; waiting for a thread includes its \
-         subagents. The user confirms before it's created. It makes no model calls until it \
-         starts; then it runs `prompt` in its own worktree, built on the branch of the thread it \
-         waited for when exactly one has unmerged work, with each one's final report.",
+         For a plain reminder or notification, where nothing needs to run, use \
+         `schedule_reminder` instead. Find the threads with `list_threads` first; waiting for a \
+         thread includes its subagents. The user confirms before it's created. It makes no \
+         model calls until it starts; then it runs `prompt` in its own worktree, built on the \
+         branch of the thread it waited for when exactly one has unmerged work, with each one's \
+         final report.",
         json!({
             "type": "object",
-            "properties": {
+            "properties": with_trigger(json!({
                 "prompt": {"type": "string", "description": "The whole task, as for a new thread: it won't see this conversation"},
-                "title": {"type": "string", "description": "A 2-5 word name, e.g. \"Linter audit\""},
-                "after_threads": {"type": "array", "items": {"type": "string"}, "description": "Ids of threads (from list_threads) to wait for"},
-                "wait_for": {"type": "string", "enum": ["all", "any"], "description": "Start when all of them are done (default) or the first one is"},
-                "at": {"type": "string", "description": "A time to start at, e.g. \"2026-12-05T18:00\" (the user's local time) or with an offset"}
-            },
+                "title": {"type": "string", "description": "A 2-5 word name, e.g. \"Linter audit\""}
+            })),
             "required": ["prompt"]
         }),
     )
+}
+
+/// `properties` with the trigger's fields, which `schedule_reminder` shares.
+pub(super) fn with_trigger(mut properties: Value) -> Value {
+    let trigger = json!({
+        "after_threads": {"type": "array", "items": {"type": "string"}, "description": "Ids of threads (from list_threads) to wait for"},
+        "wait_for": {"type": "string", "enum": ["all", "any"], "description": "Go when all of them are done (default) or the first one is"},
+        "at": {"type": "string", "description": "A time, e.g. \"2026-12-05T18:00\" (the user's local time) or with an offset. `list_threads` says what time it is now"},
+        "in_minutes": {"type": "number", "description": "Instead of `at`, for relative times: minutes from now, e.g. 10 for \"in 10 minutes\""}
+    });
+    if let (Some(properties), Value::Object(trigger)) = (properties.as_object_mut(), trigger) {
+        properties.extend(trigger);
+    }
+    properties
 }
 
 pub(crate) fn list_definition() -> Value {
@@ -54,7 +67,8 @@ pub(crate) fn list_definition() -> Value {
         LIST_TOOL_NAME,
         "List this project's threads, most recently active first: id, title, status (running, \
          done, failed, stopped, scheduled), last activity and the start of their last answer. \
-         Use it to find the threads the user means, e.g. before `schedule_thread`.",
+         Use it to find the threads the user means, e.g. before `schedule_thread` or \
+         `schedule_reminder`, and to learn the current time.",
         json!({ "type": "object", "properties": {} }),
     )
 }
@@ -63,10 +77,71 @@ pub(crate) fn list_definition() -> Value {
 struct ScheduleInput {
     prompt: String,
     title: Option<String>,
+    #[serde(flatten)]
+    when: When,
+}
+
+/// When a scheduled thread starts or a reminder fires, as the agent writes it.
+#[derive(Deserialize)]
+pub(super) struct When {
     #[serde(default)]
     after_threads: Vec<String>,
     wait_for: Option<String>,
     at: Option<String>,
+    in_minutes: Option<f64>,
+}
+
+impl When {
+    /// The trigger it describes, checked against the project's threads and
+    /// the time. The error is a ready-made tool result.
+    #[allow(clippy::result_large_err)]
+    pub(super) fn trigger(
+        self,
+        inner: &Inner,
+        agent: &Agent,
+    ) -> Result<Vec<ScheduleCondition>, ToolOutput> {
+        let mut trigger = Vec::new();
+        if !self.after_threads.is_empty() {
+            let when = match self.wait_for.as_deref() {
+                None | Some("all") => WaitFor::AllDone,
+                Some("any") => WaitFor::AnyDone,
+                Some(other) => {
+                    return Err(ToolOutput::error(format!(
+                        "`wait_for` is \"all\" or \"any\", not \"{other}\"."
+                    )));
+                }
+            };
+            trigger.push(ScheduleCondition::AfterThreads {
+                thread_ids: self.after_threads,
+                when,
+            });
+        }
+        let time = match (&self.at, self.in_minutes) {
+            (Some(_), Some(_)) => {
+                return Err(ToolOutput::error("Give `at` or `in_minutes`, not both."));
+            }
+            (Some(at), None) => Some(clock::parse(at).ok_or_else(|| {
+                ToolOutput::error(format!(
+                    "Couldn't read the time \"{at}\". Write it like 2026-12-05T18:00 (local) or \
+                     2026-12-05T18:00:00+01:00. It's {} now.",
+                    clock::format_local(now_ms())
+                ))
+            })?),
+            (None, Some(minutes)) if minutes.is_finite() && minutes > 0.0 => {
+                Some(now_ms() + (minutes * 60_000.0).round() as u64)
+            }
+            (None, Some(_)) => {
+                return Err(ToolOutput::error("`in_minutes` is a number above 0."));
+            }
+            (None, None) => None,
+        };
+        if let Some(time) = time {
+            trigger.push(ScheduleCondition::At { time });
+        }
+        inner
+            .check_trigger(&agent.info.project_id, trigger, None)
+            .map_err(ToolOutput::error)
+    }
 }
 
 pub(crate) async fn run(
@@ -148,35 +223,7 @@ fn parse(
     if input.prompt.trim().is_empty() {
         return Err(ToolOutput::error("`prompt` is empty."));
     }
-    let mut trigger = Vec::new();
-    if !input.after_threads.is_empty() {
-        let when = match input.wait_for.as_deref() {
-            None | Some("all") => WaitFor::AllDone,
-            Some("any") => WaitFor::AnyDone,
-            Some(other) => {
-                return Err(ToolOutput::error(format!(
-                    "`wait_for` is \"all\" or \"any\", not \"{other}\"."
-                )));
-            }
-        };
-        trigger.push(ScheduleCondition::AfterThreads {
-            thread_ids: input.after_threads,
-            when,
-        });
-    }
-    if let Some(at) = &input.at {
-        let Some(time) = clock::parse(at) else {
-            return Err(ToolOutput::error(format!(
-                "Couldn't read the time \"{at}\". Write it like 2026-12-05T18:00 (local) or \
-                 2026-12-05T18:00:00+01:00. It's {} now.",
-                clock::format_local(now_ms())
-            )));
-        };
-        trigger.push(ScheduleCondition::At { time });
-    }
-    let trigger = inner
-        .check_trigger(&agent.info.project_id, trigger, None)
-        .map_err(ToolOutput::error)?;
+    let trigger = input.when.trigger(inner, agent)?;
     let title = input
         .title
         .filter(|t| !t.trim().is_empty())

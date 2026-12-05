@@ -84,6 +84,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         schedule_thread,
         update_schedule,
         cancel_schedule,
+        cancel_reminder,
         run_now,
         resolve_schedule_proposal,
         submit_widget,
@@ -609,6 +610,20 @@ async fn update_schedule(
 #[tauri::command]
 async fn cancel_schedule(hub: State<'_, Hub>, thread_id: String) -> Result<Value> {
     on_runner(&hub, Command::CancelSchedule { thread_id }).await
+}
+
+/// Drops a reminder an agent set, before it fires.
+#[tauri::command]
+async fn cancel_reminder(
+    hub: State<'_, Hub>,
+    thread_id: String,
+    reminder_id: String,
+) -> Result<Value> {
+    let command = Command::CancelReminder {
+        thread_id,
+        reminder_id,
+    };
+    on_runner(&hub, command).await
 }
 
 /// Starts a scheduled thread now, whatever it waits for.

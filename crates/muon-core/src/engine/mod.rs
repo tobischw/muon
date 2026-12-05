@@ -1183,6 +1183,8 @@ impl Engine {
                 folder_locked: false,
                 // A fork starts right away, whatever its source waited for.
                 schedule: None,
+                // Its source's reminders stay with the source.
+                reminders: Vec::new(),
             };
             (forked, c.checkpoints.get(&turn).cloned())
         };

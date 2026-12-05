@@ -216,6 +216,8 @@ export const api = {
   updateSchedule: (threadId: AgentId, edit: ScheduleEdit) => invoke<void>("update_schedule", { threadId, edit }),
   /** Deletes a scheduled thread that hasn't started (a `deleted` event follows). */
   cancelSchedule: (threadId: AgentId) => invoke<void>("cancel_schedule", { threadId }),
+  /** Drops a reminder an agent set, before it goes off. */
+  cancelReminder: (threadId: AgentId, reminderId: string) => invoke<void>("cancel_reminder", { threadId, reminderId }),
   /** Starts a scheduled thread without waiting for its trigger. */
   runScheduleNow: (threadId: AgentId) => invoke<void>("run_now", { threadId }),
   /** Answers an agent's `schedule_thread` proposal: an edit (maybe `{}`) confirms, `null` cancels. Returns the new thread. */

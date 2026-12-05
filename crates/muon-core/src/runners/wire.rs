@@ -141,6 +141,10 @@ pub enum Command {
     CancelSchedule {
         thread_id: AgentId,
     },
+    CancelReminder {
+        thread_id: AgentId,
+        reminder_id: String,
+    },
     RunNow {
         thread_id: AgentId,
     },
@@ -298,6 +302,7 @@ impl Command {
             | Merge { agent_id } => Subject::Agent(agent_id),
             UpdateSchedule { thread_id, .. }
             | CancelSchedule { thread_id }
+            | CancelReminder { thread_id, .. }
             | RunNow { thread_id } => Subject::Agent(thread_id),
             ListProcesses {
                 thread_id: Some(thread_id),

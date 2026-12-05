@@ -1,5 +1,5 @@
-// Scheduled threads (docs/scheduled-threads.md): what a schedule waits for, and how it reads. Pure.
-import type { AgentId, ProjectId, Schedule, ScheduleBase, ScheduleCondition, ToolCall } from "@/lib/protocol";
+// Scheduled threads and reminders (docs/scheduled-threads.md): what they wait for, and how it reads. Pure.
+import type { AgentId, ProjectId, Reminder, Schedule, ScheduleBase, ScheduleCondition, ToolCall } from "@/lib/protocol";
 import { isActive, selectThreads, type AgentState, type AgentsState } from "@/store/agents";
 
 /** Where a thread a schedule waits for stands, by the engine's rules. */
@@ -107,11 +107,14 @@ function pad(n: number): string {
   return String(n).padStart(2, "0");
 }
 
+/** What a scheduled thread or a reminder waits for, and whether it's blocked. */
+export type Waits = Pick<Schedule, "trigger" | "state" | "blockedReason">;
+
 /**
- * The sidebar's second line for a pending schedule: "Waiting for UI refactor",
+ * The sidebar's second line for a pending schedule or reminder: "Waiting for UI refactor",
  * "Waiting for 2 threads", "At 18:00", or both joined; a blocked one says why.
  */
-export function scheduleLine(schedule: Schedule, agents: Record<AgentId, AgentState>, now: number): string {
+export function scheduleLine(schedule: Waits, agents: Record<AgentId, AgentState>, now: number): string {
   if (schedule.state === "blocked") return schedule.blockedReason ?? "Needs you";
   const parts: string[] = [];
   const waiting = waitingFor(schedule, agents);
@@ -121,7 +124,7 @@ export function scheduleLine(schedule: Schedule, agents: Record<AgentId, AgentSt
   return parts.join(", then ") || "Scheduled";
 }
 
-function waitingFor(schedule: Schedule, agents: Record<AgentId, AgentState>): string | null {
+function waitingFor(schedule: Waits, agents: Record<AgentId, AgentState>): string | null {
   const anyDone = schedule.trigger.some((c) => c.type === "afterThreads" && c.when === "anyDone");
   const deps = dependencies(agents, schedule.trigger);
   const open = deps.filter((d) => d.status !== "done" && d.status !== "deleted");
@@ -144,4 +147,22 @@ export function selectScheduledThreads(state: AgentsState, projectId: ProjectId 
   return selectThreads(state, projectId)
     .filter((a) => !a.archived && isPendingSchedule(a))
     .sort((a, b) => Number(b.schedule?.state === "blocked") - Number(a.schedule?.state === "blocked"));
+}
+
+/** A project's threads with reminders that haven't gone off, those in Done included: they still go off. */
+export function selectReminderThreads(state: AgentsState, projectId: ProjectId | null): AgentState[] {
+  return selectThreads(state, projectId).filter((a) => a.reminders.length > 0);
+}
+
+export interface PendingReminder {
+  threadId: AgentId;
+  reminder: Reminder;
+}
+
+/** Every reminder of `threads`, blocked ones first, then the next to go off first. */
+export function pendingReminders(threads: readonly AgentState[]): PendingReminder[] {
+  const due = (r: Reminder) => triggerTime(r.trigger) ?? Number.MAX_SAFE_INTEGER;
+  return threads
+    .flatMap((t) => t.reminders.map((reminder) => ({ threadId: t.info.id, reminder })))
+    .sort((a, b) => Number(b.reminder.state === "blocked") - Number(a.reminder.state === "blocked") || due(a.reminder) - due(b.reminder));
 }

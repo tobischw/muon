@@ -444,6 +444,7 @@ fn tool_definitions(inner: &Inner, agent: &Agent) -> Vec<Value> {
     }
     if schedule::offered(agent) {
         definitions.push(schedule::definition());
+        definitions.push(schedule::reminder_definition());
         definitions.push(schedule::list_definition());
     }
     if mcp_add::offered(agent) {
@@ -526,6 +527,9 @@ async fn run_call(
     }
     if schedule::offered(agent) && call.name == schedule::TOOL_NAME {
         return schedule::run(inner, agent, call, cancel).await;
+    }
+    if schedule::offered(agent) && call.name == schedule::REMINDER_TOOL_NAME {
+        return schedule::set_reminder(inner, agent, call).await;
     }
     if schedule::offered(agent) && call.name == schedule::LIST_TOOL_NAME {
         return schedule::list_threads(inner, agent, call).await;

@@ -1,6 +1,6 @@
 # Scheduled threads
 
-A user can ask "after the UI refactor finishes, run a linter audit". Muon turns that into a **scheduled thread**: a real thread in the sidebar that hasn't started yet. It waits for its trigger, then runs its prompt like any other thread. Until then it makes no model calls.
+A user can ask "after the UI refactor finishes, run a linter audit". Muon turns that into a **scheduled thread**: a real thread in the sidebar that hasn't started yet. It waits for its trigger, then runs its prompt like any other thread. Until then it makes no model calls. When nothing needs to run ("in 10 minutes, remind me to stretch"), the same scheduler holds a **reminder** instead (§8).
 
 Code: `crates/muon-core/src/engine/schedule/` (engine), `src/features/schedule/` (UI).
 
@@ -48,9 +48,10 @@ An idle thread counts as done even if its last message asked the user something 
 The thread agent has two tools, offered to threads only (not to subagents, scouts or context agents):
 
 - `list_threads`: the project's threads, most recently active first. Each line has the id, title, status (running, done, failed, stopped, scheduled), last activity, branch and the first line of its last answer. The output starts with the current local time, so the agent can turn "at 6" into a time.
-- `schedule_thread { prompt, title?, after_threads?, wait_for?: all|any, at? }`: proposes a scheduled thread. `at` is `2026-12-05T18:00` (local) or RFC 3339 with an offset.
+- `schedule_thread { prompt, title?, after_threads?, wait_for?: all|any, at?, in_minutes? }`: proposes a scheduled thread. `at` is `2026-12-05T18:00` (local) or RFC 3339 with an offset; `in_minutes` is for relative times ("in 10 minutes"), measured from now.
+- `schedule_reminder { message, after_threads?, wait_for?, at?, in_minutes? }`: sets a reminder (§8).
 
-The agent decides which threads the user means. THREAD_GUIDANCE tells it: when the user asks for work after other work, or at a time, don't do it now; use `list_threads`, then `schedule_thread`. Subagents are never named directly. Their thread is watched instead.
+The agent decides which threads the user means. THREAD_GUIDANCE tells it: when the user asks for something later, after other work or at a time, don't do it now; use `schedule_thread` for work and `schedule_reminder` for reminders and notifications, with `list_threads` to find threads and the time. It also tells it never to wait or schedule with `sleep`, background timers, `at`/`cron` or `osascript` notifications: they die with Muon, and the user can't see or cancel them. Subagents are never named directly. Their thread is watched instead.
 
 `schedule_thread` doesn't create anything by itself. It emits `scheduleProposed` and waits, with the agent's status "waiting", for the user's answer to the **confirmation card** in the transcript:
 
@@ -96,5 +97,14 @@ The scheduler wraps the event sink. Any `status`, `archived`, `deleted`, `finish
 
 ## 7. Wire
 
-- Events: `scheduled`, `scheduleChanged`, `scheduleBlocked { reason }`, `scheduleFired { reason }`, `scheduleProposed { proposal }`, `scheduleProposalResolved { proposalId, threadId }`.
-- Commands: `schedule_thread { projectId, request }`, `update_schedule { threadId, edit }`, `cancel_schedule { threadId }`, `run_now { threadId }`, `resolve_schedule_proposal { proposalId, edit | null }`.
+- Events: `scheduled`, `scheduleChanged`, `scheduleBlocked { reason }`, `scheduleFired { reason }`, `scheduleProposed { proposal }`, `scheduleProposalResolved { proposalId, threadId }`; for reminders, on the thread that set them: `reminderSet { reminder }`, `reminderFired { reminderId, message, reason }`, `reminderCancelled { reminderId }`.
+- Commands: `schedule_thread { projectId, request }`, `update_schedule { threadId, edit }`, `cancel_schedule { threadId }`, `run_now { threadId }`, `resolve_schedule_proposal { proposalId, edit | null }`, `cancel_reminder { threadId, reminderId }`.
+
+## 8. Reminders
+
+"In 10 minutes, send me a notification to say hi" or "tell me when the refactor is done" needs no thread: nothing runs. The agent calls `schedule_reminder` instead, and the scheduler holds a **reminder**: a `message` and a `trigger` of the same conditions as a scheduled thread (`at`, `afterThreads`), judged by the same rules (§1).
+
+- **Where it lives:** in the record of the thread whose agent set it (`threads/<id>.json`, `reminders`), announced with `reminderSet`. It comes back on launch with its thread, and one due while Muon was closed fires on the first look; one more than an hour late is blocked instead ("Its time, 18:10, passed while Muon was closed"). Deleting the thread deletes its reminders. Moving it to Done doesn't stop them.
+- **No confirmation card.** The user asked for it in plain words and nothing runs, so it's set at once. The tool's result tells the agent when it fires.
+- **Sidebar:** in the Scheduled group, after scheduled threads, with a bell, the message and "At 18:10" or "Waiting for UI refactor". Blocked ones show amber "Needs you" and the reason. Hovering shows Cancel; clicking opens the thread that set it.
+- **When it fires:** the reminder is removed and `reminderFired` is emitted. The UI shows a notification with the message as its title and "Reminder" below (natively too, when Muon isn't focused), and the thread's transcript gets a quiet "Reminder: Hi" line. No model is called. A reminder that fired before the window connected (on launch) is announced when it does, once.

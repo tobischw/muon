@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { toast } from "sonner";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { notifyOnEvent } from "@/features/agents/notifications";
+import { announceMissedReminders, notifyOnEvent } from "@/features/agents/notifications";
 import { OnboardingGate } from "@/features/onboarding/OnboardingGate";
 import { followProcessOutput } from "@/features/processes/output-store";
 import { followExternalAgents } from "@/features/external/store";
@@ -60,6 +60,7 @@ export function App() {
         };
         if (cancelled) unlisten();
         else stop = unlisten;
+        announceMissedReminders();
       })
       .catch((err) => toast.error("Couldn't connect to the engine", { description: String(err) }));
     return () => {

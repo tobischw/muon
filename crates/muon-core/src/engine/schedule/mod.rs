@@ -3,13 +3,18 @@
 //! thread with a worktree and no turns. The scheduler looks at every pending
 //! schedule whenever a thread's lifecycle changes (and on a slow timer), and
 //! fires one by queuing its prompt with a note about what it waited for.
-//! Until then it makes no model calls.
+//! Until then it makes no model calls. Reminders (`reminder`) wait the same
+//! way, but only notify the user when they fire.
 
 mod clock;
 mod fire;
+mod reminder;
 mod tools;
 mod trigger;
 
+pub(crate) use reminder::{
+    TOOL_NAME as REMINDER_TOOL_NAME, definition as reminder_definition, run as set_reminder,
+};
 pub(crate) use tools::{LIST_TOOL_NAME, TOOL_NAME, definition, list_definition, list_threads, run};
 
 use std::collections::{HashMap, HashSet};
@@ -29,8 +34,8 @@ use crate::git;
 use crate::pending::Pending;
 use crate::protocol::{
     AgentEvent, AgentId, AgentInfo, AgentKind, AgentOptions, AgentStatus, EngineEvent, Envelope,
-    Project, ProjectId, Schedule, ScheduleBase, ScheduleCondition, ScheduleEdit, ScheduleProposal,
-    ScheduleRequest, ScheduleState, now_ms,
+    Millis, Project, ProjectId, Schedule, ScheduleBase, ScheduleCondition, ScheduleEdit,
+    ScheduleProposal, ScheduleRequest, ScheduleState, now_ms,
 };
 
 /// How often pending schedules are looked at even without news: a safety net
@@ -43,10 +48,11 @@ const PAST_TIME_SLACK: u64 = 60_000;
 pub(crate) struct Scheduler {
     /// Rung on every lifecycle event; the scheduler's loop waits on it.
     wake: Arc<Notify>,
-    /// Threads whose schedule hasn't fired, so a check doesn't visit every thread.
+    /// Threads whose schedule or reminders haven't fired, so a check doesn't visit every thread.
     pending: Mutex<HashSet<AgentId>>,
-    /// Held for the user even once their trigger is met (a time that passed while Muon was closed).
-    held: Mutex<HashSet<AgentId>>,
+    /// Scheduled threads and reminders held for the user even once their
+    /// trigger is met (a time that passed while Muon was closed).
+    held: Mutex<HashSet<String>>,
     /// Agents' `schedule_thread` proposals waiting for the user.
     proposals: Mutex<HashMap<String, Proposal>>,
     /// The thread each proposal created, or `None` when the user cancelled it.
@@ -55,6 +61,9 @@ pub(crate) struct Scheduler {
     last_check: AtomicU64,
     /// Muon is closing: nothing fires any more.
     stopped: CancellationToken,
+    /// How far tests moved the scheduler's clock on, to play out a wait without waiting.
+    #[cfg(test)]
+    skipped: AtomicU64,
 }
 
 /// A proposal and the agent that made it.
@@ -73,6 +82,8 @@ impl Default for Scheduler {
             answers: Pending::new("schedule"),
             last_check: AtomicU64::new(0),
             stopped: CancellationToken::new(),
+            #[cfg(test)]
+            skipped: AtomicU64::new(0),
         }
     }
 }
@@ -102,7 +113,18 @@ impl Scheduler {
 
     fn forget(&self, thread: &str) {
         self.pending.lock().expect("schedule lock").remove(thread);
-        self.held.lock().expect("schedule lock").remove(thread);
+        self.release(thread);
+    }
+
+    fn hold(&self, id: &str) {
+        self.held
+            .lock()
+            .expect("schedule lock")
+            .insert(id.to_owned());
+    }
+
+    fn release(&self, id: &str) {
+        self.held.lock().expect("schedule lock").remove(id);
     }
 
     fn pending(&self) -> Vec<AgentId> {
@@ -110,8 +132,25 @@ impl Scheduler {
         pending.iter().cloned().collect()
     }
 
-    fn is_held(&self, thread: &str) -> bool {
-        self.held.lock().expect("schedule lock").contains(thread)
+    fn is_held(&self, id: &str) -> bool {
+        self.held.lock().expect("schedule lock").contains(id)
+    }
+
+    /// The time triggers are measured against.
+    fn now(&self) -> Millis {
+        #[cfg(test)]
+        let skipped = self.skipped.load(Ordering::Relaxed);
+        #[cfg(not(test))]
+        let skipped = 0;
+        now_ms() + skipped
+    }
+
+    /// Move the clock on by `by` and look again, as if that much time had passed.
+    #[cfg(test)]
+    pub(crate) fn skip(&self, by: Duration) {
+        let by = u64::try_from(by.as_millis()).unwrap_or(u64::MAX);
+        self.skipped.fetch_add(by, Ordering::Relaxed);
+        self.wake();
     }
 }
 
@@ -244,12 +283,7 @@ impl Engine {
             schedule.blocked_reason = None;
             schedule.clone()
         };
-        self.inner
-            .schedules
-            .held
-            .lock()
-            .expect("schedule lock")
-            .remove(thread_id);
+        self.inner.schedules.release(thread_id);
         thread.emit(
             &self.inner.emitter,
             AgentEvent::ScheduleChanged { schedule },
@@ -319,10 +353,11 @@ impl Scheduler {
 }
 
 impl Inner {
-    /// Remember which restored threads still wait to start.
+    /// Remember which restored threads still wait to start or have reminders.
     async fn find_pending_schedules(&self) {
         for thread in self.threads() {
-            if pending_schedule(&thread).await.is_some() {
+            let conversation = thread.conversation.lock().await;
+            if pending_in(&conversation).is_some() || !conversation.reminders.is_empty() {
                 self.schedules.track(&thread.info.id);
             }
         }
@@ -348,10 +383,10 @@ impl Inner {
         Ok(thread)
     }
 
-    /// Look at every pending schedule: fire, block or unblock it. Returns how
-    /// long until the next look is due anyway.
+    /// Look at every pending schedule and reminder: fire, block or unblock
+    /// it. Returns how long until the next look is due anyway.
     async fn check_schedules(self: &Arc<Self>) -> Duration {
-        let now = now_ms();
+        let now = self.schedules.now();
         let last_check = self.schedules.last_check.swap(now, Ordering::Relaxed);
         let mut next = SAFETY_TICK;
         for id in self.schedules.pending() {
@@ -359,23 +394,41 @@ impl Inner {
                 self.schedules.forget(&id);
                 continue;
             };
-            let Some(schedule) = pending_schedule(&thread).await else {
+            let (schedule, reminders, archived) = {
+                let conversation = thread.conversation.lock().await;
+                let schedule = pending_in(&conversation).cloned();
+                (
+                    schedule,
+                    conversation.reminders.clone(),
+                    conversation.archived,
+                )
+            };
+            if schedule.is_none() && reminders.is_empty() {
                 self.schedules.forget(&id);
                 continue;
-            };
-            // Moved to Done before it started: it waits there until reopened.
-            if thread.conversation.lock().await.archived {
-                continue;
             }
-            for condition in &schedule.trigger {
+            // Moved to Done before it started: it waits there until reopened.
+            // Reminders fire wherever their thread is.
+            let schedule = schedule.filter(|_| !archived);
+            let triggers = schedule.iter().map(|s| &s.trigger);
+            for condition in triggers
+                .chain(reminders.iter().map(|r| &r.trigger))
+                .flatten()
+            {
                 if let ScheduleCondition::At { time } = condition
                     && *time > now
                 {
                     next = next.min(Duration::from_millis(time - now));
                 }
             }
-            self.check_schedule(&thread, &schedule, now, last_check)
-                .await;
+            if let Some(schedule) = &schedule {
+                self.check_schedule(&thread, schedule, now, last_check)
+                    .await;
+            }
+            for reminder in &reminders {
+                self.check_reminder(&thread, reminder, now, last_check)
+                    .await;
+            }
         }
         next
     }
@@ -412,8 +465,7 @@ impl Inner {
             }
             Verdict::Blocked { reason, hold } => {
                 if hold {
-                    let mut held = self.schedules.held.lock().expect("schedule lock");
-                    held.insert(thread.info.id.clone());
+                    self.schedules.hold(&thread.info.id);
                 }
                 if schedule.blocked_reason.as_deref() != Some(reason.as_str()) {
                     self.set_blocked(thread, Some(reason)).await;
@@ -451,17 +503,7 @@ impl Inner {
             let Some(schedule) = pending_mut(&mut conversation) else {
                 return;
             };
-            for condition in &mut schedule.trigger {
-                if let ScheduleCondition::AfterThreads { thread_ids, .. } = condition {
-                    thread_ids.retain(|id| !deleted.contains(id));
-                }
-            }
-            // A condition with nothing left to wait for is gone; with no conditions
-            // left at all, the evaluation blocks it for the user.
-            let emptied = |c: &ScheduleCondition| matches!(c, ScheduleCondition::AfterThreads { thread_ids, .. } if thread_ids.is_empty());
-            if !schedule.trigger.iter().all(emptied) {
-                schedule.trigger.retain(|c| !emptied(c));
-            }
+            drop_threads(&mut schedule.trigger, deleted);
             schedule.clone()
         };
         let message = match deleted.len() {
@@ -750,6 +792,20 @@ fn pending_mut(conversation: &mut Conversation) -> Option<&mut Schedule> {
         .schedule
         .as_mut()
         .filter(|s| s.state != ScheduleState::Fired)
+}
+
+/// Stop waiting for `deleted` threads. A condition with nothing left to wait
+/// for is gone; with no conditions left at all, the evaluation blocks it for the user.
+fn drop_threads(trigger: &mut Vec<ScheduleCondition>, deleted: &[AgentId]) {
+    for condition in trigger.iter_mut() {
+        if let ScheduleCondition::AfterThreads { thread_ids, .. } = condition {
+            thread_ids.retain(|id| !deleted.contains(id));
+        }
+    }
+    let emptied = |c: &ScheduleCondition| matches!(c, ScheduleCondition::AfterThreads { thread_ids, .. } if thread_ids.is_empty());
+    if !trigger.iter().all(emptied) {
+        trigger.retain(|c| !emptied(c));
+    }
 }
 
 /// Every thread a trigger waits for, once each, in order.

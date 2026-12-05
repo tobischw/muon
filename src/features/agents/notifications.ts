@@ -1,7 +1,7 @@
 // Tells the user when an agent needs them or finishes, in-app and natively.
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { toast } from "sonner";
-import type { Envelope, ProjectId } from "@/lib/protocol";
+import type { AgentId, Envelope, ProjectId } from "@/lib/protocol";
 import { isActive, type AgentsState } from "@/store/agents";
 import { archiveThread } from "@/features/chat/actions";
 import { firstQuestion } from "@/features/chat/items/questions";
@@ -10,9 +10,11 @@ import { contextProgress, count } from "@/features/project/context-progress";
 import { openAgent, openPanel } from "@/features/workspace/open";
 import { useTabs } from "@/features/workspace/tabs-store";
 import { nativeNotificationsEnabled } from "@/features/preferences";
+import { markSeen, seenAt, unannounced } from "@/features/schedule/missed-reminders";
+import { useAgents } from "@/store/agents-store";
 import { DONE_TOAST_MS, useDone } from "./done-store";
 
-type Kind = "needsYou" | "question" | "done" | "failed" | "started";
+type Kind = "needsYou" | "question" | "done" | "failed" | "started" | "reminder";
 
 interface Action {
   label: string;
@@ -28,8 +30,12 @@ export function notifyOnEvent(env: Envelope, before: AgentsState): void {
     if (event.archived && event.automatic) queueAutoArchived(agent.info.projectId);
     return;
   }
+  if (event.type === "reminderFired") {
+    notifyReminder(env.agentId, event.message, env.at);
+    return;
+  }
 
-  let kind: Kind | null = null;
+  let kind: Exclude<Kind, "reminder"> | null = null;
   if (event.type === "permissionRequested" || event.type === "scheduleProposed" || event.type === "mcpServerProposed") kind = "needsYou";
   else if (event.type === "questionAsked") kind = "question";
   else if (event.type === "finished" && event.outcome.kind === "done") kind = "done";
@@ -70,7 +76,20 @@ export function notifyOnEvent(env: Envelope, before: AgentsState): void {
   notify(kind, HEADLINE[kind](agent.info.title), detail, open, moveToDone);
 }
 
-const HEADLINE: Record<Kind, (title: string) => string> = {
+/** A reminder an agent set went off: its message, as the user asked for it. */
+function notifyReminder(threadId: AgentId, message: string, at: number) {
+  markSeen(at);
+  notify("reminder", message, "Reminder", { label: "Open", onClick: () => openAgent(threadId) });
+}
+
+/** Reminders that went off before this window listened (due while Muon was closed): announced once, at boot. */
+export function announceMissedReminders() {
+  for (const { threadId, message, at } of unannounced(useAgents.getState(), seenAt(), Date.now())) {
+    notifyReminder(threadId, message, at);
+  }
+}
+
+const HEADLINE: Record<Exclude<Kind, "reminder">, (title: string) => string> = {
   needsYou: (t) => `${t} needs you`,
   question: (t) => `${t} has a question`,
   done: (t) => `${t} is done`,
@@ -81,6 +100,7 @@ const HEADLINE: Record<Kind, (title: string) => string> = {
 function notify(kind: Kind, headline: string, detail: string | undefined, action: Action, cancel?: Action) {
   if (kind === "failed") toast.error(headline, { description: detail, action });
   else if (kind === "needsYou" || kind === "question") toast.warning(headline, { description: detail, action });
+  else if (kind === "reminder") toast(headline, { description: detail, action });
   else toast.success(headline, { description: detail, action, cancel });
 
   if (!document.hasFocus() && nativeNotificationsEnabled()) void sendNative(headline, detail);

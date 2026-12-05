@@ -538,6 +538,41 @@ describe("external participants", () => {
   });
 });
 
+describe("reminders", () => {
+  const reminder = { id: "r1", message: "Hi", trigger: [{ type: "at" as const, time: 10 }], state: "waiting" as const };
+
+  it("keeps a reminder until it goes off, then leaves a line in the transcript", () => {
+    const state = applyEvents(
+      initialAgentsState,
+      stream(
+        ["t1", 0, { type: "spawned", agent: info("t1") }],
+        ["t1", 1, { type: "reminderSet", reminder }],
+        ["t1", 2, { type: "reminderSet", reminder: { ...reminder, state: "blocked", blockedReason: "Its time passed" } }],
+      ),
+    );
+    expect(state.agents.t1.reminders).toEqual([{ ...reminder, state: "blocked", blockedReason: "Its time passed" }]);
+
+    const fired = applyEvents(state, [
+      { seq: 4, agentId: "t1", at: 3, event: { type: "reminderFired", reminderId: "r1", message: "Hi", reason: "It's 18:10" } },
+    ]);
+    expect(fired.agents.t1.reminders).toEqual([]);
+    expect(fired.agents.t1.transcript).toEqual([expect.objectContaining({ kind: "reminder", message: "Hi" })]);
+  });
+
+  it("drops a cancelled reminder without a trace in the transcript", () => {
+    const state = applyEvents(
+      initialAgentsState,
+      stream(
+        ["t1", 0, { type: "spawned", agent: info("t1") }],
+        ["t1", 1, { type: "reminderSet", reminder }],
+        ["t1", 2, { type: "reminderCancelled", reminderId: "r1" }],
+      ),
+    );
+    expect(state.agents.t1.reminders).toEqual([]);
+    expect(state.agents.t1.transcript).toEqual([]);
+  });
+});
+
 describe("scheduled threads", () => {
   const schedule = {
     prompt: "Run a linter audit",

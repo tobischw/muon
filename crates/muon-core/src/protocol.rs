@@ -387,6 +387,22 @@ pub enum AgentEvent {
         proposal_id: String,
         thread_id: Option<AgentId>,
     },
+    /// The thread's agent set a reminder (`schedule_reminder`), or it changed:
+    /// blocked, unblocked, or a deleted thread dropped from it. The whole reminder.
+    ReminderSet {
+        reminder: Reminder,
+    },
+    /// A reminder's trigger was met: the user is notified with its message,
+    /// and nothing runs. `reason` says why, e.g. "UI refactor finished".
+    ReminderFired {
+        reminder_id: String,
+        message: String,
+        reason: String,
+    },
+    /// The user cancelled a reminder before it fired.
+    ReminderCancelled {
+        reminder_id: String,
+    },
     /// The agent proposed adding an MCP server (`add_mcp_server`); the user
     /// adds it, edits it first, or cancels.
     McpServerProposed {
@@ -3262,6 +3278,22 @@ pub struct ScheduleEdit {
     pub prompt: Option<String>,
     #[serde(default)]
     pub trigger: Option<Vec<ScheduleCondition>>,
+}
+
+/// A message for the user once its trigger is met, set by a thread's agent.
+/// The scheduler notifies the user and starts nothing (docs/scheduled-threads.md §8).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reminder {
+    pub id: String,
+    pub message: String,
+    /// It fires once every condition holds, by the same rules as a scheduled thread.
+    pub trigger: Vec<ScheduleCondition>,
+    /// `waiting` or `blocked`; one that fired is gone.
+    pub state: ScheduleState,
+    /// Why it waits for the user, while `state` is `blocked`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked_reason: Option<String>,
 }
 
 /// What the running engine was built from (`engine_info`). The UI compares `protocol` with the
