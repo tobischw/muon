@@ -85,14 +85,15 @@ export function FolderBranch({ node, projectId, folders, forceExpanded = false, 
               {/* What a collapsed folder hides: agents at work or waiting inside it. */}
               {collapsed && activity.waiting > 0 && <StatusGlyph status="waiting" />}
               {collapsed && activity.running > 0 && <StatusGlyph status="working" />}
-              {activity.threads > 0 && <span className="text-xs text-muted-foreground tabular-nums">{activity.threads}</span>}
-              {/* The folder icon already says open or closed; the chevron is for the pointer. */}
+              {/* The folder icon already says open or closed; the chevron is for the pointer. It sits
+                  before the count, so counts end where thread rows' times do. */}
               <ChevronRight
                 className={cn(
                   "size-3.5 shrink-0 text-muted-foreground/70 opacity-0 transition group-hover:opacity-100",
                   !collapsed && "rotate-90",
                 )}
               />
+              {activity.threads > 0 && <span className="text-xs text-muted-foreground tabular-nums">{activity.threads}</span>}
             </button>
           )}
         </div>
