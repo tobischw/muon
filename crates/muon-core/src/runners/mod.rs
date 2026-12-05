@@ -1,0 +1,24 @@
+//! Runners: where threads run (docs/remote-runners.md). The desktop's
+//! [`Hub`] reaches each runner through a [`transport::Transport`]: the
+//! engine in this process, or a [`Host`] serving one over HTTP elsewhere.
+
+pub mod auth;
+mod connection;
+mod dispatch;
+mod git_sync;
+mod host;
+mod http;
+mod hub;
+mod in_process;
+mod journal;
+mod link;
+mod mirror;
+mod registry;
+pub mod transport;
+pub mod wire;
+
+pub use host::Host;
+pub use http::Http;
+pub use hub::Hub;
+pub use registry::RunnerEntry;
+pub use wire::Command;

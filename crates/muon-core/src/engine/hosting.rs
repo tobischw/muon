@@ -1,0 +1,98 @@
+//! What runners need from the engine beyond the thread commands
+//! (docs/remote-runners.md): projects whose ids the desktop chose, the
+//! threads it has, and running a command on someone's behalf.
+
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use anyhow::{Result, anyhow};
+
+use super::Engine;
+use super::emitter::ACTOR;
+use crate::git;
+use crate::protocol::{AgentEvent, AgentId, Project, ProjectId};
+use crate::store::Store;
+
+/// A thread a runner has, for the desktop to compare with what it mirrors.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostedThread {
+    pub id: AgentId,
+    pub project_id: ProjectId,
+}
+
+impl Engine {
+    /// Where this engine keeps its files: settings, keys and threads.
+    pub(crate) fn store(&self) -> &Arc<Store> {
+        &self.inner.store
+    }
+
+    /// Register `path` as project `id`, as a desktop names it, unless it's
+    /// known already. A runner keeps one repository per desktop project.
+    pub async fn ensure_project(&self, id: &str, name: &str, path: &Path) -> Result<Project> {
+        if let Ok(project) = self.inner.project(id) {
+            return Ok(project);
+        }
+        let project = Project {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            path: path.to_string_lossy().into_owned(),
+            is_git: git::is_repo(path).await,
+            default_model: None,
+        };
+        let stored = self.inner.insert_project(project)?;
+        if stored.id != id {
+            return Err(anyhow!(
+                "{} is already project {}",
+                path.display(),
+                stored.id
+            ));
+        }
+        Ok(stored)
+    }
+
+    /// Every thread there is, oldest first.
+    pub fn hosted_threads(&self) -> Vec<HostedThread> {
+        self.inner.emitter.read(|events| {
+            events
+                .iter()
+                .filter_map(|e| match &e.event {
+                    AgentEvent::Spawned { agent } if agent.id == agent.root_id => {
+                        Some(HostedThread {
+                            id: agent.id.clone(),
+                            project_id: agent.project_id.clone(),
+                        })
+                    }
+                    _ => None,
+                })
+                .collect()
+        })
+    }
+
+    /// The project an agent that ever existed works in.
+    pub fn project_of(&self, agent_id: &str) -> Option<ProjectId> {
+        self.inner.emitter.info_of(agent_id).map(|i| i.project_id)
+    }
+
+    /// A thread's repository (the project's) and its branch, for git sync.
+    pub fn thread_repo(&self, thread_id: &str) -> Result<(PathBuf, Option<String>)> {
+        let info = self
+            .inner
+            .emitter
+            .info_of(thread_id)
+            .filter(|i| i.id == i.root_id)
+            .ok_or_else(|| anyhow!("No thread {thread_id}"))?;
+        let project = self.inner.project(&info.project_id)?;
+        Ok((PathBuf::from(project.path), info.branch))
+    }
+}
+
+/// Run `work` for `actor` (a runner's client id): the events it emits along
+/// the way carry `by`. `None` is the local user.
+pub(crate) async fn as_actor<F: Future>(actor: Option<String>, work: F) -> F::Output {
+    match actor {
+        Some(actor) => ACTOR.scope(actor, work).await,
+        None => work.await,
+    }
+}

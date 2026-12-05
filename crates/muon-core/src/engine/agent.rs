@@ -629,6 +629,7 @@ pub(crate) mod tests {
             forked_from: None,
             created_at: 0,
             updates_context: false,
+            runner: None,
         }
     }
 

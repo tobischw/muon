@@ -37,7 +37,18 @@ pub(crate) struct Emitter {
     /// Held while sequencing so the history and the sink queue keep `seq` order.
     state: Mutex<State>,
     sink: mpsc::Sender<Delivery>,
-    store: Arc<Store>,
+    /// Where events are logged; `None` for the desktop hub, whose runners keep their own logs.
+    store: Option<Arc<Store>>,
+}
+
+tokio::task_local! {
+    /// The client a runner is running a command for (docs/remote-runners.md
+    /// §12). Events emitted while it runs say who caused them.
+    pub(crate) static ACTOR: String;
+}
+
+fn current_actor() -> Option<String> {
+    ACTOR.try_with(Clone::clone).ok()
 }
 
 /// What the emit lock guards.
@@ -53,6 +64,20 @@ struct State {
 
 impl Emitter {
     pub fn new(history: EventHistory, store: Arc<Store>, sink: Arc<dyn EventSink>) -> Self {
+        Self::with_store(history, Some(store), sink)
+    }
+
+    /// The desktop hub's sequencer: it numbers what runners send and keeps
+    /// the merged history, but logs nothing itself.
+    pub fn for_hub(sink: Arc<dyn EventSink>) -> Self {
+        Self::with_store(EventHistory::default(), None, sink)
+    }
+
+    fn with_store(
+        history: EventHistory,
+        store: Option<Arc<Store>>,
+        sink: Arc<dyn EventSink>,
+    ) -> Self {
         let mut spawned = HashMap::new();
         for envelope in history.events() {
             if let AgentEvent::Spawned { agent } = &envelope.event {
@@ -75,6 +100,36 @@ impl Emitter {
 
     /// Publish `event` for `agent`, recorded in the log of `thread`.
     pub fn emit(&self, thread: &AgentId, agent: &AgentId, event: AgentEvent) {
+        self.publish(thread, agent.clone(), now_ms(), current_actor(), event);
+    }
+
+    /// Publish an envelope a runner sent, under the next local `seq` but
+    /// keeping when it happened and who caused it. A runner's `deleted`
+    /// forgets the thread here too.
+    pub fn relay(&self, thread: &AgentId, envelope: Envelope) {
+        let Envelope {
+            agent_id,
+            at,
+            by,
+            event,
+            ..
+        } = envelope;
+        match event {
+            AgentEvent::Deleted => {
+                self.forget_thread(thread, at, by);
+            }
+            event => self.publish(thread, agent_id, at, by, event),
+        }
+    }
+
+    fn publish(
+        &self,
+        thread: &AgentId,
+        agent: AgentId,
+        at: u64,
+        by: Option<String>,
+        event: AgentEvent,
+    ) {
         let envelope = {
             let mut state = self.state.lock().expect("emit lock");
             if state.deleted.contains(thread) {
@@ -88,8 +143,9 @@ impl Emitter {
             }
             let envelope = Envelope {
                 seq: self.seq.fetch_add(1, Ordering::SeqCst) + 1,
-                agent_id: agent.clone(),
-                at: now_ms(),
+                agent_id: agent,
+                at,
+                by,
                 event,
             };
             // Fails only once the delivery thread is gone (shutting down).
@@ -97,7 +153,9 @@ impl Emitter {
             state.history.push(envelope.clone());
             envelope
         };
-        if let Err(e) = self.store.append_event(thread, &envelope) {
+        if let Some(store) = &self.store
+            && let Err(e) = store.append_event(thread, &envelope)
+        {
             tracing::error!("failed to persist event: {e:#}");
         }
     }
@@ -106,6 +164,10 @@ impl Emitter {
     /// `emit`, nothing is persisted: the thread's log is gone. Anything its
     /// agents emit from now on is dropped. Returns the agents it forgot.
     pub fn delete_thread(&self, thread: &AgentId) -> HashSet<AgentId> {
+        self.forget_thread(thread, now_ms(), current_actor())
+    }
+
+    fn forget_thread(&self, thread: &AgentId, at: u64, by: Option<String>) -> HashSet<AgentId> {
         let mut state = self.state.lock().expect("emit lock");
         state.deleted.insert(thread.clone());
         let mut agents: HashSet<AgentId> = state
@@ -120,7 +182,8 @@ impl Emitter {
         let envelope = Envelope {
             seq: self.seq.fetch_add(1, Ordering::SeqCst) + 1,
             agent_id: thread.clone(),
-            at: now_ms(),
+            at,
+            by,
             event: AgentEvent::Deleted,
         };
         let _ = self.sink.send(Delivery::Agent(envelope));

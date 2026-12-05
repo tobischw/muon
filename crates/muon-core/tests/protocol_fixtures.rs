@@ -587,6 +587,7 @@ fn engine_event_tag(event: &EngineEvent) -> &'static str {
         EngineEvent::ExtensionHookCall { .. } => "extensionHookCall",
         EngineEvent::ExternalDelta { .. } => "externalDelta",
         EngineEvent::RuntimeSetup { .. } => "runtimeSetup",
+        EngineEvent::RunnerStatus { .. } => "runnerStatus",
     }
 }
 
@@ -678,6 +679,17 @@ fn engine_event_samples() -> Vec<EngineEvent> {
             total: 0,
             error: None,
         },
+        EngineEvent::RunnerStatus {
+            runner: RunnerSummary {
+                id: "r_1".into(),
+                name: "Build box".into(),
+                url: "http://127.0.0.1:7390".into(),
+                local: false,
+                is_default: false,
+                state: RunnerState::Unreachable,
+                error: Some("connection refused".into()),
+            },
+        },
     ]
 }
 
@@ -693,6 +705,7 @@ fn summary_samples() -> Vec<(&'static str, &'static str, Value)> {
                 seq: 1,
                 agent_id: "agent-1".into(),
                 at: 1_700_000_000_000,
+                by: Some("c_1".into()),
                 event: AgentEvent::Notice {
                     message: "Retrying".into(),
                 },
@@ -914,6 +927,7 @@ fn agent_info() -> AgentInfo {
         }),
         created_at: 1_700_000_000_000,
         updates_context: true,
+        runner: Some("r_1".into()),
     }
 }
 

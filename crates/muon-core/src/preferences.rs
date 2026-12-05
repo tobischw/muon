@@ -82,6 +82,8 @@ pub mod keys {
     pub const COLOR_THEME: &str = "appearance.colorTheme";
     pub const EDITOR_THEME: &str = "editor.theme";
     pub const MARKETPLACES: &str = "extensions.marketplaces";
+    pub const RUNNERS: &str = "runners.list";
+    pub const DEFAULT_RUNNER: &str = "runners.defaultTarget";
     pub const CHECK_FOR_UPDATES: &str = "extensions.checkForUpdates";
     pub const AUTO_UPDATE: &str = "extensions.autoUpdate";
     pub const AUTO_INSTALL_RUNTIMES: &str = "runtimes.autoInstall";
@@ -509,6 +511,24 @@ fn declarations() -> Vec<Spec> {
             applies_to: Ui,
         },
         Spec {
+            key: keys::RUNNERS,
+            category: "Runners",
+            title: "Runners",
+            description: "Machines threads can run on besides this one: a list of { id, name, url }. Manage them from Runners; their tokens are kept with your keys.",
+            kind: SettingKind::Json,
+            default: json!([]),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::DEFAULT_RUNNER,
+            category: "Runners",
+            title: "Run new threads on",
+            description: "\"local\" for this computer, or a runner's id.",
+            kind: SettingKind::String { multiline: false },
+            default: json!(crate::protocol::LOCAL_RUNNER),
+            applies_to: Engine,
+        },
+        Spec {
             key: keys::MARKETPLACES,
             category: "Marketplace",
             title: "Marketplaces",
@@ -639,6 +659,11 @@ fn check_setting(spec: &SettingSpec, value: &Value) -> Result<(), String> {
         return serde_json::from_value::<Vec<MarketplaceSource>>(value.clone())
             .map(drop)
             .map_err(|e| format!("expected a list of {{ id, name, url, enabled }}: {e}"));
+    }
+    if spec.key == keys::RUNNERS {
+        return serde_json::from_value::<Vec<crate::runners::RunnerEntry>>(value.clone())
+            .map(drop)
+            .map_err(|e| format!("expected a list of {{ id, name, url }}: {e}"));
     }
     if spec.key == keys::PREVIEW_ASSOCIATIONS {
         let viewers = value

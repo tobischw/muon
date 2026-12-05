@@ -13,6 +13,8 @@ use tokio::process::Command;
 
 use crate::protocol::ChangedFile;
 
+pub mod bundle;
+
 /// Long enough for a checkpoint of a large tree; a git that takes longer is
 /// stuck (a held lock, a hung credential helper) and is killed.
 const TIMEOUT: Duration = Duration::from_secs(120);

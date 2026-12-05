@@ -97,6 +97,7 @@ mod tests {
             seq,
             agent_id: agent.into(),
             at: 0,
+            by: None,
             event,
         }
     }

@@ -25,7 +25,8 @@ export const agentEvents = [
         "turn": 2
       },
       "createdAt": 1700000000000,
-      "updatesContext": true
+      "updatesContext": true,
+      "runner": "r_1"
     }
   },
   {

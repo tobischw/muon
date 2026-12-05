@@ -97,6 +97,7 @@ const ENGINE_EVENT_TAGS: Record<EngineEvent["type"], true> = {
   extensionHookCall: true,
   externalDelta: true,
   runtimeSetup: true,
+  runnerStatus: true,
 };
 
 function tagsOf(events: readonly { type: string }[]): string[] {
@@ -117,6 +118,7 @@ describe("protocol fixtures from Rust", () => {
     ["AgentInfo", summaries.agentInfo, {
       id: true, parentId: true, rootId: true, projectId: true, kind: true, title: true, color: true,
       options: true, cwd: true, branch: true, forkedFrom: true, createdAt: true, updatesContext: true,
+      runner: true,
     } satisfies AllKeys<AgentInfo>],
     ["Project", summaries.project, {
       id: true, name: true, path: true, isGit: true, defaultModel: true,

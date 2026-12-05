@@ -17,6 +17,8 @@ export interface Envelope {
   seq: number;
   agentId: AgentId;
   at: number;
+  /** Who caused it, when that was a person on a runner (their client id); absent for the local user. */
+  by?: string;
   event: AgentEvent;
 }
 
@@ -193,6 +195,8 @@ export interface AgentInfo {
   createdAt: number;
   /** A context agent updating the document from recent changes, rather than building it. */
   updatesContext?: boolean;
+  /** The runner the thread runs on (docs/remote-runners.md); absent for this computer. */
+  runner?: RunnerId;
 }
 
 /** `context` agents build a project's context document (read-only). */
@@ -442,9 +446,33 @@ export type EngineEvent =
       /** 0 when unknown. */
       total: number;
       error: string | null;
-    };
+    }
+  /** A runner's connection changed (docs/remote-runners.md §4). */
+  | { type: "runnerStatus"; runner: RunnerSummary };
 
 export type RuntimeSetupPhase = "downloading" | "ready" | "failed";
+
+// ---- Runners (docs/remote-runners.md) ----------------------------------------
+
+/** `"local"` for this computer, or an id from `runners.list`. */
+export type RunnerId = string;
+export const LOCAL_RUNNER: RunnerId = "local";
+
+export interface RunnerSummary {
+  id: RunnerId;
+  name: string;
+  /** Empty for the local runner. */
+  url: string;
+  local: boolean;
+  /** New threads go here unless told otherwise. */
+  isDefault: boolean;
+  state: RunnerState;
+  /** Why it's unreachable or refused us. */
+  error?: string;
+}
+
+/** `authFailed`: the runner refused the token; it's retried only once re-added. */
+export type RunnerState = "connected" | "connecting" | "unreachable" | "authFailed";
 
 // ---- Model providers (~/.muon/providers/<id>.json) ---------------------------
 

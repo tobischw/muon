@@ -162,5 +162,17 @@ export const engineEvents = [
     "received": 100,
     "total": 0,
     "error": null
+  },
+  {
+    "type": "runnerStatus",
+    "runner": {
+      "id": "r_1",
+      "name": "Build box",
+      "url": "http://127.0.0.1:7390",
+      "local": false,
+      "isDefault": false,
+      "state": "unreachable",
+      "error": "connection refused"
+    }
   }
 ] satisfies EngineEvent[];

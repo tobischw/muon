@@ -668,6 +668,7 @@ impl Inner {
             forked_from: None,
             created_at: now_ms(),
             updates_context: false,
+            runner: None,
         };
         let conversation = Conversation {
             base_sha: workspace.base_sha,

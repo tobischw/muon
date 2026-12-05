@@ -1,0 +1,561 @@
+//! The desktop's hub (docs/remote-runners.md §2): one link per runner, the
+//! local one included. It merges their streams into the one local-seq
+//! stream the UI folds, and routes each thread command to the thread's runner.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, RwLock};
+
+use anyhow::{Context, Result, anyhow, bail};
+use futures::{FutureExt, StreamExt};
+use serde_json::Value;
+
+use super::git_sync;
+use super::http::Http;
+use super::in_process::{FanOut, InProcess};
+use super::link::Link;
+use super::mirror::Mirror;
+use super::registry::{self, RunnerEntry};
+use super::transport::{LinkError, Transport};
+use super::wire::{Command, Frame, Subject};
+use crate::engine::{Emitter, Engine, EventSink};
+use crate::protocol::{
+    AgentEvent, Envelope, LOCAL_RUNNER, Project, RunnerId, RunnerState, RunnerSummary,
+    ScheduleCondition, Snapshot,
+};
+
+#[derive(Clone)]
+pub struct Hub {
+    pub(super) inner: Arc<HubInner>,
+}
+
+pub(super) struct HubInner {
+    /// The local runner's engine, which also serves the desktop's
+    /// engine-wide calls (settings, providers, extensions).
+    pub local: Engine,
+    /// Numbers what every runner sends and hands it to the UI.
+    pub emitter: Emitter,
+    pub links: RwLock<BTreeMap<RunnerId, Arc<Link>>>,
+    /// Which runner owns each agent, permission request, question, schedule
+    /// proposal and process the hub has seen.
+    pub routes: Mutex<HashMap<String, RunnerId>>,
+    /// `~/.muon/runners`: each remote runner's mirror.
+    pub runners_dir: PathBuf,
+}
+
+impl Hub {
+    /// Open the local runner on `root` (usually `~/.muon`) and connect to the
+    /// remote ones in settings. Every runner's events reach `sink`. Must be
+    /// called inside a Tokio runtime.
+    pub fn open(
+        root: PathBuf,
+        bundled_extensions: PathBuf,
+        sink: Arc<dyn EventSink>,
+    ) -> Result<Self> {
+        let fan_out = Arc::new(FanOut::default());
+        let local = Engine::open(root.clone(), bundled_extensions, fan_out.clone())?;
+        let inner = Arc::new(HubInner {
+            emitter: Emitter::for_hub(sink),
+            links: RwLock::default(),
+            routes: Mutex::default(),
+            runners_dir: root.join("runners"),
+            local: local.clone(),
+        });
+        let transport = Arc::new(InProcess::new(local, fan_out));
+        let link = Arc::new(Link::new(
+            LOCAL_RUNNER.into(),
+            "This computer".into(),
+            String::new(),
+            transport,
+            None,
+        ));
+        inner.attach_local(link)?;
+        for entry in registry::entries(inner.local.store()) {
+            if let Err(e) = inner.attach_remote(&entry) {
+                tracing::warn!("couldn't open runner {}: {e:#}", entry.name);
+            }
+        }
+        Ok(Self { inner })
+    }
+
+    /// The local runner's engine, for the desktop's engine-wide calls.
+    pub fn local(&self) -> &Engine {
+        &self.inner.local
+    }
+
+    /// What the UI starts from: every runner's history, and the last seq it covers.
+    pub fn snapshot(&self) -> Snapshot {
+        self.inner.emitter.snapshot_for_ui()
+    }
+
+    /// Run a thread command on the runner it's about. New threads go to
+    /// the default target.
+    pub async fn call(&self, command: Command) -> Result<Value> {
+        self.call_on(None, command).await
+    }
+
+    /// Like [`Hub::call`], with new threads going to `target` when given.
+    pub async fn call_on(&self, target: Option<&str>, command: Command) -> Result<Value> {
+        let inner = &self.inner;
+        let link = match command.subject() {
+            Subject::NewThread => {
+                let target = match target {
+                    Some(t) if !t.is_empty() => t.to_owned(),
+                    _ => registry::default_target(inner.local.store()),
+                };
+                inner.link(&target)?
+            }
+            Subject::Agent(id) | Subject::Pending(id) => inner.route(id),
+            Subject::Everyone => return inner.call_everyone(command).await,
+        };
+        if link.transport.shares_disk() {
+            return link.transport.call(command).await;
+        }
+        inner.call_remote(&link, command).await
+    }
+
+    pub fn runners(&self) -> Vec<RunnerSummary> {
+        let default = registry::default_target(self.inner.local.store());
+        let links = self.inner.links.read().expect("links lock");
+        let mut list: Vec<RunnerSummary> = links.values().map(|l| l.summary(&default)).collect();
+        list.sort_by_key(|r| !r.local);
+        list
+    }
+
+    pub fn runner_status(&self, id: &str) -> Result<RunnerSummary> {
+        let default = registry::default_target(self.inner.local.store());
+        Ok(self.inner.link(id)?.summary(&default))
+    }
+
+    /// Pair with a runner (`muon-runner pair` printed the token). Fails if
+    /// it can't be reached or refuses the token.
+    pub async fn add_runner(&self, name: &str, url: &str, token: &str) -> Result<RunnerSummary> {
+        let url = url.trim().trim_end_matches('/').to_owned();
+        let token = token.trim();
+        let name = match name.trim() {
+            "" => url.clone(),
+            name => name.to_owned(),
+        };
+        if token.is_empty() {
+            bail!("Paste the token `muon-runner pair` printed");
+        }
+        let probe = Http::new(&url, token)?;
+        probe.hello().await.map_err(|e| match e.downcast_ref() {
+            Some(LinkError::Refused) => anyhow!("The runner refused this token"),
+            _ => anyhow!("Couldn't reach {url}: {e:#}"),
+        })?;
+        let store = self.inner.local.store();
+        let entry = RunnerEntry {
+            id: format!("r_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]),
+            name,
+            url,
+        };
+        registry::set_token(store, &entry.id, Some(token))?;
+        let mut entries = registry::entries(store);
+        entries.push(entry.clone());
+        registry::save_entries(store, &entries)?;
+        self.inner.attach_remote(&entry)?;
+        self.runner_status(&entry.id)
+    }
+
+    /// Forget a runner: its threads leave this desktop (they keep running
+    /// there), with its mirror and token. Branches already synced stay.
+    pub async fn remove_runner(&self, id: &str) -> Result<()> {
+        if id == LOCAL_RUNNER {
+            bail!("This computer's runner can't be removed");
+        }
+        let link = self
+            .inner
+            .links
+            .write()
+            .expect("links lock")
+            .remove(id)
+            .ok_or_else(|| anyhow!("No runner {id}"))?;
+        link.stop.cancel();
+        let threads: Vec<_> = link.threads.lock().expect("threads lock").drain().collect();
+        for thread in threads {
+            self.inner.drop_thread(&thread);
+        }
+        if let Some(mirror) = &link.mirror {
+            mirror.flush();
+        }
+        let dir = self.inner.runners_dir.join(id);
+        if let Err(e) = std::fs::remove_dir_all(&dir) {
+            tracing::warn!("couldn't remove {}: {e}", dir.display());
+        }
+        let store = self.inner.local.store();
+        let mut entries = registry::entries(store);
+        entries.retain(|e| e.id != id);
+        registry::save_entries(store, &entries)?;
+        registry::set_token(store, id, None)?;
+        if registry::default_target(store) == id {
+            registry::set_default_target(store, LOCAL_RUNNER)?;
+        }
+        Ok(())
+    }
+
+    /// Where new threads run unless told otherwise.
+    pub fn set_default_runner(&self, id: &str) -> Result<()> {
+        self.inner.link(id)?;
+        registry::set_default_target(self.inner.local.store(), id)
+    }
+
+    /// Stop the links, save the mirrors and shut the local runner down.
+    pub fn shutdown(&self) {
+        for link in self.inner.links.read().expect("links lock").values() {
+            link.stop.cancel();
+            if let Some(mirror) = &link.mirror {
+                mirror.flush();
+                mirror.save_cursor(link.cursor());
+            }
+        }
+        self.inner.local.shutdown();
+    }
+}
+
+impl HubInner {
+    pub fn link(&self, id: &str) -> Result<Arc<Link>> {
+        self.links
+            .read()
+            .expect("links lock")
+            .get(id)
+            .cloned()
+            .ok_or_else(|| anyhow!("No runner {id}"))
+    }
+
+    /// The runner that owns `id`; the local one for what the hub hasn't seen,
+    /// which then answers that it doesn't know it.
+    fn route(&self, id: &str) -> Arc<Link> {
+        let runner = self.routes.lock().expect("routes lock").get(id).cloned();
+        runner
+            .and_then(|r| self.link(&r).ok())
+            .unwrap_or_else(|| self.link(LOCAL_RUNNER).expect("the local runner"))
+    }
+
+    /// Ask every reachable runner and put the answers (lists) together.
+    async fn call_everyone(&self, command: Command) -> Result<Value> {
+        let links: Vec<Arc<Link>> = self
+            .links
+            .read()
+            .expect("links lock")
+            .values()
+            .cloned()
+            .collect();
+        let mut all = Vec::new();
+        for link in links {
+            if link.state() != RunnerState::Connected {
+                continue;
+            }
+            match link.transport.call(command.clone()).await {
+                Ok(Value::Array(items)) => all.extend(items),
+                Ok(_) => {}
+                Err(e) if link.is_local() => return Err(e),
+                Err(e) => tracing::warn!("{} didn't answer: {e:#}", link.name),
+            }
+        }
+        Ok(Value::Array(all))
+    }
+
+    /// A command for a runner that doesn't share our disk: code goes along
+    /// with new threads, and merges happen here, into the user's checkout.
+    async fn call_remote(&self, link: &Arc<Link>, mut command: Command) -> Result<Value> {
+        if link.state() != RunnerState::Connected {
+            bail!("{} is unreachable", link.name);
+        }
+        match &mut command {
+            Command::CreateThread {
+                project_id, base, ..
+            } => *base = Some(self.send_project(link, project_id).await?),
+            Command::ScheduleThread {
+                project_id,
+                request,
+                base,
+            } => {
+                self.check_same_runner(link, &request.trigger)?;
+                *base = Some(self.send_project(link, project_id).await?);
+            }
+            Command::Merge { agent_id } => {
+                let merged = self.merge_remote(link, agent_id).await?;
+                return Ok(Value::from(merged));
+            }
+            _ => {}
+        }
+        link.transport.call(command).await
+    }
+
+    /// Schedules wait only for threads on their own runner (§9).
+    fn check_same_runner(&self, link: &Link, trigger: &[ScheduleCondition]) -> Result<()> {
+        for condition in trigger {
+            if let ScheduleCondition::AfterThreads { thread_ids, .. } = condition {
+                for id in thread_ids {
+                    if self.route(id).id != link.id {
+                        bail!(
+                            "A thread on {} can only wait for threads on the same runner",
+                            link.name
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn project(&self, id: &str) -> Result<Project> {
+        self.local
+            .projects()
+            .into_iter()
+            .find(|p| p.id == id)
+            .ok_or_else(|| anyhow!("No project {id}"))
+    }
+
+    /// Send the project's HEAD to the runner; returns the commit to start from.
+    async fn send_project(&self, link: &Link, project_id: &str) -> Result<String> {
+        let project = self.project(project_id)?;
+        let repo = Path::new(&project.path);
+        if !crate::git::is_repo(repo).await {
+            bail!("Threads on another machine need a git repository");
+        }
+        let mirror = link
+            .mirror
+            .as_ref()
+            .context("a remote runner has a mirror")?;
+        let sent = mirror.sent_bases().remove(project_id);
+        let head = git_sync::push_head(
+            link.transport.as_ref(),
+            repo,
+            &project.id,
+            &project.name,
+            sent.as_deref(),
+        )
+        .await
+        .context("Couldn't send the project's code to the runner")?;
+        mirror.save_sent_base(&project.id, &head);
+        Ok(head)
+    }
+
+    /// Bring the thread's branch home, then merge it into the user's checkout.
+    async fn merge_remote(&self, link: &Arc<Link>, agent_id: &str) -> Result<String> {
+        let thread = self
+            .emitter
+            .root_of(agent_id)
+            .ok_or_else(|| anyhow!("No agent {agent_id}"))?;
+        let info = self.emitter.info_of(&thread).context("a mirrored thread")?;
+        let branch = info
+            .branch
+            .ok_or_else(|| anyhow!("This thread isn't on its own branch"))?;
+        let project = self.project(&info.project_id)?;
+        let repo = Path::new(&project.path);
+        git_sync::pull_thread(link.transport.as_ref(), repo, &thread, Some(&branch)).await?;
+        crate::git::merge(repo, &branch).await
+    }
+
+    /// Tell the UI a thread is gone (its runner was removed or deleted it
+    /// while we were away).
+    pub fn drop_thread(&self, thread: &str) {
+        let envelope = Envelope {
+            seq: 0,
+            agent_id: thread.to_owned(),
+            at: crate::protocol::now_ms(),
+            by: None,
+            event: AgentEvent::Deleted,
+        };
+        self.emitter.relay(&thread.to_owned(), envelope);
+    }
+
+    /// Replay the local runner's history now, so the first snapshot has
+    /// it, then follow it live.
+    fn attach_local(self: &Arc<Self>, link: Arc<Link>) -> Result<()> {
+        self.links
+            .write()
+            .expect("links lock")
+            .insert(link.id.clone(), link.clone());
+        let mut stream = link
+            .transport
+            .subscribe(0)
+            .now_or_never()
+            .expect("the in-process stream is ready at once")?;
+        while let Some(Some(frame)) = stream.next().now_or_never() {
+            self.apply(&link, frame?);
+        }
+        let hub = Arc::downgrade(self);
+        tokio::spawn(async move {
+            while let Some(frame) = stream.next().await {
+                let Some(hub) = hub.upgrade() else { break };
+                match frame {
+                    Ok(frame) => hub.apply(&link, frame),
+                    Err(e) => tracing::error!("the local runner's stream failed: {e:#}"),
+                }
+            }
+        });
+        Ok(())
+    }
+
+    /// Show what was mirrored from a remote runner, then connect to it.
+    fn attach_remote(self: &Arc<Self>, entry: &RunnerEntry) -> Result<()> {
+        let token = registry::token(self.local.store(), &entry.id).unwrap_or_default();
+        let transport = Arc::new(Http::new(&entry.url, &token)?);
+        let mirror = Mirror::open(self.runners_dir.join(&entry.id))?;
+        let (recorded, cursor) = mirror.load();
+        let link = Arc::new(Link::new(
+            entry.id.clone(),
+            entry.name.clone(),
+            entry.url.clone(),
+            transport,
+            Some(mirror),
+        ));
+        for envelope in recorded {
+            self.apply_recorded(&link, envelope);
+        }
+        link.cursor
+            .store(cursor, std::sync::atomic::Ordering::SeqCst);
+        self.links
+            .write()
+            .expect("links lock")
+            .insert(link.id.clone(), link.clone());
+        self.announce(&link);
+        super::connection::start(Arc::downgrade(self), link);
+        Ok(())
+    }
+
+    /// Tell the UI how a runner's link is doing.
+    pub fn announce(&self, link: &Link) {
+        let default = registry::default_target(self.local.store());
+        self.emitter
+            .engine_event(crate::protocol::EngineEvent::RunnerStatus {
+                runner: link.summary(&default),
+            });
+    }
+
+    /// Apply one frame of a runner's stream, in order.
+    pub fn apply(self: &Arc<Self>, link: &Arc<Link>, frame: Frame) {
+        match frame {
+            Frame::Engine { event } => {
+                // A remote runner's other engine news is about its own settings.
+                let wanted = link.is_local()
+                    || matches!(event, crate::protocol::EngineEvent::ProcessOutput { .. });
+                if wanted {
+                    self.emitter.engine_event(event);
+                }
+            }
+            Frame::Event { n, envelope } => {
+                if n <= link.cursor() {
+                    return;
+                }
+                if link.is_local() {
+                    self.apply_local(envelope);
+                } else {
+                    self.apply_remote(link, n, envelope);
+                }
+                link.cursor.store(n, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+    }
+
+    fn apply_local(&self, envelope: Envelope) {
+        let thread = match &envelope.event {
+            AgentEvent::Spawned { agent } => agent.root_id.clone(),
+            _ => self
+                .emitter
+                .root_of(&envelope.agent_id)
+                .unwrap_or_else(|| envelope.agent_id.clone()),
+        };
+        self.note_routes(LOCAL_RUNNER, &envelope);
+        self.emitter.relay(&thread, envelope);
+    }
+
+    /// The thread a remote envelope belongs to, if it's one we mirror (or,
+    /// for a new thread, one in a project this desktop has).
+    fn mirrored_thread(&self, link: &Link, envelope: &mut Envelope) -> Option<String> {
+        match &mut envelope.event {
+            AgentEvent::Spawned { agent } => {
+                let known = if agent.id == agent.root_id {
+                    self.project(&agent.project_id).is_ok()
+                } else {
+                    link.mirrors(&agent.root_id)
+                };
+                if !known {
+                    return None;
+                }
+                agent.runner = Some(link.id.clone());
+                if agent.id == agent.root_id {
+                    link.threads
+                        .lock()
+                        .expect("threads lock")
+                        .insert(agent.id.clone());
+                }
+                Some(agent.root_id.clone())
+            }
+            _ => self
+                .emitter
+                .root_of(&envelope.agent_id)
+                .filter(|root| link.mirrors(root)),
+        }
+    }
+
+    fn apply_remote(self: &Arc<Self>, link: &Arc<Link>, n: u64, mut envelope: Envelope) {
+        let Some(thread) = self.mirrored_thread(link, &mut envelope) else {
+            return;
+        };
+        self.note_routes(&link.id, &envelope);
+        let mirror = link.mirror.as_ref().expect("a remote runner has a mirror");
+        match &envelope.event {
+            AgentEvent::Deleted => {
+                mirror.forget(&thread, n);
+                self.forget_remote_thread(link, &thread);
+            }
+            AgentEvent::Checkpoint { .. } if envelope.agent_id == thread => {
+                mirror.record(&thread, n, &envelope);
+                super::connection::pull_soon(self, link, thread.clone());
+            }
+            _ => mirror.record(&thread, n, &envelope),
+        }
+        self.emitter.relay(&thread, envelope);
+    }
+
+    /// The thread is gone from its runner: drop its synced branch and
+    /// checkpoints too, as deleting a local thread does.
+    fn forget_remote_thread(&self, link: &Link, thread: &str) {
+        link.threads.lock().expect("threads lock").remove(thread);
+        let Some(info) = self.emitter.info_of(thread) else {
+            return;
+        };
+        let Ok(project) = self.project(&info.project_id) else {
+            return;
+        };
+        let thread = thread.to_owned();
+        tokio::spawn(async move {
+            let repo = PathBuf::from(&project.path);
+            if crate::git::is_repo(&repo).await {
+                git_sync::forget_thread(&repo, &thread, info.branch.as_deref()).await;
+            }
+        });
+    }
+
+    /// An envelope from a remote runner's mirror, at launch.
+    fn apply_recorded(&self, link: &Link, mut envelope: Envelope) {
+        let Some(thread) = self.mirrored_thread(link, &mut envelope) else {
+            return;
+        };
+        self.note_routes(&link.id, &envelope);
+        self.emitter.relay(&thread, envelope);
+    }
+
+    /// Remember which runner owns what this envelope introduces.
+    fn note_routes(&self, runner: &str, envelope: &Envelope) {
+        let id = match &envelope.event {
+            AgentEvent::Spawned { agent } => &agent.id,
+            AgentEvent::PermissionRequested { request } => &request.id,
+            AgentEvent::QuestionAsked { request } => &request.id,
+            AgentEvent::ScheduleProposed { proposal } => &proposal.id,
+            AgentEvent::ProcessUpdated { process } => &process.id,
+            _ => return,
+        };
+        // The local runner's ids are the default, so only remote ones are kept.
+        if runner != LOCAL_RUNNER {
+            self.routes
+                .lock()
+                .expect("routes lock")
+                .insert(id.clone(), runner.to_owned());
+        }
+    }
+}

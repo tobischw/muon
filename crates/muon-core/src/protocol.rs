@@ -35,6 +35,11 @@ pub struct Envelope {
     pub seq: u64,
     pub agent_id: AgentId,
     pub at: Millis,
+    /// Who caused it, when that was a person on a runner rather than the
+    /// local user (docs/remote-runners.md §12): their client id. Absent for
+    /// the local user and for what agents do on their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
     pub event: AgentEvent,
 }
 
@@ -405,6 +410,10 @@ pub struct AgentInfo {
     /// A context agent updating the document from recent changes, rather than building it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub updates_context: bool,
+    /// The runner the thread runs on (docs/remote-runners.md); `None` for
+    /// this machine. Set by the desktop's hub, never by an engine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runner: Option<RunnerId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -886,6 +895,41 @@ pub enum EngineEvent {
         /// Set when `phase` is `failed`.
         error: Option<String>,
     },
+    /// A runner's connection changed (docs/remote-runners.md §4).
+    RunnerStatus { runner: RunnerSummary },
+}
+
+/// Names a runner: `local` for this machine, or an id from `runners.list`.
+pub type RunnerId = String;
+
+/// The id of the runner inside the desktop app.
+pub const LOCAL_RUNNER: &str = "local";
+
+/// A runner threads can run on, and how the desktop's link to it is doing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerSummary {
+    pub id: RunnerId,
+    pub name: String,
+    /// Empty for the local runner.
+    pub url: String,
+    pub local: bool,
+    /// New threads go here unless told otherwise.
+    pub is_default: bool,
+    pub state: RunnerState,
+    /// Why it's unreachable or refused us.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RunnerState {
+    Connected,
+    Connecting,
+    Unreachable,
+    /// The runner refused the token; retried only once it's re-added.
+    AuthFailed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

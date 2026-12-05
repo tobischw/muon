@@ -19,6 +19,7 @@ mod emitter;
 mod focus;
 mod folders;
 mod hook_points;
+mod hosting;
 mod extension_host;
 mod extensions;
 mod external;
@@ -45,6 +46,8 @@ mod titles;
 mod widgets;
 
 pub use emitter::EventSink;
+pub(crate) use hosting::as_actor;
+pub use hosting::HostedThread;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -56,7 +59,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use self::agent::{Agent, Conversation, Inbound, UserMessage};
-use self::emitter::Emitter;
+pub(crate) use self::emitter::Emitter;
 use crate::history::EventHistory;
 use crate::mcp::McpManager;
 use crate::pending::Pending;
@@ -598,6 +601,7 @@ impl Inner {
             forked_from: None,
             created_at: now_ms(),
             updates_context: false,
+            runner: None,
         }
     }
 
@@ -960,6 +964,7 @@ impl Engine {
             forked_from: None,
             created_at: now_ms(),
             updates_context: false,
+            runner: None,
         };
         let conversation = Conversation {
             base_sha: workspace.base_sha,
@@ -1175,6 +1180,7 @@ impl Engine {
             }),
             created_at: now_ms(),
             updates_context: false,
+            runner: None,
         };
         self.inner.store.copy_artifacts(&source.info.root_id, &id)?;
         let agent = self.inner.start_thread(info.clone(), conversation);

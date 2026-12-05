@@ -6,6 +6,7 @@ export const envelope = {
   "seq": 1,
   "agentId": "agent-1",
   "at": 1700000000000,
+  "by": "c_1",
   "event": {
     "type": "notice",
     "message": "Retrying"
@@ -32,7 +33,8 @@ export const agentInfo = {
     "turn": 2
   },
   "createdAt": 1700000000000,
-  "updatesContext": true
+  "updatesContext": true,
+  "runner": "r_1"
 } satisfies AgentInfo;
 
 export const project = {

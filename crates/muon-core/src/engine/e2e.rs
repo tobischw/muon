@@ -35,6 +35,7 @@ mod notes;
 mod processes;
 mod project_model;
 mod provider_limits;
+mod runners;
 mod schedule;
 mod smart_models;
 mod web_search;

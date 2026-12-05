@@ -553,7 +553,7 @@ const INSTALL_ID: &str = "install-id";
 
 /// Unix permission bits for new files (before the umask).
 const DEFAULT_MODE: u32 = 0o666;
-const OWNER_ONLY: u32 = 0o600;
+pub(crate) const OWNER_ONLY: u32 = 0o600;
 
 /// Make `dir` owner-only (0700), also when an older version created it open.
 fn restrict_to_owner(dir: &Path) -> Result<()> {
@@ -573,7 +573,7 @@ fn restrict_to_owner(dir: &Path) -> Result<()> {
 
 /// Write via a uniquely named temp file that is synced and then renamed, so a
 /// crash never leaves half a file and concurrent writers never share a temp file.
-fn write_atomic(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
     let name = path.file_name().context("no file name")?.to_string_lossy();
     let tmp = path.with_file_name(format!(".{name}.{}.tmp", uuid::Uuid::new_v4().simple()));
     let written = write_synced(&tmp, bytes, mode).and_then(|()| Ok(fs::rename(&tmp, path)?));
@@ -606,6 +606,7 @@ mod tests {
             seq,
             agent_id: agent.into(),
             at: 0,
+            by: None,
             event,
         }
     }
