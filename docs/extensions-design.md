@@ -320,6 +320,7 @@ type EditorToken = keyof Palette;   // the Palette interface in src/features/ins
 - A new UI setting, `appearance.colorTheme`, is an enum of `muon` plus `<extId>/<themeId>`. The existing `appearance.theme` setting (system, light or dark) still chooses which variant is used.
 - Values are validated by a strict regex, so text like `;`, `}` or `url(` can't inject CSS.
 - Mermaid already derives its colors from these tokens (`src/features/mermaid/theme.ts`), so it follows the theme with no extra work.
+- Themes set colors only. The interface font is the `appearance.uiFont` setting: Inter, which ships with the app, or any installed font. The UI writes it to the `--ui-font` token (`src/features/preferences/ui-font.ts`), which extension frames and Mermaid also receive. Family names are filtered the same way as colors, so they can't inject CSS.
 
 #### `editorThemes`: `{id, title, appearance, path}[]`
 
