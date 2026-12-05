@@ -2,17 +2,21 @@
 //!
 //! Providers sort their models into tiers (`frontier`, `standard`, `fast`).
 //! A subagent gets the tier its parent asked for in `task`, or one guessed
-//! from the work ([`heuristics`]), and runs on that tier's model from the
-//! parent's own provider. The parent's model is the ceiling: routing only
-//! ever goes down from it, and never to a model that costs more. Threads
-//! always stay on the model the user chose. Decided without a model call.
+//! from the work ([`heuristics`]). The tier's model comes from the model
+//! profile the user chose, when one is active and names a usable model for
+//! it, else from the parent's own provider. The parent's model is the
+//! ceiling: routing only ever goes down from it, and never to a model that
+//! costs more. Threads always stay on the model the user chose. Decided
+//! without a model call.
 
 pub(crate) mod heuristics;
+
+use std::sync::Arc;
 
 use serde::Deserialize;
 
 use crate::protocol::{AgentOptions, Effort};
-use crate::provider::{Registry, Tier};
+use crate::provider::{ModelProfile, ProfilePick, Registry, Tier, profile_names_exactly};
 
 /// What a parent asks for in `task`'s `tier`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -42,54 +46,118 @@ pub(crate) fn wanted_tier(
     }
 }
 
-/// The options an agent started by one running with `parent` gets for work
-/// of tier `wanted`; `None` (smart models off) keeps the parent's.
-///
-/// The parent's model stays when it has no known tier, when `wanted` isn't
-/// below its tier, or when no smaller model qualifies. Otherwise the
-/// smallest tier from `wanted` up that lists a model below the parent's
-/// tier, costing no more, is used. Fast work also drops to low effort.
-pub(crate) fn routed_options(
-    registry: &Registry,
-    parent: &AgentOptions,
-    wanted: Option<Tier>,
-) -> AgentOptions {
-    let Some(wanted) = wanted else {
-        return parent.clone();
-    };
-    let Some(ceiling) = registry.model_tier(&parent.model) else {
-        return parent.clone();
-    };
-    let routed = [Tier::Fast, Tier::Standard]
-        .into_iter()
-        .filter(|&tier| tier >= wanted && tier < ceiling)
-        .find_map(|tier| {
-            let model = registry.tier_model(&parent.model, tier)?;
-            let below = registry.model_tier(&model).is_some_and(|t| t < ceiling);
-            (below && !costs_more(registry, &model, &parent.model)).then_some((tier, model))
-        });
-    match routed {
-        Some((tier, model)) => AgentOptions {
-            model,
-            effort: if tier == Tier::Fast {
-                Effort::Low
-            } else {
-                parent.effort
-            },
-            mode: parent.mode,
-        },
-        None => parent.clone(),
-    }
+/// Where tier models come from: the providers, and the active model
+/// profile, if any.
+pub(crate) struct Router {
+    pub registry: Arc<Registry>,
+    pub profile: Option<ModelProfile>,
 }
 
-/// Whether `model` is known to cost more per token than `than`. Unknown
-/// prices don't block: the tiers already say which is smaller.
-fn costs_more(registry: &Registry, model: &str, than: &str) -> bool {
-    let blended = |id: &str| {
-        let pricing = registry.pricing(id)?;
-        Some(pricing.input? + pricing.output?)
-    };
-    matches!((blended(model), blended(than)), (Some(a), Some(b)) if a > b)
+impl Router {
+    /// Routing from the parent's own provider only.
+    pub(crate) fn same_provider(registry: Arc<Registry>) -> Self {
+        Self {
+            registry,
+            profile: None,
+        }
+    }
+
+    /// The options an agent started by one running with `parent` gets for
+    /// work of tier `wanted`; `None` (smart models off) keeps the parent's.
+    pub(crate) fn options(&self, parent: &AgentOptions, wanted: Option<Tier>) -> AgentOptions {
+        wanted
+            .and_then(|wanted| self.route(parent, wanted))
+            .map_or_else(|| parent.clone(), |(_, options)| options)
+    }
+
+    /// The tier and options for work of tier `wanted` under `parent`, when
+    /// a smaller model qualifies.
+    ///
+    /// The parent's model stays when it has no known tier, when `wanted`
+    /// isn't below its tier, or when no smaller model qualifies. Otherwise
+    /// the smallest tier from `wanted` up that has a model below the
+    /// parent's tier, costing no more, is used: the profile's first entry
+    /// that qualifies, else the parent's provider's own. Fast work also
+    /// drops to low effort.
+    pub(crate) fn route(
+        &self,
+        parent: &AgentOptions,
+        wanted: Tier,
+    ) -> Option<(Tier, AgentOptions)> {
+        let ceiling = self.registry.model_tier(&parent.model)?;
+        let (tier, model) = [Tier::Fast, Tier::Standard]
+            .into_iter()
+            .filter(|&tier| tier >= wanted && tier < ceiling)
+            .find_map(|tier| {
+                let model = self
+                    .profile_model(tier, &parent.model, ceiling)
+                    .or_else(|| self.provider_model(tier, &parent.model, ceiling))?;
+                Some((tier, model))
+            })?;
+        let effort = if tier == Tier::Fast {
+            Effort::Low
+        } else {
+            parent.effort
+        };
+        Some((
+            tier,
+            AgentOptions {
+                model,
+                effort,
+                mode: parent.mode,
+            },
+        ))
+    }
+
+    /// The profile's first entry for `tier` that names a usable model
+    /// within the bounds.
+    fn profile_model(&self, tier: Tier, parent: &str, ceiling: Tier) -> Option<String> {
+        self.profile
+            .as_ref()?
+            .tiers
+            .get(tier)
+            .iter()
+            .find_map(|entry| {
+                let ProfilePick::Model(model) = self.registry.profile_pick(entry) else {
+                    return None;
+                };
+                // A model its own provider doesn't sort into a tier has the one the profile gives it.
+                let below = self
+                    .registry
+                    .model_tier(&model)
+                    .is_none_or(|own| own < ceiling);
+                let affordable = self.within_price(&model, parent, profile_names_exactly(entry));
+                (below && affordable).then_some(model)
+            })
+    }
+
+    /// The parent's provider's model of `tier`, as without a profile.
+    fn provider_model(&self, tier: Tier, parent: &str, ceiling: Tier) -> Option<String> {
+        let model = self.registry.tier_model(parent, tier)?;
+        let below = self
+            .registry
+            .model_tier(&model)
+            .is_some_and(|t| t < ceiling);
+        (below && self.within_price(&model, parent, false)).then_some(model)
+    }
+
+    /// Whether `model` costs no more per token than `parent`, by listed
+    /// prices. An unknown price doesn't block within one provider, whose
+    /// tiers already say which model is smaller; across providers it does,
+    /// unless the profile names the model exactly.
+    fn within_price(&self, model: &str, parent: &str, named_exactly: bool) -> bool {
+        let blended = |id: &str| {
+            let pricing = self.registry.pricing(id)?;
+            Some(pricing.input? + pricing.output?)
+        };
+        match (blended(model), blended(parent)) {
+            (Some(a), Some(b)) => a <= b,
+            _ => {
+                named_exactly
+                    || self.registry.provider_id(model) == self.registry.provider_id(parent)
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -98,8 +166,8 @@ mod tests {
     use crate::protocol::PermissionMode;
     use crate::provider::testing;
 
-    fn registry_with(user_files: &[(&str, &str)], cached: &[(&str, &[&str])]) -> Registry {
-        testing::registry(user_files, &[], cached)
+    fn registry_with(user_files: &[(&str, &str)], cached: &[(&str, &[&str])]) -> Arc<Registry> {
+        Arc::new(testing::registry(user_files, &[], cached))
     }
 
     fn options(model: &str) -> AgentOptions {
@@ -110,7 +178,7 @@ mod tests {
         }
     }
 
-    fn anthropic() -> Registry {
+    fn anthropic() -> Arc<Registry> {
         registry_with(
             &[],
             &[(
@@ -125,8 +193,8 @@ mod tests {
         )
     }
 
-    fn routed(registry: &Registry, model: &str, wanted: Tier) -> (String, Effort) {
-        let routed = routed_options(registry, &options(model), Some(wanted));
+    fn routed(registry: &Arc<Registry>, model: &str, wanted: Tier) -> (String, Effort) {
+        let routed = Router::same_provider(registry.clone()).options(&options(model), Some(wanted));
         (routed.model, routed.effort)
     }
 
@@ -147,8 +215,9 @@ mod tests {
             routed(&registry, opus, Tier::Frontier),
             (opus.into(), Effort::High)
         );
-        let routed_options = routed_options(&registry, &options(opus), Some(Tier::Fast));
-        assert_eq!(routed_options.mode, PermissionMode::FullAuto);
+        let routed =
+            Router::same_provider(registry.clone()).options(&options(opus), Some(Tier::Fast));
+        assert_eq!(routed.mode, PermissionMode::FullAuto);
     }
 
     #[test]
@@ -216,8 +285,177 @@ mod tests {
     fn off_keeps_the_parent_options() {
         let registry = anthropic();
         let parent = options("anthropic:claude-opus-5-5");
-        let kept = routed_options(&registry, &parent, None);
+        let kept = Router::same_provider(registry.clone()).options(&parent, None);
         assert_eq!((kept.model, kept.effort), (parent.model, parent.effort));
+    }
+
+    /// A provider that needs a key from a variable no one sets, so it has none.
+    const KEYLESS: (&str, &str) = (
+        "keyless.json",
+        r#"{"id":"keyless","name":"K","api":"openai-chat","baseUrl":"http://localhost:1/v1",
+            "auth":{"env":"MUON_TEST_NEVER_SET_KEY"},"modelList":"none","models":["small-1"],
+            "tiers":{"fast":["small-*"]}}"#,
+    );
+
+    /// A local provider with no key and no prices.
+    const LOCAL: (&str, &str) = (
+        "local.json",
+        r#"{"id":"local","name":"L","api":"openai-chat","baseUrl":"http://localhost:1/v1",
+            "auth":null,"modelList":"none","models":["small-1"]}"#,
+    );
+
+    /// Gemini and Anthropic with keys, plus [`KEYLESS`] and [`LOCAL`].
+    fn two_providers() -> Arc<Registry> {
+        Arc::new(testing::registry(
+            &[KEYLESS, LOCAL],
+            &[("anthropic", "a"), ("gemini", "g")],
+            &[
+                (
+                    "anthropic",
+                    &["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"],
+                ),
+                (
+                    "gemini",
+                    &["gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-carbon"],
+                ),
+            ],
+        ))
+    }
+
+    fn profile(tiers: serde_json::Value) -> ModelProfile {
+        serde_json::from_value(serde_json::json!({ "id": "p", "title": "P", "tiers": tiers }))
+            .unwrap()
+    }
+
+    fn with_profile(
+        registry: &Arc<Registry>,
+        profile: &ModelProfile,
+        model: &str,
+        wanted: Tier,
+    ) -> String {
+        let router = Router {
+            registry: registry.clone(),
+            profile: Some(profile.clone()),
+        };
+        router.options(&options(model), Some(wanted)).model
+    }
+
+    const CARBON: &str = "gemini:gemini-4-carbon";
+    const NEON: &str = "gemini:gemini-4-neon";
+
+    #[test]
+    fn a_profile_serves_its_tiers_from_other_providers() {
+        let registry = two_providers();
+        let mixed = profile(serde_json::json!({
+            "standard": "anthropic:claude-sonnet-*",
+            "fast": ["gemini:gemini-*-flash-lite*", "anthropic:claude-haiku-*"],
+        }));
+        assert_eq!(
+            with_profile(&registry, &mixed, CARBON, Tier::Standard),
+            "anthropic:claude-sonnet-5-5"
+        );
+        assert_eq!(
+            with_profile(&registry, &mixed, CARBON, Tier::Fast),
+            "gemini:gemini-3.5-flash-lite"
+        );
+        // Frontier work still stays on the thread's own model.
+        assert_eq!(
+            with_profile(&registry, &mixed, CARBON, Tier::Frontier),
+            CARBON
+        );
+    }
+
+    #[test]
+    fn a_profile_entry_takes_the_newest_listed_match() {
+        let registry = Arc::new(testing::registry(
+            &[],
+            &[("anthropic", "a")],
+            &[(
+                "anthropic",
+                &["claude-sonnet-5-5", "claude-sonnet-6", "claude-opus-5-5"],
+            )],
+        ));
+        let claude = profile(serde_json::json!({ "standard": "anthropic:claude-sonnet-*" }));
+        assert_eq!(
+            with_profile(
+                &registry,
+                &claude,
+                "anthropic:claude-opus-5-5",
+                Tier::Standard
+            ),
+            "anthropic:claude-sonnet-6"
+        );
+    }
+
+    #[test]
+    fn without_a_key_or_a_match_the_threads_provider_serves_the_tier() {
+        let registry = two_providers();
+        let keyless = profile(serde_json::json!({
+            "standard": "anthropic:claude-nothing-*",
+            "fast": "keyless:small-*",
+        }));
+        assert_eq!(
+            with_profile(&registry, &keyless, CARBON, Tier::Fast),
+            "gemini:gemini-3.5-flash-lite"
+        );
+        assert_eq!(
+            with_profile(&registry, &keyless, CARBON, Tier::Standard),
+            NEON
+        );
+        let unknown = profile(serde_json::json!({ "fast": "nowhere:model-*" }));
+        assert_eq!(
+            with_profile(&registry, &unknown, CARBON, Tier::Fast),
+            "gemini:gemini-3.5-flash-lite"
+        );
+    }
+
+    #[test]
+    fn a_profile_never_goes_above_the_parents_tier() {
+        let registry = two_providers();
+        let mixed = profile(serde_json::json!({
+            "standard": "anthropic:claude-sonnet-*",
+            // A frontier model in the fast slot is still a frontier model.
+            "fast": "anthropic:claude-opus-*",
+        }));
+        // Neon is standard: standard work stays on it, even with Sonnet in the profile.
+        assert_eq!(with_profile(&registry, &mixed, NEON, Tier::Standard), NEON);
+        assert_eq!(
+            with_profile(&registry, &mixed, NEON, Tier::Fast),
+            "gemini:gemini-3.5-flash-lite"
+        );
+    }
+
+    #[test]
+    fn across_providers_an_unknown_price_counts_as_too_high_unless_named_exactly() {
+        let registry = two_providers();
+        let family = profile(serde_json::json!({ "fast": "local:small-*" }));
+        assert_eq!(
+            with_profile(&registry, &family, CARBON, Tier::Fast),
+            "gemini:gemini-3.5-flash-lite"
+        );
+        let exact = profile(serde_json::json!({ "fast": "local:small-1" }));
+        assert_eq!(
+            with_profile(&registry, &exact, CARBON, Tier::Fast),
+            "local:small-1"
+        );
+    }
+
+    #[test]
+    fn a_smaller_tier_from_another_provider_that_costs_more_is_skipped() {
+        let pricey = (
+            "pricey.json",
+            r#"{"id":"pricey","name":"P","api":"openai-chat","baseUrl":"http://localhost:1/v1","auth":null,
+                "modelList":"none","models":["small"],"tiers":{"fast":["small"]},
+                "modelHints":[{"match":"small","pricing":{"input":50,"output":50}}]}"#,
+        );
+        let registry = Arc::new(testing::registry(
+            &[pricey],
+            &[],
+            &[("gemini", &["gemini-4-carbon"])],
+        ));
+        let costly = profile(serde_json::json!({ "fast": "pricey:small" }));
+        // Gemini lists no other model here, so nothing qualifies and Carbon stays.
+        assert_eq!(with_profile(&registry, &costly, CARBON, Tier::Fast), CARBON);
     }
 
     #[test]

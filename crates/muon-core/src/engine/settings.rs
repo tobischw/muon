@@ -8,6 +8,7 @@ use crate::preferences::{self, Prefs, keys};
 use crate::protocol::{
     AgentOptions, Effort, EnumOption, ModelInfo, PermissionMode, Preferences, SettingKind, Settings,
 };
+use crate::provider::ModelProfile;
 
 impl Engine {
     /// Every provider's models, qualified as `provider:model`.
@@ -60,7 +61,10 @@ impl Engine {
                 .to_string_lossy()
                 .into_owned(),
             values: loaded.prefs.values().clone(),
-            specs: self.with_model_suggestions(preferences::specs(additions)),
+            specs: self.with_user_profiles(
+                self.with_model_suggestions(preferences::specs(additions)),
+                &loaded.prefs,
+            ),
             // An unreadable config.json shows here, since it stops keys from saving.
             problems: loaded
                 .problems
@@ -92,6 +96,24 @@ impl Engine {
             if let SettingKind::Enum { options, .. } = &mut spec.kind {
                 options.extend(models.iter().cloned());
             }
+        }
+        specs
+    }
+
+    /// `agent.modelProfile` also offers the user's own profiles.
+    fn with_user_profiles(
+        &self,
+        mut specs: Vec<crate::protocol::SettingSpec>,
+        prefs: &Prefs,
+    ) -> Vec<crate::protocol::SettingSpec> {
+        let own: Vec<ModelProfile> = prefs.get(keys::MODEL_PROFILES).unwrap_or_default();
+        let spec = specs.iter_mut().find(|s| s.key == keys::MODEL_PROFILE);
+        if let Some(SettingKind::Enum { options, .. }) = spec.map(|s| &mut s.kind) {
+            options.extend(own.into_iter().map(|p| EnumOption {
+                value: format!("{}{}", preferences::USER_PROFILE_PREFIX, p.id),
+                label: p.title,
+                description: p.description,
+            }));
         }
         specs
     }

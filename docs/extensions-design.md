@@ -404,6 +404,29 @@ interface Preset {
 - Presets are **never applied automatically**. The user applies one from the extension page ("Apply to project…") or from a one-line suggestion in the project overview. Applying a preset adds its patterns to `rules/<project>.json`.
 - A pattern that the existing rule parser wouldn't suggest is a problem. That includes a bare `*`, patterns with chaining or redirection, and patterns like `bash *`.
 
+#### `modelProfiles`: ModelProfile[]
+
+Which model serves each smart-models tier, possibly from different providers (docs/model-routing.md).
+
+```ts
+interface ModelProfile {
+  id: string;              // local id; offered in agent.modelProfile as "<extId>/<id>"
+  title: string;
+  description?: string;
+  tiers: {                 // at least one; a tier left out is served by the thread's own provider
+    frontier?: Entry | Entry[];
+    standard?: Entry | Entry[];
+    fast?: Entry | Entry[];
+  };
+}
+type Entry = string;       // "<providerId>:<model id glob>", e.g. "anthropic:claude-sonnet-*"
+```
+
+- An entry resolves to the newest model its provider lists that matches the glob, as a provider's own `tiers` do, so a new release in a family needs no update. The first entry whose provider has a key and lists a match serves the tier; otherwise the thread's own provider does.
+- Profiles are data, applied only when the user picks one. Routing keeps its bounds: never above the parent's tier, never more expensive by listed price.
+- Problems: an entry without a provider, a glob that doesn't compile, no tier named, an id used twice.
+- Implied permission (low): "Adds model profiles: which models subagents use, possibly from other providers".
+
 ### Tier 2: declarative UI chrome, drawn by Muon
 
 #### `composerActions`: `{command, icon?}[]`
@@ -1390,7 +1413,7 @@ Each extension's granted permission ids are stored in `state.json` under `grante
 | `provider:<id>` | implied ("Sends your prompts to <host>") | data |
 | `providerTool:<name>` | implied by `contributes.providerTools` ("Lets agents search the web through your model provider; …") | data |
 | `externalAgent:<id>` | implied by `contributes.externalAgents` ("Sends conversations you share to <host>", see `external-agents.md` §5) | data |
-| `skills`, `instructions`, `writingStyles`, `theme`, `settings`, `previews`, `presets`, `panels` | implied | low |
+| `skills`, `instructions`, `writingStyles`, `theme`, `settings`, `previews`, `presets`, `panels`, `modelProfiles` | implied | low |
 
 The packer computes `permissions` in the index with the same rules. WP-A owns the engine's computation (manifest to `Vec<Capability>`) and the sentences. WP-D renders the groups and the trust notice.
 
@@ -1632,6 +1655,15 @@ This amends WP-C. `docs/marketplace-protocol.md` is now `muon-marketplace/1.1`: 
 - **UI:** `TaskDock` renders `ExtensionTaskListActions` (`features/extensions/contributions/`), one button per extension (`taskListButtons`). It calls `runCommand(command, agentId)`, which opens a panel with `params: { agentId }` or runs a code command with `args: { agentId }`.
 - **Schema:** `contributes.taskListActions` in `docs/schemas/muon-extension.schema.json`; the mock marketplace's packer checks the same rule.
 - **First use:** `muon.ticket-board` 1.1 ("Board"), which also registers the runtime command "Open board" from its `main` page and uses `ui.openAgent` for its cards.
+
+### Model profiles as built (2026-12-05)
+
+`contributes.modelProfiles` (§6) lets data choose which model serves each smart-models tier.
+- **Engine:** the shape is `provider::ModelProfile` (`provider/profile.rs`, which also checks entries); the manifest holds it as is. `validate.rs` checks ids and entries; `EffectiveSet::model_profiles()` qualifies ids as `<extId>/<id>`; `Additions.model_profiles` adds them as options of `agent.modelProfile`. The user's own profiles are the core setting `agent.modelProfiles` (same shape, ids `user/<id>`). `Registry::profile_pick` resolves an entry; `engine/routing`'s `Router` applies the chosen profile, and `engine/model_profiles.rs` picks it and summarizes every profile for the picker.
+- **Wire types:** `ModelProfileSummary { id, title, description, frontier, standard, fast }` with `ProfileTierChoice { model, needsKeys }` (`protocol.rs`, `protocol.ts`); command `model_profiles`.
+- **Schema:** `contributes.modelProfiles` and `$defs/modelProfile` in `docs/schemas/muon-extension.schema.json`. The capability id is `modelProfiles` (low).
+- **Bundled:** `muon.providers` 1.1 contributes Claude, Gemini, OpenAI, and "Claude, Gemini for quick work".
+- **UI:** `features/providers/profiles.ts` (pure, tested) words each profile's tiers and missing keys; `ModelProfileMenu` is used under the Smart toggle in the model picker and as the `agent.modelProfile` control in Settings.
 
 ### Extensions on runners (2026-12-05)
 

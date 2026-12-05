@@ -1,12 +1,14 @@
 import type { JsonValue, SettingSpec } from "@/lib/protocol";
 import { EDITOR_THEME_SETTING } from "@/features/extensions/contributions/editor-themes";
 import { COLOR_THEME_SETTING } from "@/features/extensions/contributions/themes";
+import { MODEL_PROFILE_SETTING } from "@/features/providers";
 import { previewTheme } from "@/features/themes/preview";
 import { asStringList, readAs } from "../model";
 import { BooleanControl } from "./BooleanControl";
 import { EnumControl } from "./EnumControl";
 import { JsonSummary } from "./JsonSummary";
 import { ModelControl } from "./ModelControl";
+import { ModelProfileControl } from "./ModelProfileControl";
 import { NumberControl } from "./NumberControl";
 import { StringControl } from "./StringControl";
 import { StringListControl } from "./StringListControl";
@@ -35,6 +37,8 @@ const THEME_PREVIEWS: Record<string, (value: string | null) => void> = {
 export function SettingControl({ spec, value, onEditJson, ...rest }: SettingControlProps) {
   const { kind } = spec;
   if (spec.key === MODEL_SETTING) return <ModelControl {...rest} value={readAs<string>(value, "")} />;
+  // Profiles show what their tiers resolve to now, which only the engine knows.
+  if (spec.key === MODEL_PROFILE_SETTING) return <ModelProfileControl {...rest} value={readAs<string>(value, "")} />;
   switch (kind.type) {
     case "boolean":
       return <BooleanControl {...rest} value={readAs<boolean>(value, false)} />;

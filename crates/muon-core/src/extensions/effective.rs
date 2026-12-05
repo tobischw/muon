@@ -5,20 +5,20 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use super::USER_MCP;
 use super::contributions;
 use super::external_agents::{self, ExternalAgentSpec};
 use super::manifest::Manifest;
 use super::registry::Extension;
 use super::subst::{self, Vars};
 use super::validate::Package;
-use super::USER_MCP;
 use crate::hooks::{self, HookAction, HookOrigin, HookSpec};
 use crate::mcp::secrets::SecretStore;
 use crate::mcp::{self, ServerOrigin, ServerSpec, ServerTransport};
 use crate::preferences::{Prefs, keys};
 use crate::prompt::Role;
 use crate::protocol::{InstructionRole, PresetContribution, UiContributions};
-use crate::provider::ServerToolRequest;
+use crate::provider::{ModelProfile, ServerToolRequest};
 
 /// All enabled extensions' instructions together, at most (§5).
 pub const MAX_TOTAL_INSTRUCTION_BYTES: usize = 32 * 1024;
@@ -38,6 +38,7 @@ pub struct EffectiveSet {
     provider_tools: Vec<ExtensionProviderTool>,
     hooks: Vec<HookSpec>,
     presets: Vec<ExtensionPreset>,
+    model_profiles: Vec<ExtensionModelProfile>,
     external_agents: Vec<ExternalAgentSpec>,
     ui: UiContributions,
     problems: Vec<(String, String)>,
@@ -104,6 +105,11 @@ impl EffectiveSet {
         &self.presets
     }
 
+    /// Model profiles, by extension id; offered as `agent.modelProfile`.
+    pub fn model_profiles(&self) -> &[ExtensionModelProfile] {
+        &self.model_profiles
+    }
+
     pub fn ui(&self) -> &UiContributions {
         &self.ui
     }
@@ -161,6 +167,14 @@ pub struct ExtensionPreset {
     pub preset: PresetContribution,
 }
 
+/// A model profile from one extension.
+#[derive(Debug, Clone)]
+pub struct ExtensionModelProfile {
+    /// `<extensionId>/<profileId>`, the value `agent.modelProfile` takes.
+    pub id: String,
+    pub profile: ModelProfile,
+}
+
 /// The effective set of `active` extensions (in install order) under
 /// `prefs`. `secrets` are the values `user.mcp`'s servers name.
 pub fn build(
@@ -215,6 +229,18 @@ pub fn build(
                     preset,
                 }),
         );
+        set.model_profiles
+            .extend(
+                package
+                    .manifest
+                    .contributes
+                    .model_profiles
+                    .iter()
+                    .map(|profile| ExtensionModelProfile {
+                        id: format!("{}/{}", ext.id, profile.id),
+                        profile: profile.clone(),
+                    }),
+            );
         set.external_agents.extend(external_agents::from_manifest(
             &ext.id,
             &package.manifest.contributes.external_agents,

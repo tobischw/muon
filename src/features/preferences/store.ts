@@ -128,6 +128,7 @@ export const UI_SETTINGS = {
   diffSideBySide: "editor.diffSideBySide",
   nativeNotifications: "notifications.native",
   collapseRevisions: "chat.collapseRevisions",
+  groupRepeatedTools: "chat.groupRepeatedTools",
   previewAssociations: "preview.associations",
 } as const;
 

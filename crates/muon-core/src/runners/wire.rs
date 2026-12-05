@@ -78,7 +78,15 @@ pub enum Command {
         agent_id: AgentId,
         message_id: String,
     },
+    /// "Interrupt now": stop the current turn and run this waiting message next.
+    InterruptWith {
+        agent_id: AgentId,
+        message_id: String,
+    },
     RetryTurn {
+        agent_id: AgentId,
+    },
+    ResumeTurn {
         agent_id: AgentId,
     },
     Configure {
@@ -260,7 +268,9 @@ impl Command {
             CreateThread { .. } | ScheduleThread { .. } => Subject::NewThread,
             SendMessage { agent_id, .. }
             | CancelQueuedMessage { agent_id, .. }
+            | InterruptWith { agent_id, .. }
             | RetryTurn { agent_id }
+            | ResumeTurn { agent_id }
             | Configure { agent_id, .. }
             | Cancel { agent_id }
             | Archive { agent_id, .. }

@@ -8,7 +8,7 @@ use anyhow::{Result, bail};
 
 use super::agent::{Agent, Conversation};
 use super::context_refresh::{ContextRun, UpdateReply, compare, parse_update_reply};
-use super::{Engine, Inner, new_id, routing};
+use super::{Engine, Inner, new_id};
 use crate::preferences::keys;
 use crate::protocol::{
     AgentEvent, AgentId, AgentInfo, AgentKind, AgentOptions, Effort, Project, ProjectContext,
@@ -132,7 +132,7 @@ impl Inner {
             Tier::Standard
         };
         let wanted = self.prefs().bool(keys::SMART_MODELS).then_some(tier);
-        routing::routed_options(&self.providers(), &options, wanted)
+        self.router().options(&options, wanted)
     }
 
     /// After a thread's turn: a project created from a prompt gets its context

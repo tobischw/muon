@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProcessInfo } from "@/lib/protocol";
-import { announceAtStart, announceLater, LONG_RUNNING_MS, pinnedProcesses } from "./announce-rules";
+import { announceAtStart, announceLater, LONG_RUNNING_MS, dockedProcesses } from "./announce-rules";
 
 const proc = (fields: Partial<ProcessInfo>) =>
   ({ id: "p", command: "npm run dev", background: false, startedAt: 0, status: { state: "running" }, ports: [], ...fields }) as ProcessInfo;
@@ -19,11 +19,11 @@ describe("announcing processes", () => {
   });
 });
 
-describe("pinnedProcesses", () => {
-  it("pins servers at once and builds once they run long, oldest first", () => {
+describe("dockedProcesses", () => {
+  it("docks servers at once and builds once they run long, oldest first", () => {
     const server = proc({ id: "s", background: true, startedAt: 5 });
     const build = proc({ id: "b", startedAt: 1 });
-    expect(pinnedProcesses([server, build], 100).map((p) => p.id)).toEqual(["s"]);
-    expect(pinnedProcesses([server, build], LONG_RUNNING_MS + 1).map((p) => p.id)).toEqual(["b", "s"]);
+    expect(dockedProcesses([server, build], 100).map((p) => p.id)).toEqual(["s"]);
+    expect(dockedProcesses([server, build], LONG_RUNNING_MS + 1).map((p) => p.id)).toEqual(["b", "s"]);
   });
 });

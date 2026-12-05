@@ -87,6 +87,36 @@
     "httpsUrl": { "type": "string", "pattern": "^https://" },
     "lucideIcon": { "type": "string", "pattern": "^lucide:[a-z0-9-]+$" },
     "localId": { "type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9-]{0,63}$" },
+    "modelProfile": {
+      "description": "A model for each tier. Users write the same shape in agent.modelProfiles, as user/<id>.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "tiers"],
+      "properties": {
+        "id": { "$ref": "#/$defs/localId" },
+        "title": { "type": "string", "minLength": 1 },
+        "description": { "type": "string" },
+        "tiers": {
+          "description": "A tier left out is served by the thread's own provider.",
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "frontier": { "$ref": "#/$defs/profileEntries" },
+            "standard": { "$ref": "#/$defs/profileEntries" },
+            "fast": { "$ref": "#/$defs/profileEntries" }
+          }
+        }
+      }
+    },
+    "profileEntries": {
+      "description": "Best first; the first whose provider has a key and lists a match serves the tier. Each is <providerId>:<model id glob>, resolved to the newest listed match.",
+      "oneOf": [
+        { "$ref": "#/$defs/profileEntry" },
+        { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/profileEntry" } }
+      ]
+    },
+    "profileEntry": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*:.+$", "examples": ["anthropic:claude-sonnet-*"] },
     "hookEvent": {
       "enum": ["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop", "SubagentStop", "Notification"]
     },
@@ -477,6 +507,11 @@
               }
             }
           }
+        },
+        "modelProfiles": {
+          "description": "Which model serves each smart-models tier, possibly across providers (docs/model-routing.md). Offered as agent.modelProfile, as <extensionId>/<id>.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/modelProfile" }
         },
         "hooks": {
           "description": "Command hooks (§19), keyed by event.",

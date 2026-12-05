@@ -25,7 +25,8 @@ import { FadingTitle } from "./FadingTitle";
 import { RenameField } from "./RenameField";
 import { requestRename, useRenameRequest } from "./rename-thread";
 import { isRunning } from "./status";
-import { ROW_FOCUS, rowSurface, TREE_INDENT } from "./tree";
+import { ROW_FOCUS, rowSurface, SUBAGENT_GLYPH_Y, TOP_GLYPH_Y, TREE_INDENT } from "./tree";
+import { ParentStem } from "./TreeGuide";
 
 const ROW_BODY = "flex min-w-0 flex-1 items-start gap-2.5 pr-2 pl-2 text-left";
 
@@ -144,6 +145,8 @@ export function AgentRow({ agent, depth, indent = 0, expanded, onToggle, matchHi
         className={cn("group relative flex items-start", rowSurface(selected))}
         style={{ paddingLeft: (depth + indent) * TREE_INDENT }}
       >
+        {/* Its children's guide line starts right under its glyph (1px: the gap below the row). */}
+        {onToggle && expanded && <ParentStem level={depth + indent} glyphY={top ? TOP_GLYPH_Y : SUBAGENT_GLYPH_Y} gap={1} />}
         {/* An input can't sit inside a button, so the row stops being one while it's renamed. */}
         {renaming ? (
           <div className={rowBody}>{body}</div>

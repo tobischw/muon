@@ -1,8 +1,15 @@
 import { cn } from "@/lib/utils";
 import { openPort } from "./actions";
 
+interface PortLinksProps {
+  ports: number[];
+  /** Spell out `localhost:5173`, where there's room, instead of `:5173`. */
+  host?: boolean;
+  className?: string;
+}
+
 /** A process's announced ports as small links that open them in the browser. */
-export function PortLinks({ ports, className }: { ports: number[]; className?: string }) {
+export function PortLinks({ ports, host, className }: PortLinksProps) {
   if (ports.length === 0) return null;
   return (
     <span className={cn("flex shrink-0 items-center gap-1.5", className)}>
@@ -17,7 +24,7 @@ export function PortLinks({ ports, className }: { ports: number[]; className?: s
           }}
           className="font-mono text-xs text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground"
         >
-          :{port}
+          {host && "localhost"}:{port}
         </button>
       ))}
     </span>

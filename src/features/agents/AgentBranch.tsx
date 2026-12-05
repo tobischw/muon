@@ -4,10 +4,8 @@ import { isActive, isWithin, type AgentState } from "@/store/agents";
 import { useAgents } from "@/store/agents-store";
 import { useSelectedAgentId } from "@/features/workspace/tabs-store";
 import { AgentRow } from "./AgentRow";
+import { SUBAGENT_GLYPH_Y } from "./tree";
 import { TreeChild } from "./TreeGuide";
-
-/** A subagent or fork row's glyph center, from the row's top (its 6px padding plus half a line). */
-const SUBAGENT_GLYPH_Y = 16;
 
 /**
  * An agent's row with its subagents and forks nested below, collapsible, each joined to it by a

@@ -37,6 +37,7 @@ import type {
   McpServerStatus,
   MessageMode,
   ModelInfo,
+  ModelProfileSummary,
   NewProject,
   ProjectContext,
   ProjectHookFileStatus,
@@ -152,8 +153,13 @@ export const api = {
   /** Withdraws a queued message that hasn't been delivered yet. */
   cancelQueuedMessage: (agentId: AgentId, messageId: string) =>
     invoke<void>("cancel_queued_message", { agentId, messageId }),
+  /** Stops the current turn and runs this waiting message next; the rest stay queued. */
+  interruptWithMessage: (agentId: AgentId, messageId: string) =>
+    invoke<void>("interrupt_with_message", { agentId, messageId }),
   /** Runs a thread's failed last step again, without a new message. */
   retryTurn: (agentId: AgentId) => invoke<void>("retry_turn", { agentId }),
+  /** Continues a thread whose turn was cut off when Muon closed, without a new message. */
+  resumeTurn: (agentId: AgentId) => invoke<void>("resume_turn", { agentId }),
   /** Submits a widget's input values to the agent that showed it. */
   submitWidget: (agentId: AgentId, widgetId: string, values: Record<string, JsonValue>) =>
     invoke<void>("submit_widget", { agentId, widgetId, values }),
@@ -281,6 +287,8 @@ export const api = {
   providersDir: () => invoke<string>("providers_dir"),
   /** An example provider file, for the "Add provider" editor. */
   providerTemplate: () => invoke<string>("provider_template"),
+  /** Every model profile (extensions' and the user's own), with what each tier resolves to now. */
+  modelProfiles: () => invoke<ModelProfileSummary[]>("model_profiles"),
   /** What providers last said about rate limits and credit. Fresh credit arrives as `providerLimitsChanged`. */
   providerLimits: () => invoke<ProviderLimits[]>("provider_limits"),
 

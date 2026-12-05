@@ -173,6 +173,7 @@ fn agent_event_tag(event: &AgentEvent) -> &'static str {
         AgentEvent::Usage { .. } => "usage",
         AgentEvent::Checkpoint { .. } => "checkpoint",
         AgentEvent::Notice { .. } => "notice",
+        AgentEvent::TurnInterrupted { .. } => "turnInterrupted",
         AgentEvent::Retrying { .. } => "retrying",
         AgentEvent::StepRestarted { .. } => "stepRestarted",
         AgentEvent::ApprovalsPending { .. } => "approvalsPending",
@@ -316,6 +317,9 @@ fn agent_event_samples() -> Vec<AgentEvent> {
         },
         AgentEvent::Notice {
             message: "Retrying".into(),
+        },
+        AgentEvent::TurnInterrupted {
+            message: "Interrupted when Muon quit".into(),
         },
         AgentEvent::Retrying {
             message: "Connection to Anthropic failed: Connection refused".into(),

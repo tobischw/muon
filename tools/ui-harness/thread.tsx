@@ -2,14 +2,21 @@
 // task dock and the composer in steering mode, laid out as `AgentView` lays them out.
 // `?theme=dark` renders dark mode; `?width=520` narrows the panel; `?rail=0` hides the sideline;
 // `?view=subagent` shows a running subagent instead; `?measure=1` writes the column's edges and
-// any element that scrolls sideways as JSON into `#measure`, for `--dump-dom`.
+// any element that scrolls sideways as JSON into `#measure`, for `--dump-dom`. `?repeats=1` starts
+// with a finished turn of repeated finds and reads (folded), and `?open=1` opens every fold.
+// `?processes=1` runs a dev server and a long build (`?processes=one` just the server) in the
+// process dock, and `?docks=open` opens it and the task dock.
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AgentView } from "@/features/chat/AgentView";
 import { useSideline } from "@/features/chat/sideline/store";
+import { tidyTranscript } from "@/features/chat/tidy/groups";
+import { useTidy } from "@/features/chat/tidy/store";
 import { useExtensions } from "@/features/extensions/store";
-import type { AgentInfo, ModelInfo, ToolCall, UiContributions } from "@/lib/protocol";
+import { useProcessDock } from "@/features/processes/dock-store";
+import { useTaskDock } from "@/features/tasks/dock-store";
+import type { AgentInfo, ModelInfo, ProcessInfo, ToolCall, UiContributions } from "@/lib/protocol";
 import type { AgentState, TranscriptItem } from "@/store/agents";
 import { useAgents } from "@/store/agents-store";
 import { useWorkspace } from "@/store/workspace";
@@ -31,8 +38,23 @@ const tool = (name: string, title: string, summary: string): TranscriptItem => {
   return item({ kind: "tool", call, result: { callId: call.id, ok: true, summary, output: "…", patch: null, images: [] }, finishedAt: now });
 };
 
+/** A finished turn of looking around, as in a real thread: finds, then reads. */
+const repeats = (): TranscriptItem[] => [
+  item({ kind: "user", turn: 1, text: "How does the PR helper extension work?", attachments: [] }),
+  tool("glob", "Find **/*pr-helper*", "1 file"),
+  tool("glob", "Find **/*", "200 files"),
+  tool("glob", "Find **/*", "200 files"),
+  tool("glob", "Find src/sdk/**/*", "14 files"),
+  tool("read_file", "Read src-tauri/resources/extensions/muon.pr-helper/muon-extension.json", "82 lines"),
+  tool("read_file", "Read src-tauri/resources/extensions/muon.pr-helper/panel.html", "18 lines"),
+  tool("read_file", "Read src-tauri/resources/extensions/muon.pr-helper/panel.js", "87 lines"),
+  tool("read_file", "Read src-tauri/resources/extensions/muon.pr-helper/README.md", "24 lines"),
+  item({ kind: "text", text: "It adds a panel that drafts a pull request from the thread's changes." }),
+];
+
 const transcript: TranscriptItem[] = [
-  item({ kind: "user", turn: 1, text: "Capture crisp high-resolution screenshots of real app views", attachments: [] }),
+  ...(params.get("repeats") ? repeats() : []),
+  item({ kind: "user", turn: params.get("repeats") ? 2 : 1, text: "Capture crisp high-resolution screenshots of real app views", attachments: [] }),
   item({ kind: "thinking", text: "Looking for where the protocol types live before writing the fixture." }),
   tool("read_file", "Read src/lib/protocol.ts", "lines 578-612"),
   tool("read_file", "Read src/features/chat/Composer.tsx", "lines 1-120"),
@@ -88,9 +110,36 @@ const contributions: UiContributions = {
   granted: {},
 };
 
+const proc = (id: string, command: string, fields: Partial<ProcessInfo>): ProcessInfo => ({
+  id,
+  agentId: ID,
+  threadId: info.rootId,
+  callId: null,
+  command,
+  cwd: "/Users/dev/muon",
+  background: false,
+  pid: 4242,
+  startedAt: now - 30_000,
+  endedAt: null,
+  status: { state: "running" },
+  ports: [],
+  ...fields,
+});
+const processes: ProcessInfo[] = [
+  proc("p-dev", "cd /Users/dev/muon && pnpm dev", { background: true, startedAt: now - 132_000, ports: [5173] }),
+  proc("p-build", "cargo build --workspace --release", { startedAt: now - 47_000 }),
+];
+const shownProcesses = { "1": processes, one: processes.slice(0, 1) }[params.get("processes") ?? ""] ?? [];
+
 useWorkspace.setState({ models: [...MODELS, GEMINI], projects: [{ id: PROJECT, name: "muon", path: "/Users/dev/muon", isGit: true }] });
-useAgents.setState({ agents: { ...AGENTS, [ID]: agent }, lastSeq: 1 });
+useAgents.setState({ agents: { ...AGENTS, [ID]: agent }, processes: Object.fromEntries(shownProcesses.map((p) => [p.id, p])), lastSeq: 1 });
+useProcessDock.setState({ open: params.get("docks") === "open" });
+useTaskDock.setState({ open: params.get("docks") === "open" });
 useExtensions.setState({ contributions });
+if (params.get("open")) {
+  const groups = tidyTranscript(transcript, [], { auto: true, repeats: { working: true } }).flatMap((e) => (e.kind === "group" ? [e.group] : []));
+  for (const group of groups) useTidy.getState().setOpen(ID, group.key, true);
+}
 
 /** Left and right edges of what should share the column, in CSS px. */
 function measure(): Record<string, [number, number] | string[]> {

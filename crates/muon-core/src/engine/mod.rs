@@ -26,6 +26,7 @@ mod external;
 mod marketplace;
 mod mcp;
 mod mcp_add;
+mod model_profiles;
 mod new_project;
 mod notes;
 mod processes;
@@ -59,7 +60,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use self::agent::{Agent, Conversation, Inbound, UserMessage};
+use self::agent::{Agent, Conversation, Inbound, NextTurn, UserMessage};
 pub(crate) use self::emitter::Emitter;
 use crate::history::EventHistory;
 use crate::mcp::McpManager;
@@ -365,26 +366,19 @@ impl Inner {
         let (inner, worker) = (Arc::clone(self), Arc::clone(&agent));
         let task = tokio::spawn(async move {
             // Ends when the thread is deleted, letting go of it and its conversation.
-            loop {
-                let next = tokio::select! {
-                    biased;
-                    () = worker.until_retired() => None,
-                    inbound = messages.recv() => inbound,
-                };
-                let Some(inbound) = next else { break };
-                if let Some(id) = inbound.message_id {
-                    if !worker.deliver_queued(&id) {
-                        continue; // Withdrawn by the user.
+            while let Some(next) = worker.next_turn(&mut messages).await {
+                match next {
+                    NextTurn::Message {
+                        message,
+                        message_id,
+                    } => {
+                        if let Some(message_id) = message_id {
+                            let delivered = AgentEvent::MessageDelivered { message_id };
+                            worker.emit(&inner.emitter, delivered);
+                        }
+                        runner::run_thread_turn(&inner, &worker, message).await;
                     }
-                    worker.emit(
-                        &inner.emitter,
-                        AgentEvent::MessageDelivered { message_id: id },
-                    );
-                }
-                if inbound.retry {
-                    runner::retry_thread_turn(&inner, &worker).await;
-                } else {
-                    runner::run_thread_turn(&inner, &worker, inbound.message).await;
+                    NextTurn::Retry => runner::retry_thread_turn(&inner, &worker).await,
                 }
             }
         });
@@ -727,6 +721,7 @@ impl Engine {
             providers::load_registry(&store, registry.effective(None).providers());
         let history = store.events();
         let interrupted = interrupted_agents(&history);
+        let quit = store.take_clean_exit();
         let last_activity = last_activity_by_thread(&history);
         let agent_count = history
             .events()
@@ -795,13 +790,7 @@ impl Engine {
         inner.refresh_models(None);
         #[cfg(not(test))]
         marketplace::start_update_checks(&inner);
-        for (thread, agent) in interrupted {
-            let event = AgentEvent::Status {
-                status: AgentStatus::Interrupted,
-                activity: Some("Muon was closed".into()),
-            };
-            inner.emitter.emit(&thread, &agent, event);
-        }
+        recovery::announce_interrupted(&inner.emitter, &interrupted, quit);
         inner.mark_lost_processes();
         inner.close_interrupted_replies();
         Ok(Self { inner })
@@ -813,6 +802,7 @@ impl Engine {
         // Before flushing, so the processes' final records reach the log.
         self.inner.processes.shutdown();
         self.inner.store.flush();
+        self.inner.store.mark_clean_exit();
         // MCP clients clean up through the runtime, which this may be outside of.
         let _runtime = self.inner.runtime.enter();
         self.inner.mcp.shutdown();
@@ -1065,6 +1055,32 @@ impl Engine {
         agent.queue_retry()
     }
 
+    /// Continue a thread whose turn was cut off when Muon closed ("Resume"),
+    /// without the user typing. Recovery left its history ending in a note
+    /// the model hasn't answered, so this runs that step like `retry_turn`;
+    /// a history the model already answered gets a note to carry on.
+    pub async fn resume_turn(&self, agent_id: &str) -> Result<()> {
+        let agent = self.inner.agent(agent_id)?;
+        if agent.inbox().is_none() {
+            bail!("Only threads can be resumed");
+        }
+        if agent.is_busy() {
+            bail!("This thread is already running");
+        }
+        let unanswered = agent
+            .conversation
+            .lock()
+            .await
+            .messages
+            .last()
+            .is_some_and(|m| m["role"] == "user");
+        if !unanswered {
+            self.inner
+                .leave_note(&agent.info.id, recovery::CONTINUE_NOTE.into());
+        }
+        agent.queue_retry()
+    }
+
     /// Withdraw a message sent while the agent was working, before it's delivered.
     pub fn cancel_queued_message(&self, agent_id: &str, message_id: &str) -> Result<()> {
         let agent = self.inner.agent(agent_id)?;
@@ -1076,6 +1092,16 @@ impl Engine {
             &self.inner.emitter,
             AgentEvent::MessageCancelled { message_id },
         );
+        Ok(())
+    }
+
+    /// "Interrupt now" on a message sent while the agent worked: stop the
+    /// current turn, as `cancel` does, and run that message next with its
+    /// attachments. The other waiting messages stay queued, in order, after it.
+    pub fn interrupt_with(&self, agent_id: &str, message_id: &str) -> Result<()> {
+        let agent = self.inner.agent(agent_id)?;
+        agent.interrupt_with(message_id)?;
+        self.inner.external.cancel(agent_id);
         Ok(())
     }
 

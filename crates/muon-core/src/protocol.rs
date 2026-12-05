@@ -118,6 +118,11 @@ pub enum AgentEvent {
     Notice {
         message: String,
     },
+    /// The agent's turn was cut off when Muon closed. Recorded once, at the
+    /// next launch; on a thread, the UI offers to resume from it.
+    TurnInterrupted {
+        message: String,
+    },
     /// A model call failed and is tried again at `retry_at`. Shown as one
     /// notice that each further retry of the step updates. `offline`: it's
     /// waiting for the network to come back, not for the server.
@@ -778,6 +783,31 @@ pub struct ProviderSummary {
     /// The extension that contributes this provider; `None` for core and
     /// user providers.
     pub extension_id: Option<String>,
+}
+
+/// A model profile for the picker, with the model each tier resolves to now
+/// (docs/model-routing.md).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelProfileSummary {
+    /// `<extensionId>/<profileId>`, or `user/<id>` for the user's own: the
+    /// value `agent.modelProfile` takes.
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub frontier: ProfileTierChoice,
+    pub standard: ProfileTierChoice,
+    pub fast: ProfileTierChoice,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileTierChoice {
+    /// Qualified. `None` when none of the tier's entries resolves now, so
+    /// the thread's own provider serves it.
+    pub model: Option<String>,
+    /// Providers the tier names that have no key, when none resolves.
+    pub needs_keys: Vec<String>,
 }
 
 /// One rate limit, as the provider's last reply reported it.

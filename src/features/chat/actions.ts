@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { api } from "@/lib/api";
 import type { AgentId, AttachmentUpload } from "@/lib/protocol";
 import { openAgent } from "@/features/workspace/open";
+import { useAgents } from "@/store/agents-store";
 import type { SendAction } from "./send-mode";
 
 export async function forkAt(agentId: AgentId, turn: number): Promise<void> {
@@ -20,6 +21,15 @@ export async function retryTurn(agentId: AgentId): Promise<void> {
     await api.retryTurn(agentId);
   } catch (err) {
     toast.error("Couldn't retry", { description: String(err) });
+  }
+}
+
+/** Continues a thread whose turn was cut off when Muon closed, without a new message. */
+export async function resumeTurn(agentId: AgentId): Promise<void> {
+  try {
+    await api.resumeTurn(agentId);
+  } catch (err) {
+    toast.error("Couldn't resume", { description: String(err) });
   }
 }
 
@@ -56,6 +66,20 @@ export async function cancelQueued(agentId: AgentId, messageId: string): Promise
   } catch (err) {
     toast.error("Couldn't withdraw the message", { description: String(err) });
     return false;
+  }
+}
+
+/**
+ * Stops the agent's turn and runs this waiting message next. It fails when the message was
+ * delivered or the agent stopped meanwhile; the transcript already shows that, so only a
+ * message still waiting gets a toast.
+ */
+export async function interruptWith(agentId: AgentId, messageId: string): Promise<void> {
+  try {
+    await api.interruptWithMessage(agentId, messageId);
+  } catch (err) {
+    const waiting = useAgents.getState().agents[agentId]?.queued.some((m) => m.id === messageId);
+    if (waiting) toast.error("Couldn't interrupt", { description: String(err) });
   }
 }
 

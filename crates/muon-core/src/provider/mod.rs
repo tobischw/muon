@@ -23,6 +23,7 @@ mod limits;
 mod listing;
 mod openai_chat;
 mod openai_responses;
+mod profile;
 mod registry;
 mod rejected;
 #[cfg(test)]
@@ -38,7 +39,8 @@ pub(crate) use content::{cleared_ids, cleared_outputs, client_compaction, visibl
 pub use definition::{TEMPLATE as PROVIDER_TEMPLATE, Tier, parse as parse_definition};
 #[cfg(test)]
 pub(crate) use registry::testing;
-pub use registry::{Registry, Sources};
+pub use profile::{ModelProfile, names_exactly as profile_names_exactly};
+pub use registry::{ProfilePick, Registry, Sources};
 pub use rejected::RejectedBlock;
 pub use server_tools::{NAMES as SERVER_TOOL_NAMES, ServerToolRequest, WEB_FETCH, WEB_SEARCH};
 

@@ -8,8 +8,8 @@ use muon_core::protocol::{
     ExtensionAgentCall, ExtensionCommandOutput, ExtensionDetail, ExtensionList, ExtensionSummary,
     ExternalAgentSummary, FetchRequest, FetchResponse, HookOutput, InstallPlan, InstallRequest,
     MarketplaceDetail, MarketplaceQuery, MarketplaceRating, MarketplaceResults,
-    MarketplaceSourceSummary, McpServerStatus, MessageMode, ModelInfo, NewProject,
-    PermissionDecision, Preferences, Project, ProjectContext, ProjectHookFileStatus,
+    MarketplaceSourceSummary, McpServerStatus, MessageMode, ModelInfo, ModelProfileSummary,
+    NewProject, PermissionDecision, Preferences, Project, ProjectContext, ProjectHookFileStatus,
     ProviderLimits, ProviderSummary, QuestionAnswer, RunnerSummary, SearchOptions, Settings,
     Snapshot, StorageOp, TaskOp, ThreadFolder, UiContributions,
 };
@@ -58,7 +58,9 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         create_thread,
         send_message,
         cancel_queued_message,
+        interrupt_with_message,
         retry_turn,
+        resume_turn,
         configure_agent,
         cancel_agent,
         archive_thread,
@@ -108,6 +110,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         set_preference,
         write_preferences_file,
         providers,
+        model_profiles,
         set_provider_key,
         install_provider,
         remove_provider,
@@ -362,9 +365,31 @@ async fn cancel_queued_message(
     .await
 }
 
+/// "Interrupt now" on a waiting message: stop the current turn and run it next.
+#[tauri::command]
+async fn interrupt_with_message(
+    hub: State<'_, Hub>,
+    agent_id: String,
+    message_id: String,
+) -> Result<Value> {
+    on_runner(
+        &hub,
+        Command::InterruptWith {
+            agent_id,
+            message_id,
+        },
+    )
+    .await
+}
+
 #[tauri::command]
 async fn retry_turn(hub: State<'_, Hub>, agent_id: String) -> Result<Value> {
     on_runner(&hub, Command::RetryTurn { agent_id }).await
+}
+
+#[tauri::command]
+async fn resume_turn(hub: State<'_, Hub>, agent_id: String) -> Result<Value> {
+    on_runner(&hub, Command::ResumeTurn { agent_id }).await
 }
 
 #[tauri::command]
@@ -786,6 +811,12 @@ async fn write_preferences_file(engine: State<'_, Engine>, text: String) -> Resu
 #[tauri::command]
 fn providers(engine: State<Engine>) -> Vec<ProviderSummary> {
     engine.providers()
+}
+
+/// Every model profile, with what each tier resolves to now.
+#[tauri::command]
+async fn model_profiles(engine: State<'_, Engine>) -> Result<Vec<ModelProfileSummary>> {
+    off_main(&engine, |engine| Ok(engine.model_profiles())).await
 }
 
 /// Starts fresh balance requests; they arrive as `providerLimitsChanged`.

@@ -5,7 +5,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::super::Inner;
 use super::super::agent::Agent;
-use super::super::routing;
+use super::super::routing::Router;
 use super::super::runner::LoopError;
 use super::history;
 use crate::preferences::keys;
@@ -59,16 +59,15 @@ pub(crate) async fn write(
 
 /// The provider's fast model under the agent's model (the ceiling), when
 /// smart models are on; otherwise, or without a fast model, the agent's own.
+/// Never the model profile's: the summary reads the agent's history, which
+/// stays with its own provider.
 fn model(inner: &Inner, options: &AgentOptions) -> String {
     if !inner.prefs().bool(keys::SMART_MODELS) {
         return options.model.clone();
     }
-    let registry = inner.providers();
-    let routed = routing::routed_options(&registry, options, Some(Tier::Fast)).model;
-    if registry.model_tier(&routed) == Some(Tier::Fast) {
-        routed
-    } else {
-        options.model.clone()
+    match Router::same_provider(inner.providers()).route(options, Tier::Fast) {
+        Some((Tier::Fast, routed)) => routed.model,
+        _ => options.model.clone(),
     }
 }
 

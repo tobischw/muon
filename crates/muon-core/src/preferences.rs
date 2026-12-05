@@ -8,6 +8,14 @@
 use serde_json::{Map, Value, json};
 
 use crate::protocol::{AppliesTo, EnumOption, MarketplaceSource, SettingKind, SettingSpec};
+use crate::provider::ModelProfile;
+
+/// `agent.modelProfile`'s default: tiers come from the thread's own provider.
+pub const THREAD_PROFILE: &str = "thread";
+
+/// The prefix of the user's own model profiles' ids (`user/<id>`), from
+/// `agent.modelProfiles`. Extension profiles are `<extensionId>/<id>`.
+pub const USER_PROFILE_PREFIX: &str = "user/";
 
 /// The bundled `muon.building` extension's plain style.
 pub const DEFAULT_WRITING_STYLE: &str = "muon.building/plain";
@@ -59,6 +67,8 @@ pub mod keys {
     pub const DEFAULT_MODE: &str = "agent.defaultMode";
     pub const VISUAL_PROGRESS: &str = "agent.visualProgress";
     pub const SMART_MODELS: &str = "agent.smartModels";
+    pub const MODEL_PROFILE: &str = "agent.modelProfile";
+    pub const MODEL_PROFILES: &str = "agent.modelProfiles";
     pub const EFFICIENT_READS: &str = "agent.efficientReads";
     pub const USE_WORKTREES: &str = "threads.useWorktrees";
     pub const CHECKPOINTS: &str = "threads.checkpoints";
@@ -189,9 +199,37 @@ fn declarations() -> Vec<Spec> {
             key: keys::SMART_MODELS,
             category: "Agents + Models",
             title: "Smart models",
-            description: "Use faster, cheaper models for simple subagent work, never above the model you chose and always from the same provider. Off runs everything on the thread's model.",
+            description: "Use faster, cheaper models for simple subagent work, never above the model you chose. They come from the thread's provider unless a model profile names others. Off runs everything on the thread's model.",
             kind: SettingKind::Boolean,
             default: json!(true),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::MODEL_PROFILE,
+            category: "Agents + Models",
+            title: "Model profile",
+            description: "Which models smart models use for hard, everyday and quick work. A profile can mix providers. Follow the thread's provider uses the thread's own provider's models.",
+            // Extensions contribute profiles (see `Additions`); the user's own
+            // (`user/<id>`) are added by the engine, so any id is accepted
+            // and an unknown one follows the thread's provider.
+            kind: SettingKind::Enum {
+                options: vec![option(
+                    THREAD_PROFILE,
+                    "Follow the thread's provider",
+                    "Smaller models from the thread's own provider",
+                )],
+                open: true,
+            },
+            default: json!(THREAD_PROFILE),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::MODEL_PROFILES,
+            category: "Agents + Models",
+            title: "Your model profiles",
+            description: "Your own profiles, as a list of { id, title, tiers }. Each tier names models as provider:glob, e.g. \"anthropic:claude-sonnet-*\". Pick one as Model profile.",
+            kind: SettingKind::Json,
+            default: json!([]),
             applies_to: Engine,
         },
         Spec {
@@ -296,6 +334,15 @@ fn declarations() -> Vec<Spec> {
             category: "Threads",
             title: "Fold superseded attempts",
             description: "When an agent rewrites the same file several times in a turn, show its earlier attempts as one line you can expand. Steps an agent folds itself are folded either way.",
+            kind: SettingKind::Boolean,
+            default: json!(true),
+            applies_to: Ui,
+        },
+        Spec {
+            key: "chat.groupRepeatedTools",
+            category: "Threads",
+            title: "Group repeated tool calls",
+            description: "Show consecutive calls of the same kind, like several reads or searches, as one line you can expand.",
             kind: SettingKind::Boolean,
             default: json!(true),
             applies_to: Ui,
@@ -614,6 +661,8 @@ pub struct Additions {
     pub color_themes: Vec<EnumOption>,
     /// Options for `editor.theme`: `<extensionId>/<themeId>`.
     pub editor_themes: Vec<EnumOption>,
+    /// Options for `agent.modelProfile`: `<extensionId>/<profileId>`.
+    pub model_profiles: Vec<EnumOption>,
     /// Keys of extensions that are installed but not active, with the
     /// extension's name, so their values are kept rather than called unknown.
     pub inactive_keys: Vec<(String, String)>,
@@ -639,6 +688,7 @@ pub fn specs(additions: &Additions) -> Vec<SettingSpec> {
             keys::WRITING_STYLE => &additions.writing_styles,
             keys::COLOR_THEME => &additions.color_themes,
             keys::EDITOR_THEME => &additions.editor_themes,
+            keys::MODEL_PROFILE => &additions.model_profiles,
             _ => continue,
         };
         if let SettingKind::Enum { options, .. } = &mut spec.kind {
@@ -674,6 +724,9 @@ fn check_setting(spec: &SettingSpec, value: &Value) -> Result<(), String> {
             .map(drop)
             .map_err(|e| format!("expected a list of {{ id, name, url }}: {e}"));
     }
+    if spec.key == keys::MODEL_PROFILES {
+        return check_user_profiles(value);
+    }
     if spec.key == keys::PREVIEW_ASSOCIATIONS {
         let viewers = value
             .as_object()
@@ -684,6 +737,22 @@ fn check_setting(spec: &SettingSpec, value: &Value) -> Result<(), String> {
         };
     }
     check(&spec.kind, value)
+}
+
+/// Why `agent.modelProfiles` isn't a list of valid profiles, if it isn't.
+fn check_user_profiles(value: &Value) -> Result<(), String> {
+    let profiles: Vec<ModelProfile> = serde_json::from_value(value.clone())
+        .map_err(|e| format!("expected a list of {{ id, title, tiers }}: {e}"))?;
+    let mut seen = std::collections::HashSet::new();
+    for (i, profile) in profiles.iter().enumerate() {
+        if !seen.insert(profile.id.as_str()) {
+            return Err(format!("[{i}].id: \"{}\" is used twice", profile.id));
+        }
+        if let Some((field, problem)) = profile.problems().into_iter().next() {
+            return Err(format!("[{i}].{field}: {problem}"));
+        }
+    }
+    Ok(())
 }
 
 /// Why `value` isn't acceptable for `kind`, if it isn't.
@@ -955,7 +1024,36 @@ mod tests {
             writing_styles: vec![option("acme.web-kit/terse", "Terse", "")],
             color_themes: Vec::new(),
             editor_themes: Vec::new(),
+            model_profiles: Vec::new(),
             inactive_keys: vec![("other.key".into(), "Other".into())],
+        }
+    }
+
+    #[test]
+    fn the_users_model_profiles_are_checked() {
+        let profile =
+            |id: &str, fast: &str| json!({ "id": id, "title": "Mine", "tiers": { "fast": fast } });
+        let text = |profiles: Value| json!({ keys::MODEL_PROFILES: profiles }).to_string();
+        let good = load(
+            &text(json!([profile("cheap", "ollama:qwen3*")])),
+            &Additions::default(),
+        );
+        assert!(good.problems.is_empty(), "{:?}", good.problems);
+        assert_eq!(good.prefs.str(keys::MODEL_PROFILE), THREAD_PROFILE);
+        for (profiles, why) in [
+            (json!([profile("a", "no-provider")]), "[0].tiers.fast[0]"),
+            (
+                json!([profile("a", "x:y"), profile("a", "x:z")]),
+                "[1].id: \"a\" is used twice",
+            ),
+            (json!({ "a": 1 }), "expected a list"),
+        ] {
+            let loaded = load(&text(profiles), &Additions::default());
+            assert!(
+                loaded.problems.iter().any(|p| p.contains(why)),
+                "{why}: {:?}",
+                loaded.problems
+            );
         }
     }
 
