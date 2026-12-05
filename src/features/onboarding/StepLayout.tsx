@@ -28,14 +28,15 @@ export function StepLayout({ art, title, hint, primary, onBack, secondary, child
   });
 
   return (
-    <div className="flex flex-col gap-6 animate-fade-up">
-      <DitherArt scene={art} />
-      <header className="flex flex-col gap-1.5">
-        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
-        <p className="text-muted-foreground">{hint}</p>
+    <div className="flex flex-col gap-8 animate-fade-up">
+      {/* Framed like the landing page's pillars: unboxed art, its ink lined up with the title. */}
+      <header className="flex flex-col">
+        <DitherArt scene={art} className="-ml-3" />
+        <h1 className="mt-5 text-3xl font-semibold tracking-[-0.03em] text-balance">{title}</h1>
+        <p className="mt-2 text-lg leading-relaxed text-muted-foreground text-pretty">{hint}</p>
       </header>
       {children}
-      <footer className="flex items-center gap-2 pt-2">
+      <footer className="flex items-center gap-2">
         {onBack && (
           <Button variant="ghost" onClick={onBack} className="-ml-3 text-muted-foreground">
             Back

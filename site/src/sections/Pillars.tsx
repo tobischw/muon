@@ -1,5 +1,5 @@
 import { DitherCanvas } from "@site/components/DitherCanvas";
-import { PILLARS } from "@site/content";
+import { PILLARS } from "@brand/copy.ts";
 
 /** Why threads: the model behind Muon, each piece with its own animated art. */
 export function Pillars() {
@@ -13,7 +13,7 @@ export function Pillars() {
         </p>
       </div>
       <div className="mt-16 grid gap-x-12 gap-y-16 sm:grid-cols-2 lg:grid-cols-3">
-        {PILLARS.map((pillar) => (
+        {Object.values(PILLARS).map((pillar) => (
           <article key={pillar.title}>
             <DitherCanvas scene={pillar.scene} width={64} scale={2} className="-ml-3" />
             <h3 className="mt-5 text-lg font-semibold tracking-tight">{pillar.title}</h3>

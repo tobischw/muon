@@ -1,6 +1,7 @@
 import { ChevronRight, ExternalLink } from "lucide-react";
 import clsx from "clsx";
-import { formatDuration, formatTokens } from "../../../src/features/agents/format.ts";
+import { formatDuration } from "../../../src/features/agents/format.ts";
+import { formatTokens } from "../../../src/lib/format.ts";
 import { StatusGlyph } from "./Glyphs";
 import type { AgentFrame } from "./timeline";
 

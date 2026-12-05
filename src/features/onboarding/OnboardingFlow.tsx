@@ -13,7 +13,7 @@ interface OnboardingFlowProps {
   onDone: () => void;
 }
 
-/** First run: a welcome, a provider key, how agents work, and a first folder, one card at a time. */
+/** First run: what Muon is, a provider key, how far agents may go, and a first folder, one card at a time. */
 export function OnboardingFlow({ settings, hasProjects, onDone }: OnboardingFlowProps) {
   const [steps] = useState(() => planSteps(settings.hasApiKey, hasProjects));
   const [index, setIndex] = useState(0);
@@ -27,9 +27,10 @@ export function OnboardingFlow({ settings, hasProjects, onDone }: OnboardingFlow
   return (
     <div className="flex h-full flex-col">
       <div data-tauri-drag-region className="h-11 shrink-0" />
-      <main className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 pb-11">
-        {/* The welcome is wider: its feature cards sit in a grid. */}
-        <div className={cn("flex w-full flex-col gap-8 py-8", step === "welcome" ? "max-w-4xl" : "max-w-lg")}>
+      {/* Safe centering: a step taller than the window starts at the top and scrolls, instead of losing its top. */}
+      <main className="flex flex-1 flex-col items-center justify-center-safe overflow-y-auto px-6 pb-11">
+        {/* The welcome is wider: its highlights sit in a row. */}
+        <div className={cn("flex w-full flex-col gap-8 py-8", step === "welcome" ? "max-w-5xl" : "max-w-lg")}>
           {/* The welcome stands alone; the dots count the setup steps after it. */}
           {step !== "welcome" && steps.length > 2 && <StepDots count={steps.length - 1} current={index - 1} />}
           <div key={step}>

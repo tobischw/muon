@@ -1,24 +1,12 @@
-// Brand scenes for the landing page's feature sections, in the family of the app's own scenes.
-// Imports carry `.ts` so a plain Node script can render these too.
-import { NOTHING } from "../../src/features/brand/dither.ts";
-import type { Scene } from "../../src/features/brand/scenes.ts";
-import { angleBehind, ellipseDistance, rotate, roundRectDistance, segmentDistance, smoothstep, sphereShade } from "../../src/features/brand/shapes.ts";
+// Scenes for the pillars (copy.ts), shown on the landing page and in onboarding, plus the landing
+// page's horizon band. Imports carry `.ts` so a plain Node script can render these too.
+import { NOTHING } from "./dither.ts";
+import type { Scene } from "./scenes.ts";
+import { angleBehind, ellipseDistance, halo, particle, rotate, roundRectDistance, segmentDistance, smoothstep, sphereShade } from "./shapes.ts";
 
 const TAU = Math.PI * 2;
 
 type Point = readonly [number, number];
-
-/** A glowing accent dot with a soft dithered halo. */
-function particle(x: number, y: number, cx: number, cy: number, r: number): number {
-  const d = Math.hypot(x - cx, y - cy);
-  if (d <= r) return 1;
-  return 0.3 * smoothstep(r * 1.7, r, d);
-}
-
-/** Sparse ink around a sphere, like a faint atmosphere. */
-function halo(x: number, y: number, cx: number, cy: number, r: number, reach: number): number {
-  return 0.12 * smoothstep(r + reach, r, Math.hypot(x - cx, y - cy));
-}
 
 /** A path through `points`, with each point's distance along it, so packets can travel it at even speed. */
 interface Path {

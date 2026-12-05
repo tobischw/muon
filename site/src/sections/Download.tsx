@@ -1,7 +1,7 @@
 import { DitherCanvas } from "@site/components/DitherCanvas";
 import { DownloadButton } from "@site/components/DownloadButton";
 import { VERSION } from "@site/content";
-import { horizonScene } from "@site/scenes";
+import { horizonScene } from "@brand/pillar-scenes.ts";
 
 export function Download() {
   return (

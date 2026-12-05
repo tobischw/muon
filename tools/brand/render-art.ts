@@ -4,13 +4,23 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { ditherField, paint, paletteColors } from "../../src/features/brand/dither.ts";
 import { BRAND_RAMPS, hexToRgb, type Rgb } from "../../src/features/brand/palette.ts";
+import { checkpointScene, parallelScene, threadsScene, worktreeScene } from "../../src/features/brand/pillar-scenes.ts";
 import { connectScene, folderScene, gaugeScene, orbScene, type Scene } from "../../src/features/brand/scenes.ts";
 import { createImage, encodePng, type Image } from "./png.ts";
 
 const CELLS = 64;
 const SCALE = 4;
 const PAD = 32;
-const SCENES: Record<string, Scene> = { orb: orbScene, connect: connectScene, gauge: gaugeScene, folder: folderScene };
+const SCENES: Record<string, Scene> = {
+  orb: orbScene,
+  threads: threadsScene,
+  parallel: parallelScene,
+  worktree: worktreeScene,
+  checkpoint: checkpointScene,
+  connect: connectScene,
+  gauge: gaugeScene,
+  folder: folderScene,
+};
 const BACKGROUNDS = { dark: hexToRgb("#171717"), light: hexToRgb("#ffffff") };
 
 const outDir = resolve(process.argv[2] ?? "tools/brand/out");

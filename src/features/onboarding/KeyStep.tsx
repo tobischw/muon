@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { connectScene } from "@/features/brand";
+import { PILLARS } from "@/features/brand";
 import { DEFAULT_PROVIDER_ID, findModel, isUsable, KeyField, preferredModel, useProviders } from "@/features/providers";
 import type { ProviderSummary } from "@/lib/protocol";
 import { useWorkspace } from "@/store/workspace";
@@ -34,15 +34,20 @@ export function KeyStep({ model, onNext }: KeyStepProps) {
 
   return (
     <StepLayout
-      art={connectScene}
-      title="Connect a model provider"
-      hint="Keys are stored on this Mac and used only to call the provider."
+      art={PILLARS.models.scene}
+      title={PILLARS.models.title}
+      hint={PILLARS.models.brief}
       primary={{ label: "Continue", onClick: () => chosen && next(chosen), disabled: !chosen || !isUsable(chosen) }}
     >
       {chosen && (
         <div className="flex flex-col gap-3">
           <ProviderChoice providers={providers} value={chosen.id} onChange={setChoice} />
-          {chosen.keyStatus !== "notNeeded" && <KeyField key={chosen.id} provider={chosen} autoFocus onSaved={() => next(chosen)} />}
+          {chosen.keyStatus !== "notNeeded" && (
+            <>
+              <KeyField key={chosen.id} provider={chosen} autoFocus onSaved={() => next(chosen)} />
+              <p className="text-sm text-muted-foreground">Keys are stored on this Mac and used only to call the provider.</p>
+            </>
+          )}
           {fromEnv.length > 0 && (
             <p className="text-sm text-muted-foreground">
               Found {fromEnv.map((p) => `$${p.keyEnv}`).join(", ")} in your environment. You can continue with it.

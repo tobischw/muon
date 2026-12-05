@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { toast } from "sonner";
-import { gaugeScene } from "@/features/brand";
+import { PILLARS } from "@/features/brand";
 import type { AgentOptions } from "@/lib/protocol";
 import { useWorkspace } from "@/store/workspace";
 import { ModelEffortPicker } from "./ModelEffortPicker";
@@ -33,9 +33,9 @@ export function DefaultsStep({ draft, onChange, onNext, onBack }: DefaultsStepPr
 
   return (
     <StepLayout
-      art={gaugeScene}
-      title="How should agents work?"
-      hint="You can change this later in Settings."
+      art={PILLARS.limits.scene}
+      title={PILLARS.limits.title}
+      hint={PILLARS.limits.brief}
       primary={{ label: "Continue", onClick: () => void save(), disabled: saving }}
       onBack={onBack}
     >

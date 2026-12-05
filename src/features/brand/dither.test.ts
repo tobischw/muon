@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { bayerMatrix, ditherField, paint, type Field } from "./dither";
 import { BRAND_RAMPS, hexToRgb } from "./palette";
+import { checkpointScene, horizonScene, parallelScene, threadsScene, worktreeScene } from "./pillar-scenes";
 import { connectScene, folderScene, gaugeScene, orbScene } from "./scenes";
 
 const LEVELS = 5;
@@ -29,7 +30,8 @@ describe("ditherField", () => {
   });
 
   it("only uses palette indices: empty, the ink ramp and the accent", () => {
-    for (const scene of [orbScene, connectScene, gaugeScene, folderScene]) {
+    const scenes = [orbScene, connectScene, gaugeScene, folderScene, threadsScene, parallelScene, worktreeScene, checkpointScene, horizonScene];
+    for (const scene of scenes) {
       for (const index of ditherField(scene(0.7), grid)) {
         expect(index).toBeGreaterThanOrEqual(0);
         expect(index).toBeLessThanOrEqual(LEVELS + 1);

@@ -1,24 +1,12 @@
 // Brand scenes: pictures as functions of position and time, ready to dither.
 // Imports carry `.ts` so tools/brand can run the pure brand modules under plain Node.
 import { clamp01, NOTHING, type Field } from "./dither.ts";
-import { angleBehind, ellipseDistance, rotate, roundRectDistance, segmentDistance, smoothstep, sphereShade } from "./shapes.ts";
+import { angleBehind, ellipseDistance, halo, particle, rotate, roundRectDistance, segmentDistance, sphereShade } from "./shapes.ts";
 
 /** A picture at `time` seconds. Time 0 is the resting frame, shown when motion is reduced. */
 export type Scene = (time: number) => Field;
 
 const TAU = Math.PI * 2;
-
-/** A glowing accent dot with a soft dithered halo. */
-function particle(x: number, y: number, cx: number, cy: number, r: number): number {
-  const d = Math.hypot(x - cx, y - cy);
-  if (d <= r) return 1;
-  return 0.3 * smoothstep(r * 1.7, r, d);
-}
-
-/** Sparse ink around a sphere, like a faint atmosphere. */
-function halo(x: number, y: number, cx: number, cy: number, r: number, reach: number): number {
-  return 0.12 * smoothstep(r + reach, r, Math.hypot(x - cx, y - cy));
-}
 
 /** The muon: a lit orb with a tilted orbit, and a particle trailing accent around it. */
 export const orbScene: Scene = (time) => {

@@ -8,6 +8,18 @@ export function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
+/** A glowing accent dot with a soft dithered halo: 1 inside radius `r`, fading just outside it. */
+export function particle(x: number, y: number, cx: number, cy: number, r: number): number {
+  const d = Math.hypot(x - cx, y - cy);
+  if (d <= r) return 1;
+  return 0.3 * smoothstep(r * 1.7, r, d);
+}
+
+/** Sparse ink around a sphere, like a faint atmosphere. */
+export function halo(x: number, y: number, cx: number, cy: number, r: number, reach: number): number {
+  return 0.12 * smoothstep(r + reach, r, Math.hypot(x - cx, y - cy));
+}
+
 /** `x` rotated by `angle` radians about the origin. */
 export function rotate(x: number, y: number, angle: number): [number, number] {
   const c = Math.cos(angle);

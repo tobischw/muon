@@ -61,7 +61,7 @@ export function ModePicker({ value, onChange }: { value: PermissionMode; onChang
 
 function RecommendedBadge() {
   return (
-    <span className="rounded-full bg-status-working/12 px-2 py-0.5 text-xs font-medium text-status-working">
+    <span className="rounded-full border px-2 py-0.5 text-xs font-medium text-muted-foreground">
       Recommended
     </span>
   );

@@ -1,3 +1,4 @@
+import { HEADLINE, SUMMARY } from "@brand/copy.ts";
 import { orbScene } from "@brand/scenes.ts";
 import { AppShot } from "@site/app-shot/AppShot";
 import { DitherCanvas } from "@site/components/DitherCanvas";
@@ -9,11 +10,8 @@ export function Hero() {
     <section id="top" className="mx-auto max-w-6xl px-6 pt-16 sm:pt-24">
       <div className="grid items-center gap-12 md:grid-cols-[1fr_auto]">
         <div className="max-w-xl">
-          <h1 className="text-5xl font-semibold tracking-[-0.035em] text-balance sm:text-6xl">Run many agents. Follow every one.</h1>
-          <p className="mt-6 text-lg leading-relaxed text-muted-foreground text-pretty">
-            Muon is a desktop app for building software with AI agents. Each task gets its own thread, branch and subagents, and you can see what every
-            one of them is doing right now.
-          </p>
+          <h1 className="text-5xl font-semibold tracking-[-0.035em] text-balance sm:text-6xl">{HEADLINE}</h1>
+          <p className="mt-6 text-lg leading-relaxed text-muted-foreground text-pretty">{SUMMARY}</p>
           <div className="mt-9 flex flex-wrap items-center gap-3">
             <DownloadButton />
             <a href="#threads" className="inline-flex h-11 items-center rounded-lg border px-5 text-[15px] font-medium hover:bg-accent">
