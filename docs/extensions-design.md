@@ -784,21 +784,20 @@ tools/mock-marketplace/
 
 ### Sample extensions
 
-All of these work with the declarative points except #10.
+All of these work with the declarative points except #9.
 
 | # | Id | Contributes | Exercises |
 |---|---|---|---|
 | 1 | `muon-samples.paper-theme` (1.0.0, 1.1.0) | `themes` (light and dark, with editor palettes) | themes, updates |
 | 2 | `muon-samples.review-skills` | `skills`: code-review, write-tests, release-notes (one with `widgets/summary.json`) | skills, widget templates |
 | 3 | `muon-samples.local-models` | `providers`: Ollama and LM Studio (keyless, `openai-chat`); `settings`: `localModels.ollamaUrl` and `localModels.lmStudioUrl` | providers, settings substitution |
-| 4 | `muon-samples.openrouter` | `providers`: OpenRouter (`OPENROUTER_API_KEY`) | providers with a key |
-| 5 | `muon-samples.fetch` | `mcpServers.fetch`: `uvx mcp-server-fetch`, `requires: ["uvx"]`, `readOnlyTools: ["fetch"]` | MCP stdio, a missing-binary problem |
-| 6 | `muon-samples.git-commands` | `commands`: Pull (ff-only), Prune merged branches (`confirm`), Show log graph; `composerActions`: none | shell commands |
-| 7 | `muon-samples.prompt-macros` | `commands` with `prompt`: Review this branch, Explain this diff, Write release notes; `composerActions`: Review | prompt commands, composer actions |
-| 8 | `muon-samples.plain-writing` | `writingStyles`: Plain, Terse; `instructions`: "Docs tone" gated on `plainWriting.docsTone` | writing styles, conditional instructions |
-| 9 | `muon-samples.stack-presets` | `permissionPresets`: Node (pnpm and npm), Rust (cargo), Python (uv and pytest), each with `detect` | presets |
-| 10 | `muon-samples.token-meter` | `panels.meter` (scope project), `main` with `statusItems`, `permissions: ["agents:read"]` | tier 3, shipped after WP-E |
-| 11 | `muon-samples.extra-previews` | `previews`: `.mdc` as markdown, `.jsonl` as code/json, `.d2` as code | preview mappings |
+| 4 | `muon-samples.fetch` | `mcpServers.fetch`: `uvx mcp-server-fetch`, `requires: ["uvx"]`, `readOnlyTools: ["fetch"]` | MCP stdio, a missing-binary problem |
+| 5 | `muon-samples.git-commands` | `commands`: Pull (ff-only), Prune merged branches (`confirm`), Show log graph; `composerActions`: none | shell commands |
+| 6 | `muon-samples.prompt-macros` | `commands` with `prompt`: Review this branch, Explain this diff, Write release notes; `composerActions`: Review | prompt commands, composer actions |
+| 7 | `muon-samples.plain-writing` | `writingStyles`: Plain, Terse; `instructions`: "Docs tone" gated on `plainWriting.docsTone` | writing styles, conditional instructions |
+| 8 | `muon-samples.stack-presets` | `permissionPresets`: Node (pnpm and npm), Rust (cargo), Python (uv and pytest), each with `detect` | presets |
+| 9 | `muon-samples.token-meter` | `panels.meter` (scope project), `main` with `statusItems`, `permissions: ["agents:read"]` | tier 3, shipped after WP-E |
+| 10 | `muon-samples.extra-previews` | `previews`: `.mdc` as markdown, `.jsonl` as code/json, `.d2` as code | preview mappings |
 
 ### Settings
 
@@ -1089,7 +1088,7 @@ Tests (vitest):
 - `src/features/workspace/panels.ts` and `panels/registry.ts` (the `extension` kind) and `panels/ExtensionPanel.tsx`
 - `features/preview/FilePreview.tsx` ("Open with" and code previews)
 - the title-bar status items
-- sample #10 (`token-meter`)
+- sample #9 (`token-meter`)
 
 Tests:
 - vitest for `bridge.ts`: it rejects messages from the wrong source, checks each permission row in §8, applies rate limits and caps message size;

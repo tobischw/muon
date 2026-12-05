@@ -40,7 +40,7 @@ Featured demos (§20 of the design), each with a README and a 30-second "Try it"
 
 Web research, PR helper and Cost guard started here and are now built into Muon, as `muon.web-research`, `muon.pr-helper` and `muon.cost-guard` in [`src-tauri/resources/extensions/`](../../src-tauri/resources/extensions/). Their tests stay in `test/demos/` and read them from there. A copy of the old `muon-samples.*` version that someone installed is turned off as superseded, with a hint to uninstall it.
 
-Small fixtures (§11) that exercise one contribution point each: `paper-theme` (1.0.0 and 1.1.0, for updates), `review-skills`, `openrouter`, `fetch`, `git-commands`, `prompt-macros`, `plain-writing`, `stack-presets` and `extra-previews`. `fetch` runs the same server as the built-in Web research, so an installed copy shows as superseded. `token-meter` belongs to the code tier and isn't here yet.
+Small fixtures (§11) that exercise one contribution point each: `paper-theme` (1.0.0 and 1.1.0, for updates), `review-skills`, `fetch`, `git-commands`, `prompt-macros`, `plain-writing`, `stack-presets` and `extra-previews`. `fetch` runs the same server as the built-in Web research, so an installed copy shows as superseded. `token-meter` belongs to the code tier and isn't here yet.
 
 ## Hook scripts and settings
 

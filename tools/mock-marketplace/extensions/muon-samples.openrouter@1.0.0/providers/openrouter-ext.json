@@ -1,9 +1,0 @@
-{
-  "id": "openrouter-ext",
-  "name": "OpenRouter (extension)",
-  "api": "openai-chat",
-  "baseUrl": "https://openrouter.ai/api/v1",
-  "auth": { "env": "OPENROUTER_API_KEY", "header": "Authorization", "prefix": "Bearer " },
-  "headers": { "X-OpenRouter-Title": "Muon" },
-  "preferred": ["anthropic/claude-opus-*", "openai/gpt-*-sol", "google/gemini-*-neon*"]
-}
