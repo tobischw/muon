@@ -24,11 +24,11 @@ export function TreeChild({ level, last, glyphY, children }: TreeChildProps) {
     <div className="relative">
       {!last && (
         // On to the next sibling, across the gap between rows.
-        <span aria-hidden className="pointer-events-none absolute top-0 -bottom-1 w-px bg-border" style={{ left }} />
+        <span aria-hidden className="pointer-events-none absolute top-0 -bottom-1 w-px bg-tree-line" style={{ left }} />
       )}
       <span
         aria-hidden
-        className="pointer-events-none absolute top-0 rounded-bl-[6px] border-b border-l border-border"
+        className="pointer-events-none absolute top-0 rounded-bl-[6px] border-b border-l border-tree-line"
         style={{ left, width: ELBOW_W, height: glyphY }}
       />
       {children}

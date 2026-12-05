@@ -119,6 +119,9 @@
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-border: var(--border);
+  /* The thread tree's guide lines overlap where they join, so they need a solid color: a
+     translucent border (dark mode's) would draw darker or brighter at every overlap. */
+  --color-tree-line: color-mix(in oklab, var(--foreground) 12%, var(--background));
   --color-input: var(--input);
   --color-ring: var(--ring);
 
