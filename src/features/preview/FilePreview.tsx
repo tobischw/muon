@@ -90,8 +90,9 @@ function PreviewPane({ agentId, path, ephemeral, version, target = null, actions
   };
 
   const sourceView = "source" in modes;
-  // Worktree code and images look as they always have; a header only when there's a choice.
-  const header = ephemeral || Object.keys(modes).length > 1;
+  // A header when there's a choice to make or something to do: a mode to pick, or the host's
+  // actions (a worktree file's "Chat about file"), which every file type gets.
+  const header = ephemeral || Object.keys(modes).length > 1 || Boolean(actions);
   const shown: PreviewKind = mode === "source" && sourceView ? "code" : kind;
   const body = { agentId, path, version, ephemeral };
   const extensionPreview = mode === "preview" ? codePreviews.main : (codePreviews.options.find((o) => previewMode(o) === mode) ?? null);
