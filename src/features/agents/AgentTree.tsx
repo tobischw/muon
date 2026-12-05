@@ -21,6 +21,7 @@ import { useThreadSearch, useThreadSort } from "./thread-view-store";
 import { SECTION_HEADER } from "./section";
 import { useFolderDrop } from "./use-folder-drop";
 import { useGraceClock } from "./use-grace-clock";
+import { threadIdsNeedingYou } from "./needs-you";
 
 /**
  * Threads of the current project, each with its subagents and forks nested below: pinned ones first,
@@ -53,8 +54,12 @@ export function AgentTree() {
 
   const projectNames = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
 
+  // Threads waiting on the user are listed in "Waiting on you" instead, unless searching.
+  const waitingIds = useAgents(useShallow((s) => threadIdsNeedingYou(s, projectId)));
   const view = useMemo(() => {
-    const { pinned: pinnedAll, tree: sortedTree } = arrangeThreads(threads, folders, sort, agents, now);
+    const waiting = new Set(searching ? [] : waitingIds);
+    const listed = waiting.size > 0 ? threads.filter((t) => !waiting.has(t.info.id)) : threads;
+    const { pinned: pinnedAll, tree: sortedTree } = arrangeThreads(listed, folders, sort, agents, now);
 
     if (!searching) {
       return {
@@ -90,7 +95,7 @@ export function AgentTree() {
       otherMatches,
       matchHints,
     };
-  }, [threads, doneThreads, folders, sort, agents, now, searching, query, folderPathById, projectId]);
+  }, [threads, waitingIds, doneThreads, folders, sort, agents, now, searching, query, folderPathById, projectId]);
 
   if (!searching && threads.length === 0 && folders.length === 0 && doneThreads.length === 0) {
     return <p className="px-3 py-2 text-sm text-muted-foreground">No threads yet.</p>;
