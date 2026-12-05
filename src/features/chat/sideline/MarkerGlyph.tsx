@@ -57,15 +57,15 @@ export function MarkerGlyph({ marker }: { marker: SidelineMarker }) {
           >
             {marker.turn}
           </span>
-          <span className="absolute size-[7px] rounded-full border-[1.5px] border-foreground/45 bg-background" style={centered()} />
+          <span className="absolute size-[9px] rounded-full border-[1.5px] border-foreground/45 bg-background" style={centered()} />
         </>
       );
     case "tool":
-      return <span className={cn("absolute h-px w-1.5 rounded-full", TICK_TONE[marker.tone])} style={centered()} />;
+      return <span className={cn("absolute h-[1.5px] w-2 rounded-full", TICK_TONE[marker.tone])} style={centered()} />;
     case "screenshot":
       return (
-        <span className="absolute grid size-[11px] place-items-center rounded-[2px] bg-background" style={centered()}>
-          <Camera className={cn("size-[9px]", ICON_TONE[marker.tone])} strokeWidth={2.25} />
+        <span className="absolute grid size-[14px] place-items-center rounded-[2px] bg-background" style={centered()}>
+          <Camera className={cn("size-[11px]", ICON_TONE[marker.tone])} strokeWidth={2.25} />
         </span>
       );
     case "subagent": {
@@ -79,10 +79,10 @@ export function MarkerGlyph({ marker }: { marker: SidelineMarker }) {
           />
           <span
             className={cn(
-              "absolute size-[5px] rounded-full",
+              "absolute size-[7px] rounded-full",
               marker.tone === "waiting" && "animate-pulse-dot",
             )}
-            style={{ ...centered(LINE_X + STUB_W + 2.5), background: color }}
+            style={{ ...centered(LINE_X + STUB_W + 3), background: color }}
           />
         </>
       );
@@ -92,7 +92,7 @@ export function MarkerGlyph({ marker }: { marker: SidelineMarker }) {
       return (
         <span
           className={cn(
-            "absolute size-[6px] rounded-[1px]",
+            "absolute size-[8px] rounded-[1.5px]",
             marker.tone === "waiting" ? "bg-status-waiting animate-pulse-dot" : "border border-muted-foreground/50 bg-background",
           )}
           style={centered(LINE_X, "rotate(45deg)")}
@@ -102,7 +102,7 @@ export function MarkerGlyph({ marker }: { marker: SidelineMarker }) {
       return (
         <span
           className={cn(
-            "absolute size-[7px] rounded-[2px] border-[1.5px]",
+            "absolute size-[9px] rounded-[2px] border-[1.5px]",
             marker.tone === "waiting" ? "border-status-waiting bg-status-waiting animate-pulse-dot" : "border-foreground/45 bg-background",
           )}
           style={centered()}
@@ -110,28 +110,28 @@ export function MarkerGlyph({ marker }: { marker: SidelineMarker }) {
       );
     case "task":
       return (
-        <span className="absolute grid size-[11px] place-items-center rounded-full bg-background" style={centered()}>
-          <Check className="size-[9px] text-foreground/45" strokeWidth={2.75} />
+        <span className="absolute grid size-[14px] place-items-center rounded-full bg-background" style={centered()}>
+          <Check className="size-[11px] text-foreground/45" strokeWidth={2.75} />
         </span>
       );
     case "folded":
       // A small stack: several steps lying folded on top of each other.
       return (
-        <span className="absolute flex w-2 flex-col gap-[2px] bg-background py-px" style={centered()}>
+        <span className="absolute flex w-2.5 flex-col gap-[2.5px] bg-background py-px" style={centered()}>
           <span className="h-px rounded-full bg-muted-foreground/60" />
           <span className="h-px rounded-full bg-muted-foreground/60" />
           <span className="h-px rounded-full bg-muted-foreground/60" />
         </span>
       );
     case "checkpoint":
-      return <span className="absolute size-[5px] rounded-[1px] bg-foreground/40" style={centered()} />;
+      return <span className="absolute size-[7px] rounded-[1.5px] bg-foreground/40" style={centered()} />;
     case "compaction":
       return (
-        <span className="absolute h-3 w-[5px] bg-background" style={centered()}>
+        <span className="absolute h-4 w-[6px] bg-background" style={centered()}>
           <span className="mx-auto block h-full w-0 border-l border-dashed border-muted-foreground/60" />
         </span>
       );
     case "end":
-      return <span className={cn("absolute size-[6px] rounded-full", CAP_TONE[marker.tone])} style={centered()} />;
+      return <span className={cn("absolute size-[8px] rounded-full", CAP_TONE[marker.tone])} style={centered()} />;
   }
 }
