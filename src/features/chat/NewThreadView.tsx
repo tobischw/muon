@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { NEW_PROJECT_ATTACH_KEY } from "@/features/projects/attach-key";
 import { NewProjectComposer } from "@/features/projects/NewProjectComposer";
 import { newThreadMentions } from "@/features/external/composer-mentions";
 import { useMentionableAgents } from "@/features/external/store";
@@ -102,11 +103,8 @@ export function NewThreadView({ projectId, newProject, onNewProjectChange, onCre
       )}
     </main>
   );
-  // New projects start from a prompt alone.
-  return newProject ? (
-    view
-  ) : (
-    <FileDropZone attachKey={attachKey} className="h-full">
+  return (
+    <FileDropZone attachKey={newProject ? NEW_PROJECT_ATTACH_KEY : attachKey} className="h-full">
       {view}
     </FileDropZone>
   );

@@ -559,7 +559,13 @@ async fn project_from_a_prompt_gets_a_folder_a_thread_and_context() {
         mode: PermissionMode::FullAuto,
     };
     let created = engine
-        .create_project("Build a habit tracker\nwith streaks", options, None, &[])
+        .create_project(
+            "Build a habit tracker\nwith streaks",
+            options,
+            None,
+            &[],
+            &[],
+        )
         .await
         .unwrap();
 
@@ -849,7 +855,7 @@ async fn context_isnt_built_automatically_when_turned_off() {
         mode: PermissionMode::FullAuto,
     };
     let created = engine
-        .create_project("Build a tiny CLI", options, None, &[])
+        .create_project("Build a tiny CLI", options, None, &[], &[])
         .await
         .unwrap();
     recorder
@@ -2048,6 +2054,95 @@ async fn attached_files_reach_the_model_and_are_saved_as_artifacts() {
     );
     assert_eq!(last[1]["source"]["media_type"], "application/pdf");
     assert_eq!(last[1]["title"], "spec.pdf");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_project_takes_attached_files_with_its_first_message() {
+    use crate::protocol::AttachmentUpload;
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD;
+
+    const PIXEL_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+    let home = tempfile::tempdir().unwrap();
+    let projects = tempfile::tempdir().unwrap();
+    let settings = json!({ "projects.root": projects.path() }).to_string();
+    std::fs::write(home.path().join("settings.json"), settings).unwrap();
+    let recorder = Arc::new(Recorder::default());
+    let engine = Engine::open(
+        home.path().to_path_buf(),
+        bundled_extensions(),
+        recorder.clone(),
+    )
+    .unwrap();
+    let model = Arc::new(RecordingModel::default());
+    use_model(&engine, model.clone());
+    let options = AgentOptions {
+        model: "test".into(),
+        effort: Effort::Low,
+        mode: PermissionMode::FullAuto,
+    };
+
+    // A file that can't be read stops the project before its folder exists.
+    let unreadable = AttachmentUpload {
+        name: "broken.png".into(),
+        data: "not base64!".into(),
+        model_image: None,
+    };
+    let refused = engine
+        .create_project("Build this", options.clone(), None, &[], &[unreadable])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("broken.png couldn't be read"), "{refused}");
+    assert!(engine.projects().is_empty());
+    assert_eq!(std::fs::read_dir(projects.path()).unwrap().count(), 0);
+
+    let screenshot = AttachmentUpload {
+        name: "mockup.png".into(),
+        data: PIXEL_PNG.into(),
+        model_image: Some(PIXEL_PNG.into()),
+    };
+    let created = engine
+        .create_project("Build this screen", options, None, &[], &[screenshot])
+        .await
+        .unwrap();
+    let thread = created.thread_id;
+    recorder
+        .wait_for("first turn", |e| is_idle(e, &thread))
+        .await;
+
+    // The first request shows the image before the prompt.
+    let first = model.requests.lock().unwrap()[0].clone();
+    let blocks = first[0]["content"].as_array().unwrap();
+    let types: Vec<&str> = blocks.iter().map(|b| b["type"].as_str().unwrap()).collect();
+    assert_eq!(types, ["text", "image", "text"]);
+    assert!(
+        blocks[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("artifact:attachments/mockup.png")
+    );
+    assert_eq!(
+        blocks[1]["source"],
+        json!({ "type": "base64", "media_type": "image/png", "data": PIXEL_PNG })
+    );
+    assert_eq!(blocks[2]["text"], "Build this screen");
+
+    // Saved with the thread's artifacts, not in the new project's folder.
+    let saved = engine
+        .inner
+        .store
+        .artifacts_dir(&thread)
+        .join("attachments/mockup.png");
+    assert_eq!(
+        std::fs::read(saved).unwrap(),
+        STANDARD.decode(PIXEL_PNG).unwrap()
+    );
+    assert!(
+        !std::path::Path::new(&created.project.path)
+            .join("attachments")
+            .exists()
+    );
 }
 
 /// Plans three tasks and works through them; in its second turn it starts a

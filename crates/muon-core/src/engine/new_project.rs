@@ -5,11 +5,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use super::agent::UserMessage;
 use super::{Engine, FirstMessage, InPlace, Workspace, new_id, slugify, title_from};
 use crate::git;
 use crate::preferences::{Prefs, keys};
-use crate::protocol::{AgentOptions, NewProject, ProjectContext, now_ms};
+use crate::protocol::{AgentOptions, AttachmentUpload, NewProject, ProjectContext, now_ms};
 
 impl Engine {
     /// Create a project folder under the projects root, named after `name` or
@@ -21,19 +20,31 @@ impl Engine {
     /// agreed to share the thread with. When it mentions only them, they
     /// answer and the thread's agent waits until it's addressed, so the
     /// context is rebuilt after its first turn, whenever that is.
+    ///
+    /// `attachments` go with the first message, saved into the thread's
+    /// artifacts as in [`Self::create_thread`].
     pub async fn create_project(
         &self,
         prompt: &str,
         options: AgentOptions,
         name: Option<&str>,
         share_with: &[String],
+        attachments: &[AttachmentUpload],
     ) -> Result<NewProject> {
         // Checked first, so a refused mention leaves no folder behind. A new
         // project has no settings of its own: the global agents apply.
-        let routing = self
-            .inner
-            .plan_mentions(None, None, prompt, false, share_with)?;
-        let title = title_from(prompt);
+        let routing =
+            self.inner
+                .plan_mentions(None, None, prompt, !attachments.is_empty(), share_with)?;
+        // Saved before the folder exists, so a file that can't be read leaves
+        // no half-made project behind. The thread's artifacts live under its
+        // id in the store, not in the project, so they don't need it yet.
+        let thread_id = new_id("t");
+        let message = self.inner.user_message(&thread_id, prompt, attachments)?;
+        let title = match attachments.first() {
+            Some(file) if prompt.trim().is_empty() => title_from(&file.name),
+            _ => title_from(prompt),
+        };
         let folder = match name.map(str::trim).filter(|n| !n.is_empty()) {
             Some(name) => checked_folder_name(name)?,
             None => slugify(&title_from(&without_mentions(prompt))),
@@ -71,10 +82,10 @@ impl Engine {
 
         let first = FirstMessage {
             routing,
-            ..UserMessage::from(prompt).into()
+            ..message.into()
         };
         let thread_id = self
-            .start_thread_in(&project, new_id("t"), title, first, options, workspace)
+            .start_thread_in(&project, thread_id, title, first, options, workspace)
             .await?;
         Ok(NewProject { project, thread_id })
     }

@@ -1137,7 +1137,7 @@ async fn a_new_project_can_start_by_asking_an_external_agent() {
 
     // Without consent nothing is created, and nothing is sent.
     let refused = engine
-        .create_project(ask, test_options(), None, &[])
+        .create_project(ask, test_options(), None, &[], &[])
         .await
         .unwrap_err()
         .to_string();
@@ -1150,7 +1150,7 @@ async fn a_new_project_can_start_by_asking_an_external_agent() {
 
     // With consent: the project and its thread exist, and only River answers.
     let created = engine
-        .create_project(ask, test_options(), None, &[RIVER.into()])
+        .create_project(ask, test_options(), None, &[RIVER.into()], &[])
         .await
         .unwrap();
     assert!(Path::new(&created.project.path).ends_with("what-should-we-call-this"));
@@ -1185,8 +1185,14 @@ async fn a_new_project_can_start_by_asking_an_external_agent() {
         .unwrap();
     wait_for_requests(&model, 1).await;
     let history = user_text(&model.0.lock().unwrap()[0]);
-    assert!(history.contains("from River, an external agent at"), "{history}");
-    assert!(history.contains("\nUse a fake clock (1).\nexternal-reply-"), "{history}");
+    assert!(
+        history.contains("from River, an external agent at"),
+        "{history}"
+    );
+    assert!(
+        history.contains("\nUse a fake clock (1).\nexternal-reply-"),
+        "{history}"
+    );
     assert!(history.ends_with("@agent set it up"), "{history}");
 }
 
@@ -1199,6 +1205,7 @@ async fn a_new_project_mentioning_an_agent_and_external_does_both() {
             test_options(),
             None,
             &[RIVER.into()],
+            &[],
         )
         .await
         .unwrap();

@@ -6,6 +6,7 @@ import { useMentionableAgents } from "@/features/external/store";
 import { openProjectThread } from "@/features/workspace/open";
 import type { AgentOptions, AttachmentUpload } from "@/lib/protocol";
 import { useWorkspace } from "@/store/workspace";
+import { NEW_PROJECT_ATTACH_KEY } from "./attach-key";
 import { FolderNameField } from "./FolderNameField";
 import { folderNameFrom } from "./folder-name";
 
@@ -23,14 +24,15 @@ interface NewProjectComposerProps {
 /**
  * The composer, creating a project from the prompt instead of a thread. The prompt may @-mention
  * the external agents available everywhere: a project that doesn't exist yet has no settings of its own.
+ * Files attach under `NEW_PROJECT_ATTACH_KEY`; wrap it in a `FileDropZone` with that key to take drops.
  */
 export function NewProjectComposer({ options, draft, onCreated, ...rest }: NewProjectComposerProps) {
   const createProject = useWorkspace((s) => s.createProject);
   const [name, setName] = useState("");
   const externalAgents = useMentionableAgents(null);
 
-  const create = async (prompt: string, _action: SendAction, _attachments: AttachmentUpload[], shareWith: string[]) => {
-    const { project, threadId } = await createProject(prompt, options, name.trim() || null, shareWith);
+  const create = async (prompt: string, _action: SendAction, attachments: AttachmentUpload[], shareWith: string[]) => {
+    const { project, threadId } = await createProject(prompt, options, name.trim() || null, shareWith, attachments);
     onCreated?.();
     openProjectThread(project.id, threadId);
   };
@@ -41,6 +43,7 @@ export function NewProjectComposer({ options, draft, onCreated, ...rest }: NewPr
       options={options}
       draft={draft}
       onSend={create}
+      attachKey={NEW_PROJECT_ATTACH_KEY}
       submitLabel="Create project"
       errorTitle="Couldn't create project"
       mentions={newThreadMentions(externalAgents)}

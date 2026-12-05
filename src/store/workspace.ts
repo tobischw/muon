@@ -1,7 +1,7 @@
 // Projects, settings and the model list: data loaded from the engine.
 import { create } from "zustand";
 import { api } from "@/lib/api";
-import type { AgentOptions, ModelInfo, NewProject, Project, ProjectId, Settings } from "@/lib/protocol";
+import type { AgentOptions, AttachmentUpload, ModelInfo, NewProject, Project, ProjectId, Settings } from "@/lib/protocol";
 import { useTabs } from "@/features/workspace/tabs-store";
 
 interface WorkspaceStore {
@@ -12,7 +12,13 @@ interface WorkspaceStore {
   /** Registers a folder and opens it as a project tab. */
   addProject: (path: string) => Promise<void>;
   /** Creates a project folder from a prompt and starts its first thread; refreshes the project list. */
-  createProject: (prompt: string, options: AgentOptions, name: string | null, shareWith?: string[]) => Promise<NewProject>;
+  createProject: (
+    prompt: string,
+    options: AgentOptions,
+    name: string | null,
+    shareWith?: string[],
+    attachments?: AttachmentUpload[],
+  ) => Promise<NewProject>;
   /** Refetches the model list and settings (model availability and `hasApiKey` follow provider keys). */
   refreshModels: () => Promise<void>;
   setDefaults: (defaults: AgentOptions) => Promise<void>;
@@ -37,8 +43,8 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
     useTabs.getState().openProject(project.id);
   },
 
-  createProject: async (prompt, options, name, shareWith) => {
-    const created = await api.createProject(prompt, options, name, shareWith);
+  createProject: async (prompt, options, name, shareWith, attachments) => {
+    const created = await api.createProject(prompt, options, name, shareWith, attachments);
     set({ projects: await api.listProjects() });
     return created;
   },

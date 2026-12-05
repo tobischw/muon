@@ -202,6 +202,7 @@ async fn create_project(
     options: AgentOptions,
     name: Option<String>,
     share_with: Option<Vec<String>>,
+    attachments: Option<Vec<AttachmentUpload>>,
 ) -> Result<NewProject> {
     engine
         .create_project(
@@ -209,6 +210,7 @@ async fn create_project(
             options,
             name.as_deref(),
             &share_with.unwrap_or_default(),
+            &attachments.unwrap_or_default(),
         )
         .await
         .map_err(ui_error)

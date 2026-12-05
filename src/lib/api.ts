@@ -107,8 +107,13 @@ export const api = {
    * context from the prompt, and starts the first thread in it. `name` overrides the folder name.
    * `shareWith`: external agents the prompt mentions that the user agreed to share the thread with.
    */
-  createProject: (prompt: string, options: AgentOptions, name: string | null = null, shareWith: string[] = []) =>
-    invoke<NewProject>("create_project", { prompt, options, name, shareWith }),
+  createProject: (
+    prompt: string,
+    options: AgentOptions,
+    name: string | null = null,
+    shareWith: string[] = [],
+    attachments: AttachmentUpload[] = [],
+  ) => invoke<NewProject>("create_project", { prompt, options, name, shareWith, attachments }),
   /** The project's context document, or null until one is built. */
   projectContext: (projectId: ProjectId) => invoke<ProjectContext | null>("project_context", { projectId }),
   setProjectContext: (projectId: ProjectId, text: string) =>
