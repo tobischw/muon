@@ -16,7 +16,11 @@ interface SidelineFrameProps {
   children: ReactNode;
 }
 
-/** Lays the sideline rail beside a transcript, unless it's hidden or the panel is too narrow. */
+/**
+ * Lays the sideline rail over the transcript's right gutter, unless it's hidden or the panel is
+ * too narrow. Over, not beside: the transcript keeps the panel's full width, so its column centers
+ * on the same line as the task dock and composer below it.
+ */
 export function SidelineFrame({ agent, scrollRef, children }: SidelineFrameProps) {
   const frameRef = useRef<HTMLDivElement>(null);
   const fits = useElementSize(frameRef).width >= MIN_WIDTH;

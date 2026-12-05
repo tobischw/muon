@@ -69,7 +69,7 @@ export function Sideline({ agent, scrollRef, onHide }: SidelineProps) {
       aria-label="Transcript timeline"
       onWheel={wheel}
       onMouseDown={(e) => e.preventDefault()}
-      className="group/rail relative flex w-6 shrink-0 flex-col select-none"
+      className="group/rail absolute inset-y-0 right-0 flex w-6 flex-col select-none"
     >
       {/* The rail's surface: a hairline at rest, opening a little over the transcript's gutter on hover. */}
       <span

@@ -13,3 +13,7 @@ export async function listen(): Promise<() => void> {
 }
 
 export type UnlistenFn = () => void;
+
+// The updater plugin imports these; nothing here calls them.
+export class Resource {}
+export class Channel {}

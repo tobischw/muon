@@ -22,6 +22,7 @@ import { DiffOriginContext } from "@/features/diffs/origin";
 import { FocusRow } from "@/features/file-chat/FocusRow";
 import { forkAt, retryTurn, stopAgent } from "./actions";
 import { timeLabel } from "./sent-at";
+import { COLUMN, COLUMN_INSET } from "./column";
 import { arrivalOf, type Arrival } from "./arrival";
 import { itemFacts, transcriptFacts, type ItemFacts } from "./item-facts";
 import { CheckpointDivider } from "./items/CheckpointDivider";
@@ -98,11 +99,14 @@ export function Transcript({ agent }: { agent: AgentState }) {
 
   return (
     <SidelineFrame agent={agent} scrollRef={scrollRef}>
-      <div ref={scrollRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-3xl flex-col gap-[22px] px-6 py-7">
-          <EntryRuns entries={shown} renderEntry={renderEntry} />
-          {isActive(agent.status) && <LiveLine agent={agent} />}
-          <PendingMessages agent={agent} />
+      {/* A classic scrollbar takes room on both sides, so the column stays centered under the composer. */}
+      <div ref={scrollRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
+        <div className={COLUMN}>
+          <div className={cn(COLUMN_INSET, "flex flex-col gap-[22px] py-7")}>
+            <EntryRuns entries={shown} renderEntry={renderEntry} />
+            {isActive(agent.status) && <LiveLine agent={agent} />}
+            <PendingMessages agent={agent} />
+          </div>
         </div>
       </div>
     </SidelineFrame>

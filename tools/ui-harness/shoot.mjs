@@ -1,5 +1,6 @@
 // Screenshots the harness in light and dark mode with headless Chrome:
 //   node tools/ui-harness/shoot.mjs <out-dir> [name-prefix] [extra query, e.g. select=t-landing]
+// PAGE picks another page (e.g. PAGE=thread.html); WINDOW sets the window size (default 940,1040).
 // Chrome is found the way the engine's screenshot tool finds it (crates/muon-core/src/tools/screenshot.rs).
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -38,10 +39,10 @@ try {
       "--disable-gpu",
       "--hide-scrollbars",
       "--force-device-scale-factor=2",
-      "--window-size=940,1040",
+      `--window-size=${process.env.WINDOW ?? "940,1040"}`,
       "--virtual-time-budget=4000",
       `--screenshot=${file}`,
-      `${base}?theme=${theme}${query ? `&${query}` : ""}`,
+      `${base}${process.env.PAGE ?? ""}?theme=${theme}${query ? `&${query}` : ""}`,
     ], { timeout: 60_000 });
     console.log(file);
   }

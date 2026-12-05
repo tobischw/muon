@@ -28,11 +28,13 @@ export function CollapsedSteps({ agentId, group, children }: CollapsedStepsProps
           header={
             <>
               <Layers className="size-4 shrink-0" />
-              <span className="min-w-0 flex-1 truncate text-foreground/90">{group.label}</span>
-              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                {open ? "Collapse" : (group.count ?? `${group.steps} ${group.steps === 1 ? "step" : "steps"}`)}
-              </span>
+              <span className="min-w-0 truncate text-foreground/90">{group.label}</span>
             </>
+          }
+          meta={
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {open ? "Collapse" : (group.count ?? `${group.steps} ${group.steps === 1 ? "step" : "steps"}`)}
+            </span>
           }
           body={<div className="flex flex-col gap-[22px] py-2">{children}</div>}
         />

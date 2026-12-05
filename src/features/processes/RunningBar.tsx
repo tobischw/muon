@@ -1,6 +1,8 @@
 import { SquareTerminal } from "lucide-react";
 import { useMemo } from "react";
+import { COLUMN, COLUMN_INSET } from "@/features/chat/column";
 import type { AgentId, ProcessInfo } from "@/lib/protocol";
+import { cn } from "@/lib/utils";
 import { useNow } from "@/hooks/use-now";
 import { useAgents } from "@/store/agents-store";
 import { openProcess } from "./actions";
@@ -25,12 +27,14 @@ export function RunningBar({ threadId }: { threadId: AgentId }) {
   const shown = pinnedProcesses(running, now);
   if (shown.length === 0) return null;
   return (
-    <div className="border-b px-4 py-1.5">
-      <ul className="mx-auto flex max-w-3xl flex-col gap-0.5">
-        {shown.map((p) => (
-          <ProcessRow key={p.id} process={p} />
-        ))}
-      </ul>
+    <div className="border-b py-1.5">
+      <div className={COLUMN}>
+        <ul className={cn(COLUMN_INSET, "flex flex-col gap-0.5")}>
+          {shown.map((p) => (
+            <ProcessRow key={p.id} process={p} />
+          ))}
+        </ul>
+      </div>
     </div>
   );
 }

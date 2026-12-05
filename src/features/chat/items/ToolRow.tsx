@@ -41,9 +41,13 @@ export function ToolRow({ call, result }: { call: ToolCall; result: ToolResult |
             header={
               <>
                 <Icon className="size-4 shrink-0" />
-                <span className="min-w-0 flex-1 truncate">
+                <span className="min-w-0 truncate">
                   <LinkedText text={call.title} quiet />
                 </span>
+              </>
+            }
+            meta={
+              <>
                 {touchesArtifact && <ArtifactBadge />}
                 {result ? (
                   <span

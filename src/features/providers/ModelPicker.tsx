@@ -184,7 +184,9 @@ export function ModelName({ id, providerClassName }: { id: string; providerClass
   const model = useWorkspace((s) => findModel(s.models, id));
   if (!model) return <span className="truncate">{id}</span>;
   return (
-    <span className="flex min-w-0 items-baseline gap-1.5">
+    // Centered, not baseline-aligned: both parts share a font size, and the truncating label clips
+    // its overflow, which engines don't agree on a baseline for.
+    <span className="flex min-w-0 items-center gap-1.5">
       {model.providerId !== DEFAULT_PROVIDER_ID && (
         <span className={cn("shrink-0 font-normal text-muted-foreground", providerClassName)}>{model.provider}</span>
       )}
