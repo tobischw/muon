@@ -90,7 +90,7 @@ function truncate(text, max) {
   return text.length <= max ? text : `${text.slice(0, max)}\n…(truncated)`;
 }
 
-/** `--inject N`; empty or unsubstituted values mean the default. */
+/** `--inject N`; an empty value means the default. */
 export function injectCount(argv) {
   const at = argv.indexOf("--inject");
   const n = Number.parseInt(at === -1 ? "" : argv[at + 1] ?? "", 10);

@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { Maximize2, Workflow } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { CopyButton } from "@/features/preferences/CopyButton";
-import { Segmented } from "@/features/preview/Segmented";
+import { CopyButton } from "@/components/CopyButton";
+import { Segmented } from "@/components/Segmented";
 import { DiagramBody, MermaidSource } from "./Diagram";
 import { DiagramDialog } from "./DiagramDialog";
 import { useMermaid } from "./use-mermaid";

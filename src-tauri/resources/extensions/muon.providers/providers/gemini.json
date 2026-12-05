@@ -4,6 +4,16 @@
   "api": "gemini",
   "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
   "auth": { "env": "GEMINI_API_KEY", "header": "x-goog-api-key" },
+  "serverTools": {
+    "webSearch": {
+      "tool": { "google_search": {} },
+      "request": { "toolConfig": { "includeServerSideToolInvocations": true } }
+    },
+    "webFetch": {
+      "tool": { "url_context": {} },
+      "request": { "toolConfig": { "includeServerSideToolInvocations": true } }
+    }
+  },
   "preferred": ["gemini-*-carbon*", "gemini-*-neon*", "gemini-*-hydrogen*", "gemini-*-flash-lite*"],
   "tiers": {
     "frontier": ["gemini-*-carbon*"],
@@ -12,6 +22,7 @@
   },
   "modelHints": [
     { "match": "gemini-[34]*", "reasoning": true },
+    { "match": "gemini-[12]*", "serverTools": { "webSearch": null, "webFetch": null } },
     { "match": "gemini-4-neon*", "efforts": ["low", "medium", "high", "xhigh"] },
     { "match": "gemini-4-hydrogen*", "efforts": ["low", "medium", "high", "xhigh"] },
     { "match": "gemini-*-carbon*", "note": "Best" },

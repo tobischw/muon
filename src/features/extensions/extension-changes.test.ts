@@ -18,6 +18,7 @@ function contributions(): UiContributions {
     editorThemes: [],
     commands: [],
     composerActions: [],
+    taskListActions: [],
     statusItems: [],
     previews: [],
     panels: [],

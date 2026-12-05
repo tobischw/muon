@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use super::agent::Conversation;
-use crate::protocol::{AgentEvent, AgentId, Envelope};
+use crate::protocol::{AgentEvent, AgentId, Envelope, StreamedKind};
 
 const RESUMED_NOTE: &str = "[Muon] The app closed during your previous turn. It was restored from the last \
      saved point; check the current state of the files before continuing.";
@@ -74,6 +74,10 @@ fn lost_turn_note(request: &str, events: &[&Envelope]) -> String {
                 }
             }
             AgentEvent::TextDelta { text } => said.push_str(text),
+            AgentEvent::StepRestarted { discarded, .. } => {
+                let text = discarded.iter().filter(|p| p.kind == StreamedKind::Text);
+                drop_tail(&mut said, text.map(|p| p.length as usize).sum());
+            }
             _ => {}
         }
     }
@@ -96,6 +100,20 @@ fn lost_turn_note(request: &str, events: &[&Envelope]) -> String {
     }
     note.push_str("\n\nFiles may have changed since. Check the current state before continuing.");
     note
+}
+
+/// Cut `units` UTF-16 code units (how restarts count) off the end of `text`.
+fn drop_tail(text: &mut String, units: usize) {
+    let mut dropped = 0;
+    let mut cut = text.len();
+    for (i, c) in text.char_indices().rev() {
+        if dropped >= units {
+            break;
+        }
+        dropped += c.len_utf16();
+        cut = i;
+    }
+    text.truncate(cut);
 }
 
 #[cfg(test)]
@@ -128,6 +146,7 @@ mod tests {
             output: String::new(),
             patch: None,
             images: vec![],
+            links: vec![],
         };
         vec![
             env(
@@ -164,6 +183,32 @@ mod tests {
         assert!(note.contains("Scaffolded the app."));
         assert_eq!(conversation.turn_ends, vec![1]);
         assert_eq!(conversation.next_turn(), 2);
+    }
+
+    #[test]
+    fn leaves_out_text_from_a_reply_that_was_restarted() {
+        use crate::protocol::StreamedPart;
+        let mut log = lost_turn_log();
+        let text = |text: &str| AgentEvent::TextDelta { text: text.into() };
+        log.push(env(5, "t", text(" Now the 🙂 cart")));
+        let discarded = vec![StreamedPart {
+            kind: StreamedKind::Text,
+            length: " Now the 🙂 cart".encode_utf16().count() as u32,
+        }];
+        let reason = "The stream broke".into();
+        log.push(env(6, "t", AgentEvent::StepRestarted { reason, discarded }));
+        log.push(env(7, "t", text(" Added the cart.")));
+        let mut conversation = Conversation::default();
+        recover_interrupted_turn(&log, &"t".to_string(), &mut conversation);
+
+        let note = conversation.messages[0]["content"][0]["text"]
+            .as_str()
+            .unwrap();
+        assert!(
+            note.contains("Scaffolded the app. Added the cart."),
+            "{note}"
+        );
+        assert!(!note.contains("Now the"));
     }
 
     #[test]
@@ -205,6 +250,7 @@ mod tests {
             title_locked: false,
             folder_id: None,
             folder_locked: false,
+            schedule: None,
         };
         let (_, mut conversation) = Conversation::restore(record);
         recover_interrupted_turn(&lost_turn_log(), &"t".to_string(), &mut conversation);

@@ -15,12 +15,15 @@ use crate::store::Store;
 pub(super) fn load_registry(store: &Store, contributed: &[ExtensionProvider]) -> Registry {
     let config = store.config();
     let cached = |id: &str| store.model_cache::<Vec<ListedModel>>(id);
-    Registry::load(&Sources {
+    let registry = Registry::load(&Sources {
         contributed,
         user_dir: &store.providers_dir(),
         keys: &config.api_keys,
         cached_models: &cached,
-    })
+    });
+    // Keys named by provider files stay out of child processes too.
+    crate::child_env::note_key_vars(registry.key_vars());
+    registry
 }
 
 impl Inner {
@@ -107,14 +110,12 @@ impl Engine {
         if self.inner.providers().summary(provider_id).is_none() {
             bail!("There's no provider \"{provider_id}\"");
         }
-        let mut config = self.inner.store.config();
-        match key.trim() {
+        self.inner.store.update_config(|config| match key.trim() {
             "" => config.api_keys.remove(provider_id),
             key => config
                 .api_keys
                 .insert(provider_id.to_owned(), key.to_owned()),
-        };
-        self.inner.store.save_config(&config)?;
+        })?;
         self.inner.reload_providers();
         self.inner.refresh_models(Some(provider_id));
         Ok(())

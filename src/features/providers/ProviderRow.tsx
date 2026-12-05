@@ -9,7 +9,8 @@ import { cn } from "@/lib/utils";
 import { KeyField } from "./KeyField";
 import { hasLimits } from "./limits";
 import { ProviderLimitsList } from "./ProviderLimitsList";
-import { formatTokens, keyStatusLabel } from "./model";
+import { formatTokens } from "@/lib/format";
+import { keyStatusLabel } from "./model";
 import { useProviders } from "./store";
 
 const KEY_GLYPH: Record<KeyStatus, LucideIcon> = {

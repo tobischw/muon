@@ -88,7 +88,10 @@ fn indented_blocks(text: &str) -> Vec<Symbol> {
     let mut symbols = Vec::new();
     for (n, &head) in heads.iter().enumerate() {
         let next = heads.get(n + 1).copied().unwrap_or(lines.len());
-        let Some(end) = (head + 1..next).rev().find(|j| !lines[*j].trim().is_empty()) else {
+        let Some(end) = (head + 1..next)
+            .rev()
+            .find(|j| !lines[*j].trim().is_empty())
+        else {
             continue; // Nothing indented under it.
         };
         symbols.push(Symbol {
@@ -156,7 +159,9 @@ pub fn find<'a>(symbols: &'a [Symbol], query: &str) -> Vec<&'a Symbol> {
         .filter(|(i, _)| {
             container_word.is_none_or(|word| {
                 parent(symbols, *i).is_some_and(|p| {
-                    p.name.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == word)
+                    p.name
+                        .split(|c: char| !c.is_alphanumeric() && c != '_')
+                        .any(|w| w == word)
                 })
             })
         })
@@ -167,11 +172,16 @@ pub fn find<'a>(symbols: &'a [Symbol], query: &str) -> Vec<&'a Symbol> {
     }
     let lower = query.to_lowercase();
     let headings = symbols.iter().filter(|s| s.kind.starts_with('#'));
-    let equal: Vec<&Symbol> = headings.clone().filter(|s| s.name.to_lowercase() == lower).collect();
+    let equal: Vec<&Symbol> = headings
+        .clone()
+        .filter(|s| s.name.to_lowercase() == lower)
+        .collect();
     if !equal.is_empty() {
         return equal;
     }
-    headings.filter(|s| s.name.to_lowercase().contains(&lower)).collect()
+    headings
+        .filter(|s| s.name.to_lowercase().contains(&lower))
+        .collect()
 }
 
 /// The symbol that `symbols[index]` is a member of.
@@ -372,6 +382,8 @@ mod tests {
             .collect();
         let rendered = render(&symbols);
         assert!(!rendered.contains("\n  fn"), "members dropped");
-        assert!(rendered.ends_with(&format!("… {MAX_ENTRIES} more symbols. Read a section's range for the rest.\n")));
+        assert!(rendered.ends_with(&format!(
+            "… {MAX_ENTRIES} more symbols. Read a section's range for the rest.\n"
+        )));
     }
 }

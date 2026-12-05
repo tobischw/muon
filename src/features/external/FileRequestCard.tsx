@@ -5,10 +5,14 @@ import { Button } from "@/components/ui/button";
 import { formatBytes } from "@/features/chat/attachments/rules";
 import { api } from "@/lib/api";
 import type { FileShareDecision, FileShareEntry, FileShareRequest } from "@/lib/protocol";
+import { ALL_FILES } from "./allow-all";
+import { AllowAllFilesDialog } from "./AllowAllFilesDialog";
 import { decisionLine, requestTitle, splitSecrets } from "./files";
 
 interface FileRequestCardProps {
   agentName: string;
+  /** Where files go, for the "Allow all files" warning. */
+  host?: string;
   request: FileShareRequest;
   decision: FileShareDecision | null;
   rule: string | null;
@@ -21,8 +25,9 @@ interface FileRequestCardProps {
  * allow a glob for this agent, or Deny. Secrets are listed apart and need their own button.
  * Never affected by the thread's permission mode.
  */
-export function FileRequestCard({ agentName, request, decision, rule, pending }: FileRequestCardProps) {
+export function FileRequestCard({ agentName, host, request, decision, rule, pending }: FileRequestCardProps) {
   const [glob, setGlob] = useState(request.suggestedGlob ?? "");
+  const [confirmAll, setConfirmAll] = useState(false);
   if (!pending) {
     const Icon = decision === "deny" || decision === null ? ShieldX : ShieldCheck;
     return (
@@ -33,14 +38,14 @@ export function FileRequestCard({ agentName, request, decision, rule, pending }:
     );
   }
 
-  const decide = (d: FileShareDecision) =>
+  const decide = (d: FileShareDecision, always: string = glob) =>
     api
-      .resolveExternalFiles(request.id, d, d === "allowAlways" ? glob : null)
+      .resolveExternalFiles(request.id, d, d === "allowAlways" ? always : null)
       .catch((err) => toast.error("Couldn't send your answer", { description: String(err) }));
   const { ordinary, secrets } = splitSecrets(request);
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border border-status-waiting/60 bg-status-waiting/5 p-3">
+    <div className="flex flex-col gap-3 rounded-lg border p-3">
       <div className="flex items-start gap-2.5">
         <ShieldQuestion className="mt-0.5 size-4 shrink-0 text-status-waiting" />
         <div className="flex min-w-0 flex-col gap-1.5">
@@ -84,6 +89,11 @@ export function FileRequestCard({ agentName, request, decision, rule, pending }:
             />
           </span>
         )}
+        {request.suggestedGlob !== null && (
+          <Button size="sm" variant="ghost" onClick={() => setConfirmAll(true)}>
+            Allow all files…
+          </Button>
+        )}
         {secrets.length > 0 && (
           <Button size="sm" variant="outline" onClick={() => void decide("allowWithSecrets")}>
             Send secrets too
@@ -93,6 +103,17 @@ export function FileRequestCard({ agentName, request, decision, rule, pending }:
           Deny
         </Button>
       </div>
+      <AllowAllFilesDialog
+        open={confirmAll}
+        agentName={agentName}
+        host={host ?? null}
+        projectName={null}
+        onCancel={() => setConfirmAll(false)}
+        onConfirm={() => {
+          setConfirmAll(false);
+          void decide("allowAlways", ALL_FILES);
+        }}
+      />
     </div>
   );
 }

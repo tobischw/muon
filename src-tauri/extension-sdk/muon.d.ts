@@ -56,6 +56,10 @@ export interface AgentSummary {
   costUsd: number;
   startedAt: number;
   branch: string | null;
+  /** Its color, 0–7: style with `var(--agent-<n>)`. */
+  color: number;
+  /** Threads only: moved to Done. Subagents follow their thread. */
+  archived: boolean;
 }
 
 export type AgentEventLite =
@@ -233,6 +237,8 @@ export interface Muon {
     /** Own panels only. */
     openPanel(panelId: string, params?: Json): Promise<null>;
     openFile(threadId: string, path: string, line?: number): Promise<null>;
+    /** agents:read: shows the agent's conversation; with `taskId`, scrolled to where that task last changed. */
+    openAgent(agentId: string, opts?: { taskId?: number }): Promise<null>;
     /** http(s) only, in the user's browser. */
     openUrl(url: string): Promise<null>;
     /** Panels only: this panel's tab title. */

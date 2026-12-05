@@ -1,13 +1,14 @@
-import type { ComponentProps } from "react";
+import type { ComponentProps, MouseEvent } from "react";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import remarkGfm from "remark-gfm";
 import { DiffBlock } from "@/features/diffs/DiffBlock";
 import { MermaidDiagram } from "@/features/mermaid/MermaidDiagram";
+import { citationTitle } from "./citations";
 import { NO_FILES, isImagePath, resolveFileRef, splitFileRefs } from "./media/file-refs";
 import { FileLink } from "./media/FileLink";
 import { ImageStrip } from "./media/ImageStrip";
-import { linkChildren } from "./media/link-children";
+import { LinkedChildren } from "./media/LinkedChildren";
 import { useFileIndex, useWorktreeAgent } from "./media/worktree";
 
 type HastElement = NonNullable<ExtraProps["node"]>;
@@ -22,7 +23,7 @@ function Paragraph({ node, children, ...props }: ComponentProps<"p"> & ExtraProp
 
   return (
     <>
-      <p {...props}>{linkChildren(children)}</p>
+      <p {...props}><LinkedChildren>{children}</LinkedChildren></p>
       {agentId && images.length > 0 && <ImageStrip agentId={agentId} paths={images} />}
     </>
   );
@@ -68,32 +69,45 @@ function textOf(node: HastElement): string {
     .join("");
 }
 
-const components: Components = {
-  a: ({ href, children }) => (
-    <a
-      href={href}
-      onClick={(e) => {
-        e.preventDefault();
-        if (href) void openUrl(href);
-      }}
-    >
+/** Links open in the browser; a citation is a small number linking to the page it cites. */
+function Link({ href, title, children }: ComponentProps<"a">) {
+  const open = (e: MouseEvent) => {
+    e.preventDefault();
+    if (href) void openUrl(href);
+  };
+  const cited = citationTitle(title);
+  if (cited !== null) {
+    return (
+      <sup className="ml-0.5">
+        <a href={href} title={cited || href} onClick={open} className="text-muted-foreground no-underline hover:text-foreground">
+          {children}
+        </a>
+      </sup>
+    );
+  }
+  return (
+    <a href={href} title={title} onClick={open}>
       {children}
     </a>
-  ),
+  );
+}
+
+const components: Components = {
+  a: ({ node: _node, ...props }) => <Link {...props} />,
   p: Paragraph,
   code: Code,
   pre: Pre,
-  li: ({ node: _node, children, ...props }) => <li {...props}>{linkChildren(children)}</li>,
-  em: ({ node: _node, children, ...props }) => <em {...props}>{linkChildren(children)}</em>,
-  strong: ({ node: _node, children, ...props }) => <strong {...props}>{linkChildren(children)}</strong>,
+  li: ({ node: _node, children, ...props }) => <li {...props}><LinkedChildren>{children}</LinkedChildren></li>,
+  em: ({ node: _node, children, ...props }) => <em {...props}><LinkedChildren>{children}</LinkedChildren></em>,
+  strong: ({ node: _node, children, ...props }) => <strong {...props}><LinkedChildren>{children}</LinkedChildren></strong>,
   // Wide tables scroll inside their frame instead of widening the transcript.
   table: ({ node: _node, ...props }) => (
     <div className="markdown-table">
       <table {...props} />
     </div>
   ),
-  td: ({ node: _node, children, ...props }) => <td {...props}>{linkChildren(children)}</td>,
-  th: ({ node: _node, children, ...props }) => <th {...props}>{linkChildren(children)}</th>,
+  td: ({ node: _node, children, ...props }) => <td {...props}><LinkedChildren>{children}</LinkedChildren></td>,
+  th: ({ node: _node, children, ...props }) => <th {...props}><LinkedChildren>{children}</LinkedChildren></th>,
 };
 
 /** GitHub-flavored markdown: tables, task lists, strikethrough, bare-URL links. */

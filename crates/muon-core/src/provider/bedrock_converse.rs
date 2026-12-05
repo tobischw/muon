@@ -440,9 +440,11 @@ mod tests {
             )],
             effort: Effort::Max,
             compact_at_tokens: None,
+            clear_tool_outputs: None,
             long_cache: false,
             cache_key: None,
             max_tokens: None,
+            server_tools: Vec::new(),
         }
     }
 
@@ -654,6 +656,10 @@ mod tests {
             .iter()
             .map(|m| m["role"].as_str().unwrap())
             .collect();
-        assert_eq!(roles, ["user", "assistant", "user"], "Converse needs alternating roles");
+        assert_eq!(
+            roles,
+            ["user", "assistant", "user"],
+            "Converse needs alternating roles"
+        );
     }
 }

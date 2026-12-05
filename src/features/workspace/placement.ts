@@ -52,6 +52,9 @@ export function placePanel(api: DockviewApi, spec: PanelSpec, options: OpenOptio
     tabComponent: "panel",
     title,
     params: { ...spec, preview: !options.keep && PREVIEW_KINDS.has(spec.kind) },
+    // Extension panels are iframes, which reload whenever their DOM node moves. Keep them
+    // mounted in place so dragging or switching tabs doesn't restart the extension.
+    renderer: spec.kind === "extension" ? "always" : undefined,
     position: options.position ?? (options.beside ? besidePosition(api, spec.kind) : defaultPosition(api, spec.kind)),
   });
 }

@@ -4,18 +4,24 @@
 //! "Settings…" and "Command Palette…" are real menu items so their shortcuts
 //! work everywhere, even where key events never reach the app's own handlers.
 
+#[cfg(debug_assertions)]
+use tauri::Manager;
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, Emitter, Manager, Runtime};
+use tauri::{AppHandle, Emitter, Runtime};
 
 /// Must match MENU_COMMAND in src/app/use-shortcuts.ts.
 const MENU_COMMAND: &str = "muon://menu-command";
 const APP_COMMANDS: &[&str] = &["palette", "settings"];
 
+/// The web inspector, in debug builds only: release builds don't include
+/// it, so nothing in the app can open it.
+#[cfg(debug_assertions)]
 const DEVTOOLS: &str = "devtools";
 
 /// Forwards app commands chosen from the menu to the window, and opens the web inspector.
 pub fn on_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
     let id = event.id().as_ref();
+    #[cfg(debug_assertions)]
     if id == DEVTOOLS {
         if let Some(window) = app.get_webview_window("main") {
             window.open_devtools();
@@ -66,24 +72,25 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         app,
         "View",
         true,
-        &[
-            &MenuItem::with_id(
-                app,
-                "palette",
-                "Command Palette…",
-                true,
-                Some("CmdOrCtrl+K"),
-            )?,
-            &separator()?,
-            &MenuItem::with_id(
-                app,
-                DEVTOOLS,
-                "Web Inspector",
-                true,
-                Some("Alt+CmdOrCtrl+I"),
-            )?,
-        ],
+        &[&MenuItem::with_id(
+            app,
+            "palette",
+            "Command Palette…",
+            true,
+            Some("CmdOrCtrl+K"),
+        )?],
     )?;
+    #[cfg(debug_assertions)]
+    view.append_items(&[
+        &separator()?,
+        &MenuItem::with_id(
+            app,
+            DEVTOOLS,
+            "Web Inspector",
+            true,
+            Some("Alt+CmdOrCtrl+I"),
+        )?,
+    ])?;
     let window = Submenu::with_items(
         app,
         "Window",

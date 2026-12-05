@@ -53,8 +53,7 @@
     "muon-samples.format-on-edit",
     "muon-samples.test-gate",
     "muon-samples.session-notes",
-    "muon-samples.local-models",
-    "muon-samples.ticket-board"
+    "muon-samples.local-models"
   ],
   "verifiedPublishers": [
     "muon-samples"
@@ -147,12 +146,6 @@
     },
     "muon-samples.mika": {
       "downloads": 120,
-      "published": {
-        "1.0.0": "2026-12-05T09:00:00Z"
-      }
-    },
-    "muon-samples.ticket-board": {
-      "downloads": 1120,
       "published": {
         "1.0.0": "2026-12-05T09:00:00Z"
       }

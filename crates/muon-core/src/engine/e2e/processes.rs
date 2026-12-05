@@ -10,6 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{Recorder, bundled_extensions, is_idle, reply, tool_use, use_model};
 use crate::engine::Engine;
+use crate::engine::NewThread;
 use crate::protocol::{
     AgentEvent, AgentOptions, Effort, PermissionMode, ProcessInfo, ProcessStatus,
 };
@@ -132,7 +133,7 @@ async fn agents_run_check_and_stop_background_processes() {
         mode: PermissionMode::FullAuto,
     };
     let thread = engine
-        .create_thread(&project.id, "Start the dev server", options)
+        .create_thread(NewThread::new(&project.id, "Start the dev server", options))
         .await
         .unwrap();
     recorder

@@ -167,6 +167,30 @@ impl Inner {
             .await
     }
 
+    /// Files the thread's agent named in `ask_external_agent` (§9). Unlike
+    /// attachments, none is preapproved: they follow the policy like paths in
+    /// a message.
+    pub(super) async fn files_for_agent(
+        &self,
+        thread: &Agent,
+        agent: &ExternalAgentSpec,
+        message_id: &str,
+        patterns: &[String],
+        cancel: &CancellationToken,
+    ) -> Outbound {
+        if patterns.is_empty() {
+            return Outbound::default();
+        }
+        let found = paths::find(&self.roots(thread), patterns, &self.secrets());
+        let ask = Asked {
+            by: FileRequester::ThreadAgent,
+            reason: None,
+            preapproved: &[],
+        };
+        self.share_files(thread, agent, message_id, found, ask, cancel)
+            .await
+    }
+
     fn secrets(&self) -> Secrets {
         Secrets::new(self.prefs().str(EXTRA_PROTECTED_PATHS))
     }
@@ -189,8 +213,17 @@ impl Inner {
             ..Outbound::default()
         };
         let gate = FileGate::new(&policy);
+        // What its card says it takes (§10); unknown until the card is read.
+        let accepts = self.external.endpoint(&agent.id).map(|e| e.accepts).unwrap_or_default();
         let (mut allowed, mut unsure) = (Vec::new(), Vec::new());
         for file in found.files {
+            if !super::discovery::card::accepts(&accepts, file.media_type()) {
+                out.skipped.push(SkippedFile {
+                    reason: format!("{} doesn't take {}", agent.name, file.media_type()),
+                    path: file.path,
+                });
+                continue;
+            }
             let verdict = if !file.secret && asked.preapproved.contains(&file.path) {
                 FileVerdict::Allow
             } else {

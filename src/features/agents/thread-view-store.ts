@@ -20,10 +20,16 @@ export const useThreadSort = create<ThreadSortStore>()(
 
 interface ThreadSearchStore {
   query: string;
+  /** Whether the search row is shown. It stays shown while there's a query. */
+  open: boolean;
   setQuery: (query: string) => void;
+  setOpen: (open: boolean) => void;
 }
 
 export const useThreadSearch = create<ThreadSearchStore>()((set) => ({
   query: "",
+  open: false,
   setQuery: (query) => set({ query }),
+  // Closing clears the query, so a hidden filter never hides threads.
+  setOpen: (open) => set(open ? { open } : { open, query: "" }),
 }));

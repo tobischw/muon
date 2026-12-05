@@ -126,6 +126,31 @@ export function folderMove(
   return { parentId, index: at < 0 ? siblings.length : at + (drop.kind === "after" ? 1 : 0) };
 }
 
+/** Moving folder `id` one place up (-1) or down (+1) among its siblings; null at the edge. */
+export function siblingMove(
+  folders: readonly ThreadFolder[],
+  id: string,
+  delta: -1 | 1,
+): { parentId: string | null; index: number } | null {
+  const folder = folders.find((f) => f.id === id);
+  if (!folder) return null;
+  const siblings = sortFolders(folders.filter((f) => f.parentId === folder.parentId));
+  const at = siblings.findIndex((f) => f.id === id);
+  const to = at + delta;
+  if (at < 0 || to < 0 || to >= siblings.length) return null;
+  return { parentId: folder.parentId, index: to };
+}
+
+/** Where folder `id` can move: the top level and every folder outside it, except where it already is. */
+export function folderMoveTargets(folders: readonly ThreadFolder[], id: string): { parentId: string | null; path: string }[] {
+  const folder = folders.find((f) => f.id === id);
+  if (!folder) return [];
+  const inside = folderPaths(folders)
+    .filter(({ folder: f }) => !isWithinFolder(folders, id, f.id) && f.id !== folder.parentId)
+    .map(({ folder: f, path }) => ({ parentId: f.id as string | null, path }));
+  return folder.parentId === null ? inside : [{ parentId: null, path: "Top level" }, ...inside];
+}
+
 // ---- What a collapsed folder hides -------------------------------------------
 
 export interface FolderActivity {

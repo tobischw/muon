@@ -26,7 +26,7 @@
     "hooks": {
       "Stop": [
         {
-          "hooks": [{ "type": "command", "command": "node \"${extensionPath}/hooks/notes.mjs\"", "timeout": 20 }]
+          "hooks": [{ "type": "command", "command": "node \"$MUON_EXTENSION_PATH/hooks/notes.mjs\"", "timeout": 20 }]
         }
       ],
       "SessionStart": [
@@ -34,7 +34,7 @@
           "hooks": [
             {
               "type": "command",
-              "command": "node \"${extensionPath}/hooks/notes.mjs\" --inject '${setting:sessionNotes.inject}'",
+              "command": "node \"$MUON_EXTENSION_PATH/hooks/notes.mjs\" --inject \"$MUON_SETTING_SESSION_NOTES_INJECT\"",
               "timeout": 10
             }
           ]

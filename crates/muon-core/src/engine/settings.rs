@@ -31,11 +31,6 @@ impl Engine {
         }
     }
 
-    /// The Anthropic key, as before there were other providers.
-    pub fn set_api_key(&self, key: &str) -> Result<()> {
-        self.set_provider_key("anthropic", key)
-    }
-
     pub fn set_defaults(&self, options: AgentOptions) -> Result<()> {
         let entries = [
             (keys::DEFAULT_MODEL, Value::String(options.model)),
@@ -66,7 +61,12 @@ impl Engine {
                 .into_owned(),
             values: loaded.prefs.values().clone(),
             specs: self.with_model_suggestions(preferences::specs(additions)),
-            problems: loaded.problems,
+            // An unreadable config.json shows here, since it stops keys from saving.
+            problems: loaded
+                .problems
+                .into_iter()
+                .chain(self.inner.store.config_problem())
+                .collect(),
             text,
         }
     }

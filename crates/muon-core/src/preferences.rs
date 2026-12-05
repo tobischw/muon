@@ -12,11 +12,24 @@ use crate::protocol::{AppliesTo, EnumOption, MarketplaceSource, SettingKind, Set
 /// The bundled `muon.building` extension's plain style.
 pub const DEFAULT_WRITING_STYLE: &str = "muon.building/plain";
 
-/// The default marketplace sources. The first is the local marketplace
-/// server (tools/marketplace, `pnpm marketplace`) until the public host is
-/// decided. The second, off by default, is the static mock
-/// (tools/mock-marketplace), kept for testing a second source and faults.
+/// The default marketplace sources: none in release builds until the
+/// public, https host is decided (docs/marketplace-protocol.md §8), so a
+/// real install never fetches packages over plain HTTP by default.
+///
+/// Dev builds (`debug_assertions`) get the local development servers: the
+/// local marketplace (tools/marketplace, `pnpm marketplace`), and off by
+/// default the static mock (tools/mock-marketplace), kept for testing a
+/// second source and faults. A release build can still add them by hand.
 pub fn default_marketplaces() -> Vec<MarketplaceSource> {
+    if cfg!(debug_assertions) {
+        dev_marketplaces()
+    } else {
+        Vec::new()
+    }
+}
+
+/// The local development marketplaces, the defaults of dev builds.
+pub fn dev_marketplaces() -> Vec<MarketplaceSource> {
     let source = |id: &str, name: &str, url: &str, enabled| MarketplaceSource {
         id: id.into(),
         name: name.into(),
@@ -46,6 +59,7 @@ pub mod keys {
     pub const DEFAULT_MODE: &str = "agent.defaultMode";
     pub const VISUAL_PROGRESS: &str = "agent.visualProgress";
     pub const SMART_MODELS: &str = "agent.smartModels";
+    pub const EFFICIENT_READS: &str = "agent.efficientReads";
     pub const USE_WORKTREES: &str = "threads.useWorktrees";
     pub const CHECKPOINTS: &str = "threads.checkpoints";
     pub const AUTO_COMMIT: &str = "threads.autoCommit";
@@ -61,6 +75,7 @@ pub mod keys {
     pub const BUILD_CONTEXT_AUTOMATICALLY: &str = "context.buildAutomatically";
     pub const AUTO_REFRESH_CONTEXT: &str = "context.autoRefresh";
     pub const COMPACT_AT_TOKENS: &str = "context.compactAtTokens";
+    pub const SMART_COMPACTION: &str = "context.smartCompaction";
     pub const CACHE_DURATION: &str = "context.cacheDuration";
     pub const PROJECTS_ROOT: &str = "projects.root";
     pub const WRITING_STYLE: &str = "building.writingStyle";
@@ -72,6 +87,7 @@ pub mod keys {
     pub const AUTO_INSTALL_RUNTIMES: &str = "runtimes.autoInstall";
     pub const PREVIEW_ASSOCIATIONS: &str = "preview.associations";
     pub const DISABLED_EXTERNAL_AGENTS: &str = "externalAgents.disabled";
+    pub const MAX_AGENT_CALLS_PER_TURN: &str = "externalAgents.maxAgentCallsPerTurn";
 }
 
 struct Spec {
@@ -113,7 +129,7 @@ fn declarations() -> Vec<Spec> {
     vec![
         Spec {
             key: keys::DEFAULT_MODEL,
-            category: "Agents",
+            category: "Agents + Models",
             title: "Default model",
             description: "Model for new threads, as provider:model. Each thread can change it.",
             // Models come from the providers' APIs, so any id is accepted;
@@ -127,7 +143,7 @@ fn declarations() -> Vec<Spec> {
         },
         Spec {
             key: keys::DEFAULT_EFFORT,
-            category: "Agents",
+            category: "Agents + Models",
             title: "Default effort",
             description: "How hard the model thinks. Higher is slower and costs more.",
             kind: SettingKind::Enum {
@@ -145,7 +161,7 @@ fn declarations() -> Vec<Spec> {
         },
         Spec {
             key: keys::DEFAULT_MODE,
-            category: "Agents",
+            category: "Agents + Models",
             title: "Default permissions",
             description: "What new threads may do without asking.",
             kind: SettingKind::Enum {
@@ -169,7 +185,7 @@ fn declarations() -> Vec<Spec> {
         },
         Spec {
             key: keys::SMART_MODELS,
-            category: "Agents",
+            category: "Agents + Models",
             title: "Smart models",
             description: "Use faster, cheaper models for simple subagent work, never above the model you chose and always from the same provider. Off runs everything on the thread's model.",
             kind: SettingKind::Boolean,
@@ -177,8 +193,17 @@ fn declarations() -> Vec<Spec> {
             applies_to: Engine,
         },
         Spec {
+            key: keys::EFFICIENT_READS,
+            category: "Agents + Models",
+            title: "Efficient reads",
+            description: "Agents read large files as an outline first, then only the parts they need, and skip re-reading what they already have. With smart models on, they can send a fast scout to find the relevant code. Off reads whole files.",
+            kind: SettingKind::Boolean,
+            default: json!(true),
+            applies_to: Engine,
+        },
+        Spec {
             key: keys::VISUAL_PROGRESS,
-            category: "Agents",
+            category: "Agents + Models",
             title: "Visual progress",
             description: "Agents screenshot what they build at milestones and when they finish, and look at the screenshots to check their work. Saved as artifacts. Uses Chrome, Chromium, Brave or Edge in the background.",
             kind: SettingKind::Boolean,
@@ -261,7 +286,7 @@ fn declarations() -> Vec<Spec> {
             title: "Group threads automatically",
             description: "Place new threads into folders with a short model call (uses a few tokens per thread). Reuses existing folders and creates new ones when needed. Threads you move yourself stay where you put them.",
             kind: SettingKind::Boolean,
-            default: json!(false),
+            default: json!(true),
             applies_to: Engine,
         },
         Spec {
@@ -337,6 +362,15 @@ fn declarations() -> Vec<Spec> {
             applies_to: Engine,
         },
         Spec {
+            key: keys::SMART_COMPACTION,
+            category: "Context",
+            title: "Smart compaction",
+            description: "Compact at good moments rather than only at the limit: before a turn, after a pause longer than the prompt cache lasts, or after several tasks are done. Old tool outputs are cleared first, which is often enough. Off: compact only at the limit.",
+            kind: SettingKind::Boolean,
+            default: json!(true),
+            applies_to: Engine,
+        },
+        Spec {
             key: keys::CACHE_DURATION,
             category: "Context",
             title: "Prompt cache",
@@ -353,7 +387,7 @@ fn declarations() -> Vec<Spec> {
         },
         Spec {
             key: keys::WRITING_STYLE,
-            category: "Building",
+            category: "Writing",
             title: "Writing style",
             description: "Given to every agent: how replies, comments, commits, docs and product copy should read. Extensions add styles.",
             // Extensions contribute the other options (see `Additions`).
@@ -476,7 +510,7 @@ fn declarations() -> Vec<Spec> {
         },
         Spec {
             key: keys::MARKETPLACES,
-            category: "Extensions",
+            category: "Marketplace",
             title: "Marketplaces",
             description: "Where extensions come from: a list of { id, name, url, enabled }. Manage them from Extensions.",
             kind: SettingKind::Json,
@@ -485,7 +519,7 @@ fn declarations() -> Vec<Spec> {
         },
         Spec {
             key: keys::CHECK_FOR_UPDATES,
-            category: "Extensions",
+            category: "Marketplace",
             title: "Check for updates",
             description: "Look for extension updates at startup and once a day.",
             kind: SettingKind::Boolean,
@@ -494,7 +528,7 @@ fn declarations() -> Vec<Spec> {
         },
         Spec {
             key: keys::AUTO_UPDATE,
-            category: "Extensions",
+            category: "Marketplace",
             title: "Update automatically",
             description: "Install updates that ask for nothing new. Updates that add permissions always ask first.",
             kind: SettingKind::Boolean,
@@ -503,7 +537,7 @@ fn declarations() -> Vec<Spec> {
         },
         Spec {
             key: keys::AUTO_INSTALL_RUNTIMES,
-            category: "Extensions",
+            category: "Marketplace",
             title: "Install runtimes automatically",
             description: "When an extension needs uv and it isn't installed, download Astral's official release into ~/.muon/runtimes. Off: the extension reports what's missing.",
             kind: SettingKind::Boolean,
@@ -517,6 +551,15 @@ fn declarations() -> Vec<Spec> {
             description: "External agents that can't be mentioned, by id (`acme.river/river`, or the file's id). Threads they're in keep their history.",
             kind: SettingKind::StringList,
             default: json!([]),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::MAX_AGENT_CALLS_PER_TURN,
+            category: "External agents",
+            title: "Agent calls per turn",
+            description: "How many times the thread's agent may ask external agents on its own in one turn before it pauses and reports back.",
+            kind: integer(1, 50),
+            default: json!(5),
             applies_to: Engine,
         },
         Spec {
@@ -575,6 +618,14 @@ pub fn specs(additions: &Additions) -> Vec<SettingSpec> {
     }
     specs.extend(additions.settings.iter().cloned());
     specs
+}
+
+/// The declared default of one of Muon's own settings.
+fn core_default(key: &str) -> Option<Value> {
+    declarations()
+        .into_iter()
+        .find(|s| s.key == key)
+        .map(|s| s.default)
 }
 
 /// Whether `key` is one of Muon's own settings, which extensions can't declare.
@@ -762,10 +813,14 @@ impl Prefs {
             .unwrap_or_default()
     }
 
+    /// A number setting. A key without a value (`Prefs` built without its
+    /// spec) falls back to the core default, never to 0: a 0 s command
+    /// timeout or compaction threshold would break every run.
     pub fn u64(&self, key: &str) -> u64 {
         self.values
             .get(key)
             .and_then(Value::as_u64)
+            .or_else(|| core_default(key)?.as_u64())
             .unwrap_or_default()
     }
 
@@ -799,6 +854,13 @@ impl Prefs {
 mod tests {
     use super::*;
     use crate::protocol::PermissionMode;
+
+    #[test]
+    fn a_number_without_a_value_is_its_default_not_zero() {
+        let prefs = Prefs { values: Map::new() };
+        assert_eq!(prefs.u64(keys::COMMAND_TIMEOUT), 120);
+        assert_eq!(prefs.u64("acme.unknown"), 0);
+    }
 
     #[test]
     fn defaults_apply_and_bad_entries_are_reported() {

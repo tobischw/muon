@@ -1,19 +1,27 @@
 import { Info } from "lucide-react";
 import type { ProjectId } from "@/lib/protocol";
+import { useNow } from "@/hooks/use-now";
 import { openProjectOverview } from "@/features/project/actions";
 
 interface NoticeRowProps {
   message: string;
   /** Set for MCP servers or hooks waiting for approval: links to the project overview, where they're approved. */
   approvalsIn?: ProjectId;
+  /** Set while a retried model call waits: when it's tried again. */
+  retryAt?: number;
+  /** Set on the notice a failed turn ended with: runs its last step again. */
+  onRetry?: () => void;
 }
 
-export function NoticeRow({ message, approvalsIn }: NoticeRowProps) {
+export function NoticeRow({ message, approvalsIn, retryAt, onRetry }: NoticeRowProps) {
+  const now = useNow(retryAt !== undefined);
+  const seconds = retryAt === undefined ? null : Math.max(0, Math.ceil((retryAt - now) / 1000));
   return (
     <div className="flex items-start gap-2.5 text-sm text-muted-foreground">
       <Info className="mt-0.5 size-4 shrink-0" />
       <span>
         {message}
+        {seconds !== null && <span className="tabular-nums"> · {seconds > 0 ? `retrying in ${seconds}s` : "retrying"}</span>}
         {approvalsIn && (
           <>
             {" "}
@@ -23,6 +31,14 @@ export function NoticeRow({ message, approvalsIn }: NoticeRowProps) {
               className="text-foreground underline-offset-2 hover:underline"
             >
               Review
+            </button>
+          </>
+        )}
+        {onRetry && (
+          <>
+            {" "}
+            <button type="button" onClick={onRetry} className="text-foreground underline-offset-2 hover:underline">
+              Retry
             </button>
           </>
         )}

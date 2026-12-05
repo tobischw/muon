@@ -1,30 +1,31 @@
 import { Check, CircleSlash, Pause, X } from "lucide-react";
 import type { AgentStatus } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
-import { glyphTint, STATUS_LABEL, STATUS_TEXT } from "./status";
+import { STATUS_LABEL, STATUS_TEXT } from "./status";
 
 interface StatusGlyphProps {
   status: AgentStatus;
-  /** The agent's color index: neutral states take it, so one glyph shows both status and agent. */
-  agentColor?: number;
   className?: string;
 }
 
-/** A 14px shape per status, so state reads even without color. A new shape fades in. */
-export function StatusGlyph({ status, agentColor, className }: StatusGlyphProps) {
-  const tint = glyphTint(status, agentColor);
+/**
+ * A 14px shape per status, so state reads even without color. Always the status's own color
+ * (done is green for every agent), never an agent's. A new shape fades in.
+ */
+export function StatusGlyph({ status, className }: StatusGlyphProps) {
   return (
     <span
       // Thinking and working share a shape: switching between them doesn't restart the pulse.
       key={status === "thinking" ? "working" : status}
       role="img"
       aria-label={STATUS_LABEL[status]}
+      // The row says no more than "Ready" or "Done" in words, so the glyph does on hover.
+      title={STATUS_LABEL[status]}
       className={cn(
         "grid size-3.5 shrink-0 animate-fade-in place-items-center transition-colors",
-        tint === null && STATUS_TEXT[status],
+        STATUS_TEXT[status],
         className,
       )}
-      style={tint === null ? undefined : { color: tint }}
     >
       <Shape status={status} />
     </span>

@@ -2,7 +2,8 @@ import { memo } from "react";
 import { fadeIn } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import type { SidelineMarker } from "./markers";
-import { LINE_X, MarkerGlyph } from "./MarkerGlyph";
+import { LINE_X } from "./layout";
+import { MarkerGlyph } from "./MarkerGlyph";
 
 const ROW_H = 12;
 

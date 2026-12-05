@@ -5,23 +5,57 @@
 //! (untracked files included) without touching the branch or the user's index.
 
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use tokio::process::Command;
 
 use crate::protocol::ChangedFile;
 
+/// Long enough for a checkpoint of a large tree; a git that takes longer is
+/// stuck (a held lock, a hung credential helper) and is killed.
+const TIMEOUT: Duration = Duration::from_secs(120);
+/// A commit the user asked for runs their hooks, which may run a test suite.
+const HOOKS_TIMEOUT: Duration = Duration::from_secs(600);
+
 async fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    git_with_index(dir, args, None).await
+    run(dir, args, None, TIMEOUT).await
 }
 
 async fn git_with_index(dir: &Path, args: &[&str], index: Option<&Path>) -> Result<String> {
+    run(dir, args, index, TIMEOUT).await
+}
+
+/// Run git in its own process group, killed with everything it started
+/// (hooks, helpers) when it outlives `timeout` or the caller stops waiting.
+async fn run(dir: &Path, args: &[&str], index: Option<&Path>, timeout: Duration) -> Result<String> {
     let mut command = Command::new("git");
-    command.arg("-C").arg(dir).args(args);
+    command
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        // Nobody is there to answer a prompt.
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .kill_on_drop(true);
     if let Some(index) = index {
         command.env("GIT_INDEX_FILE", index);
     }
-    let output = command.output().await.context("failed to run git")?;
+    let child = command.spawn().context("failed to run git")?;
+    let group = GroupGuard(child.id());
+    let output = match tokio::time::timeout(timeout, child.wait_with_output()).await {
+        Ok(output) => output.context("failed to run git")?,
+        Err(_) => bail!(
+            "git {} timed out after {}s",
+            args.join(" "),
+            timeout.as_secs()
+        ),
+    };
+    group.disarm();
     if !output.status.success() {
         bail!(
             "git {}: {}",
@@ -32,6 +66,22 @@ async fn git_with_index(dir: &Path, args: &[&str], index: Option<&Path>) -> Resu
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+/// Kills a git process group unless disarmed once git has exited.
+/// `kill_on_drop` alone would reach git but not the hooks it started.
+struct GroupGuard(Option<u32>);
+
+impl GroupGuard {
+    fn disarm(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for GroupGuard {
+    fn drop(&mut self) {
+        crate::processes::signal_group(self.0, libc::SIGKILL);
+    }
+}
+
 pub async fn is_repo(dir: &Path) -> bool {
     git(dir, &["rev-parse", "--is-inside-work-tree"])
         .await
@@ -40,6 +90,22 @@ pub async fn is_repo(dir: &Path) -> bool {
 
 pub async fn head(dir: &Path) -> Result<String> {
     Ok(git(dir, &["rev-parse", "HEAD"]).await?.trim().to_owned())
+}
+
+/// The commit `rev` (a branch, tag or sha) points at.
+pub async fn rev_parse(dir: &Path, rev: &str) -> Result<String> {
+    let spec = format!("{rev}^{{commit}}");
+    Ok(git(dir, &["rev-parse", "--verify", "--quiet", &spec])
+        .await?
+        .trim()
+        .to_owned())
+}
+
+/// Move the branch checked out at `dir`, and its files, to `rev`. Only for
+/// a worktree with nothing of its own yet (a scheduled thread that hasn't started).
+pub async fn reset_hard(dir: &Path, rev: &str) -> Result<()> {
+    git(dir, &["reset", "--hard", "--quiet", rev]).await?;
+    Ok(())
 }
 
 /// The branch checked out at `dir`; `None` on a detached HEAD.
@@ -358,9 +424,21 @@ fn nul_separated(out: &str) -> Vec<String> {
         .collect()
 }
 
+/// Commit everything, running the user's commit hooks: a commit the user asked for.
 pub async fn commit_all(dir: &Path, message: &str) -> Result<String> {
     git(dir, &["add", "-A"]).await?;
-    git(dir, &["commit", "-m", message]).await?;
+    run(dir, &["commit", "-m", message], None, HOOKS_TIMEOUT).await?;
+    head(dir).await
+}
+
+/// Commit everything without the user's commit hooks: Muon's own commit of
+/// what an agent left at the end of a turn. Nobody is watching it: a hook
+/// that is slow, asks something or rewrites files would hold up the turn's end
+/// (or quietly leave the work uncommitted), and it only ever lands on the
+/// thread's `muon/` branch, where hooks run when the user commits or merges.
+pub async fn auto_commit_all(dir: &Path, message: &str) -> Result<String> {
+    git(dir, &["add", "-A"]).await?;
+    git(dir, &["commit", "--no-verify", "-m", message]).await?;
     head(dir).await
 }
 
@@ -571,5 +649,61 @@ mod tests {
         std::fs::write(p.join("untracked.txt"), "u\n").unwrap();
         merge(p, "feature").await.unwrap();
         assert!(p.join("b.txt").exists());
+    }
+
+    fn add_hook(repo: &Path, name: &str, script: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let hook = repo.join(".git").join("hooks").join(name);
+        std::fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[tokio::test]
+    async fn automatic_commits_skip_the_users_hooks() {
+        let repo = init_repo().await;
+        let p = repo.path();
+        add_hook(p, "pre-commit", "exit 1");
+        std::fs::write(p.join("b.txt"), "b\n").unwrap();
+        assert!(
+            commit_all(p, "by hand").await.is_err(),
+            "the user's commit runs hooks"
+        );
+        auto_commit_all(p, "muon: leftovers").await.unwrap();
+        assert!(is_clean(p).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_stuck_git_is_killed_with_its_hooks() {
+        let repo = init_repo().await;
+        let p = repo.path();
+        let pid_file = p.join("hook.pid");
+        add_hook(
+            p,
+            "pre-commit",
+            &format!("echo $$ > '{}'\nexec sleep 30", pid_file.display()),
+        );
+        std::fs::write(p.join("b.txt"), "b\n").unwrap();
+        git(p, &["add", "-A"]).await.unwrap();
+        let started = std::time::Instant::now();
+        let error = run(p, &["commit", "-m", "x"], None, Duration::from_secs(1))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("timed out"), "{error:#}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let pid: i32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let mut gone = false;
+        for _ in 0..100 {
+            // SAFETY: signal 0 only checks whether the process exists.
+            if unsafe { libc::kill(pid, 0) } != 0 {
+                gone = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(gone, "the hook git started was killed too");
     }
 }

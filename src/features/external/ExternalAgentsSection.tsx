@@ -1,17 +1,22 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
 import { useExtensions } from "@/features/extensions/store";
 import { browseContributions } from "@/features/extensions/view";
 import { api } from "@/lib/api";
-import type { ExternalAgentSummary, FileAccess } from "@/lib/protocol";
-import { cn } from "@/lib/utils";
+import type { AgentContact, ExternalAgentSummary, FileAccess } from "@/lib/protocol";
+import { useSettingsSection } from "@/features/preferences/host";
+import { cn, scrollBehavior } from "@/lib/utils";
 import { useWorkspace } from "@/store/workspace";
 import { AgentOrigin } from "./AgentOrigin";
 import { AgentSwitch } from "./AgentSwitch";
+import { CONTACT_CHOICES, CONTACT_LABEL, contactChoice, contactSummary } from "./agent-contact";
+import { ALL_FILES, allowsAllFiles, withAllFiles } from "./allow-all";
+import { AllowAllFilesDialog } from "./AllowAllFilesDialog";
 import { saveFilePolicy } from "./file-policy";
 import { ACCESS_LABEL, accessChoices, policySummary, withAccess, withoutGlob } from "./files";
 import { ParticipantAvatar } from "./ParticipantAvatar";
+import { saveContactPolicy } from "./save-contact";
 import { shareSummary } from "./share";
 import { reloadExternalAgents, useExternalAgents } from "./store";
 
@@ -59,9 +64,16 @@ interface AgentRowProps {
 }
 
 function AgentRow({ agent, projectId, projectName }: AgentRowProps) {
+  const { rowRef, highlighted } = useHighlight(agent.id);
   const auth = AUTH_LABEL[agent.auth];
   return (
-    <div className="flex items-start gap-3 border-b py-3 last:border-b-0">
+    <div
+      ref={rowRef}
+      className={cn(
+        "-mx-2 flex items-start gap-3 rounded-md border-b px-2 py-3 transition-colors duration-700 last:border-b-0",
+        highlighted && "bg-accent",
+      )}
+    >
       <ParticipantAvatar name={agent.name} icon={agent.icon} className={cn("mt-0.5 size-7", !agent.enabled && "opacity-50")} />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex items-center gap-2">
@@ -86,9 +98,15 @@ function AgentSettings({ agent, projectId, projectName }: AgentRowProps) {
     <>
       <p className="text-xs text-muted-foreground">{shareSummary(agent.share)}</p>
       {projectId && projectName ? (
-        <FileAccessControls agent={agent} projectId={projectId} projectName={projectName} />
+        <>
+          <FileAccessControls agent={agent} projectId={projectId} projectName={projectName} />
+          <ContactControl agent={agent} projectId={projectId} projectName={projectName} />
+        </>
       ) : (
-        <p className="text-xs text-muted-foreground">{policySummary(agent.files)}</p>
+        <>
+          <p className="text-xs text-muted-foreground">{policySummary(agent.files)}</p>
+          <p className="text-xs text-muted-foreground">{contactSummary(agent.agentInitiated)}</p>
+        </>
       )}
       {agent.takesToken && <TokenField agent={agent} />}
     </>
@@ -134,13 +152,18 @@ function TokenField({ agent }: { agent: ExternalAgentSummary }) {
 function FileAccessControls({ agent, projectId, projectName }: { agent: ExternalAgentSummary; projectId: string; projectName: string }) {
   const policy = agent.files;
   const save = (change: [FileAccess | null, string[]]) => void saveFilePolicy(projectId, agent.id, change);
+  const [confirmAll, setConfirmAll] = useState(false);
   return (
     <div className="flex flex-col gap-1 text-xs text-muted-foreground">
       <label className="flex items-center gap-2">
         Files in {projectName}
         <select
-          value={policy.access}
-          onChange={(e) => save(withAccess(policy, e.target.value as FileAccess))}
+          value={allowsAllFiles(policy) ? ALL_FILES_CHOICE : policy.access}
+          onChange={(e) => {
+            // "All files" asks first: it lets the agent read anything in the project without asking.
+            if (e.target.value === ALL_FILES_CHOICE) setConfirmAll(true);
+            else save(withAccess(policy, e.target.value as FileAccess));
+          }}
           className="h-7 rounded-md border bg-transparent px-1.5 text-xs text-foreground"
         >
           {accessChoices(policy).map((access) => (
@@ -148,8 +171,20 @@ function FileAccessControls({ agent, projectId, projectName }: { agent: External
               {ACCESS_LABEL[access]}
             </option>
           ))}
+          <option value={ALL_FILES_CHOICE}>All files</option>
         </select>
       </label>
+      <AllowAllFilesDialog
+        open={confirmAll}
+        agentName={agent.name}
+        host={hostOf(agent.url)}
+        projectName={projectName}
+        onCancel={() => setConfirmAll(false)}
+        onConfirm={() => {
+          setConfirmAll(false);
+          save(withAllFiles(policy));
+        }}
+      />
       {policy.access !== "never" &&
         policy.globs.map((glob) => (
           <div key={glob} className="flex items-center gap-2">
@@ -164,4 +199,52 @@ function FileAccessControls({ agent, projectId, projectName }: { agent: External
         ))}
     </div>
   );
+}
+
+/** Whether the thread's agent may ask it on its own in one project (docs/external-agents.md §9). */
+function ContactControl({ agent, projectId, projectName }: { agent: ExternalAgentSummary; projectId: string; projectName: string }) {
+  const policy = agent.agentInitiated;
+  return (
+    <label className="flex items-center gap-2 text-xs text-muted-foreground">
+      Agent can ask it in {projectName}
+      <select
+        value={policy.contact}
+        onChange={(e) => void saveContactPolicy(projectId, agent.id, contactChoice(policy, e.target.value as AgentContact))}
+        className="h-7 rounded-md border bg-transparent px-1.5 text-xs text-foreground"
+      >
+        {CONTACT_CHOICES.map((contact) => (
+          <option key={contact} value={contact}>
+            {CONTACT_LABEL[contact]}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+/** Scrolls this row into view and lights it briefly when Settings was opened for it. */
+function useHighlight(id: string) {
+  const rowRef = useRef<HTMLDivElement>(null);
+  const request = useSettingsSection((s) => (s.highlight?.id === id ? s.highlight.n : 0));
+  const [highlighted, setHighlighted] = useState(false);
+  useEffect(() => {
+    if (!request) return;
+    rowRef.current?.scrollIntoView({ block: "center", behavior: scrollBehavior() });
+    setHighlighted(true);
+    const timer = setTimeout(() => setHighlighted(false), 1600);
+    return () => clearTimeout(timer);
+  }, [request]);
+  return { rowRef, highlighted };
+}
+
+/** The select's value for "All files": allowed reads with `**`, not an access level of its own. */
+const ALL_FILES_CHOICE = `all:${ALL_FILES}`;
+
+/** The host part of an agent's URL, for the warning; the whole string when it doesn't parse. */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
 }

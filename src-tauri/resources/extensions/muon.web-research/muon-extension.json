@@ -2,12 +2,12 @@
   "$schema": "../../../../docs/schemas/muon-extension.schema.json",
   "manifestVersion": 1,
   "id": "muon.web-research",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "engines": {
     "muon": ">=0.1.0"
   },
   "displayName": "Web research",
-  "description": "Lets agents fetch and read web pages and docs, with a skill for when to look things up and how to cite them.",
+  "description": "Lets agents search the web and read pages through your model provider, with a skill for when to look things up and how to cite sources.",
   "icon": "lucide:globe",
   "categories": [
     "tools",
@@ -15,10 +15,11 @@
   ],
   "keywords": [
     "web",
+    "search",
     "fetch",
     "docs",
     "research",
-    "mcp"
+    "citations"
   ],
   "publisher": {
     "displayName": "Muon"
@@ -30,6 +31,20 @@
     "muon-samples.fetch"
   ],
   "contributes": {
+    "providerTools": [
+      {
+        "name": "webSearch",
+        "maxUses": "webResearch.maxUses",
+        "allowedDomains": "webResearch.allowedDomains",
+        "blockedDomains": "webResearch.blockedDomains"
+      },
+      {
+        "name": "webFetch",
+        "maxUses": "webResearch.maxUses",
+        "allowedDomains": "webResearch.allowedDomains",
+        "blockedDomains": "webResearch.blockedDomains"
+      }
+    ],
     "mcpServers": {
       "fetch": {
         "command": "uvx",
@@ -42,11 +57,37 @@
         "readOnlyTools": [
           "fetch"
         ],
-        "timeoutSeconds": 60
+        "timeoutSeconds": 60,
+        "unlessProviderTool": "webFetch"
       }
     },
     "skills": [
       "skills/web-research"
+    ],
+    "settings": [
+      {
+        "key": "webResearch.maxUses",
+        "title": "Searches per turn",
+        "description": "How many times an agent may search the web, and how many pages it may read, in one turn. Sent to providers that take a limit.",
+        "type": "integer",
+        "default": 5,
+        "min": 1,
+        "max": 50
+      },
+      {
+        "key": "webResearch.allowedDomains",
+        "title": "Only these sites",
+        "description": "Search and read only these sites, such as docs.rs. Empty allows any site.",
+        "type": "stringList",
+        "default": []
+      },
+      {
+        "key": "webResearch.blockedDomains",
+        "title": "Never these sites",
+        "description": "Leave these sites out of searches and reads. Ignored while the list above has sites.",
+        "type": "stringList",
+        "default": []
+      }
     ]
   }
 }

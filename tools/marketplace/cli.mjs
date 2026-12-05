@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The local marketplace's command line (README.md has the details).
 //
-//   node tools/marketplace/cli.mjs serve [--port 7338] [--host 127.0.0.1] [--data <dir>] [--rate-limit <per minute>] [--quiet]
+//   node tools/marketplace/cli.mjs serve [--port 7338] [--host 127.0.0.1] [--data <dir>] [--rate-limit <per minute>] [--rating-limit <per minute>] [--quiet]
 //   node tools/marketplace/cli.mjs publish <folder | file.tgz> [--url <base>] [--data <dir>]
 //   node tools/marketplace/cli.mjs unpublish <id>@<version> [--reason <text>] [--undo] [--url <base>] [--data <dir>]
 //   node tools/marketplace/cli.mjs list [--data <dir>]
@@ -16,11 +16,12 @@ import { DEFAULT_URL, publishArchive, setYanked } from "./lib/client.mjs";
 import { seedMarketplace } from "./lib/seed.mjs";
 import { dataDirFrom, readRecords } from "./lib/store.mjs";
 import { clientToken } from "./lib/token.mjs";
-import { DEFAULT_HOST, DEFAULT_PORT, DEFAULT_RATE_LIMIT, startMarketplace } from "./server.mjs";
+import { DEFAULT_HOST, DEFAULT_PORT, DEFAULT_RATE_LIMIT, DEFAULT_RATING_LIMIT, startMarketplace } from "./server.mjs";
 
 const USAGE = `usage: node tools/marketplace/cli.mjs <command>
 
-  serve [--port ${DEFAULT_PORT}] [--host ${DEFAULT_HOST}] [--data <dir>] [--rate-limit <per minute, 0 = off>] [--quiet]
+  serve [--port ${DEFAULT_PORT}] [--host ${DEFAULT_HOST}] [--data <dir>] [--rate-limit <per minute, 0 = off>]
+        [--rating-limit <ratings per minute, 0 = off>] [--quiet]
   publish <folder | file.tgz> [--url <base>] [--data <dir>]
   unpublish <id>@<version> [--reason <text>] [--undo] [--url <base>] [--data <dir>]
   list [--data <dir>]
@@ -34,6 +35,7 @@ const OPTIONS = {
   port: { type: "string", default: String(DEFAULT_PORT) },
   host: { type: "string", default: DEFAULT_HOST },
   "rate-limit": { type: "string", default: String(DEFAULT_RATE_LIMIT) },
+  "rating-limit": { type: "string", default: String(DEFAULT_RATING_LIMIT) },
   quiet: { type: "boolean", default: false },
   reason: { type: "string" },
   undo: { type: "boolean", default: false },
@@ -51,6 +53,7 @@ async function serve({ values }) {
       port: wholeNumber(values.port, "--port"),
       host: values.host,
       rateLimit: wholeNumber(values["rate-limit"], "--rate-limit"),
+      ratingLimit: wholeNumber(values["rating-limit"], "--rating-limit"),
       log: values.quiet ? () => {} : (line) => console.log(line),
     });
   } catch (error) {
@@ -108,7 +111,9 @@ function list({ values }) {
 async function seed({ values }) {
   const token = clientToken(dataDirFrom(values.data));
   const result = await seedMarketplace({ url: values.url, token, log: (line) => console.log(line) });
-  console.log(`seeded ${values.url}: ${result.published.length} published, ${result.existing.length} already there, ${result.skipped.length} skipped`);
+  console.log(
+    `seeded ${values.url}: ${result.published.length} published, ${result.existing.length} already there, ${result.skipped.length} skipped, sample ratings for ${result.rated.length}`,
+  );
 }
 
 function wholeNumber(text, flag) {

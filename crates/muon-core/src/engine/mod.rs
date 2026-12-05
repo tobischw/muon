@@ -24,15 +24,21 @@ mod external;
 mod marketplace;
 mod mcp;
 mod new_project;
+mod notes;
 mod processes;
 mod project_context;
 mod provider_limits;
+mod provider_tools;
 mod providers;
 mod recovery;
 mod routing;
 mod runner;
 mod runtimes;
+mod schedule;
+mod scout;
 mod settings;
+mod short_answer;
+mod step_stream;
 mod tasks;
 mod titles;
 mod widgets;
@@ -60,7 +66,7 @@ use crate::prompt::{self, PromptInputs, Role};
 use crate::protocol::{
     AgentEvent, AgentId, AgentInfo, AgentKind, AgentOptions, AgentStatus, AttachmentUpload,
     Envelope, ForkOrigin, MessageMode, Millis, PermissionDecision, Project, ProjectId,
-    QuestionAnswer, now_ms,
+    QuestionAnswer, Snapshot, now_ms,
 };
 use crate::provider::Registry;
 use crate::skills::Skill;
@@ -78,7 +84,7 @@ pub(crate) struct Inner {
     processes: Processes,
     broker: PermissionBroker,
     /// Notes waiting for an agent's next step, e.g. that the user talked to one of its subagents.
-    notes: Mutex<HashMap<AgentId, Vec<String>>>,
+    notes: notes::Notes,
     /// Questions agents asked with `ask_user`; `None` answers mean the user skipped.
     questions: Pending<Option<Vec<QuestionAnswer>>>,
     /// Widgets agents showed with `show_widget`, and those waiting for a submit.
@@ -112,6 +118,8 @@ pub(crate) struct Inner {
     external: external::ExternalRuntime,
     /// Programs Muon downloads for extensions that need them (uv).
     runtimes: runtimes::RuntimeState,
+    /// Scheduled threads waiting to start, and agents' proposals for them.
+    schedules: schedule::Scheduler,
 }
 
 /// A new thread's first message, and who it goes to when it mentions
@@ -138,6 +146,84 @@ struct Workspace {
     cwd: PathBuf,
     branch: Option<String>,
     base_sha: Option<String>,
+    /// Why it works in the project folder rather than a worktree of its own, if it does.
+    in_place: Option<InPlace>,
+}
+
+/// Why a thread works in the project folder itself: no branch, checkpoints or forks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InPlace {
+    NotGit,
+    NoCommits,
+    WorktreesOff,
+}
+
+impl InPlace {
+    /// What the thread says about it when it starts, with the way out.
+    fn notice(self) -> &'static str {
+        match self {
+            Self::NotGit => "Not a git repository: no branches, checkpoints or forks.",
+            Self::NoCommits => {
+                "No commits yet, so this thread works in the project folder without checkpoints \
+                 or forks. Make a first commit to enable them."
+            }
+            Self::WorktreesOff => "Worktrees are off in Settings.",
+        }
+    }
+}
+
+/// A new thread: its project, first message and how it runs. See [`Engine::create_thread`].
+pub struct NewThread {
+    pub project_id: ProjectId,
+    pub prompt: String,
+    pub options: AgentOptions,
+    /// Files attached to the first message.
+    pub attachments: Vec<AttachmentUpload>,
+    /// External agents the first message mentions that the user agreed to
+    /// share the thread with (docs/external-agents.md §3).
+    pub share_with: Vec<String>,
+    /// A file the conversation is about: the thread is named after it and
+    /// its first message names it.
+    pub focus_file: Option<String>,
+}
+
+impl NewThread {
+    pub fn new(project_id: &str, prompt: &str, options: AgentOptions) -> Self {
+        Self {
+            project_id: project_id.to_owned(),
+            prompt: prompt.to_owned(),
+            options,
+            attachments: Vec::new(),
+            share_with: Vec::new(),
+            focus_file: None,
+        }
+    }
+}
+
+/// A message from the user to an agent. See [`Engine::send_message`].
+pub struct NewMessage {
+    pub text: String,
+    /// What happens while the agent works: delivered at its next step, or after this turn.
+    pub mode: MessageMode,
+    /// Files attached to it; threads only.
+    pub attachments: Vec<AttachmentUpload>,
+    /// External agents it mentions that the user just agreed to share the
+    /// thread with (docs/external-agents.md §4).
+    pub share_with: Vec<String>,
+    /// A file that's the subject of the thread's conversation from here on.
+    pub focus_file: Option<String>,
+}
+
+impl NewMessage {
+    pub fn new(text: &str, mode: MessageMode) -> Self {
+        Self {
+            text: text.to_owned(),
+            mode,
+            attachments: Vec::new(),
+            share_with: Vec::new(),
+            focus_file: None,
+        }
+    }
 }
 
 impl Inner {
@@ -154,9 +240,6 @@ impl Inner {
             .ok_or_else(|| anyhow!("No agent {id}"))
     }
 
-    /// The thread an agent belongs to; code queries always work on the thread's
-    /// worktree. Finished subagents are no longer registered, so they are
-    /// resolved through their `Spawned` event.
     /// How many subagent levels `agent` is below its thread (0 for a thread).
     fn subagent_depth(&self, agent: &Agent) -> usize {
         if agent.info.kind != AgentKind::Subagent {
@@ -180,6 +263,9 @@ impl Inner {
         depth
     }
 
+    /// The thread an agent belongs to; code queries always work on the thread's
+    /// worktree. Finished subagents are no longer registered, so they are
+    /// resolved through their `Spawned` event.
     fn thread_of(&self, id: &str) -> Result<Arc<Agent>> {
         let root = match self.agent(id) {
             Ok(agent) => agent.info.root_id.clone(),
@@ -270,8 +356,15 @@ impl Inner {
         self.register(agent.clone());
 
         let (inner, worker) = (Arc::clone(self), Arc::clone(&agent));
-        tokio::spawn(async move {
-            while let Some(inbound) = messages.recv().await {
+        let task = tokio::spawn(async move {
+            // Ends when the thread is deleted, letting go of it and its conversation.
+            loop {
+                let next = tokio::select! {
+                    biased;
+                    () = worker.until_retired() => None,
+                    inbound = messages.recv() => inbound,
+                };
+                let Some(inbound) = next else { break };
                 if let Some(id) = inbound.message_id {
                     if !worker.deliver_queued(&id) {
                         continue; // Withdrawn by the user.
@@ -281,9 +374,14 @@ impl Inner {
                         AgentEvent::MessageDelivered { message_id: id },
                     );
                 }
-                runner::run_thread_turn(&inner, &worker, inbound.message).await;
+                if inbound.retry {
+                    runner::retry_thread_turn(&inner, &worker).await;
+                } else {
+                    runner::run_thread_turn(&inner, &worker, inbound.message).await;
+                }
             }
         });
+        agent.set_worker(task);
         agent
     }
 
@@ -333,6 +431,7 @@ impl Inner {
                 extensions.writing_style().unwrap_or_default()
             },
             extension_instructions: &extension_instructions,
+            efficient_reads: prefs.bool(keys::EFFICIENT_READS),
         });
         (prompt, skills)
     }
@@ -413,20 +512,11 @@ impl Inner {
 
     /// Leave a note an agent reads at its next step (see `take_notes`).
     fn leave_note(&self, agent: &AgentId, note: String) {
-        self.notes
-            .lock()
-            .expect("notes lock")
-            .entry(agent.clone())
-            .or_default()
-            .push(note);
+        self.notes.leave(&self.emitter, agent, note);
     }
 
-    fn take_notes(&self, agent: &AgentId) -> Vec<String> {
-        self.notes
-            .lock()
-            .expect("notes lock")
-            .remove(agent)
-            .unwrap_or_default()
+    fn take_notes(&self, agent: &Agent) -> Vec<String> {
+        self.notes.take(&self.emitter, agent)
     }
 
     /// What the user sent to `thread`, with the files they attached saved into its artifacts.
@@ -477,21 +567,7 @@ impl Inner {
             &parent.info.project_id,
             &parent.info.root_id,
         );
-        let info = AgentInfo {
-            id: new_id("a"),
-            parent_id: Some(parent.info.id.clone()),
-            root_id: parent.info.root_id.clone(),
-            project_id: parent.info.project_id.clone(),
-            kind: AgentKind::Subagent,
-            title: title.to_owned(),
-            color: self.next_color(),
-            options,
-            cwd: parent.info.cwd.clone(),
-            branch: parent.info.branch.clone(),
-            forked_from: None,
-            created_at: now_ms(),
-            updates_context: false,
-        };
+        let info = self.subagent_info(parent, title, options);
         let agent = Arc::new(Agent::new(
             info.clone(),
             system_prompt,
@@ -505,8 +581,28 @@ impl Inner {
         agent
     }
 
+    /// Who a new subagent of `parent` is: in its tree, worktree and branch.
+    fn subagent_info(&self, parent: &Agent, title: &str, options: AgentOptions) -> AgentInfo {
+        AgentInfo {
+            id: new_id("a"),
+            parent_id: Some(parent.info.id.clone()),
+            root_id: parent.info.root_id.clone(),
+            project_id: parent.info.project_id.clone(),
+            kind: AgentKind::Subagent,
+            title: title.to_owned(),
+            color: self.next_color(),
+            options,
+            cwd: parent.info.cwd.clone(),
+            branch: parent.info.branch.clone(),
+            forked_from: None,
+            created_at: now_ms(),
+            updates_context: false,
+        }
+    }
+
     /// A worktree on a fresh branch for a new thread, or the project folder
-    /// itself when the project isn't a git repository with commits.
+    /// itself (saying why) when the project isn't a git repository with
+    /// commits or worktrees are off.
     async fn prepare_workspace(
         &self,
         project: &Project,
@@ -514,19 +610,23 @@ impl Inner {
         id: &str,
         from: Option<&str>,
     ) -> Result<Workspace> {
-        let in_place = Workspace {
+        let in_place = |reason| Workspace {
             cwd: PathBuf::from(&project.path),
             branch: None,
             base_sha: None,
+            in_place: Some(reason),
         };
-        if !project.is_git || !self.prefs().bool(keys::USE_WORKTREES) {
-            return Ok(in_place);
+        if !self.refresh_is_git(project).await {
+            return Ok(in_place(InPlace::NotGit));
+        }
+        if !self.prefs().bool(keys::USE_WORKTREES) {
+            return Ok(in_place(InPlace::WorktreesOff));
         }
         let base = match from {
             Some(sha) => sha.to_owned(),
             None => match git::head(Path::new(&project.path)).await {
                 Ok(head) => head,
-                Err(_) => return Ok(in_place),
+                Err(_) => return Ok(in_place(InPlace::NoCommits)),
             },
         };
         let suffix = id_suffix(id);
@@ -546,7 +646,26 @@ impl Inner {
             cwd,
             branch: Some(branch),
             base_sha: Some(base),
+            in_place: None,
         })
+    }
+
+    /// Whether the project is a git repository now: a folder can become one
+    /// (or stop being one) after it was added. A change is saved.
+    async fn refresh_is_git(&self, project: &Project) -> bool {
+        let is_git = git::is_repo(Path::new(&project.path)).await;
+        if is_git != project.is_git {
+            let mut projects = self.projects.lock().expect("projects lock");
+            let mut changed = projects.clone();
+            if let Some(stored) = changed.iter_mut().find(|p| p.id == project.id) {
+                stored.is_git = is_git;
+                match self.store.save_projects(&changed) {
+                    Ok(()) => *projects = changed,
+                    Err(e) => tracing::warn!("couldn't save the projects: {e:#}"),
+                }
+            }
+        }
+        is_git
     }
 
     /// Hand a user message to a thread: a new turn when it's idle, otherwise
@@ -617,6 +736,9 @@ impl Engine {
             .collect();
 
         let (mcp_events, mcp_receiver) = mpsc::unbounded_channel();
+        let notes = notes::Notes::from_history(&history);
+        let schedules = schedule::Scheduler::default();
+        let sink = schedules.watch(sink);
         let emitter = Arc::new(Emitter::new(history, store.clone(), sink));
         let inner = Arc::new(Inner {
             processes: Processes::new(Arc::new(processes::Reporter(emitter.clone()))),
@@ -625,7 +747,7 @@ impl Engine {
             questions: Pending::new("question"),
             widgets: Default::default(),
             tasks: Default::default(),
-            notes: Mutex::new(HashMap::new()),
+            notes,
             providers: RwLock::new(Arc::new(providers)),
             provider_limits: Default::default(),
             extensions: extensions::ExtensionRuntime::new(registry),
@@ -643,6 +765,7 @@ impl Engine {
             hooks: hook_points::HookState::new(),
             external: Default::default(),
             runtimes: runtimes::RuntimeState::new(store.runtimes_dir()),
+            schedules,
             store,
         });
         inner.hooks.bind(&inner);
@@ -655,6 +778,7 @@ impl Engine {
             }
         }
         archive::start_sweeper(Arc::downgrade(&inner));
+        schedule::start(Arc::downgrade(&inner));
         context_refresh::start_drift_watch(Arc::downgrade(&inner));
         inner.watch_dev_folders();
         // Tests never reach the network.
@@ -676,6 +800,7 @@ impl Engine {
 
     /// Flush buffered log writes and stop MCP servers. Call before exiting.
     pub fn shutdown(&self) {
+        self.inner.schedules.stop();
         // Before flushing, so the processes' final records reach the log.
         self.inner.processes.shutdown();
         self.inner.store.flush();
@@ -686,6 +811,11 @@ impl Engine {
 
     pub fn snapshot(&self) -> Vec<Envelope> {
         self.inner.emitter.snapshot()
+    }
+
+    /// What the UI starts from: the history plus the last `seq` it covers.
+    pub fn snapshot_for_ui(&self) -> Snapshot {
+        self.inner.emitter.snapshot_for_ui()
     }
 
     // ---- Projects ---------------------------------------------------------
@@ -751,95 +881,36 @@ impl Engine {
     // ---- Agents -----------------------------------------------------------
 
     /// Start a thread in its own worktree and send it the first message.
-    pub async fn create_thread(
-        &self,
-        project_id: &str,
-        prompt: &str,
-        options: AgentOptions,
-    ) -> Result<AgentId> {
-        self.create_thread_with_attachments(project_id, prompt, &[], options)
-            .await
-    }
-
-    /// [`Self::create_thread`], with files attached to the first message.
-    pub async fn create_thread_with_attachments(
-        &self,
-        project_id: &str,
-        prompt: &str,
-        attachments: &[AttachmentUpload],
-        options: AgentOptions,
-    ) -> Result<AgentId> {
-        self.create_thread_sharing(project_id, prompt, attachments, options, &[])
-            .await
-    }
-
-    /// [`Self::create_thread_with_attachments`], where the first message may
-    /// mention external agents: `share_with` names those the user agreed to
-    /// share the thread with (docs/external-agents.md §3).
-    pub async fn create_thread_sharing(
-        &self,
-        project_id: &str,
-        prompt: &str,
-        attachments: &[AttachmentUpload],
-        options: AgentOptions,
-        share_with: &[String],
-    ) -> Result<AgentId> {
-        self.create_thread_inner(project_id, prompt, attachments, options, share_with, None)
-            .await
-    }
-
-    /// [`Self::create_thread_sharing`] for a conversation about one file:
-    /// the thread is named after it and its first message names it.
-    pub async fn create_thread_about(
-        &self,
-        project_id: &str,
-        path: &str,
-        prompt: &str,
-        attachments: &[AttachmentUpload],
-        options: AgentOptions,
-        share_with: &[String],
-    ) -> Result<AgentId> {
-        self.create_thread_inner(
+    pub async fn create_thread(&self, new: NewThread) -> Result<AgentId> {
+        let NewThread {
             project_id,
             prompt,
-            attachments,
             options,
+            attachments,
             share_with,
-            Some(path),
-        )
-        .await
-    }
-
-    async fn create_thread_inner(
-        &self,
-        project_id: &str,
-        prompt: &str,
-        attachments: &[AttachmentUpload],
-        options: AgentOptions,
-        share_with: &[String],
-        focus: Option<&str>,
-    ) -> Result<AgentId> {
-        let project = self.inner.project(project_id)?;
+            focus_file,
+        } = new;
+        let project = self.inner.project(&project_id)?;
         let routing = self.inner.plan_mentions(
             Some(&project.id),
             None,
-            prompt,
+            &prompt,
             !attachments.is_empty(),
-            share_with,
+            &share_with,
         )?;
         let id = new_id("t");
         // Saved before the thread exists, so a file that can't be read stops it from starting.
-        let mut message = self.inner.user_message(&id, prompt, attachments)?;
-        let title = match (focus, attachments.first()) {
+        let mut message = self.inner.user_message(&id, &prompt, &attachments)?;
+        let title = match (&focus_file, attachments.first()) {
             (Some(path), _) => focus::file_title(path),
             (None, Some(file)) if prompt.trim().is_empty() => title_from(&file.name),
-            _ => title_from(prompt),
+            _ => title_from(&prompt),
         };
         let workspace = self
             .inner
             .prepare_workspace(&project, &title, &id, None)
             .await?;
-        if let Some(path) = focus {
+        if let Some(path) = &focus_file {
             let roots = Roots {
                 cwd: workspace.cwd.clone(),
                 artifacts: self.inner.store.artifacts_dir(&id),
@@ -848,11 +919,10 @@ impl Engine {
             self.inner
                 .focus_message(&id, &roots, has_base, path, &mut message)?;
         }
-        let focus = focus.map(str::to_owned);
         let first = FirstMessage {
             message,
             routing,
-            focus,
+            focus: focus_file,
         };
         // Commits made outside Muon may call for a context update.
         self.inner.check_context_drift_soon(&project.id);
@@ -898,6 +968,10 @@ impl Engine {
         };
         let agent = self.inner.start_thread(info.clone(), conversation);
         agent.emit(&self.inner.emitter, AgentEvent::Spawned { agent: info });
+        if let Some(reason) = workspace.in_place {
+            let message = reason.notice().to_owned();
+            agent.emit(&self.inner.emitter, AgentEvent::Notice { message });
+        }
         self.inner.save(&agent).await;
         match &focus {
             Some(path) => self.inner.announce_focus(&agent, path),
@@ -912,84 +986,40 @@ impl Engine {
         Ok(id)
     }
 
-    /// Queue a message for a thread. It runs as soon as the current turn ends.
     /// Send a message. A thread that's working gets it at its next step
     /// (`Steer`) or as a new turn after this one (`Queue`); an idle thread
-    /// starts a turn right away. A subagent that isn't running gets it as a
-    /// direct chat (see `direct_chat`).
-    pub fn send_message(&self, agent_id: &str, text: &str, mode: MessageMode) -> Result<()> {
-        self.send_message_with_attachments(agent_id, text, &[], mode)
-    }
-
-    /// [`Self::send_message`], with files attached. They're saved with the
-    /// thread's artifacts as soon as they arrive, even if delivered later.
-    pub fn send_message_with_attachments(
-        &self,
-        agent_id: &str,
-        text: &str,
-        attachments: &[AttachmentUpload],
-        mode: MessageMode,
-    ) -> Result<()> {
-        self.send_message_sharing(agent_id, text, attachments, mode, &[])
-    }
-
-    /// [`Self::send_message_with_attachments`]. A message that mentions
-    /// external agents goes to them (docs/external-agents.md §4);
-    /// `share_with` names those the user just agreed to share the thread with.
-    pub fn send_message_sharing(
-        &self,
-        agent_id: &str,
-        text: &str,
-        attachments: &[AttachmentUpload],
-        mode: MessageMode,
-        share_with: &[String],
-    ) -> Result<()> {
-        self.send_message_inner(agent_id, text, attachments, mode, share_with, None)
-    }
-
-    /// [`Self::send_message_sharing`] that makes `path` the subject of the
-    /// thread's conversation from here on.
-    pub fn send_message_about(
-        &self,
-        agent_id: &str,
-        path: &str,
-        text: &str,
-        attachments: &[AttachmentUpload],
-        mode: MessageMode,
-        share_with: &[String],
-    ) -> Result<()> {
-        self.send_message_inner(agent_id, text, attachments, mode, share_with, Some(path))
-    }
-
-    fn send_message_inner(
-        &self,
-        agent_id: &str,
-        text: &str,
-        attachments: &[AttachmentUpload],
-        mode: MessageMode,
-        share_with: &[String],
-        focus: Option<&str>,
-    ) -> Result<()> {
+    /// starts a turn right away. Attached files are saved with the thread's
+    /// artifacts as soon as they arrive, even if delivered later. A message
+    /// that mentions external agents goes to them (docs/external-agents.md §4).
+    /// A subagent that isn't running gets it as a direct chat (see `direct_chat`).
+    pub fn send_message(&self, agent_id: &str, new: NewMessage) -> Result<()> {
+        let NewMessage {
+            text,
+            mode,
+            attachments,
+            share_with,
+            focus_file,
+        } = new;
         let agent = match self.inner.agent(agent_id) {
             Ok(agent) if agent.inbox().is_some() => agent,
             Ok(_) => bail!("This subagent is working. Message it once it has finished."),
             // Not running: a finished, stopped or interrupted subagent.
             Err(_) if attachments.is_empty() => {
-                return self.inner.chat_with_subagent(agent_id, text);
+                return self.inner.chat_with_subagent(agent_id, &text);
             }
             Err(_) => bail!("Files can only be attached to messages to threads"),
         };
         let routing = self.inner.plan_mentions(
             Some(&agent.info.project_id),
             Some(&agent.info.id),
-            text,
+            &text,
             !attachments.is_empty(),
-            share_with,
+            &share_with,
         )?;
         let mut message = self
             .inner
-            .user_message(&agent.info.root_id, text, attachments)?;
-        if let Some(path) = focus {
+            .user_message(&agent.info.root_id, &text, &attachments)?;
+        if let Some(path) = &focus_file {
             if agent.info.id != agent.info.root_id {
                 bail!("Only threads can be asked about a file");
             }
@@ -1003,6 +1033,26 @@ impl Engine {
             Some(routing) => self.inner.dispatch_mentions(&agent, routing, message),
             None => self.inner.deliver(&agent, message, mode),
         }
+    }
+
+    /// Run a thread's last step again after it failed (e.g. the network was
+    /// down too long), without the user retyping anything.
+    pub async fn retry_turn(&self, agent_id: &str) -> Result<()> {
+        let agent = self.inner.agent(agent_id)?;
+        if agent.inbox().is_none() {
+            bail!("Only threads can be retried");
+        }
+        let unanswered = agent
+            .conversation
+            .lock()
+            .await
+            .messages
+            .last()
+            .is_some_and(|m| m["role"] == "user");
+        if agent.is_busy() || !unanswered {
+            bail!("There's no failed step to retry");
+        }
+        agent.queue_retry()
     }
 
     /// Withdraw a message sent while the agent was working, before it's delivered.
@@ -1091,6 +1141,8 @@ impl Engine {
                 // It shows under the thread it came from, not in a folder.
                 folder_id: None,
                 folder_locked: false,
+                // A fork starts right away, whatever its source waited for.
+                schedule: None,
             };
             (forked, c.checkpoints.get(&turn).cloned())
         };

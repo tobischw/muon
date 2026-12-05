@@ -5,14 +5,15 @@ import { useEffect } from "react";
  * in text fields and on selected text, where its Copy and Paste are what people want.
  * Our menus (ContextMenuFor) have already prevented the default by the time this runs.
  *
- * ⌥-right-click is the way through: it skips the app's menus and shows the webview's,
- * with Inspect Element. (View → Web Inspector, ⌥⌘I, opens the inspector directly.)
+ * In development, ⌥-right-click is the way through: it skips the app's menus and shows the
+ * webview's, with Inspect Element. (View → Web Inspector, ⌥⌘I, opens the inspector directly.)
+ * Release builds have no inspector, so there it's an ordinary right-click.
  */
 export function useNativeMenuGuard() {
   useEffect(() => {
     // Capture on window runs before React sees the event, so no app menu opens.
     const onCapture = (e: MouseEvent) => {
-      if (e.altKey) e.stopPropagation();
+      if (import.meta.env.DEV && e.altKey) e.stopPropagation();
     };
     const onContextMenu = (e: MouseEvent) => {
       if (!e.defaultPrevented && !isEditable(e.target) && !isSelected(e.target)) e.preventDefault();

@@ -5,6 +5,7 @@ import type { ProviderSummary } from "@/lib/protocol";
 import { useWorkspace } from "@/store/workspace";
 import { ProviderChoice } from "./ProviderChoice";
 import { StepLayout } from "./StepLayout";
+import { initialChoice } from "./steps";
 
 interface KeyStepProps {
   /** The draft default model. */
@@ -52,11 +53,4 @@ export function KeyStep({ model, onNext }: KeyStepProps) {
       {error && <p className="selectable text-sm break-words text-destructive">{error}</p>}
     </StepLayout>
   );
-}
-
-/** The default model's provider if it's ready, else one with a key from the environment, else the default model's. */
-function initialChoice(providers: ProviderSummary[], modelProvider: string): ProviderSummary | undefined {
-  const current = providers.find((p) => p.id === modelProvider);
-  if (current && isUsable(current)) return current;
-  return providers.find(isUsable) ?? current ?? providers[0];
 }

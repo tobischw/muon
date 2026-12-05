@@ -4,24 +4,30 @@
 <script type="module" src="../../_sdk/ui.js"></script>
 <script type="module" src="panel.js"></script>
 <style>
-  body { padding: 16px; overflow-y: auto; height: 100vh; }
-  .totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-  .total { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
-  td.cost, th.cost { text-align: right; }
-  .thread { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  body { padding: 12px; overflow-y: auto; height: 100vh; }
+  /* One strip of totals, ruled apart, instead of three heavy tiles. */
+  .totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--border); border-radius: 8px; }
+  .totals > div { padding: 8px 10px; min-width: 0; }
+  .totals > div + div { border-left: 1px solid var(--border); }
+  .total { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+  .threads { display: flex; flex-direction: column; }
+  .thread { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px; row-gap: 2px; align-items: center; padding: 8px 2px; }
+  .thread + .thread { border-top: 1px solid var(--border); }
+  .thread .models { grid-column: 2 / 4; }
+  /* Share of this project's spend, as a hairline. */
+  .bar { grid-column: 2 / 4; height: 2px; border-radius: 1px; background: var(--muted); overflow: hidden; }
+  .bar > span { display: block; height: 100%; background: var(--muted-foreground); }
 </style>
-<main class="m-stack m-gap-4">
+<main class="m-stack m-gap-3">
   <section class="totals">
-    <div class="m-card m-p-3"><div class="m-muted m-text-xs">Today</div><div id="today" class="total m-tabular">–</div></div>
-    <div class="m-card m-p-3"><div class="m-muted m-text-xs">Last 7 days</div><div id="week" class="total m-tabular">–</div></div>
-    <div class="m-card m-p-3"><div class="m-muted m-text-xs">All time</div><div id="all" class="total m-tabular">–</div></div>
+    <div><div class="m-muted m-text-xs">Today</div><div id="today" class="total m-tabular">–</div></div>
+    <div><div class="m-muted m-text-xs">7 days</div><div id="week" class="total m-tabular">–</div></div>
+    <div><div class="m-muted m-text-xs">All time</div><div id="all" class="total m-tabular">–</div></div>
   </section>
-  <p id="budget" class="m-muted m-text-sm"></p>
+  <p id="budget" class="m-muted m-text-xs"></p>
   <div id="empty" class="m-empty" hidden><div class="m-empty-title">No agents in this project yet</div></div>
-  <div class="m-table-frame" id="table-frame">
-    <table class="m-table">
-      <thead><tr><th>Thread</th><th>Models</th><th class="cost">Cost</th></tr></thead>
-      <tbody id="rows"></tbody>
-    </table>
-  </div>
+  <section id="list" class="m-stack m-gap-1">
+    <h2 class="m-muted m-text-xs">By thread</h2>
+    <div id="rows" class="threads"></div>
+  </section>
 </main>

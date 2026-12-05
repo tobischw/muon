@@ -9,17 +9,18 @@ import {
 
 interface FilterMenuProps {
   label: string;
-  /** null is "All". */
+  /** null is the first choice, "All" unless `allLabel` says otherwise. */
   value: string | null;
-  options: { value: string; label: string }[];
+  options: readonly { value: string; label: string }[];
+  allLabel?: string;
   onChange: (value: string | null) => void;
 }
 
 const ALL = "\0all";
 
 /** A small "Category: All ▾" picker. */
-export function FilterMenu({ label, value, options, onChange }: FilterMenuProps) {
-  const current = options.find((o) => o.value === value)?.label ?? "All";
+export function FilterMenu({ label, value, options, allLabel = "All", onChange }: FilterMenuProps) {
+  const current = options.find((o) => o.value === value)?.label ?? allLabel;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger className="flex h-7 min-w-0 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground">
@@ -30,7 +31,7 @@ export function FilterMenu({ label, value, options, onChange }: FilterMenuProps)
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="min-w-40">
         <DropdownMenuRadioGroup value={value ?? ALL} onValueChange={(next) => onChange(next === ALL ? null : next)}>
-          <DropdownMenuRadioItem value={ALL}>All</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value={ALL}>{allLabel}</DropdownMenuRadioItem>
           {options.map((o) => (
             <DropdownMenuRadioItem key={o.value} value={o.value}>
               {o.label}

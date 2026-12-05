@@ -2,6 +2,7 @@
 // Lives outside the page so ⌘K, Settings and the providers list can open it at something.
 import { create } from "zustand";
 import { useTabs } from "@/features/workspace/tabs-store";
+import type { MarketplaceSort } from "@/lib/protocol";
 import type { ContributionKind } from "./contributes";
 
 export type ExtensionsList = "installed" | "marketplace" | "updates";
@@ -20,6 +21,8 @@ interface ExtensionsViewStore {
   contributes: string | null;
   /** Marketplace source filter; null for all enabled sources. */
   source: string | null;
+  /** The Marketplace list's order. */
+  sort: MarketplaceSort;
   selected: ExtensionSelection | null;
   /** Bumped to move focus to the search field. */
   searchRequest: number;
@@ -32,6 +35,7 @@ export const useExtensionsView = create<ExtensionsViewStore>(() => ({
   category: null,
   contributes: null,
   source: null,
+  sort: "relevance",
   selected: null,
   searchRequest: 0,
   sourcesOpen: false,

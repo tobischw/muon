@@ -8,7 +8,7 @@
 //! providers' state) is dropped, so a thread can switch models at any point.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value, json};
 
@@ -34,6 +34,46 @@ pub(super) fn is_client_compaction(block: &Value) -> bool {
 /// What a model is shown in place of everything a summary replaced.
 pub(super) fn summary_text(summary: &str) -> String {
     format!("Summary of the conversation so far:\n\n{summary}")
+}
+
+/// Muon's record that old tool outputs are cleared from what the model
+/// sees (`engine/compaction`), for models without server-side context
+/// editing. The outputs stay in the history; translators send a short stub
+/// in their place. Appended to the not-yet-sent user message, so requests
+/// before it keep their prefix.
+pub(crate) const CLEARED_BLOCK: &str = "muon_cleared_outputs";
+
+pub(crate) fn cleared_outputs(tool_use_ids: &[String]) -> Value {
+    json!({ "type": CLEARED_BLOCK, "tool_use_ids": tool_use_ids })
+}
+
+/// Every tool call whose output was cleared.
+pub(crate) fn cleared_ids(messages: &[Value]) -> HashSet<&str> {
+    messages
+        .iter()
+        .filter_map(|m| m["content"].as_array())
+        .flatten()
+        .filter(|b| b["type"] == CLEARED_BLOCK)
+        .filter_map(|b| b["tool_use_ids"].as_array())
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+/// What a cleared output is replaced with. Depends only on the call, so
+/// every request sends the same text.
+pub(crate) fn cleared_stub(name: &str, input: &Value) -> String {
+    const SHOWN_CHARS: usize = 120;
+    let what = ["path", "command", "pattern", "query", "url", "description"]
+        .iter()
+        .find_map(|key| input[*key].as_str())
+        .map(|text| {
+            let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let short: String = line.chars().take(SHOWN_CHARS).collect();
+            format!(" {short}")
+        })
+        .unwrap_or_default();
+    format!("[Output cleared to save context: {name}{what}. Run it again if it's needed.]")
 }
 
 fn has_compaction(message: &Value) -> bool {
@@ -158,10 +198,19 @@ pub(super) fn conversation<'a>(
         .filter(|b| b["type"] == "tool_use")
         .filter_map(|b| Some((b["id"].as_str()?, b["name"].as_str()?)))
         .collect();
+    let tool_inputs: HashMap<&str, &Value> = messages
+        .iter()
+        .filter_map(|m| m["content"].as_array())
+        .flatten()
+        .filter(|b| b["type"] == "tool_use")
+        .filter_map(|b| Some((b["id"].as_str()?, &b["input"])))
+        .collect();
     let reader = Reader {
         provider_id,
         model,
         tool_names,
+        tool_inputs,
+        cleared: cleared_ids(messages),
     };
 
     let compacted = messages.iter().rposition(has_compaction);
@@ -211,6 +260,9 @@ struct Reader<'m, 'a> {
     provider_id: &'m str,
     model: &'m ModelDef,
     tool_names: HashMap<&'a str, &'a str>,
+    tool_inputs: HashMap<&'a str, &'a Value>,
+    /// Calls whose output is sent as a stub.
+    cleared: HashSet<&'a str>,
 }
 
 impl<'a> Reader<'_, 'a> {
@@ -227,6 +279,17 @@ impl<'a> Reader<'_, 'a> {
             }),
             "tool_result" => {
                 let id = str_of("tool_use_id");
+                let name = self.tool_names.get(id).copied().unwrap_or_default();
+                if self.cleared.contains(id) {
+                    let input = self.tool_inputs.get(id).copied().unwrap_or(&Value::Null);
+                    let stub = cleared_stub(name, input);
+                    return Some(Block::ToolResult {
+                        id,
+                        name,
+                        content: vec![Block::Text(Cow::Owned(stub))],
+                        is_error: block["is_error"] == true,
+                    });
+                }
                 let content = match &block["content"] {
                     Value::String(text) => vec![Block::Text(Cow::Borrowed(text))],
                     Value::Array(parts) => parts.iter().filter_map(|p| self.block(p)).collect(),
@@ -234,7 +297,7 @@ impl<'a> Reader<'_, 'a> {
                 };
                 Some(Block::ToolResult {
                     id,
-                    name: self.tool_names.get(id).copied().unwrap_or_default(),
+                    name,
                     content,
                     is_error: block["is_error"] == true,
                 })
@@ -242,7 +305,7 @@ impl<'a> Reader<'_, 'a> {
             STATE_BLOCK if block["provider"] == self.provider_id => {
                 Some(Block::State(&block["state"]))
             }
-            // Thinking, other providers' state, compaction and fallback markers.
+            // Thinking, other providers' state, compaction, clearing and fallback markers.
             _ => None,
         }
     }
@@ -346,11 +409,25 @@ pub(super) fn client_compacted_history(provider_id: &str) -> Vec<Value> {
 #[cfg(test)]
 pub(super) fn assert_summary_and_tail(body: &Value) {
     let text = body.to_string();
-    for kept in ["Summary of the conversation so far", "SUMMARY", "Now fix it", "new output"] {
+    for kept in [
+        "Summary of the conversation so far",
+        "SUMMARY",
+        "Now fix it",
+        "new output",
+    ] {
         assert!(text.contains(kept), "{kept:?} should be sent: {text}");
     }
-    for dropped in ["old request", "OLDIMG", "old output", "old_state", "call_old"] {
-        assert!(!text.contains(dropped), "{dropped:?} should not be sent: {text}");
+    for dropped in [
+        "old request",
+        "OLDIMG",
+        "old output",
+        "old_state",
+        "call_old",
+    ] {
+        assert!(
+            !text.contains(dropped),
+            "{dropped:?} should not be sent: {text}"
+        );
     }
     assert!(
         text.find("SUMMARY") < text.find("Now fix it"),
@@ -412,6 +489,33 @@ mod tests {
         assert_eq!(turns.len(), 3);
         assert!(matches!(&turns[0].blocks[0], Block::Text(t) if t.contains("we did things")));
         assert_eq!(turns[1].role, Role::Assistant);
+    }
+
+    #[test]
+    fn cleared_outputs_become_the_same_stub_every_time() {
+        let mut history = sample_history();
+        let model = ModelDef::unlisted(ProviderApi::Gemini, "m");
+        history[2]["content"]
+            .as_array_mut()
+            .unwrap()
+            .push(cleared_outputs(&["call_1".to_owned()]));
+        let stub = |history: &[Value]| {
+            let turns = conversation(history, "gemini", &model);
+            let Block::ToolResult { content, .. } = &turns[2].blocks[0] else {
+                panic!("expected a tool result");
+            };
+            let [Block::Text(text)] = content.as_slice() else {
+                panic!("one stub, no image: {}", content.len());
+            };
+            text.to_string()
+        };
+        let first = stub(&history);
+        assert_eq!(
+            first,
+            "[Output cleared to save context: screenshot http://x. Run it again if it's needed.]"
+        );
+        history.push(json!({"role": "assistant", "content": [{"type": "text", "text": "ok"}]}));
+        assert_eq!(stub(&history), first, "later requests send the same text");
     }
 
     #[test]

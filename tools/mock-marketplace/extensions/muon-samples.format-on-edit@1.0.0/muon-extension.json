@@ -28,7 +28,7 @@
           "hooks": [
             {
               "type": "command",
-              "command": "node \"${extensionPath}/hooks/format.mjs\" --enabled '${setting:formatOnEdit.enabled}'",
+              "command": "node \"$MUON_EXTENSION_PATH/hooks/format.mjs\" --enabled \"$MUON_SETTING_FORMAT_ON_EDIT_ENABLED\"",
               "timeout": 30
             }
           ]

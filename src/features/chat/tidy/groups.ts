@@ -4,7 +4,10 @@
 // Two sources, merged: runs the agent folded itself with `collapse_steps` (its summary labels the
 // line), and, when enabled, runs found automatically where one file was rewritten over and over
 // in a turn (write, look, rewrite…). Nothing the user must see or act on is ever folded.
-import { ARTIFACT_PREFIX, type ToolCall } from "@/lib/protocol";
+import { artifactLabel } from "@/features/artifacts/kind";
+import { exchangeRuns, isAskRow } from "@/features/external/exchanges";
+import type { ToolCall } from "@/lib/protocol";
+import { fileName } from "@/lib/path";
 import type { StepsCollapse, TranscriptItem } from "@/store/agents";
 
 export const COLLAPSE_TOOL = "collapse_steps";
@@ -18,11 +21,16 @@ export interface StepGroup {
   /** Stable while the group grows at its end; distinct from any item key. */
   key: string;
   label: string;
-  /** `agent`: folded by the agent, labeled with its summary. `auto`: found by Muon. */
-  source: "agent" | "auto";
+  /**
+   * `agent`: folded by the agent, labeled with its summary. `auto`: found by Muon. `exchange`: the
+   * agent talking with external agents on its own.
+   */
+  source: "agent" | "auto" | "exchange";
   items: TranscriptItem[];
   /** How many of the items are tool calls. */
   steps: number;
+  /** Shown instead of the step count, e.g. "4 messages". */
+  count?: string;
 }
 
 export type TranscriptEntry = { kind: "item"; item: TranscriptItem } | { kind: "group"; group: StepGroup };
@@ -30,6 +38,11 @@ export type TranscriptEntry = { kind: "item"; item: TranscriptItem } | { kind: "
 export interface TidyOptions {
   /** Find rewritten-file runs automatically (the `chat.collapseRevisions` setting). */
   auto: boolean;
+  /**
+   * In a thread's transcript, where external replies show: drop the agent's `ask_external_agent`
+   * rows (the reply rows say it) and fold runs of its exchanges, naming who they were with.
+   */
+  externalNames?: (participantId: string) => string;
 }
 
 /** A run of transcript indexes, `start` through `end`. */
@@ -38,6 +51,7 @@ interface Span {
   end: number;
   label: string;
   source: StepGroup["source"];
+  count?: string;
 }
 
 export function isCollapseCall(call: ToolCall): boolean {
@@ -46,11 +60,19 @@ export function isCollapseCall(call: ToolCall): boolean {
 
 /** The transcript as it shows: single items, and folded runs in their place. */
 export function tidyTranscript(
-  items: readonly TranscriptItem[],
+  all: readonly TranscriptItem[],
   collapses: readonly StepsCollapse[],
   options: TidyOptions,
 ): TranscriptEntry[] {
-  const spans = mergeSpans(agentSpans(items, collapses), options.auto ? autoSpans(items) : []);
+  const names = options.externalNames;
+  const items = names ? all.filter((item) => !isAskRow(item)) : all;
+  const folds = mergeSpans(agentSpans(items, collapses), options.auto ? autoSpans(items) : []);
+  const exchanges: Span[] = names
+    ? exchangeRuns(items, names)
+        .filter((run) => !folds.some((fold) => overlaps(fold, run)))
+        .map((run): Span => ({ ...run, source: "exchange" }))
+    : [];
+  const spans = [...folds, ...exchanges].sort((a, b) => a.start - b.start);
   const entries: TranscriptEntry[] = [];
   let next = 0;
   for (const span of spans) {
@@ -76,6 +98,7 @@ function toGroup(items: readonly TranscriptItem[], span: Span): StepGroup {
     key: `steps:${folded[0].key}`,
     label: span.label,
     source: span.source,
+    count: span.count,
     items: folded,
     steps: folded.filter((item) => item.kind === "tool" && !isCollapseCall(item.call)).length,
   };
@@ -109,6 +132,8 @@ function agentMayHide(item: TranscriptItem): boolean {
     case "outcome":
     case "mention":
     case "external":
+    case "scheduleProposal":
+    case "scheduleFired":
       return false;
   }
 }
@@ -210,7 +235,7 @@ function revisionSpan(items: readonly TranscriptItem[], path: string, writes: nu
   if (folded.some((item) => writtenPath(item) !== null && writtenPath(item) !== path)) return null;
   const checked = folded.some((item) => item.kind === "tool" && writtenPath(item) === null);
   if (!checked) return null;
-  return { start, end, label: `Revised ${fileName(path)} ${earlier.length + 1} times`, source: "auto" };
+  return { start, end, label: `Revised ${fileName(artifactLabel(path))} ${earlier.length + 1} times`, source: "auto" };
 }
 
 /**
@@ -238,14 +263,9 @@ function meaningfulLines(text: string): string[] {
     .filter((line) => line.length >= 3 && /[\p{L}\p{N}]/u.test(line));
 }
 
-function fileName(path: string): string {
-  const bare = path.startsWith(ARTIFACT_PREFIX) ? path.slice(ARTIFACT_PREFIX.length) : path;
-  return bare.split("/").pop() || bare;
-}
-
 // ---- Merging -----------------------------------------------------------------------------------
 
-function overlaps(a: Span, b: Span): boolean {
+function overlaps(a: Pick<Span, "start" | "end">, b: Pick<Span, "start" | "end">): boolean {
   return a.start <= b.end && b.start <= a.end;
 }
 

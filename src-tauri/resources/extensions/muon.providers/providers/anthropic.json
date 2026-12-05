@@ -9,6 +9,20 @@
     { "name": "Input tokens", "headers": "anthropic-ratelimit-input-tokens-{field}" },
     { "name": "Output tokens", "headers": "anthropic-ratelimit-output-tokens-{field}" }
   ],
+  "serverTools": {
+    "webSearch": {
+      "tool": { "type": "web_search_20250305", "name": "web_search" },
+      "maxUses": "/max_uses",
+      "allowedDomains": "/allowed_domains",
+      "blockedDomains": "/blocked_domains"
+    },
+    "webFetch": {
+      "tool": { "type": "web_fetch_20250910", "name": "web_fetch" },
+      "maxUses": "/max_uses",
+      "allowedDomains": "/allowed_domains",
+      "blockedDomains": "/blocked_domains"
+    }
+  },
   "preferred": ["claude-opus-*", "claude-sonnet-*", "claude-fable-*", "claude-haiku-*"],
   "tiers": {
     "frontier": ["claude-fable-*", "claude-opus-*"],
@@ -20,6 +34,20 @@
     { "match": "claude-sonnet-*", "note": "Fast" },
     { "match": "claude-haiku-*", "note": "Cheapest" },
     { "match": "claude-fable-*", "note": "Most capable" },
+    {
+      "match": "claude-{opus,sonnet}-4-[6-9]*",
+      "serverTools": {
+        "webSearch": { "tool": { "type": "web_search_20260318", "name": "web_search" } },
+        "webFetch": { "tool": { "type": "web_fetch_20260318", "name": "web_fetch" } }
+      }
+    },
+    {
+      "match": "claude-{opus,sonnet,haiku,fable,mythos}-[5-9]*",
+      "serverTools": {
+        "webSearch": { "tool": { "type": "web_search_20260318", "name": "web_search" } },
+        "webFetch": { "tool": { "type": "web_fetch_20260318", "name": "web_fetch" } }
+      }
+    },
     { "match": "claude-opus-5*", "fallbacks": true },
     { "match": "claude-sonnet-5-5*", "fallbacks": true },
     { "match": "claude-fable-5-[12]*", "fallbacks": true },

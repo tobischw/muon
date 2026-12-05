@@ -4,6 +4,7 @@ import { configDefaults } from "vitest/config";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { protocolFingerprintPlugin } from "./vite/protocol-fingerprint.ts";
 
 const host = process.env.TAURI_DEV_HOST;
 // `pnpm dev:steady`: no hot reload, so edits (often an agent's, half done) never refresh the
@@ -11,7 +12,8 @@ const host = process.env.TAURI_DEV_HOST;
 const steady = process.env.MUON_STEADY === "1";
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  // `virtual:muon-protocol`: the wire types' fingerprint, checked against the running engine's.
+  plugins: [react(), tailwindcss(), protocolFingerprintPlugin(fileURLToPath(new URL("./crates/muon-core/src", import.meta.url)))],
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },

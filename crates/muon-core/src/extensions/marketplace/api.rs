@@ -26,6 +26,9 @@ pub struct Api {
     search: Url,
     /// The extension document's resource, `{id}` not yet replaced.
     extension: String,
+    /// The ratings resource (§6.8), `{id}` not yet replaced; `None` when
+    /// the source doesn't take ratings.
+    ratings: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -127,7 +130,7 @@ impl Api {
         if !capabilities.extension.contains("{id}") {
             bail!("capabilities.extension has no {{id}}");
         }
-        let api = Self {
+        let mut api = Self {
             name,
             display_name,
             extension_count,
@@ -135,9 +138,24 @@ impl Api {
             base: base.clone(),
             search: index::resolve(base, &capabilities.search)?,
             extension: capabilities.extension.clone(),
+            ratings: capabilities.ratings.clone(),
         };
         api.extension_url("publisher.name")?;
+        // Broken ratings cost the source its ratings, not its API.
+        if let Some(Err(e)) = api
+            .ratings
+            .is_some()
+            .then(|| api.ratings_url("publisher.name"))
+        {
+            tracing::warn!("{base}: ignoring its ratings: {e:#}");
+            api.ratings = None;
+        }
         Ok(api)
+    }
+
+    /// Whether the source takes star ratings.
+    pub fn takes_ratings(&self) -> bool {
+        self.ratings.is_some()
     }
 
     /// `GET {search}?…` for one page. Empty parameters are left out.
@@ -157,7 +175,13 @@ impl Api {
             if let Some(muon) = query.muon {
                 params.append_pair("muon", &muon.to_string());
             }
-            params.append_pair("sort", sort_name(query.sort));
+            // A source without ratings has nothing to rank by them, and
+            // may not know the value: its entries are all unrated, so by name.
+            let sort = match query.sort {
+                MarketplaceSort::Rating if !self.takes_ratings() => MarketplaceSort::Name,
+                sort => sort,
+            };
+            params.append_pair("sort", sort_name(sort));
             params.append_pair("page", &page.to_string());
             params.append_pair("pageSize", &page_size.to_string());
         }
@@ -172,6 +196,28 @@ impl Api {
         }
         index::resolve(&self.base, &self.extension.replace("{id}", id))
     }
+
+    /// Where ratings of `id` are posted (§6.8).
+    pub fn ratings_url(&self, id: &str) -> Result<Url> {
+        let Some(template) = &self.ratings else {
+            bail!("{} doesn't take ratings", self.display_name);
+        };
+        if !template.contains("{id}") {
+            bail!("capabilities.ratings has no {{id}}");
+        }
+        if !index::is_extension_id(id) {
+            bail!("\"{id}\" isn't an extension id");
+        }
+        index::resolve(&self.base, &template.replace("{id}", id))
+    }
+
+    /// `GET {ratings}/mine?client=…`: the stars `client` gave `id`.
+    pub fn my_rating_url(&self, id: &str, client: &str) -> Result<Url> {
+        let mut url = self.ratings_url(id)?;
+        url.set_path(&format!("{}/mine", url.path().trim_end_matches('/')));
+        url.query_pairs_mut().append_pair("client", client);
+        Ok(url)
+    }
 }
 
 fn sort_name(sort: MarketplaceSort) -> &'static str {
@@ -180,6 +226,7 @@ fn sort_name(sort: MarketplaceSort) -> &'static str {
         MarketplaceSort::Downloads => "downloads",
         MarketplaceSort::Updated => "updated",
         MarketplaceSort::Name => "name",
+        MarketplaceSort::Rating => "rating",
     }
 }
 
@@ -226,6 +273,56 @@ mod tests {
             "http://127.0.0.1:7338/v1/extensions/acme.paper"
         );
         assert!(api.extension_url("../x").is_err());
+        let by_rating = RemoteQuery {
+            sort: MarketplaceSort::Rating,
+            ..query
+        };
+        assert!(
+            api.search_url(&by_rating, 1, 50)
+                .as_str()
+                .contains("sort=name"),
+            "a source without ratings is never asked to sort by them"
+        );
+        assert!(!api.takes_ratings());
+        assert!(api.ratings_url("acme.paper").is_err());
+    }
+
+    #[test]
+    fn builds_rating_urls() {
+        let rated = root(serde_json::json!({
+            "search": "search", "extension": "extensions/{id}", "ratings": "extensions/{id}/ratings"
+        }));
+        let api = parse_root(&rated, &base()).unwrap();
+        assert!(api.takes_ratings());
+        assert_eq!(
+            api.ratings_url("acme.paper").unwrap().as_str(),
+            "http://127.0.0.1:7338/v1/extensions/acme.paper/ratings"
+        );
+        assert_eq!(
+            api.my_rating_url("acme.paper", "0a1b-2c3d")
+                .unwrap()
+                .as_str(),
+            "http://127.0.0.1:7338/v1/extensions/acme.paper/ratings/mine?client=0a1b-2c3d"
+        );
+        assert!(api.ratings_url("../x").is_err());
+        let query = RemoteQuery {
+            text: "",
+            category: None,
+            contributes: &[],
+            muon: None,
+            sort: MarketplaceSort::Rating,
+        };
+        assert!(
+            api.search_url(&query, 1, 50)
+                .as_str()
+                .contains("sort=rating")
+        );
+
+        let broken = root(serde_json::json!({
+            "search": "search", "extension": "extensions/{id}", "ratings": "ratings"
+        }));
+        let api = parse_root(&broken, &base()).expect("the rest of the API still works");
+        assert!(!api.takes_ratings());
     }
 
     #[test]

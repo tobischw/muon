@@ -20,6 +20,8 @@ pub enum Trigger {
     Mention(String),
     /// The thread agent's `UserMessage` of this turn.
     Turn(u32),
+    /// An agent's `ask_external_agent` call: the `ExternalReplyStarted` with this message id.
+    Asked(String),
 }
 
 /// The thread's conversation for `participant`, from the events of `thread`.
@@ -74,6 +76,17 @@ pub fn context(
                     lines.push(format!("[Agent] {text}"));
                 }
             },
+            AgentEvent::ExternalReplyStarted {
+                message_id,
+                participant_id,
+                question: Some(question),
+                ..
+            } if *trigger != Trigger::Asked(message_id.clone()) => {
+                let name = names.get(participant_id.as_str()).unwrap_or(&"someone");
+                lines.push(format!("[Agent, to {name}] {}", question.text.trim()));
+            }
+            // Its question and the reply are lines of their own (above).
+            AgentEvent::ToolStarted { call } if call.name == super::tool::TOOL_NAME => {}
             AgentEvent::ToolStarted { call } => {
                 tools.insert(&call.id, lines.len());
                 lines.push(format!("[Agent · tool] {}", call.title));
@@ -253,6 +266,7 @@ mod tests {
                         output: "SECRET OUTPUT".into(),
                         patch: None,
                         images: vec![],
+                        links: vec![],
                     },
                 },
             ),
@@ -268,6 +282,7 @@ mod tests {
                     context_id: None,
                     task_id: None,
                     files: vec![],
+                    initiated_by: None,
                 },
             ),
             env(

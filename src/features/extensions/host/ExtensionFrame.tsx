@@ -22,6 +22,10 @@ interface ExtensionFrameProps {
 
 type FrameState = { status: "loading" } | { status: "ready" } | { status: "failed"; message: string };
 
+/** At most this many automatic restarts within the window before the frame is stopped. */
+const MAX_RESTARTS = 3;
+const RESTART_WINDOW_MS = 10_000;
+
 /**
  * An extension page in a sandboxed iframe: scripts only, an opaque origin, no access to the app,
  * its storage or Tauri. It talks to Muon only through the bridge, which checks every call. A page
@@ -30,6 +34,9 @@ type FrameState = { status: "loading" } | { status: "ready" } | { status: "faile
 export function ExtensionFrame({ extensionId, entry, context, onTitle, onFailure, className }: ExtensionFrameProps) {
   const { identity, reloadKey } = useFrameIdentity(extensionId, context.surface);
   const [attempt, setAttempt] = useState(0);
+  // Automatic restarts after the iframe reloaded on its own (it was moved in the page, or the
+  // page navigated): a few are expected, a loop is not.
+  const restarts = useRef<number[]>([]);
   const [state, setState] = useState<FrameState>({ status: "loading" });
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const bridgeRef = useRef<FrameBridge | null>(null);
@@ -63,8 +70,15 @@ export function ExtensionFrame({ extensionId, entry, context, onTitle, onFailure
       latest.current.onFailure?.(message);
     };
     onLoadRef.current = async () => {
-      // A second load means the page navigated itself somewhere else; stop talking to it.
-      if (++loads > 1) return fail("The page navigated away");
+      // A second load: the iframe was moved (dragging the panel reloads it), or the page
+      // navigated. Start it again from scratch; a page that isn't ours never answers `init`.
+      if (++loads > 1) {
+        const now = Date.now();
+        restarts.current = [...restarts.current.filter((t) => now - t < RESTART_WINDOW_MS), now];
+        if (restarts.current.length > MAX_RESTARTS) return fail("The page keeps reloading");
+        setAttempt((n) => n + 1);
+        return;
+      }
       if (identity.surface === "main") await clearCodeHooks(extensionId).catch(() => {});
       try {
         await bridge.call(
@@ -111,7 +125,14 @@ export function ExtensionFrame({ extensionId, entry, context, onTitle, onFailure
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center text-sm">
           <p className="font-medium">This panel failed to load</p>
           <p className="max-w-sm text-muted-foreground">{state.message}</p>
-          <Button size="sm" variant="outline" onClick={() => setAttempt((n) => n + 1)}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              restarts.current = [];
+              setAttempt((n) => n + 1);
+            }}
+          >
             Reload
           </Button>
         </div>

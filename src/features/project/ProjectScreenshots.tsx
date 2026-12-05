@@ -4,7 +4,7 @@ import type { ProjectId } from "@/lib/protocol";
 import { useLoad } from "@/hooks/use-load";
 import { useNow } from "@/hooks/use-now";
 import { useAgents } from "@/store/agents-store";
-import { formatRelative } from "@/features/artifacts/format";
+import { formatRelative } from "@/lib/format";
 import { artifactLabel } from "@/features/artifacts/kind";
 import { lastArtifactTouch, threadAgents } from "@/features/artifacts/touches";
 import { ImageLightbox } from "@/features/chat/items/media/ImageLightbox";

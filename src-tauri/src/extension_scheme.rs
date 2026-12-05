@@ -2,8 +2,8 @@
 //! extension frames (docs/extensions-design.md §7).
 //!
 //! - `muon-ext://localhost/<id>/<version>/<path>` is a file of an active
-//!   extension, read through `Engine::extension_asset`, which keeps the path
-//!   inside the extension. `http://muon-ext.localhost/…` on Windows.
+//!   extension at that version, read through `Engine::extension_asset`, which
+//!   keeps the path inside the extension. `http://muon-ext.localhost/…` on Windows.
 //! - `muon-ext://localhost/_sdk/<file>` is the SDK (`muon.js`, `muon.css`,
 //!   `ui.js`, `react.js`, their `.d.ts` files and fonts), from the app's
 //!   `extension-sdk` resource folder.
@@ -97,7 +97,7 @@ fn is_relative(path: &str) -> bool {
             .all(|c| matches!(c, Component::Normal(_)))
 }
 
-fn percent_decode(text: &str) -> Option<String> {
+pub(crate) fn percent_decode(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -179,14 +179,19 @@ fn sdk_file(sdk_dir: &Path, file: &str) -> anyhow::Result<(Vec<u8>, &'static str
     Ok((bytes, mime_for(file)))
 }
 
-fn extension_file(engine: &Engine, id: &str, path: &str) -> anyhow::Result<(Vec<u8>, String)> {
-    let asset = engine.extension_asset(id, path)?;
+fn extension_file(
+    engine: &Engine,
+    id: &str,
+    version: &str,
+    path: &str,
+) -> anyhow::Result<(Vec<u8>, String)> {
+    let asset = engine.extension_asset(id, version, path)?;
     let is_html = asset.mime.starts_with("text/html") || path.ends_with(".html");
     if !is_html {
         return Ok((asset.bytes, asset.mime.to_owned()));
     }
     let styled = engine
-        .extension_asset(id, MANIFEST_FILE)
+        .extension_asset(id, version, MANIFEST_FILE)
         .is_ok_and(|m| wants_sdk_styles(&m.bytes));
     let bytes = if styled {
         with_sdk_stylesheet(&String::from_utf8_lossy(&asset.bytes)).into_bytes()
@@ -221,8 +226,8 @@ fn not_found(message: &str) -> Response<Vec<u8>> {
 fn serve(engine: Option<&Engine>, sdk_dir: &Path, request_path: &str) -> Response<Vec<u8>> {
     let result = match parse_path(request_path) {
         Some(Asset::Sdk { file }) => sdk_file(sdk_dir, &file).map(|(b, m)| (b, m.to_owned())),
-        Some(Asset::Extension { id, path, .. }) => match engine {
-            Some(engine) => extension_file(engine, &id, &path),
+        Some(Asset::Extension { id, version, path }) => match engine {
+            Some(engine) => extension_file(engine, &id, &version, &path),
             None => Err(anyhow::anyhow!("Muon is still starting")),
         },
         None => return not_found("Not an extension file"),

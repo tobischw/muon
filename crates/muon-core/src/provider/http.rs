@@ -14,11 +14,31 @@ use super::event_stream::EventStreamDecoder;
 use super::sse::{SseDecoder, SseMessage};
 use super::{ListedModel, ModelResponse, ProviderError, StreamEvent};
 use super::{aws, limits};
+use crate::net::{self, Failure, Retries, RetryPolicy};
 use crate::protocol::now_ms;
 
-const MAX_RETRIES: u32 = 4;
-/// Give up if the stream goes silent this long (the APIs send keep-alives).
+/// Give up on an answer whose headers haven't arrived after this long. Long,
+/// because a local model may read a big prompt before it answers at all.
+const FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(300);
+/// Give up if the stream goes silent this long between chunks (the APIs send
+/// keep-alives). Neither limit caps a long reply's total time.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+/// Error types (Anthropic, OpenAI) and statuses (Gemini) that mean the
+/// request itself is wrong or not allowed: sending it again gets the same answer.
+const FATAL_ERROR_TYPES: &[&str] = &[
+    "invalid_request_error",
+    "authentication_error",
+    "permission_error",
+    "not_found_error",
+    "invalid_api_key",
+    "insufficient_quota",
+    "context_length_exceeded",
+    "INVALID_ARGUMENT",
+    "UNAUTHENTICATED",
+    "PERMISSION_DENIED",
+    "NOT_FOUND",
+    "FAILED_PRECONDITION",
+];
 /// Replaced in `baseUrl` by the provider's region.
 const REGION_PLACEHOLDER: &str = "{region}";
 
@@ -131,28 +151,45 @@ impl Endpoint {
         Ok(request)
     }
 
-    /// GET a JSON document, for model lists. Not retried: lists refresh in
-    /// the background and the cached one stays in use meanwhile.
+    /// GET a JSON document, for model lists. Lists refresh in the background
+    /// and the cached one stays in use meanwhile, so failures get only a
+    /// couple of quick retries.
     pub async fn get_json(&self, request: RequestBuilder) -> Result<Value, ProviderError> {
+        let mut retries = Retries::new(RetryPolicy::STANDARD.quick());
+        loop {
+            let attempt = request.try_clone().expect("GET requests can be cloned");
+            let retry = match self.get_json_once(attempt).await {
+                Ok(json) => return Ok(json),
+                Err(AttemptError::Fatal(error)) => return Err(error),
+                Err(AttemptError::Retryable(retry)) => retry,
+            };
+            let Some(wait) = retries.next(retry.failure, retry.retry_after) else {
+                return Err(ProviderError::Network(retry.message));
+            };
+            tokio::time::sleep(wait.delay).await;
+        }
+    }
+
+    async fn get_json_once(&self, request: RequestBuilder) -> Result<Value, AttemptError> {
         let request = self
             .authorize(request.timeout(Duration::from_secs(30)))
-            .await?;
+            .await
+            .map_err(AttemptError::Fatal)?;
         let response = client()
             .execute(request)
             .await
-            .map_err(|e| ProviderError::Network(e.to_string()))?;
+            .map_err(|e| self.send_failed(&e))?;
         let status = response.status();
+        let retry_after = retry_after(&response);
         let text = response
             .text()
             .await
-            .map_err(|e| ProviderError::Network(e.to_string()))?;
+            .map_err(|e| AttemptError::Retryable(Retry::transient(net::describe(&e))))?;
         if !status.is_success() {
-            return Err(ProviderError::Api(
-                self.error_message(status.as_u16(), &text),
-            ));
+            return Err(self.status_failed(status.as_u16(), &text, retry_after));
         }
         serde_json::from_str(&text)
-            .map_err(|e| ProviderError::Api(format!("Unexpected reply: {e}")))
+            .map_err(|e| AttemptError::Fatal(ProviderError::Api(format!("Unexpected reply: {e}"))))
     }
 
     fn error_message(&self, status: u16, body: &str) -> String {
@@ -174,8 +211,12 @@ impl Endpoint {
         format!("{} API error {status}: {detail}", self.def.name)
     }
 
-    /// Send a streaming request and decode its events, retrying failures that
-    /// happen before any output reached the UI.
+    /// Send a streaming request and decode its events, retrying what can
+    /// succeed on another try: an unreachable network is waited out, server
+    /// errors and broken streams get a few tries. A stream that breaks after
+    /// output reached the UI is sent again from the start, after a
+    /// `Restarted` that tells the UI to drop what it showed; nothing of it
+    /// reached the history, which only takes finished responses.
     pub async fn stream<D: StreamDecoder>(
         &self,
         request: RequestBuilder,
@@ -183,33 +224,61 @@ impl Endpoint {
         on_event: &mut (dyn FnMut(StreamEvent) + Send),
         cancel: &CancellationToken,
     ) -> Result<ModelResponse, ProviderError> {
-        let mut retries = 0;
+        let mut retries = Retries::new(RetryPolicy::STANDARD);
         loop {
             let attempt = request
                 .try_clone()
                 .expect("JSON request bodies can be cloned");
-            match self.attempt(attempt, new_decoder(), on_event, cancel).await {
+            let retry = match self.attempt(attempt, new_decoder(), on_event, cancel).await {
                 Ok(response) => return Ok(response),
                 Err(AttemptError::Fatal(error)) => return Err(error),
-                Err(AttemptError::Retryable { message, .. }) if retries == MAX_RETRIES => {
-                    return Err(ProviderError::Api(message));
-                }
-                Err(AttemptError::Retryable {
-                    message,
-                    retry_after,
-                }) => {
-                    retries += 1;
-                    let delay = retry_after.unwrap_or(Duration::from_secs(1 << retries));
-                    on_event(StreamEvent::Retrying(format!(
-                        "{message}. Retrying in {}s ({retries}/{MAX_RETRIES})",
-                        delay.as_secs()
-                    )));
-                    tokio::select! {
-                        _ = cancel.cancelled() => return Err(ProviderError::Cancelled),
-                        _ = tokio::time::sleep(delay) => {}
-                    }
-                }
+                Err(AttemptError::Retryable(retry)) => retry,
+            };
+            if retry.emitted {
+                on_event(StreamEvent::Restarted {
+                    reason: retry.message.clone(),
+                });
             }
+            let Some(wait) = retries.next(retry.failure, retry.retry_after) else {
+                return Err(self.gave_up(&retry, &retries));
+            };
+            let message = if wait.offline {
+                format!("Waiting for the network: {}", retry.message)
+            } else {
+                let max = retries.policy().max_retries;
+                format!(
+                    "{}. Retrying ({}/{max})",
+                    retry.message,
+                    retries.transient()
+                )
+            };
+            on_event(StreamEvent::Retrying {
+                message,
+                retry_at: now_ms() + wait.delay.as_millis() as u64,
+                offline: wait.offline,
+            });
+            if !net::wait(wait.delay, cancel).await {
+                return Err(ProviderError::Cancelled);
+            }
+        }
+    }
+
+    /// The error once retries ran out: what failed, and that it was retried.
+    fn gave_up(&self, retry: &Retry, retries: &Retries) -> ProviderError {
+        let name = &self.def.name;
+        match retry.failure {
+            Failure::Offline => {
+                let minutes = retries.policy().outage_limit.as_secs().div_ceil(60);
+                ProviderError::Network(format!(
+                    "couldn't reach {name} for {minutes} min ({}). Check your connection, then retry.",
+                    retry.message
+                ))
+            }
+            Failure::Transient => ProviderError::Api(format!(
+                "{} (gave up after {} retries)",
+                retry.message,
+                retries.transient()
+            )),
         }
     }
 
@@ -222,13 +291,14 @@ impl Endpoint {
     ) -> Result<ModelResponse, AttemptError> {
         let send = async {
             let request = self.authorize(request).await.map_err(AttemptError::Fatal)?;
-            client()
-                .execute(request)
-                .await
-                .map_err(|e| AttemptError::Retryable {
-                    message: format!("Connection to {} failed: {e}", self.def.name),
-                    retry_after: None,
-                })
+            match tokio::time::timeout(FIRST_BYTE_TIMEOUT, client().execute(request)).await {
+                Ok(response) => response.map_err(|e| self.send_failed(&e)),
+                Err(_) => Err(AttemptError::Retryable(Retry::transient(format!(
+                    "{} didn't answer within {}s",
+                    self.def.name,
+                    FIRST_BYTE_TIMEOUT.as_secs()
+                )))),
+            }
         };
         let response = tokio::select! {
             _ = cancel.cancelled() => return Err(AttemptError::Fatal(ProviderError::Cancelled)),
@@ -237,23 +307,9 @@ impl Endpoint {
 
         let status = response.status();
         if !status.is_success() {
-            let retry_after = response
-                .headers()
-                .get("retry-after")
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.parse().ok())
-                .map(Duration::from_secs);
+            let retry_after = retry_after(&response);
             let text = response.text().await.unwrap_or_default();
-            let message = self.error_message(status.as_u16(), &text);
-            let retryable = matches!(status.as_u16(), 408 | 409 | 429 | 500..=599);
-            return Err(if retryable {
-                AttemptError::Retryable {
-                    message,
-                    retry_after,
-                }
-            } else {
-                AttemptError::Fatal(ProviderError::Api(message))
-            });
+            return Err(self.status_failed(status.as_u16(), &text, retry_after));
         }
 
         let rate_limits =
@@ -264,34 +320,78 @@ impl Endpoint {
             let chunk = tokio::select! {
                 _ = cancel.cancelled() => return Err(AttemptError::Fatal(ProviderError::Cancelled)),
                 next = tokio::time::timeout(IDLE_TIMEOUT, bytes.next()) => match next {
-                    Err(_) => return Err(interrupted(&decoder, "The stream stalled")),
+                    Err(_) => return Err(interrupted(&decoder, "The stream stalled".into())),
                     Ok(None) => break,
-                    Ok(Some(Err(e))) => return Err(interrupted(&decoder, &format!("Stream broke: {e}"))),
+                    Ok(Some(Err(e))) => {
+                        return Err(interrupted(&decoder, format!("The stream broke: {}", net::describe(&e))));
+                    }
                     Ok(Some(Ok(chunk))) => chunk,
                 },
             };
             for message in frames.push(&chunk) {
                 message
                     .and_then(|message| decoder.handle(&message, on_event))
-                    .map_err(|error| interrupted(&decoder, &error))?;
+                    .map_err(|error| interrupted(&decoder, error))?;
             }
+        }
+        for message in frames.finish() {
+            message
+                .and_then(|message| decoder.handle(&message, on_event))
+                .map_err(|error| interrupted(&decoder, error))?;
         }
         let emitted = decoder.emitted();
         let finished = decoder.finish().map(|response| ModelResponse {
             rate_limits,
             ..response
         });
-        finished.map_err(|error| {
-            if emitted {
-                AttemptError::Fatal(ProviderError::Network(error))
-            } else {
-                AttemptError::Retryable {
-                    message: error,
-                    retry_after: None,
-                }
-            }
+        finished.map_err(|error| classify(error, emitted))
+    }
+
+    /// A request that got no response: the network, or the connection broke.
+    fn send_failed(&self, error: &reqwest::Error) -> AttemptError {
+        let message = format!(
+            "Connection to {} failed: {}",
+            self.def.name,
+            net::describe(error)
+        );
+        let failure = if net::is_offline(error) {
+            Failure::Offline
+        } else {
+            Failure::Transient
+        };
+        AttemptError::Retryable(Retry {
+            failure,
+            ..Retry::transient(message)
         })
     }
+
+    /// A response that wasn't a success: retried when the status says the
+    /// server may do better later, unless the body says the request is wrong.
+    fn status_failed(
+        &self,
+        status: u16,
+        body: &str,
+        retry_after: Option<Duration>,
+    ) -> AttemptError {
+        let message = self.error_message(status, body);
+        if !net::is_retryable_status(status) || is_fatal_error(body) {
+            return AttemptError::Fatal(ProviderError::Api(message));
+        }
+        AttemptError::Retryable(Retry {
+            retry_after,
+            ..Retry::transient(message)
+        })
+    }
+}
+
+/// The server's `Retry-After`, in seconds.
+fn retry_after(response: &reqwest::Response) -> Option<Duration> {
+    response
+        .headers()
+        .get("retry-after")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse().ok())
+        .map(Duration::from_secs)
 }
 
 /// How a streamed response body is cut into messages.
@@ -322,6 +422,14 @@ impl Deframer {
             Self::AwsEventStream(frames) => frames.push(chunk),
         }
     }
+
+    /// A message the body ended in without its closing blank line.
+    fn finish(&mut self) -> Vec<Result<SseMessage, String>> {
+        match self {
+            Self::ServerSentEvents(sse) => sse.finish().into_iter().map(Ok).collect(),
+            Self::AwsEventStream(_) => Vec::new(),
+        }
+    }
 }
 
 /// Rebuilds one response from a provider's stream events.
@@ -334,29 +442,56 @@ pub(super) trait StreamDecoder {
         message: &SseMessage,
         on_event: &mut (dyn FnMut(StreamEvent) + Send),
     ) -> Result<(), String>;
-    /// Whether any output reached the UI; such attempts can't be retried cleanly.
+    /// Whether any output reached the UI; a retry first tells it to drop that.
     fn emitted(&self) -> bool;
     /// The finished response, or why the stream was incomplete.
     fn finish(self) -> Result<ModelResponse, String>;
 }
 
 enum AttemptError {
-    Retryable {
-        message: String,
-        retry_after: Option<Duration>,
-    },
+    Retryable(Retry),
     Fatal(ProviderError),
 }
 
-fn interrupted(decoder: &impl StreamDecoder, message: &str) -> AttemptError {
-    if decoder.emitted() {
-        AttemptError::Fatal(ProviderError::Network(message.to_owned()))
-    } else {
-        AttemptError::Retryable {
-            message: message.to_owned(),
+/// A failed try that another may fix.
+struct Retry {
+    message: String,
+    failure: Failure,
+    retry_after: Option<Duration>,
+    /// Output reached the UI before it failed.
+    emitted: bool,
+}
+
+impl Retry {
+    fn transient(message: String) -> Self {
+        Self {
+            message,
+            failure: Failure::Transient,
             retry_after: None,
+            emitted: false,
         }
     }
+}
+
+/// A stream that broke, stalled or reported an error part way.
+fn interrupted(decoder: &impl StreamDecoder, message: String) -> AttemptError {
+    classify(message, decoder.emitted())
+}
+
+/// A failure the stream reported: retried unless it says the request is wrong.
+fn classify(message: String, emitted: bool) -> AttemptError {
+    if is_fatal_error(&message) {
+        return AttemptError::Fatal(ProviderError::Api(message));
+    }
+    AttemptError::Retryable(Retry {
+        emitted,
+        ..Retry::transient(message)
+    })
+}
+
+/// Whether an error body or message names an error type that no retry fixes.
+fn is_fatal_error(text: &str) -> bool {
+    FATAL_ERROR_TYPES.iter().any(|kind| text.contains(kind))
 }
 
 /// One URL path segment or query value, percent-encoded: everything but
@@ -402,6 +537,70 @@ pub(super) fn decode_frames<D: StreamDecoder>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn endpoint() -> Endpoint {
+        let def = super::super::definition::parse(
+            r#"{"id":"x","name":"X","api":"anthropic-messages","baseUrl":"http://localhost:1"}"#,
+        )
+        .unwrap();
+        Endpoint::new(Arc::new(def), None, None, Arc::default())
+    }
+
+    fn is_retried(error: &AttemptError) -> Option<(Failure, Option<Duration>, bool)> {
+        match error {
+            AttemptError::Retryable(retry) => {
+                Some((retry.failure, retry.retry_after, retry.emitted))
+            }
+            AttemptError::Fatal(_) => None,
+        }
+    }
+
+    #[test]
+    fn statuses_are_retried_unless_the_request_itself_is_wrong() {
+        let endpoint = endpoint();
+        let body =
+            |kind: &str| format!(r#"{{"type":"error","error":{{"type":"{kind}","message":"m"}}}}"#);
+        for status in [400, 401, 403, 404, 422] {
+            let error = endpoint.status_failed(status, &body("api_error"), None);
+            assert!(is_retried(&error).is_none(), "{status}");
+        }
+        let wait = Some(Duration::from_secs(3));
+        for status in [408, 409, 429, 500, 503, 529] {
+            let error = endpoint.status_failed(status, &body("overloaded_error"), wait);
+            assert_eq!(
+                is_retried(&error),
+                Some((Failure::Transient, wait, false)),
+                "{status}"
+            );
+        }
+        // A retryable status whose body says no retry will help.
+        let quota = endpoint.status_failed(429, &body("insufficient_quota"), None);
+        assert!(is_retried(&quota).is_none());
+    }
+
+    #[test]
+    fn stream_errors_are_retried_unless_they_name_a_fatal_type() {
+        for fatal in [
+            "Anthropic API error (invalid_request_error): prompt is too long",
+            "Anthropic API error (authentication_error): invalid x-api-key",
+            "API error (context_length_exceeded): too many tokens",
+            "Gemini API error (INVALID_ARGUMENT): bad schema",
+        ] {
+            assert!(
+                is_retried(&classify(fatal.into(), true)).is_none(),
+                "{fatal}"
+            );
+        }
+        for passing in [
+            "Anthropic API error (overloaded_error): Overloaded",
+            "The stream ended early",
+            "The stream broke: connection reset",
+            "Gemini API error (UNAVAILABLE): try later",
+        ] {
+            let retried = is_retried(&classify(passing.into(), true));
+            assert_eq!(retried, Some((Failure::Transient, None, true)), "{passing}");
+        }
+    }
 
     #[test]
     fn percent_encodes_ids_for_paths() {

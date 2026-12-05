@@ -67,7 +67,7 @@ fn is_anthropic(model_id: &str) -> bool {
 
 /// The Messages API body, adapted to InvokeModel.
 fn invoke_body(model: &ModelDef, request: &ModelRequest) -> Value {
-    let messages = anthropic::for_anthropic(&request.messages);
+    let messages = anthropic::for_provider_without_server_tools(&request.messages);
     let mut body = anthropic::request_body(model, request, &messages);
     let fields = body.as_object_mut().expect("request bodies are objects");
     // The model is in the URL, and the endpoint always streams.
@@ -179,9 +179,11 @@ mod tests {
             )],
             effort: Effort::Xhigh,
             compact_at_tokens: Some(150_000),
+            clear_tool_outputs: None,
             long_cache: true,
             cache_key: None,
             max_tokens: None,
+            server_tools: Vec::new(),
         }
     }
 

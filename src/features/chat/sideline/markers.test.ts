@@ -159,6 +159,20 @@ describe("deriveMarkers", () => {
     ]);
     expect(markers[1].durationMs).toBe(10_000);
   });
+
+  it("titles compactions with why and what they saved", () => {
+    const agents = run([
+      ...base,
+      ["t1", { type: "compacted", summary: null, reason: "idle", clearedOutputs: 14, savedTokens: 38_000 }],
+      ["t1", { type: "compacted", summary: "Kept the plan", reason: "threshold" }],
+    ]);
+    const markers = deriveMarkers(agents.t1.transcript, contextOf(agents, "t1")).slice(3);
+    expect(markers.map((m) => [m.title, m.detail])).toEqual([
+      ["Cleared 14 old tool outputs · saved ~38k tokens", null],
+      ["Compacted at the limit", "Kept the plan"],
+    ]);
+  });
+
   it("marks screenshot steps with their image once saved", () => {
     const shot: AgentEvent = {
       type: "toolStarted",

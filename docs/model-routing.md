@@ -57,10 +57,18 @@ Routing never goes past these:
 
 The parent's prompt asks it to set `tier`: `fast` for mechanical work, `frontier` only for the genuinely hard parts. The guidance lives in the `task` tool's description, so it is there only when the setting is on.
 
+## Scouts: skim with a cheap model, read with a smart one
+
+With efficient reads (`agent.efficientReads`) and smart models both on, agents also get a `scout` tool, when their provider has a `fast` model under their own. An agent asks a question ("where is tab pinning saved, and what reads it?"); a subagent on the fast tier, titled "Scout: <topic>", searches with read-only tools (grep, glob, outlines, ranged reads) and reports a 1–3 sentence answer plus ranked ranges (`path:start-end — why it matters`). The asking agent then reads only those ranges on its own model. Scouts can't delegate, ask the user or keep a task list; their brief is `SCOUT_GUIDANCE` in `prompt.rs`, and the tool lives in [`engine/scout.rs`](../crates/muon-core/src/engine/scout.rs).
+
+Without a fast tier, or with either setting off, there's no `scout`, and the reading guidance tells agents to grep for names and read outlines themselves.
+
+Efficient reads themselves (`tools/focused.rs`, `tools/outline/`, `tools/reads.rs`): files over 400 lines open as their outline plus the first 80 lines; `read_file` takes `symbol`, `mode: "outline"`, `full` and `force`; a range the model already has from an unchanged file comes back as "unchanged" (reset by compaction); and `edit_file` takes several `edits` at once and, when `old_string` matches more than once, uses the one match inside lines the agent has read.
+
 The model a subagent runs on is its `AgentInfo.options.model`, announced in `Spawned`. The UI shows it on subagent cards and rows when it differs from the thread's model, and prices the subagent's usage with it.
 
 ## Not in v1
 
 - **Switching models mid-thread** (for example, using fast after a run of reads and greps, then returning to the user's model). Every switch misses the prompt cache twice, on the way down and on the way back up, and drops the thinking blocks the other model can't read. That loses preserved thinking on the thread that is doing the orchestrating. Subagents get most of the savings with none of this, since each one starts with a fresh history.
 - **A per-thread cost budget** that shifts toward cheaper tiers as it is used up. The ceiling rule plus `auto` cover the common case. A budget needs a cost UI first.
-- **Tool mix as a signal.** Subagents have the same tools as their parent, so it says nothing yet. It would matter once `task` can restrict tools, for example to read-only.
+- **Tool mix as a signal.** `task` subagents have the same tools as their parent, so it says nothing yet. Scouts are the one read-only kind, and they always run on the fast tier.

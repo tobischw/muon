@@ -7,6 +7,10 @@ pub struct SseMessage {
     pub data: String,
 }
 
+/// The longest line kept while waiting for its end. A larger one is dropped
+/// rather than buffered without bound; no API sends lines anywhere near it.
+const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
+
 /// Accumulates raw bytes and yields complete messages.
 ///
 /// Bytes are buffered until a whole line has arrived, so a UTF-8 character
@@ -24,6 +28,10 @@ impl SseDecoder {
     pub fn push(&mut self, chunk: &[u8]) -> Vec<SseMessage> {
         self.partial_line.extend_from_slice(chunk);
         let Some(last_newline) = self.partial_line.iter().rposition(|&b| b == b'\n') else {
+            if self.partial_line.len() > MAX_LINE_BYTES {
+                tracing::warn!("dropped an SSE line over {MAX_LINE_BYTES} bytes");
+                self.partial_line.clear();
+            }
             return Vec::new();
         };
         // `\n` never occurs inside a multi-byte character, so complete lines
@@ -33,6 +41,17 @@ impl SseDecoder {
             .lines()
             .filter_map(|line| self.read_line(line))
             .collect()
+    }
+
+    /// The message the stream ended in, when its closing blank line never came.
+    pub fn finish(&mut self) -> Option<SseMessage> {
+        let rest = std::mem::take(&mut self.partial_line);
+        let line = String::from_utf8_lossy(&rest);
+        let line = line.trim_end_matches('\r');
+        if !line.is_empty() {
+            self.read_line(line);
+        }
+        self.dispatch()
     }
 
     /// Record one line; a blank line ends the message being read.
@@ -81,6 +100,30 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn the_last_message_counts_without_its_closing_blank_line() {
+        let mut decoder = SseDecoder::default();
+        assert!(decoder.push(b"event: done\ndata: {}").is_empty());
+        assert_eq!(
+            decoder.finish(),
+            Some(SseMessage {
+                event: "done".into(),
+                data: "{}".into()
+            })
+        );
+        assert_eq!(decoder.finish(), None, "nothing is left after");
+    }
+
+    #[test]
+    fn drops_a_line_that_never_ends() {
+        let mut decoder = SseDecoder::default();
+        let huge = vec![b'x'; MAX_LINE_BYTES + 1];
+        assert!(decoder.push(&huge).is_empty());
+        let messages = decoder.push(b"\ndata: ok\n\n");
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].data, "ok");
     }
 
     #[test]

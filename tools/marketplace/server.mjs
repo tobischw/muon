@@ -1,5 +1,5 @@
 // The local marketplace server: muon-marketplace/1.1 with the server API,
-// publishing and yanking, over a data dir (lib/store.mjs). Start it with
+// ratings, publishing and yanking, over a data dir (lib/store.mjs). Start it with
 // `node tools/marketplace/cli.mjs serve`; tests call startMarketplace.
 
 import { readFileSync } from "node:fs";
@@ -9,6 +9,7 @@ import { LIMITS } from "../mock-marketplace/lib/protocol.mjs";
 import { catalogView } from "./lib/catalog.mjs";
 import { ApiError, CACHE, readBody, sendError, sendFile, sendJson } from "./lib/http.mjs";
 import { createRateLimiter } from "./lib/rate-limit.mjs";
+import { checkClient, parseRating } from "./lib/ratings.mjs";
 import { parseSearchParams, search } from "./lib/search.mjs";
 import { Store } from "./lib/store.mjs";
 import { ensureToken, isAuthorized } from "./lib/token.mjs";
@@ -17,19 +18,37 @@ export const DEFAULT_PORT = 7338;
 export const DEFAULT_HOST = "127.0.0.1";
 /** API requests per minute per client: far more than one person browsing needs. */
 export const DEFAULT_RATE_LIMIT = 600;
+/** Ratings posted per minute per client, on top of the API limit: rating is a click, not browsing. */
+export const DEFAULT_RATING_LIMIT = 30;
 const BASE_PATH = "/v1";
 
-/** Bodies of yank and settings requests: small JSON objects. */
+/** Bodies of yank, settings and sample-rating requests: small JSON objects. */
 const JSON_BODY_LIMIT = 64 * 1024;
+const RATING_BODY_LIMIT = 4 * 1024;
 
 /**
  * Open the data dir and listen. Resolves once the server accepts requests.
- * @param {{dataDir: string, port?: number, host?: string, rateLimit?: number, flushDelayMs?: number, log?: (line: string) => void}} options
+ * `rateLimit` and `ratingLimit` are per minute per client; 0 turns either off.
+ * @param {{dataDir: string, port?: number, host?: string, rateLimit?: number, ratingLimit?: number, flushDelayMs?: number, log?: (line: string) => void}} options
  */
-export async function startMarketplace({ dataDir, port = DEFAULT_PORT, host = DEFAULT_HOST, rateLimit = DEFAULT_RATE_LIMIT, flushDelayMs, log = () => {} }) {
+export async function startMarketplace({
+  dataDir,
+  port = DEFAULT_PORT,
+  host = DEFAULT_HOST,
+  rateLimit = DEFAULT_RATE_LIMIT,
+  ratingLimit = DEFAULT_RATING_LIMIT,
+  flushDelayMs,
+  log = () => {},
+}) {
   const store = Store.open(dataDir, { flushDelayMs });
   const token = ensureToken(dataDir);
-  const context = { store, token: token.token, view: currentView(store), allow: createRateLimiter({ perMinute: rateLimit }) };
+  const context = {
+    store,
+    token: token.token,
+    view: currentView(store),
+    allow: createRateLimiter({ perMinute: rateLimit }),
+    allowRating: createRateLimiter({ perMinute: ratingLimit }),
+  };
   const server = createServer((request, response) => {
     response.on("finish", () => log(`${request.method} ${request.url} ${response.statusCode}`));
     handle(request, response, context).catch((error) => {
@@ -81,7 +100,7 @@ const ROUTES = [
     method: "GET",
     path: /^\/search$/,
     limited: true,
-    handle: ({ reply, url, view }) => reply(search(view().entries, view().featured, parseSearchParams(url.searchParams)), CACHE.short),
+    handle: ({ reply, url, view }) => reply(search(view().entries, view().featured, parseSearchParams(url.searchParams), view().ratings), CACHE.short),
   },
   { method: "GET", path: /^\/categories$/, limited: true, handle: ({ reply, view }) => reply(view().categories, CACHE.stable) },
   {
@@ -96,6 +115,10 @@ const ROUTES = [
     path: /^\/extensions\/([^/]+)\/index\.json$/,
     handle: ({ reply, params: [id], view }) => reply(found(view().entryById.get(id), `No listed extension ${id}`), CACHE.short),
   },
+  // Before package files, whose pattern `ratings/mine` also fits.
+  { method: "POST", path: /^\/extensions\/([^/]+)\/ratings$/, limited: true, ratingLimited: true, handle: rate },
+  { method: "GET", path: /^\/extensions\/([^/]+)\/ratings\/mine$/, limited: true, handle: myRating },
+  { method: "PUT", path: /^\/extensions\/([^/]+)\/sample-ratings$/, limited: true, handle: setSampleRatings },
   { method: "GET", path: /^\/extensions\/([^/]+)\/([^/]+)\/([^/]+)$/, handle: servePackageFile },
   { method: "POST", path: /^\/publish$/, limited: true, handle: publish },
   { method: "POST", path: /^\/extensions\/([^/]+)\/([^/]+)\/yank$/, limited: true, handle: (context) => setYanked(context, true) },
@@ -114,17 +137,19 @@ async function handle(request, response, context) {
     const allow = [...new Set(matches.flatMap((m) => (m.route.method === "GET" ? ["GET", "HEAD"] : [m.route.method])))].join(", ");
     throw new ApiError(405, "method_not_allowed", `${request.method} isn't allowed here; use ${allow}`, { headers: { Allow: allow } });
   }
-  if (match.route.limited) {
-    const verdict = context.allow(request.socket.remoteAddress ?? "");
-    if (!verdict.allowed) {
-      throw new ApiError(429, "rate_limited", `Too many requests; try again in ${verdict.retryAfterSeconds} s`, {
-        headers: { "Retry-After": String(verdict.retryAfterSeconds) },
-      });
-    }
-  }
+  const client = request.socket.remoteAddress ?? "";
+  if (match.route.limited) checkLimit(context.allow(client), "requests");
+  if (match.route.ratingLimited) checkLimit(context.allowRating(client), "ratings");
   const params = match.params.slice(1).map(decodeSegment);
   const reply = (value, cacheControl, status = 200) => sendJson(request, response, status, value, { cacheControl });
   await match.route.handle({ ...context, request, response, url, params, reply });
+}
+
+function checkLimit(verdict, what) {
+  if (verdict.allowed) return;
+  throw new ApiError(429, "rate_limited", `Too many ${what}; try again in ${verdict.retryAfterSeconds} s`, {
+    headers: { "Retry-After": String(verdict.retryAfterSeconds) },
+  });
 }
 
 function servePackageFile({ request, response, params: [id, version, name], store }) {
@@ -164,6 +189,24 @@ function importOptions(params) {
   return options;
 }
 
+/** POST /extensions/<id>/ratings with `{stars, version, client}`: no token, one rating per client. */
+async function rate({ request, params: [id], store, reply }) {
+  const rating = parseRating(await readJsonBody(request, RATING_BODY_LIMIT));
+  reply(store.rate(id, rating), CACHE.none);
+}
+
+/** GET /extensions/<id>/ratings/mine?client=<id>: `{"stars": n}`, null when that client hasn't rated. */
+function myRating({ url, params: [id], store, reply }) {
+  const client = checkClient(url.searchParams.get("client"));
+  reply({ stars: store.ratingOf(id, client) }, CACHE.none);
+}
+
+/** PUT /extensions/<id>/sample-ratings with `{"5": n, …}`: the demo's made-up ratings, which `seed` sets. */
+async function setSampleRatings({ request, params: [id], store, token, reply }) {
+  requireToken(request, token);
+  reply(store.setSampleRatings(id, await readJsonBody(request)), CACHE.none);
+}
+
 /** POST /extensions/<id>/<version>/yank with an optional `{"reason"}`, or /unyank. */
 async function setYanked({ request, params: [id, version], store, token, reply }, yanked) {
   requireToken(request, token);
@@ -181,9 +224,9 @@ async function updateSettings({ request, store, token, reply }) {
 }
 
 /** A small JSON body, or null when there is none. */
-async function readJsonBody(request) {
-  const { body, overLimit } = await readBody(request, JSON_BODY_LIMIT);
-  if (overLimit) throw new ApiError(413, "payload_too_large", `Bodies here are at most ${JSON_BODY_LIMIT} bytes`);
+async function readJsonBody(request, limit = JSON_BODY_LIMIT) {
+  const { body, overLimit } = await readBody(request, limit);
+  if (overLimit) throw new ApiError(413, "payload_too_large", `Bodies here are at most ${limit} bytes`);
   if (body.length === 0) return null;
   try {
     return JSON.parse(body.toString("utf8"));

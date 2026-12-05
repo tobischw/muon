@@ -3,7 +3,7 @@ import { useEffect, useEffectEvent } from "react";
 /** Elements that already give Enter a meaning: activating, submitting, typing or picking. */
 const OWNS_ENTER = "button, a, textarea, select, [contenteditable=true], [role^=menuitem], [role=option]";
 
-function ownsEnter(target: EventTarget | null): boolean {
+export function ownsEnter(target: EventTarget | null): boolean {
   if (target instanceof HTMLInputElement) return target.type !== "radio" && target.type !== "checkbox";
   return target instanceof Element && target.closest(OWNS_ENTER) !== null;
 }

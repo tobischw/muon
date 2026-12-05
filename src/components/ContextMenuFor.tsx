@@ -57,15 +57,19 @@ export function ContextMenuFor({ items, children }: ContextMenuForProps) {
   );
 }
 
-/** `inset` lines labels up with those of items that have icons. */
+/**
+ * One row. When any row in the menu has an icon, every row gets the same icon slot (an empty one
+ * when it has none), so labels line up exactly whatever the row type.
+ */
 function Entry({ item, inset }: { item: MenuItem; inset: boolean }) {
   const Icon = item.icon;
+  const lead = Icon ? <Icon /> : inset ? <span aria-hidden className="size-4 shrink-0" /> : null;
   if (item.submenu) {
     const subInset = item.submenu.some((sub) => sub.icon);
     return (
       <ContextMenuSub>
-        <ContextMenuSubTrigger disabled={item.disabled} inset={inset && !Icon}>
-          {Icon && <Icon />}
+        <ContextMenuSubTrigger disabled={item.disabled} className="gap-2">
+          {lead}
           {item.label}
         </ContextMenuSubTrigger>
         <ContextMenuSubContent className="max-h-80 min-w-44 overflow-y-auto">
@@ -78,13 +82,8 @@ function Entry({ item, inset }: { item: MenuItem; inset: boolean }) {
     );
   }
   return (
-    <ContextMenuItem
-      onSelect={item.onSelect}
-      disabled={item.disabled}
-      inset={inset && !Icon}
-      variant={item.destructive ? "destructive" : "default"}
-    >
-      {Icon && <Icon />}
+    <ContextMenuItem onSelect={item.onSelect} disabled={item.disabled} variant={item.destructive ? "destructive" : "default"}>
+      {lead}
       {item.label}
       {item.shortcut && <ContextMenuShortcut>{item.shortcut}</ContextMenuShortcut>}
     </ContextMenuItem>

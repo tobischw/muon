@@ -196,7 +196,7 @@ export async function validateServerApi(base, root) {
   for (const entry of index.extensions) {
     if (entry.versions.some((v) => v.yanked)) problems.push(`index.json: ${entry.id} lists a yanked version`);
   }
-  problems.push(...(await searchProblems(searchUrl, index.extensions)));
+  problems.push(...(await searchProblems(searchUrl, index.extensions, Boolean(root.capabilities.ratings))));
 
   const extensionUrl = (id) => at(root.capabilities.extension.replaceAll("{id}", encodeURIComponent(id)));
   for (const entry of index.extensions) problems.push(...(await documentProblems(await getJson(extensionUrl(entry.id)), entry)));
@@ -219,8 +219,11 @@ export async function validateServerApi(base, root) {
   return problems;
 }
 
-/** Search (§6.2): defaults, the page size cap, every sort and filter, and bad parameters. */
-async function searchProblems(searchUrl, entries) {
+/**
+ * Search (§6.2): defaults, the page size cap, every sort and filter, and bad
+ * parameters. `rated`: the source has ratings, so `sort=rating` must work too.
+ */
+async function searchProblems(searchUrl, entries, rated) {
   const first = await getJson(searchUrl());
   const problems = responseProblems("search", first, "searchResponse");
   if (first.status === 200 && (first.body.page !== 1 || first.body.pageSize !== 20)) {
@@ -230,7 +233,8 @@ async function searchProblems(searchUrl, entries) {
   if (capped.body?.pageSize !== 50) problems.push(`search: pageSize=500 should be served as 50, got ${capped.body?.pageSize}`);
   if (problems.length > 0) return problems;
 
-  for (const sort of ["relevance", "downloads", "updated", "name"]) {
+  const sorts = ["relevance", "downloads", "updated", "name", ...(rated ? ["rating"] : [])];
+  for (const sort of sorts) {
     problems.push(...(await walkProblems(searchUrl, { sort }, entries)));
   }
   for (const category of new Set(entries.flatMap((e) => e.categories))) {

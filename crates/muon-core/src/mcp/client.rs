@@ -24,6 +24,8 @@ use super::{ServerSpec, ServerTransport};
 /// How long a server may take to start and answer `initialize`. Generous,
 /// because `uvx` and `npx` download the server on first use.
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
+/// The pause before listing a remote server's tools a second time.
+const LIST_RETRY_DELAY: Duration = Duration::from_millis(500);
 /// How much of a server's stderr is kept, to show why it failed.
 const STDERR_TAIL_BYTES: usize = 2048;
 
@@ -50,6 +52,8 @@ pub(super) struct Connection {
     tools_changed: Arc<AtomicBool>,
     stderr: StderrTail,
     group: ProcessGroup,
+    /// Reached over HTTP, where a request can fail for the network's sake.
+    remote: bool,
 }
 
 impl Connection {
@@ -69,6 +73,8 @@ impl Connection {
             } => {
                 check_requires(command, requires, project)?;
                 let mut cmd = tokio::process::Command::new(command);
+                // Provider keys only if its definition names them in `env`.
+                crate::child_env::scrub(cmd.as_std_mut());
                 // Its own process group, so helpers it starts (`npx` → `node`) stop with it.
                 cmd.args(args)
                     .envs(env)
@@ -93,7 +99,8 @@ impl Connection {
                 (service, ProcessGroup::new(None))
             }
         };
-        let listed = tokio::time::timeout(STARTUP_TIMEOUT, service.list_all_tools()).await;
+        let remote = matches!(spec.transport, ServerTransport::Http { .. });
+        let listed = tokio::time::timeout(STARTUP_TIMEOUT, list_tools(&service, remote)).await;
         let tools = match listed {
             Ok(Ok(tools)) => tools,
             Ok(Err(e)) => return Err(failure(&stderr, format!("Couldn't list its tools: {e}"))),
@@ -105,6 +112,7 @@ impl Connection {
             tools_changed,
             stderr,
             group,
+            remote,
         })
     }
 
@@ -116,9 +124,7 @@ impl Connection {
     /// The tools it offers, listed again if it said the list changed.
     pub async fn tools(&self) -> Result<Vec<Tool>, String> {
         if self.tools_changed.swap(false, Ordering::Relaxed) {
-            let tools = self
-                .service
-                .list_all_tools()
+            let tools = list_tools(&self.service, self.remote)
                 .await
                 .map_err(|e| format!("Couldn't list its tools: {e}"))?;
             *self.tools.lock().expect("tools lock") = tools;
@@ -148,6 +154,22 @@ impl Connection {
     /// Stop the server now, without waiting for the session to wind down.
     pub fn kill(&self) {
         self.group.terminate();
+    }
+}
+
+/// The server's tools. Listing changes nothing, so a remote server gets a
+/// second try; tool calls never do, since they may have side effects.
+async fn list_tools(
+    service: &RunningService<RoleClient, Handler>,
+    remote: bool,
+) -> Result<Vec<Tool>, ServiceError> {
+    match service.list_all_tools().await {
+        Err(e) if remote && !service.is_transport_closed() => {
+            tracing::debug!("listing an MCP server's tools failed, trying again: {e}");
+            tokio::time::sleep(LIST_RETRY_DELAY).await;
+            service.list_all_tools().await
+        }
+        listed => listed,
     }
 }
 

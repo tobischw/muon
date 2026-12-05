@@ -10,6 +10,7 @@ import type {
   ChangedFile,
   CodeHookRegistration,
   Envelope,
+  Snapshot,
   ExtensionAgentCall,
   ExternalAgentSummary,
   ExtensionCommandOutput,
@@ -19,6 +20,7 @@ import type {
   FetchRequest,
   FetchResponse,
   FileAccess,
+  AgentContact,
   FileShareDecision,
   FileVersions,
   HookOutput,
@@ -27,6 +29,7 @@ import type {
   JsonValue,
   MarketplaceDetail,
   MarketplaceQuery,
+  MarketplaceRating,
   MarketplaceResults,
   MarketplaceSourceSummary,
   McpServerStatus,
@@ -45,6 +48,8 @@ import type {
   ProjectId,
   ProviderLimits,
   ProviderSummary,
+  ScheduleEdit,
+  ScheduleRequest,
   SearchHit,
   SearchOptions,
   Settings,
@@ -52,8 +57,20 @@ import type {
   TaskOp,
   ThreadFolder,
   EngineEvent,
+  EngineInfo,
   UiContributions,
 } from "./protocol";
+import {
+  normalizeContributions,
+  normalizeExtension,
+  normalizeExtensionDetail,
+  normalizeExtensionList,
+  normalizeExternalAgent,
+  normalizeHookFile,
+  normalizeMcpServer,
+  normalizeProcess,
+  normalizeProvider,
+} from "./normalize";
 
 export const EVENT_CHANNEL = "muon://event";
 
@@ -67,7 +84,14 @@ export function onEngineEvent(handler: (event: EngineEvent) => void): Promise<Un
   return listen<EngineEvent>(ENGINE_EVENT_CHANNEL, (e) => handler(e.payload));
 }
 
+// Results whose fields grew since the engine may have been built are filled in (normalize.ts).
 export const api = {
+  // Protocol handshake (features/handshake)
+  /** What the running engine was built from. Rejects on an engine older than the handshake. */
+  engineInfo: () => invoke<EngineInfo>("engine_info"),
+  /** Quits so `pnpm dev:steady`'s launcher rebuilds and reopens Muon; only when `canRestart`. */
+  restartApp: () => invoke<void>("restart_app"),
+
   // Projects
   listProjects: () => invoke<Project[]>("list_projects"),
   addProject: (path: string) => invoke<Project>("add_project", { path }),
@@ -91,7 +115,7 @@ export const api = {
 
   // Agents
   /** Every event recorded so far, in order. Fold these before subscribing to live events. */
-  snapshot: () => invoke<Envelope[]>("snapshot"),
+  snapshot: () => invoke<Snapshot>("snapshot"),
   /**
    * `shareWith`: external agents the first message mentions that the user agreed to share the thread with.
    * `focusFile`: a worktree path the thread is about; it's named after the file and the model is told.
@@ -122,6 +146,8 @@ export const api = {
   /** Withdraws a queued message that hasn't been delivered yet. */
   cancelQueuedMessage: (agentId: AgentId, messageId: string) =>
     invoke<void>("cancel_queued_message", { agentId, messageId }),
+  /** Runs a thread's failed last step again, without a new message. */
+  retryTurn: (agentId: AgentId) => invoke<void>("retry_turn", { agentId }),
   /** Submits a widget's input values to the agent that showed it. */
   submitWidget: (agentId: AgentId, widgetId: string, values: Record<string, JsonValue>) =>
     invoke<void>("submit_widget", { agentId, widgetId, values }),
@@ -164,9 +190,22 @@ export const api = {
   resolvePermission: (requestId: string, decision: PermissionDecision) =>
     invoke<void>("resolve_permission", { requestId, decision }),
 
+  // Scheduled threads (docs/scheduled-threads.md). Changes arrive as `scheduled`/`scheduleChanged`/… agent events.
+  /** Creates a thread that waits for its trigger before running its prompt. */
+  scheduleThread: (projectId: ProjectId, request: ScheduleRequest) =>
+    invoke<AgentId>("schedule_thread", { projectId, request }),
+  updateSchedule: (threadId: AgentId, edit: ScheduleEdit) => invoke<void>("update_schedule", { threadId, edit }),
+  /** Deletes a scheduled thread that hasn't started (a `deleted` event follows). */
+  cancelSchedule: (threadId: AgentId) => invoke<void>("cancel_schedule", { threadId }),
+  /** Starts a scheduled thread without waiting for its trigger. */
+  runScheduleNow: (threadId: AgentId) => invoke<void>("run_now", { threadId }),
+  /** Answers an agent's `schedule_thread` proposal: an edit (maybe `{}`) confirms, `null` cancels. Returns the new thread. */
+  resolveScheduleProposal: (proposalId: string, edit: ScheduleEdit | null) =>
+    invoke<AgentId | null>("resolve_schedule_proposal", { proposalId, edit }),
+
   // Processes: shell commands agents ran. Changes arrive as `processUpdated` events, output as `processOutput`.
   /** Tracked processes, of one thread or all, running first. */
-  listProcesses: (threadId: AgentId | null = null) => invoke<ProcessInfo[]>("list_processes", { threadId }),
+  listProcesses: (threadId: AgentId | null = null) => invoke<ProcessInfo[]>("list_processes", { threadId }).then((list) => list.map(normalizeProcess)),
   /** Everything it printed so far (start and latest part), also after a restart. */
   processOutput: (processId: ProcessId) => invoke<ProcessLog>("process_output", { processId }),
   /** Stops a running process and everything it started (its process group). */
@@ -211,15 +250,15 @@ export const api = {
   setDefaults: (defaults: AgentOptions) => invoke<void>("set_defaults", { defaults }),
 
   // Model providers: built-ins plus ~/.muon/providers/*.json. Broken user files are listed with `error` set.
-  providers: () => invoke<ProviderSummary[]>("providers"),
+  providers: () => invoke<ProviderSummary[]>("providers").then((list) => list.map(normalizeProvider)),
   /** An empty key clears it. */
   setProviderKey: (providerId: string, key: string) => invoke<void>("set_provider_key", { providerId, key }),
   /** Validates and saves a provider file; rejects with a message naming the bad field. */
-  installProvider: (json: string) => invoke<ProviderSummary>("install_provider", { json }),
+  installProvider: (json: string) => invoke<ProviderSummary>("install_provider", { json }).then(normalizeProvider),
   /** Deletes a user file. Removing a user override of a built-in restores the built-in. */
   removeProvider: (id: string) => invoke<void>("remove_provider", { id }),
   /** Re-reads the provider files from disk. */
-  reloadProviders: () => invoke<ProviderSummary[]>("reload_providers"),
+  reloadProviders: () => invoke<ProviderSummary[]>("reload_providers").then((list) => list.map(normalizeProvider)),
   providersDir: () => invoke<string>("providers_dir"),
   /** An example provider file, for the "Add provider" editor. */
   providerTemplate: () => invoke<string>("provider_template"),
@@ -228,28 +267,27 @@ export const api = {
 
   // Extensions (docs/extensions-design.md §18). Changes arrive as `extensionsChanged` engine events.
   /** Installed, dev and bundled extensions, with `projectId`'s overrides and recommendations. */
-  extensions: (projectId: ProjectId | null = null) => invoke<ExtensionList>("extensions", { projectId }),
+  extensions: (projectId: ProjectId | null = null) => invoke<ExtensionList>("extensions", { projectId }).then(normalizeExtensionList),
   extensionDetail: (id: string, projectId: ProjectId | null = null) =>
-    invoke<ExtensionDetail>("extension_detail", { id, projectId }),
+    invoke<ExtensionDetail>("extension_detail", { id, projectId }).then(normalizeExtensionDetail),
   /** What the active extensions add to the UI, for `projectId` or globally. */
   extensionContributions: (projectId: ProjectId | null = null) =>
-    invoke<UiContributions>("extension_contributions", { projectId }),
+    invoke<UiContributions>("extension_contributions", { projectId }).then(normalizeContributions),
   /** With `projectId`, sets that project's override instead of the global flag. Applies to new threads. */
   extensionSetEnabled: (id: string, enabled: boolean, projectId: ProjectId | null = null) =>
     invoke<void>("extension_set_enabled", { id, enabled, projectId }),
   /** Refused for bundled extensions. */
   extensionUninstall: (id: string) => invoke<void>("extension_uninstall", { id }),
   /** Links a folder as a development extension, reloaded when it changes. */
-  extensionAddDev: (path: string) => invoke<ExtensionSummary>("extension_add_dev", { path }),
   /** Reloads one dev extension, or all with `null`. */
   extensionReload: (id: string | null = null) => invoke<void>("extension_reload", { id }),
   extensionSetSafeMode: (on: boolean) => invoke<void>("extension_set_safe_mode", { on }),
   /** What an install would do, for the consent dialog. */
   extensionPlanInstall: (request: InstallRequest) => invoke<InstallPlan>("extension_plan_install", { request }),
   /** Carries out a plan; progress arrives as `extensionInstallProgress` engine events. */
-  extensionInstall: (planId: string) => invoke<ExtensionSummary>("extension_install", { planId }),
+  extensionInstall: (planId: string) => invoke<ExtensionSummary>("extension_install", { planId }).then(normalizeExtension),
   /** Refetches the indexes; resolves to the extensions that have an update. */
-  extensionCheckUpdates: () => invoke<ExtensionSummary[]>("extension_check_updates"),
+  extensionCheckUpdates: () => invoke<ExtensionSummary[]>("extension_check_updates").then((list) => list.map(normalizeExtension)),
   /** Runs a `shell` command; `commandId` is the command's own id, not qualified. */
   extensionRunCommand: (id: string, commandId: string, agentId: AgentId | null, projectId: ProjectId | null) =>
     invoke<ExtensionCommandOutput>("extension_run_command", { id, commandId, agentId, projectId }),
@@ -261,12 +299,12 @@ export const api = {
   extensionApplyPreset: (id: string, presetId: string, projectId: ProjectId) =>
     invoke<void>("extension_apply_preset", { id, presetId, projectId }),
   /** Every MCP server the project's threads get or could get; changes arrive as `mcpServersChanged`. */
-  mcpServers: (projectId: ProjectId) => invoke<McpServerStatus[]>("mcp_servers", { projectId }),
+  mcpServers: (projectId: ProjectId) => invoke<McpServerStatus[]>("mcp_servers", { projectId }).then((list) => list.map(normalizeMcpServer)),
   /** Approves or denies a server from the project's `.mcp.json`; new threads get an approved server's tools. */
   setMcpServerApproval: (projectId: ProjectId, name: string, approved: boolean) =>
     invoke<void>("set_mcp_server_approval", { projectId, name, approved }),
   /** The project's own hook files and whether each may run. */
-  projectHooks: (projectId: ProjectId) => invoke<ProjectHookFileStatus[]>("project_hooks", { projectId }),
+  projectHooks: (projectId: ProjectId) => invoke<ProjectHookFileStatus[]>("project_hooks", { projectId }).then((list) => list.map(normalizeHookFile)),
   /** Approves or denies the hooks in one project file, as written now; applies from each agent's next step. */
   setProjectHooksApproval: (projectId: ProjectId, file: string, approved: boolean) =>
     invoke<void>("set_project_hooks_approval", { projectId, file, approved }),
@@ -308,10 +346,15 @@ export const api = {
   /** `source` null: the first enabled source that lists `id`. */
   marketplaceDetail: (id: string, source: string | null = null) =>
     invoke<MarketplaceDetail>("marketplace_detail", { id, source }),
+  /** Rates an extension 1–5 stars on its install source (or `source`, where it was rated before); returns the new summary. */
+  rateExtension: (id: string, stars: number, source: string | null = null) =>
+    invoke<MarketplaceRating>("rate_extension", { id, source, stars }),
+  /** The stars this install gave an extension; null when it hasn't rated it. */
+  myRating: (id: string, source: string | null = null) => invoke<number | null>("my_rating", { id, source }),
 
   // External agents (docs/external-agents.md)
   /** Agents that can be @-mentioned in `projectId`'s threads (or anywhere, with null). */
-  externalAgents: (projectId: ProjectId | null = null) => invoke<ExternalAgentSummary[]>("external_agents", { projectId }),
+  externalAgents: (projectId: ProjectId | null = null) => invoke<ExternalAgentSummary[]>("external_agents", { projectId }).then((list) => list.map(normalizeExternalAgent)),
   /** Stops sharing the thread with a participant; mentioning it again asks again. */
   removeParticipant: (agentId: AgentId, participantId: string) =>
     invoke<void>("remove_participant", { agentId, participantId }),
@@ -323,4 +366,7 @@ export const api = {
   /** Sets an agent's file access in a project and its "Always allow" globs; null and none follow its declaration. */
   setExternalFileAccess: (projectId: ProjectId, agentId: string, access: FileAccess | null, allow: string[]) =>
     invoke<void>("set_external_file_access", { projectId, agentId, access, allow }),
+  /** May the thread's agent ask this external agent on its own in the project; null follows its declaration. */
+  setExternalAgentContact: (projectId: ProjectId, agentId: string, contact: AgentContact | null) =>
+    invoke<void>("set_external_agent_contact", { projectId, agentId, contact }),
 };

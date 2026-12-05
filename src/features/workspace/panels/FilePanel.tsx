@@ -3,6 +3,7 @@ import { DiffControls } from "@/features/diffs/DiffControls";
 import { DiffPane } from "@/features/diffs/DiffPane";
 import { useDiffLayout } from "@/features/diffs/use-diff-layout";
 import { useDiffVersions } from "@/features/diffs/use-diff-versions";
+import { FileChatButtons } from "@/features/file-chat/FileChatButtons";
 import { FocusBar, type FocusView } from "@/features/file-chat/FocusBar";
 import type { DiffNavigator } from "@/features/inspector/monaco/DiffView";
 import { FilePreview } from "@/features/preview/FilePreview";
@@ -19,7 +20,14 @@ export function FilePanel({ params, api }: PanelProps<"file">) {
   // A preview panel reused for another file fades to it, like a tab switch.
   const ref = useFadeOnChange<HTMLDivElement>(`${params.agentId}\0${params.path}`);
   const preview = (
-    <FilePreview agentId={params.agentId} path={params.path} ephemeral={false} version={version} target={params.target ?? null} />
+    <FilePreview
+      agentId={params.agentId}
+      path={params.path}
+      ephemeral={false}
+      version={version}
+      target={params.target ?? null}
+      actions={<FileChatButtons agentId={params.agentId} path={params.path} />}
+    />
   );
   if (!focused) {
     return (

@@ -35,7 +35,11 @@ pub(super) fn outline(text: &str) -> Vec<Symbol> {
             headings.push((i, hashes, title.to_owned()));
         }
     }
-    let top = headings.iter().map(|(_, level, _)| *level).min().unwrap_or(1);
+    let top = headings
+        .iter()
+        .map(|(_, level, _)| *level)
+        .min()
+        .unwrap_or(1);
     headings
         .iter()
         .enumerate()

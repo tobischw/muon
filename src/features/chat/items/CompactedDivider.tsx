@@ -2,12 +2,14 @@ import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { Collapse } from "@/components/Collapse";
 import { cn } from "@/lib/utils";
+import { compactionLabel, type Compaction } from "./compaction";
 import { Markdown } from "./Markdown";
 
-/** Where earlier context was summarized to fit the window; the summary opens below. */
-export function CompactedDivider({ summary }: { summary: string | null }) {
+/** Where earlier context was summarized or old tool outputs cleared to fit the window; the summary opens below. */
+export function CompactedDivider(compaction: Compaction) {
   const [open, setOpen] = useState(false);
-  const label = "Context compacted";
+  const { summary } = compaction;
+  const label = compactionLabel(compaction);
 
   return (
     <div className="flex flex-col">

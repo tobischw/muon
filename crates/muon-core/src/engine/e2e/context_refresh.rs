@@ -13,6 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{Recorder, bundled_extensions, git, is_idle, reply, tool_use, use_model};
 use crate::engine::Engine;
+use crate::engine::NewThread;
 use crate::engine::context_refresh::Timing;
 use crate::protocol::{
     AgentEvent, AgentKind, AgentOptions, Effort, Envelope, PermissionMode, Project,
@@ -163,7 +164,7 @@ impl Setup {
             mode: PermissionMode::FullAuto,
         };
         self.engine
-            .create_thread(&self.project.id, prompt, options)
+            .create_thread(NewThread::new(&self.project.id, prompt, options))
             .await
             .unwrap()
     }
@@ -268,15 +269,7 @@ async fn a_merge_updates_the_document_from_the_previous_one_and_the_log() {
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert_eq!(setup.updaters().len(), 1);
     // The merged thread made the change, so it isn't told about it.
-    assert!(
-        !setup
-            .engine
-            .inner
-            .notes
-            .lock()
-            .unwrap()
-            .contains_key(&thread)
-    );
+    assert!(!setup.engine.inner.notes.waiting().contains_key(&thread));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -373,7 +366,7 @@ async fn turned_off_nothing_runs_and_no_one_is_told() {
             .text,
         BUILT
     );
-    assert!(setup.engine.inner.notes.lock().unwrap().is_empty());
+    assert!(setup.engine.inner.notes.waiting().is_empty());
 
     // Building automatically off turns updates off too.
     write_settings(
@@ -384,5 +377,5 @@ async fn turned_off_nothing_runs_and_no_one_is_told() {
     setup.engine.merge(&second).await.unwrap();
     tokio::time::sleep(Duration::from_millis(1200)).await;
     assert_eq!(setup.context_agents().len(), 1);
-    assert!(setup.engine.inner.notes.lock().unwrap().is_empty());
+    assert!(setup.engine.inner.notes.waiting().is_empty());
 }

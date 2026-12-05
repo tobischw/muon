@@ -44,7 +44,7 @@
           "hooks": [
             {
               "type": "command",
-              "command": "node \"${extensionPath}/hooks/guard.mjs\" --extra-commands '${setting:guardrails.extraBlockedCommands}' --allow-force-push '${setting:guardrails.allowForcePush}'",
+              "command": "node \"$MUON_EXTENSION_PATH/hooks/guard.mjs\" --extra-commands \"$MUON_SETTING_GUARDRAILS_EXTRA_BLOCKED_COMMANDS\" --allow-force-push \"$MUON_SETTING_GUARDRAILS_ALLOW_FORCE_PUSH\"",
               "timeout": 10
             }
           ]
@@ -54,7 +54,7 @@
           "hooks": [
             {
               "type": "command",
-              "command": "node \"${extensionPath}/hooks/guard.mjs\" --extra-paths '${setting:guardrails.extraProtectedPaths}'",
+              "command": "node \"$MUON_EXTENSION_PATH/hooks/guard.mjs\" --extra-paths \"$MUON_SETTING_GUARDRAILS_EXTRA_PROTECTED_PATHS\"",
               "timeout": 10
             }
           ]

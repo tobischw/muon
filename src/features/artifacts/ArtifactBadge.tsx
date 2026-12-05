@@ -1,11 +1,6 @@
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-
-/**
- * Artifacts share one quiet visual language: dashed lines where other things are
- * solid, this badge, and this hint.
- */
-export const ARTIFACT_HINT = "Session artifact · not saved to your project";
+import { ARTIFACT_HINT } from "./kind";
 
 /** A small dashed "Artifact" label explaining, on hover, that the file is ephemeral. */
 export function ArtifactBadge({ className }: { className?: string }) {

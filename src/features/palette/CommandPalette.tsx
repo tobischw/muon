@@ -1,5 +1,5 @@
-import { Archive, ArchiveRestore, FileSearch, FolderOpen, FolderPlus, FolderSync, LayoutPanelLeft, MessageSquarePlus, MessagesSquare, Palette, Pin, PinOff, Plus, Search, Settings } from "lucide-react";
-import { useShallow } from "zustand/react/shallow";
+import { useState } from "react";
+import { Archive, ArchiveRestore, BookOpen, FileSearch, FolderOpen, FolderPlus, FolderSync, LayoutPanelLeft, MessageSquarePlus, MessagesSquare, Palette, Pin, PinOff, Plus, Search, Settings } from "lucide-react";
 import {
   CommandDialog,
   CommandEmpty,
@@ -11,41 +11,57 @@ import {
 } from "@/components/ui/command";
 import { archiveThread, pinThread } from "@/features/chat/actions";
 import { chatAboutFile, frontFile } from "@/features/file-chat/actions";
-import { StatusGlyph } from "@/features/agents/StatusGlyph";
 import { autoGroupThreads } from "@/features/agents/folders-store";
 import { ExtensionPaletteGroups } from "@/features/extensions/contributions/PaletteGroups";
 import { browseContributions } from "@/features/extensions/view";
 import { openPreferences } from "@/features/preferences";
 import { openFolder } from "@/features/projects/open-folder";
-import type { PickerKind } from "@/features/themes/picker";
 import { ThemePicker } from "@/features/themes/ThemePicker";
 import { useThemePicker } from "@/features/themes/use-theme-picker";
 import { useAgents } from "@/store/agents-store";
-import { useUi } from "@/store/ui";
-import { findFile, openAgent, openNewProject, openNewThread, openPanel, resetLayout, searchCode, searchThreadsPanel } from "@/features/workspace/open";
+import { useUi, type PalettePage } from "@/store/ui";
+import { findFile, openNewProject, openNewThread, openPanel, resetLayout, searchCode } from "@/features/workspace/open";
 import { usePanelEntries } from "@/features/workspace/panel-entries";
 import { PanelEntryIcon } from "@/features/workspace/PanelEntryIcon";
+import { useContextRow } from "@/features/agents/context-row-store";
 import { useActiveProject, useTabs } from "@/features/workspace/tabs-store";
 import { useActiveThreadId } from "@/features/workspace/use-active-thread";
 import { useWorkspace } from "@/store/workspace";
+import { paletteFilter } from "./threads";
+import { ThreadsGroup } from "./ThreadsGroup";
+
+const PAGE_LABELS = {
+  commands: { title: "Command palette", description: "Search threads and commands" },
+  threads: { title: "Search threads", description: "Search threads in every project" },
+  theme: { title: "Theme", description: "Preview a theme; Enter keeps it, Escape goes back" },
+};
 
 export function CommandPalette() {
   const open = useUi((s) => s.paletteOpen);
   const setOpen = useUi((s) => s.setPaletteOpen);
   const page = useUi((s) => s.palettePage);
   const openPalette = useUi((s) => s.openPalette);
-  const picker = useThemePicker(page === "commands" ? null : page);
+  const themePage = page === "commands" || page === "threads" ? null : page;
+  const picker = useThemePicker(themePage);
+  const close = () => setOpen(false);
 
   return (
     <CommandDialog
       open={open}
       onOpenChange={setOpen}
-      title={page === "commands" ? "Command palette" : "Theme"}
-      description={page === "commands" ? "Search agents and commands" : "Preview a theme; Enter keeps it, Escape goes back"}
-      commandProps={page === "commands" ? undefined : { value: picker.highlighted, onValueChange: picker.highlight }}
+      {...PAGE_LABELS[page === "commands" || page === "threads" ? page : "theme"]}
+      commandProps={
+        page === "commands"
+          ? { filter: paletteFilter }
+          : page === "threads"
+            ? { shouldFilter: false }
+            : { value: picker.highlighted, onValueChange: picker.highlight }
+      }
     >
       {page === "commands" ? (
-        <Commands close={() => setOpen(false)} openPicker={openPalette} />
+        <Commands close={close} openPage={openPalette} />
+      ) : page === "threads" ? (
+        <ThreadSearch close={close} />
       ) : (
         <ThemePicker
           kind={page}
@@ -65,20 +81,33 @@ export function CommandPalette() {
   );
 }
 
-function Commands({ close, openPicker }: { close: () => void; openPicker: (kind: PickerKind) => void }) {
+/** ⌘K's thread search on its own: only threads, matched and ranked by `ThreadsGroup`. */
+function ThreadSearch({ close }: { close: () => void }) {
+  // Starts empty rather than with whatever was typed on the commands page.
+  const [query, setQuery] = useState("");
+  const run = (action: () => void) => () => {
+    close();
+    action();
+  };
+  return (
+    <>
+      <CommandInput value={query} onValueChange={setQuery} placeholder="Search threads…" />
+      <CommandList>
+        <CommandEmpty>No matching threads.</CommandEmpty>
+        <ThreadsGroup run={run} />
+      </CommandList>
+    </>
+  );
+}
+
+function Commands({ close, openPage }: { close: () => void; openPage: (page: PalettePage) => void }) {
   const projectId = useActiveProject();
+  const contextHidden = useContextRow((s) => (projectId ? s.hidden[projectId] === true : false));
   const panels = usePanelEntries();
   const projects = useWorkspace((s) => s.projects);
   const threadId = useActiveThreadId();
   const threadArchived = useAgents((s) => (threadId ? (s.agents[threadId]?.archived ?? null) : null));
   const threadPinned = useAgents((s) => (threadId ? (s.agents[threadId]?.pinned ?? null) : null));
-  const agents = useAgents(
-    useShallow((s) =>
-      Object.values(s.agents)
-        .filter((a) => a.info.projectId === projectId)
-        .sort((a, b) => b.info.createdAt - a.info.createdAt),
-    ),
-  );
 
   // Read once per opening: the palette covers the dock, so the front tab can't change meanwhile.
   const file = frontFile();
@@ -90,15 +119,22 @@ function Commands({ close, openPicker }: { close: () => void; openPicker: (kind:
 
   return (
     <>
-      <CommandInput placeholder="Search agents and commands…" />
+      <CommandInput placeholder="Search threads and commands…" />
       <CommandList>
         <CommandEmpty>Nothing found.</CommandEmpty>
+        <ThreadsGroup run={run} />
         <CommandGroup heading="Actions">
           <CommandItem onSelect={run(openNewThread)}>
             <Plus />
             New thread
             <CommandShortcut>⌘N</CommandShortcut>
           </CommandItem>
+          {projectId && contextHidden && (
+            <CommandItem onSelect={run(() => useContextRow.getState().setHidden(projectId, false))}>
+              <BookOpen />
+              Show project context in sidebar
+            </CommandItem>
+          )}
           <CommandItem onSelect={run(openNewProject)}>
             <FolderPlus />
             New project from prompt…
@@ -134,7 +170,7 @@ function Commands({ close, openPicker }: { close: () => void; openPicker: (kind:
             Search code
             <CommandShortcut>⌘⇧F</CommandShortcut>
           </CommandItem>
-          <CommandItem onSelect={run(searchThreadsPanel)}>
+          <CommandItem onSelect={() => openPage("threads")}>
             <Search />
             Search threads
           </CommandItem>
@@ -165,12 +201,12 @@ function Commands({ close, openPicker }: { close: () => void; openPicker: (kind:
               {threadArchived ? "Reopen thread" : "Move thread to Done"}
             </CommandItem>
           )}
-          <CommandItem onSelect={() => openPicker("colorTheme")}>
+          <CommandItem onSelect={() => openPage("colorTheme")}>
             <Palette />
             Color theme…
             <CommandShortcut>⌘K ⌘T</CommandShortcut>
           </CommandItem>
-          <CommandItem onSelect={() => openPicker("editorTheme")}>
+          <CommandItem onSelect={() => openPage("editorTheme")}>
             <Palette />
             Editor theme…
           </CommandItem>
@@ -180,16 +216,6 @@ function Commands({ close, openPicker }: { close: () => void; openPicker: (kind:
           </CommandItem>
         </CommandGroup>
         <ExtensionPaletteGroups run={run} />
-        {agents.length > 0 && (
-          <CommandGroup heading="Agents">
-            {agents.map((a) => (
-              <CommandItem key={a.info.id} value={`${a.info.title} ${a.info.id}`} onSelect={run(() => openAgent(a.info.id))}>
-                <StatusGlyph status={a.status} agentColor={a.info.color} />
-                <span className="truncate">{a.info.title}</span>
-              </CommandItem>
-            ))}
-          </CommandGroup>
-        )}
         {projects.length > 0 && (
           <CommandGroup heading="Projects">
             {projects.map((p) => (

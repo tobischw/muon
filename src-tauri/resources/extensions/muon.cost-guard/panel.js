@@ -22,33 +22,37 @@ async function render() {
 
   const rows = spendByThread(agents);
   $("empty").hidden = rows.length > 0;
-  $("table-frame").hidden = rows.length === 0;
-  $("rows").replaceChildren(...rows.map(row));
+  $("list").hidden = rows.length === 0;
+  const top = Math.max(...rows.map((r) => r.total), 0);
+  $("rows").replaceChildren(...rows.map((r) => row(r, top)));
 }
 
-function row({ thread, total, models }) {
-  const tr = document.createElement("tr");
-  const name = document.createElement("td");
-  const label = document.createElement("div");
-  label.className = "thread";
+/** One thread: status, title and cost on one line; models and a share bar under it. */
+function row({ thread, total, models }, top) {
+  const el = document.createElement("div");
+  el.className = "thread";
   const status = document.createElement("muon-status");
   status.setAttribute("status", thread?.status ?? "idle");
   const title = document.createElement("span");
-  title.className = "m-truncate";
+  title.className = "m-truncate m-text-sm";
   title.textContent = thread?.title ?? "Deleted thread";
-  label.append(status, title);
-  name.append(label);
-  const used = document.createElement("td");
-  used.className = "m-muted m-text-sm";
+  title.title = title.textContent;
+  const cost = document.createElement("span");
+  cost.className = "m-tabular m-text-sm";
+  cost.textContent = formatUsd(total);
+  const used = document.createElement("span");
+  used.className = "models m-muted m-text-xs m-truncate";
   used.textContent = Object.entries(models)
     .sort((a, b) => b[1] - a[1])
     .map(([model, usd]) => `${modelName(model)} ${formatUsd(usd)}`)
-    .join(", ");
-  const cost = document.createElement("td");
-  cost.className = "cost m-tabular";
-  cost.textContent = formatUsd(total);
-  tr.append(name, used, cost);
-  return tr;
+    .join(" · ");
+  const bar = document.createElement("div");
+  bar.className = "bar";
+  const fill = document.createElement("span");
+  fill.style.width = `${top > 0 ? Math.max(2, (total / top) * 100) : 0}%`;
+  bar.append(fill);
+  el.append(status, title, cost, used, bar);
+  return el;
 }
 
 let pending = null;

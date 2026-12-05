@@ -61,7 +61,15 @@ pub(super) fn outline(text: &str, language: Language) -> Vec<Symbol> {
     let lines = scan::mask(text, language.syntax());
     let depths = scan::depths(&lines);
     let mut symbols = Vec::new();
-    collect(&lines, &depths, language, 0..lines.len(), 0, None, &mut symbols);
+    collect(
+        &lines,
+        &depths,
+        language,
+        0..lines.len(),
+        0,
+        None,
+        &mut symbols,
+    );
     symbols
 }
 
@@ -102,7 +110,15 @@ fn collect(
         };
         if declaration.container && level + 1 < MAX_DEPTH && end > i {
             out.push(symbol.clone());
-            collect(lines, depths, language, i + 1..end, depth + 1, Some(&symbol), out);
+            collect(
+                lines,
+                depths,
+                language,
+                i + 1..end,
+                depth + 1,
+                Some(&symbol),
+                out,
+            );
         } else {
             out.push(symbol);
         }
@@ -190,8 +206,9 @@ fn balanced_angle_end(text: &str) -> usize {
 
 /// Keywords that start statements, never declarations of class members or functions.
 const CONTROL: &[&str] = &[
-    "if", "for", "while", "switch", "return", "catch", "else", "do", "try", "new", "throw", "super",
-    "this", "await", "yield", "typeof", "delete", "sizeof", "case", "goto", "using", "import",
+    "if", "for", "while", "switch", "return", "catch", "else", "do", "try", "new", "throw",
+    "super", "this", "await", "yield", "typeof", "delete", "sizeof", "case", "goto", "using",
+    "import",
 ];
 
 fn script(line: &str) -> Option<Declaration> {
@@ -227,9 +244,12 @@ fn is_function_value(rest: &str) -> bool {
     value.starts_with("function")
         || value.starts_with("async")
         || ((value.starts_with('(') || value.starts_with('<')) && rest.contains("=>"))
-        || value
-            .split_once("=>")
-            .is_some_and(|(params, _)| params.trim().chars().all(|c| c.is_alphanumeric() || c == '_' || c == '$'))
+        || value.split_once("=>").is_some_and(|(params, _)| {
+            params
+                .trim()
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '_' || c == '$')
+        })
 }
 
 /// A method in a class body: `async load(…) {`, `get name() {`, `handle = () => {`.
@@ -260,11 +280,14 @@ fn go(line: &str) -> Option<Declaration> {
     });
     static TYPE: LazyLock<Regex> =
         LazyLock::new(|| regex(r"^type\s+([A-Za-z_]\w*)(?:\[[^\]]*\])?\s+(struct|interface)?"));
-    static VALUE: LazyLock<Regex> = LazyLock::new(|| regex(r"^(const|var|type)\s+(\(|[A-Za-z_]\w*)"));
+    static VALUE: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"^(const|var|type)\s+(\(|[A-Za-z_]\w*)"));
 
     if let Some(c) = FUNC.captures(line) {
         return Some(match c.get(1) {
-            Some(receiver) => declared("method", &format!("{}.{}", receiver.as_str(), &c[2]), false),
+            Some(receiver) => {
+                declared("method", &format!("{}.{}", receiver.as_str(), &c[2]), false)
+            }
             None => declared("func", &c[2], false),
         });
     }
@@ -326,7 +349,9 @@ fn generic(line: &str) -> Option<Declaration> {
     }
     let c = FUNCTION.captures(line)?;
     let name = &c[1];
-    let first_word = line.split(|c: char| !c.is_alphanumeric() && c != '_').next();
+    let first_word = line
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .next();
     let assigns = line[..c.get(1).expect("name").start()].contains('=');
     if CONTROL.contains(&name) || first_word.is_some_and(|w| CONTROL.contains(&w)) || assigns {
         return None;
@@ -350,28 +375,61 @@ mod tests {
     fn rust_declarations() {
         let names = |line: &str| rust(line).map(|d| format!("{} {}", d.kind, d.name));
         assert_eq!(names("pub(crate) async fn run(").as_deref(), Some("fn run"));
-        assert_eq!(names("pub const fn new() -> Self {").as_deref(), Some("fn new"));
-        assert_eq!(names("pub const MAX: usize = 3;").as_deref(), Some("const MAX"));
-        assert_eq!(names("extern \" \" fn hook() {").as_deref(), Some("fn hook"));
+        assert_eq!(
+            names("pub const fn new() -> Self {").as_deref(),
+            Some("fn new")
+        );
+        assert_eq!(
+            names("pub const MAX: usize = 3;").as_deref(),
+            Some("const MAX")
+        );
+        assert_eq!(
+            names("extern \" \" fn hook() {").as_deref(),
+            Some("fn hook")
+        );
         assert_eq!(
             names("impl<T: Into<String>> Display for Foo<T> where T: X {").as_deref(),
             Some("impl Display for Foo<T>")
         );
-        assert_eq!(names("static mut COUNT: u32 = 0;").as_deref(), Some("static COUNT"));
+        assert_eq!(
+            names("static mut COUNT: u32 = 0;").as_deref(),
+            Some("static COUNT")
+        );
         assert_eq!(names("let x = 1;"), None);
     }
 
     #[test]
     fn script_declarations() {
         let names = |line: &str| script(line).map(|d| format!("{} {}", d.kind, d.name));
-        assert_eq!(names("export default async function load() {").as_deref(), Some("function load"));
-        assert_eq!(names("export const Button = ({ a }: P) => {").as_deref(), Some("function Button"));
-        assert_eq!(names("const handler = async (e) => {").as_deref(), Some("function handler"));
-        assert_eq!(names("const x = y => y + 1;").as_deref(), Some("function x"));
-        assert_eq!(names("export const LIMIT = 4;").as_deref(), Some("const LIMIT"));
-        assert_eq!(names("export abstract class Store<T> {").as_deref(), Some("class Store"));
+        assert_eq!(
+            names("export default async function load() {").as_deref(),
+            Some("function load")
+        );
+        assert_eq!(
+            names("export const Button = ({ a }: P) => {").as_deref(),
+            Some("function Button")
+        );
+        assert_eq!(
+            names("const handler = async (e) => {").as_deref(),
+            Some("function handler")
+        );
+        assert_eq!(
+            names("const x = y => y + 1;").as_deref(),
+            Some("function x")
+        );
+        assert_eq!(
+            names("export const LIMIT = 4;").as_deref(),
+            Some("const LIMIT")
+        );
+        assert_eq!(
+            names("export abstract class Store<T> {").as_deref(),
+            Some("class Store")
+        );
         let member = |line: &str| script_member(line).map(|d| d.name);
-        assert_eq!(member("private async load(id: string) {").as_deref(), Some("load"));
+        assert_eq!(
+            member("private async load(id: string) {").as_deref(),
+            Some("load")
+        );
         assert_eq!(member("handle = () => {").as_deref(), Some("handle"));
         assert_eq!(member("count = 0;"), None);
         assert_eq!(member("if (x) {"), None);
@@ -380,9 +438,18 @@ mod tests {
     #[test]
     fn generic_declarations() {
         let names = |line: &str| generic(line).map(|d| format!("{} {}", d.kind, d.name));
-        assert_eq!(names("public static void main(String[] args) {").as_deref(), Some("function main"));
-        assert_eq!(names("public final class Main {").as_deref(), Some("class Main"));
-        assert_eq!(names("int Foo::bar(int x) const {").as_deref(), Some("function Foo::bar"));
+        assert_eq!(
+            names("public static void main(String[] args) {").as_deref(),
+            Some("function main")
+        );
+        assert_eq!(
+            names("public final class Main {").as_deref(),
+            Some("class Main")
+        );
+        assert_eq!(
+            names("int Foo::bar(int x) const {").as_deref(),
+            Some("function Foo::bar")
+        );
         assert_eq!(names("x = compute(1);"), None);
         assert_eq!(names("return go(x);"), None);
     }

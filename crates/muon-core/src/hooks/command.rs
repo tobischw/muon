@@ -49,7 +49,9 @@ pub async fn run(
     timeout: Duration,
     cancel: &CancellationToken,
 ) -> Exit {
-    let mut child = match Command::new("/bin/sh")
+    let mut shell = Command::new("/bin/sh");
+    crate::child_env::scrub(shell.as_std_mut());
+    let mut child = match shell
         .arg("-c")
         .arg(command)
         .current_dir(cwd)

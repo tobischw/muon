@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://muon.dev/schemas/marketplace-index-v1.json",
   "title": "Muon marketplace index (muon-marketplace/1.1)",
-  "description": "GET {sourceUrl}/index.json, at most 8 MB. docs/marketplace-protocol.md is the full spec; this schema covers §3. Clients ignore unknown fields. Relative paths resolve against the source URL and must stay under it; absolute https:// URLs are allowed too. 1.1 adds the optional `capabilities` and `yanked` fields; schemaVersion stays 1.",
+  "description": "GET {sourceUrl}/index.json, at most 8 MB. docs/marketplace-protocol.md is the full spec; this schema covers §3. Clients ignore unknown fields. Relative paths resolve against the source URL and must stay under it; absolute https:// URLs are allowed too. 1.1 adds the optional `capabilities`, `yanked` and `rating` fields; schemaVersion stays 1.",
   "type": "object",
   "required": [
     "schemaVersion",
@@ -145,6 +145,9 @@
           "minimum": 0,
           "default": 0
         },
+        "rating": {
+          "$ref": "#/$defs/rating"
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"
@@ -269,6 +272,35 @@
         "categories": {
           "description": "Category counts (§6.4).",
           "$ref": "#/$defs/resource"
+        },
+        "ratings": {
+          "description": "1.1: ratings, a resource template where {id} is the extension id. POST to it to rate; {ratings}/mine reads a client's own rating.",
+          "type": "string",
+          "pattern": "\\{id\\}",
+          "not": {
+            "pattern": "^[a-z]+://[^/]*@"
+          }
+        }
+      }
+    },
+    "rating": {
+      "description": "1.1: the extension's ratings in this source. Left out when it has none, and by sources without ratings.",
+      "type": "object",
+      "required": [
+        "average",
+        "count"
+      ],
+      "properties": {
+        "average": {
+          "description": "The mean of the stars, rounded to one decimal.",
+          "type": "number",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "count": {
+          "description": "How many clients rated it.",
+          "type": "integer",
+          "minimum": 1
         }
       }
     }

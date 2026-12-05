@@ -15,9 +15,10 @@ use tokio_util::sync::CancellationToken;
 use super::content::{self, Block, Role, Turn, state_block};
 use super::definition::ModelDef;
 use super::http::{Endpoint, StreamDecoder};
+use super::server_tools::{self as provider_tools, WEB_FETCH, WEB_SEARCH};
 use super::sse::SseMessage;
-use super::{ModelRequest, ModelResponse, ProviderError, StopReason, StreamEvent};
-use crate::protocol::{Effort, Usage};
+use super::{ModelRequest, ModelResponse, ProviderError, ServerToolEvent, StopReason, StreamEvent};
+use crate::protocol::{Effort, Usage, WebSource};
 
 const MAX_OUTPUT_TOKENS: u32 = 64_000;
 /// Gemini's documented signature for function calls it didn't write.
@@ -92,6 +93,8 @@ fn request_body(provider_id: &str, model: &ModelDef, request: &ModelRequest) -> 
             "includeThoughts": true,
         });
     }
+    let native = provider_tools::native(model, &request.server_tools);
+    provider_tools::add_to(&mut body, "tools", native);
     body
 }
 
@@ -209,6 +212,11 @@ struct Decoder<'a> {
     blocked: bool,
     usage: Usage,
     emitted: bool,
+    /// The latest grounding (Google Search) and URL context reports, shown
+    /// once the reply ends.
+    grounding: Value,
+    url_context: Value,
+    grounding_shown: bool,
 }
 
 impl<'a> Decoder<'a> {
@@ -220,6 +228,20 @@ impl<'a> Decoder<'a> {
             blocked: false,
             usage: Usage::default(),
             emitted: false,
+            grounding: Value::Null,
+            url_context: Value::Null,
+            grounding_shown: false,
+        }
+    }
+
+    fn show_grounding(&mut self, on_event: &mut (dyn FnMut(StreamEvent) + Send)) {
+        if self.grounding_shown {
+            return;
+        }
+        self.grounding_shown = true;
+        for event in grounding_events(&self.grounding, &self.url_context) {
+            self.emitted = true;
+            on_event(StreamEvent::ServerTool(event));
         }
     }
 
@@ -271,7 +293,8 @@ impl StreamDecoder for Decoder<'_> {
         };
         if let Some(error) = data.get("error") {
             let message = error["message"].as_str().unwrap_or("unknown");
-            return Err(format!("Gemini API error: {message}"));
+            let status = error["status"].as_str().unwrap_or("UNKNOWN");
+            return Err(format!("Gemini API error ({status}): {message}"));
         }
         if data["promptFeedback"]["blockReason"].is_string() {
             self.blocked = true;
@@ -284,8 +307,15 @@ impl StreamDecoder for Decoder<'_> {
         {
             self.add_part(part, on_event);
         }
+        if candidate["groundingMetadata"].is_object() {
+            self.grounding = candidate["groundingMetadata"].clone();
+        }
+        if candidate["urlContextMetadata"].is_object() {
+            self.url_context = candidate["urlContextMetadata"].clone();
+        }
         if let Some(reason) = candidate["finishReason"].as_str() {
             self.finish_reason = Some(reason.to_owned());
+            self.show_grounding(on_event);
         }
         // Cumulative within a stream: the last report is the total.
         if data["usageMetadata"].is_object() {
@@ -325,11 +355,13 @@ impl StreamDecoder for Decoder<'_> {
         };
 
         let mut content = Vec::new();
-        if self
-            .parts
-            .iter()
-            .any(|p| p.get("thoughtSignature").is_some())
-        {
+        // Server-side tool calls and responses go back as they came, too.
+        let replayed = |p: &Value| {
+            p.get("thoughtSignature").is_some()
+                || p.get("toolCall").is_some()
+                || p.get("toolResponse").is_some()
+        };
+        if self.parts.iter().any(replayed) {
             content.push(state_block(
                 self.provider_id,
                 json!({ "parts": self.parts }),
@@ -366,6 +398,85 @@ impl StreamDecoder for Decoder<'_> {
             rate_limits: Vec::new(),
         })
     }
+}
+
+/// What Google Search grounding and URL context did, as the transcript
+/// shows it: one search row for the reply's queries with the pages found,
+/// a row per URL read, then the pages the answer cites.
+fn grounding_events(grounding: &Value, url_context: &Value) -> Vec<ServerToolEvent> {
+    let new_id = |kind: &str| format!("{kind}_{}", uuid::Uuid::new_v4().simple());
+    let mut events = Vec::new();
+    let chunks: Vec<Option<WebSource>> = grounding["groundingChunks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|chunk| {
+            Some(WebSource {
+                url: chunk["web"]["uri"].as_str()?.to_owned(),
+                title: chunk["web"]["title"].as_str().map(str::to_owned),
+            })
+        })
+        .collect();
+    let queries: Vec<&str> = grounding["webSearchQueries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if !queries.is_empty() {
+        let id = new_id("search");
+        events.push(ServerToolEvent::Started {
+            id: id.clone(),
+            name: WEB_SEARCH,
+            input: queries.join(", "),
+        });
+        events.push(ServerToolEvent::Finished {
+            id,
+            name: WEB_SEARCH,
+            sources: chunks.iter().flatten().cloned().collect(),
+            error: None,
+        });
+    }
+    for read in url_context["urlMetadata"].as_array().into_iter().flatten() {
+        let Some(url) = read["retrievedUrl"].as_str() else {
+            continue;
+        };
+        let id = new_id("read");
+        let status = read["urlRetrievalStatus"].as_str().unwrap_or_default();
+        events.push(ServerToolEvent::Started {
+            id: id.clone(),
+            name: WEB_FETCH,
+            input: url.to_owned(),
+        });
+        events.push(ServerToolEvent::Finished {
+            id,
+            name: WEB_FETCH,
+            sources: vec![WebSource {
+                url: url.to_owned(),
+                title: None,
+            }],
+            error: (status != "URL_RETRIEVAL_STATUS_SUCCESS").then(|| status.to_owned()),
+        });
+    }
+    let mut cited: Vec<WebSource> = Vec::new();
+    let supports = grounding["groundingSupports"]
+        .as_array()
+        .into_iter()
+        .flatten();
+    for index in supports
+        .flat_map(|s| s["groundingChunkIndices"].as_array().into_iter().flatten())
+        .filter_map(Value::as_u64)
+    {
+        if let Some(Some(source)) = chunks.get(index as usize)
+            && !cited.contains(source)
+        {
+            cited.push(source.clone());
+        }
+    }
+    if !cited.is_empty() {
+        events.push(ServerToolEvent::Cited(cited));
+    }
+    events
 }
 
 /// Cached tokens are counted inside `promptTokenCount`, thinking outside
@@ -408,9 +519,11 @@ mod tests {
             )],
             effort: Effort::Max,
             compact_at_tokens: Some(1000),
+            clear_tool_outputs: None,
             long_cache: false,
             cache_key: None,
             max_tokens: None,
+            server_tools: Vec::new(),
         }
     }
 
@@ -562,6 +675,99 @@ data: {"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name"
             .iter()
             .map(|c| c["role"].as_str().unwrap())
             .collect();
-        assert_eq!(roles, ["user", "model", "user"], "the summary joins the kept message");
+        assert_eq!(
+            roles,
+            ["user", "model", "user"],
+            "the summary joins the kept message"
+        );
+    }
+
+    #[test]
+    fn adds_google_search_and_url_context_next_to_functions() {
+        let mut request = request(Vec::new());
+        request.server_tools = ["webSearch", "webFetch"]
+            .into_iter()
+            .map(|name| crate::provider::ServerToolRequest {
+                name: name.into(),
+                max_uses: Some(5),
+                ..Default::default()
+            })
+            .collect();
+        let body = request_body("gemini", &model(), &request);
+        let tools = body["tools"].as_array().unwrap();
+        assert!(tools[0]["functionDeclarations"].is_array());
+        assert_eq!(tools[1], json!({"google_search": {}}));
+        assert_eq!(tools[2], json!({"url_context": {}}));
+        assert_eq!(body["toolConfig"]["includeServerSideToolInvocations"], true);
+    }
+
+    #[test]
+    fn shows_grounding_and_replays_server_tool_parts() {
+        let chunk = |candidate: Value| format!("data: {}\n\n", json!({"candidates": [candidate]}));
+        let stream = [
+            chunk(json!({"content": {"role": "model", "parts": [
+                {"toolCall": {"toolType": "GOOGLE_SEARCH_WEB", "args": {"queries": ["rust 2027"]}, "id": "tc1"}, "thoughtSignature": "S1"},
+                {"toolResponse": {"toolType": "GOOGLE_SEARCH_WEB", "response": {}, "id": "tc1"}, "thoughtSignature": "S2"},
+                {"text": "It ships in 2027."}
+            ]}})),
+            chunk(json!({"content": {"role": "model", "parts": []}, "finishReason": "STOP",
+                "groundingMetadata": {
+                    "webSearchQueries": ["rust 2027 edition"],
+                    "groundingChunks": [
+                        {"web": {"uri": "https://grounding.example/a", "title": "rust-lang.org"}},
+                        {"web": {"uri": "https://grounding.example/b", "title": "github.com"}}
+                    ],
+                    "groundingSupports": [{"segment": {"startIndex": 0, "endIndex": 17}, "groundingChunkIndices": [1]}]
+                },
+                "urlContextMetadata": {"urlMetadata": [
+                    {"retrievedUrl": "https://doc.rust-lang.org/", "urlRetrievalStatus": "URL_RETRIEVAL_STATUS_SUCCESS"}
+                ]}})),
+        ]
+        .concat();
+        let (response, events) = decode_fixture(Decoder::new("gemini"), &stream);
+        let shown: Vec<&ServerToolEvent> = events
+            .iter()
+            .filter_map(|e| match e {
+                StreamEvent::ServerTool(event) => Some(event),
+                _ => None,
+            })
+            .collect();
+        let [
+            ServerToolEvent::Started {
+                name: WEB_SEARCH,
+                input,
+                ..
+            },
+            ServerToolEvent::Finished {
+                sources,
+                error: None,
+                ..
+            },
+            ServerToolEvent::Started {
+                name: WEB_FETCH, ..
+            },
+            ServerToolEvent::Finished { error: None, .. },
+            ServerToolEvent::Cited(cited),
+        ] = shown.as_slice()
+        else {
+            panic!("unexpected events: {shown:?}");
+        };
+        assert_eq!(input, "rust 2027 edition");
+        assert_eq!(sources.len(), 2);
+        assert_eq!(cited[0].title.as_deref(), Some("github.com"));
+
+        let response = response.unwrap();
+        let parts = &response.content[0]["state"]["parts"];
+        assert_eq!(parts[0]["toolCall"]["id"], "tc1");
+        assert_eq!(parts[1]["toolResponse"]["id"], "tc1");
+        let history = vec![
+            json!({"role": "user", "content": "When?"}),
+            json!({"role": "assistant", "content": response.content}),
+            json!({"role": "user", "content": "Thanks"}),
+        ];
+        let body = request_body("gemini", &model(), &request(history.clone()));
+        assert_eq!(body["contents"][1]["parts"][0]["thoughtSignature"], "S1");
+        let elsewhere = request_body("other", &model(), &request(history));
+        assert!(!elsewhere.to_string().contains("toolCall"));
     }
 }

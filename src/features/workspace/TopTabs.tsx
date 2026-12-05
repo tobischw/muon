@@ -1,17 +1,19 @@
 import { getPanelData } from "dockview-react";
-import { Pin, Plus, Puzzle, Settings, X } from "lucide-react";
+import { Check, Pin, Plus, Puzzle, Settings, X } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { ContextMenuFor } from "@/components/ContextMenuFor";
 import { selectBuildingLabel } from "@/features/project/context-agents";
-import { openFolder } from "@/features/projects/open-folder";
 import { selectNeedsYou, selectRunningCount } from "@/store/agents";
 import { useAgents } from "@/store/agents-store";
+import { useNow } from "@/hooks/use-now";
 import { useWorkspace } from "@/store/workspace";
 import { cn } from "@/lib/utils";
 import { hasPanelDrag, readPanelDrag } from "./drag";
 import { detachDockPanel, detachSpec } from "./open";
+import { ExtensionPanelIcon } from "./ExtensionPanelIcon";
 import { PANEL_ICONS } from "./panel-icons";
 import { revealTab } from "./reveal-tab";
+import { justFinished } from "./tab-badges";
 import { projectOf, useTabs, type TopTab } from "./tabs-store";
 import { TabButton } from "./TabButton";
 import { topTabMenu } from "./top-tab-menu";
@@ -76,11 +78,12 @@ export function TopTabs() {
           }}
         />
       ))}
+      {/* The start page: build something new, or open a recent project or folder from there. */}
       <button
         type="button"
-        aria-label="Open folder"
-        title="Open folder (⌘T)"
-        onClick={() => void openFolder()}
+        aria-label="New"
+        title="New project or folder"
+        onClick={() => useTabs.getState().showStart()}
         className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
       >
         <Plus className="size-4" />
@@ -195,7 +198,31 @@ function ProjectBadges({ projectId }: { projectId: string }): ReactNode {
 
 function RunningCount({ projectId }: { projectId: string }) {
   const running = useAgents((s) => selectRunningCount(s, projectId));
-  if (running === 0) return null;
+  return (
+    <>
+      {running > 0 && <RunningBadge running={running} />}
+      <FinishedBadge projectId={projectId} />
+    </>
+  );
+}
+
+/** Threads that finished in the last few minutes, in the done color: worth a look. */
+function FinishedBadge({ projectId }: { projectId: string }) {
+  const now = useNow(true, 30_000);
+  const finished = useAgents((s) => justFinished(s, projectId, now));
+  if (finished === 0) return null;
+  return (
+    <span
+      title={`${finished} just finished`}
+      className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-status-done/15 px-1.5 text-[11px] text-status-done tabular-nums"
+    >
+      <Check aria-hidden className="size-3" />
+      {finished}
+    </span>
+  );
+}
+
+function RunningBadge({ running }: { running: number }) {
   return (
     <span
       title={`${running} running`}
@@ -208,6 +235,9 @@ function RunningCount({ projectId }: { projectId: string }) {
 }
 
 function DetachedIcon({ tab }: { tab: Extract<TopTab, { kind: "detached" }> }) {
+  if (tab.panel.kind === "extension") {
+    return <ExtensionPanelIcon extensionId={tab.panel.extensionId} panelId={tab.panel.panelId} className="size-3.5 shrink-0" />;
+  }
   const Icon = PANEL_ICONS[tab.panel.kind];
   return <Icon className="size-3.5 shrink-0" />;
 }

@@ -38,6 +38,16 @@ pub struct Envelope {
     pub event: AgentEvent,
 }
 
+/// The history the UI starts from, and the last `seq` the engine handed out when it was taken.
+/// `last_seq` can exceed every event's own `seq`: merged streaming deltas keep their first `seq`.
+/// Live events at or below it are already in `events`, so the UI drops them.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    pub events: Vec<Envelope>,
+    pub last_seq: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(
     tag = "type",
@@ -79,6 +89,10 @@ pub enum AgentEvent {
     ToolFinished {
         result: ToolResult,
     },
+    /// The text just streamed cites these sources (from a provider's web search).
+    Cited {
+        sources: Vec<WebSource>,
+    },
     PermissionRequested {
         request: PermissionRequest,
     },
@@ -99,6 +113,21 @@ pub enum AgentEvent {
     Notice {
         message: String,
     },
+    /// A model call failed and is tried again at `retry_at`. Shown as one
+    /// notice that each further retry of the step updates. `offline`: it's
+    /// waiting for the network to come back, not for the server.
+    Retrying {
+        message: String,
+        retry_at: Millis,
+        offline: bool,
+    },
+    /// The model's reply broke off part way and is requested again: the
+    /// step's streamed output in `discarded` (its last parts, oldest first)
+    /// is void. It never reached the history.
+    StepRestarted {
+        reason: String,
+        discarded: Vec<StreamedPart>,
+    },
     /// A notice that the project has MCP servers or hook files waiting for
     /// the user's approval. The UI links it to where they're approved.
     ApprovalsPending {
@@ -106,6 +135,13 @@ pub enum AgentEvent {
     },
     /// The thread and everything under it were deleted. Never persisted.
     Deleted,
+    /// A note the agent reads at its next step, e.g. that the user talked to
+    /// one of its subagents. Recorded so a restart doesn't lose it; not shown.
+    NoteLeft {
+        note: String,
+    },
+    /// The agent read every note left for it into its conversation.
+    NotesRead,
     /// An agent showed a widget, or updated one (same id, higher version).
     WidgetShown {
         widget: Widget,
@@ -187,6 +223,21 @@ pub enum AgentEvent {
     /// for Claude, by Muon for other models (`engine/compaction`).
     Compacted {
         summary: Option<String>,
+        /// Why now. Absent from older events.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<CompactionReason>,
+        /// Old tool outputs cleared from what the model sees (Muon's own
+        /// clearing, for models without server-side context editing).
+        #[serde(default, skip_serializing_if = "is_zero")]
+        cleared_outputs: u32,
+        /// About how many prompt tokens it saved, when known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        saved_tokens: Option<u64>,
+    },
+    /// How full the agent's context is: after each model reply, and after a
+    /// compaction. The latest one is current.
+    ContextUsed {
+        context: ContextUsage,
     },
     /// The agent's task list after an edit by it or the user: the whole list, in order.
     TasksChanged {
@@ -244,6 +295,13 @@ pub enum AgentEvent {
     ExternalReplyStarted {
         message_id: String,
         participant_id: String,
+        /// `agent` when the thread's agent (or a subagent) asked with
+        /// `ask_external_agent`, not the user (docs/external-agents.md §9).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        initiated_by: Option<Initiator>,
+        /// With `initiated_by`: who asked, and what.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        question: Option<AgentQuestion>,
     },
     /// An external participant's reply, whole. Carries the agent's own ids so
     /// the next mention continues the same conversation.
@@ -260,6 +318,8 @@ pub enum AgentEvent {
         /// Files it sent, saved as thread artifacts.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         files: Vec<ReceivedFile>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        initiated_by: Option<Initiator>,
     },
     /// Muon asks before sending files to an external agent: files the user
     /// named in a message, or that the agent asked for (docs/external-agents.md §8).
@@ -283,6 +343,34 @@ pub enum AgentEvent {
         files: Vec<SharedFile>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         skipped: Vec<SkippedFile>,
+    },
+    /// This thread is scheduled: it waits for its trigger before running its
+    /// prompt, and makes no model calls until then (docs/scheduled-threads.md).
+    Scheduled {
+        schedule: Schedule,
+    },
+    /// The schedule was edited, unblocked, or lost a deleted dependency. The whole schedule.
+    ScheduleChanged {
+        schedule: Schedule,
+    },
+    /// A dependency failed or was stopped, or its time passed long ago:
+    /// it waits for the user to run it anyway or cancel it.
+    ScheduleBlocked {
+        reason: String,
+    },
+    /// The trigger was met (or the user ran it now) and the thread started,
+    /// e.g. "UI refactor finished".
+    ScheduleFired {
+        reason: String,
+    },
+    /// The agent proposed a scheduled thread; the user confirms, edits or cancels it.
+    ScheduleProposed {
+        proposal: ScheduleProposal,
+    },
+    /// The user answered a proposal: the thread it created, or `None` if cancelled.
+    ScheduleProposalResolved {
+        proposal_id: String,
+        thread_id: Option<AgentId>,
     },
     /// Terminal for subagents. Threads emit this only when cancelled or failed;
     /// a thread that finished its turn goes `Idle` and can continue.
@@ -385,6 +473,22 @@ pub enum PermissionMode {
     FullAuto,
 }
 
+/// A run of streamed text or thinking, by its length in UTF-16 code units
+/// (how the UI counts string length).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamedPart {
+    pub kind: StreamedKind,
+    pub length: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StreamedKind {
+    Text,
+    Thinking,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolCall {
@@ -411,6 +515,18 @@ pub struct ToolResult {
     pub patch: Option<Patch>,
     /// Image files (worktree-relative) the call produced or read.
     pub images: Vec<String>,
+    /// Pages the call found or read, e.g. a web search's results.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<WebSource>,
+}
+
+/// A web page an agent drew on: a search result, a page it read, a citation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebSource {
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -431,6 +547,9 @@ pub struct PermissionRequest {
     pub detail: Option<String>,
     /// The rule "Always allow" would save, e.g. `pnpm test *`.
     pub suggested_rule: Option<String>,
+    /// Set when an agent wants to ask an external agent (docs/external-agents.md §9).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_ask: Option<ExternalAskRequest>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -473,6 +592,47 @@ pub enum PermissionDecision {
     AllowOnce,
     AllowAlways,
     Deny,
+}
+
+/// Why earlier context was compacted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CompactionReason {
+    /// The prompt reached `context.compactAtTokens` (or 80% of the window).
+    Threshold,
+    /// At the start of a turn, close to the threshold: before the turn
+    /// rather than in the middle of it.
+    TurnStart,
+    /// After a pause longer than the prompt cache lasts, when the next
+    /// request would miss the cache anyway.
+    Idle,
+    /// Several tasks were finished since the last compaction.
+    PhaseDone,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// How full an agent's context is, for the model it runs on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextUsage {
+    /// The model it was measured for.
+    pub model: String,
+    /// The prompt's size now: what the last reply reported (input, cache
+    /// reads and writes), plus an estimate of what was added since.
+    pub prompt_tokens: u64,
+    /// The part of the last request's prompt that was read from the cache.
+    pub cached_tokens: u64,
+    /// Output tokens of the current turn so far.
+    pub turn_output_tokens: u64,
+    /// The model's context window and output limit; `None` when unknown.
+    pub context_window: Option<u64>,
+    pub max_output_tokens: Option<u32>,
+    /// The prompt size compaction happens at: `context.compactAtTokens`,
+    /// lowered to 80% of the window when that's smaller.
+    pub compact_at: u64,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -1333,6 +1493,10 @@ pub struct ExtensionSummary {
     pub update: Option<ExtensionUpdate>,
     /// When a dev extension was last (re)loaded; `None` for other sources.
     pub reloaded_at: Option<Millis>,
+    /// A dev extension's capability ids the user hasn't approved; it's off
+    /// until they are (`InstallRequest::Dev` asks again).
+    #[serde(default)]
+    pub pending_permissions: Vec<String>,
     /// The kinds of contribution it makes, by their manifest `contributes`
     /// keys (`externalAgents`, `themes`, …), for the Contributes filter.
     pub contributes: Vec<String>,
@@ -1413,6 +1577,7 @@ pub struct ContributionSummary {
     pub panels: Vec<PanelContribution>,
     pub permission_presets: Vec<PresetContribution>,
     pub composer_actions: Vec<ComposerAction>,
+    pub task_list_actions: Vec<TaskListAction>,
     pub status_items: Vec<StatusItem>,
     pub hooks: Vec<HookContribution>,
     pub external_agents: Vec<ExternalAgentContribution>,
@@ -1506,7 +1671,21 @@ pub struct McpServerStatus {
     pub transport: McpTransport,
     /// The full command line for stdio, or the URL for HTTP: what approval covers.
     pub target: String,
+    /// For a project server, the rest of what approval covers: every header
+    /// and env entry, naming the environment variables it sends and where.
+    #[serde(default)]
+    pub details: Vec<McpServerDetail>,
     pub state: McpServerState,
+}
+
+/// One line of what a project MCP server's approval covers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpServerDetail {
+    /// E.g. "Header Authorization: Bearer ${API_KEY}: sends the value of $API_KEY to example.com".
+    pub text: String,
+    /// It sends one of Muon's own credentials (a provider key).
+    pub warning: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1649,6 +1828,21 @@ pub struct ComposerAction {
     pub icon: Option<String>,
 }
 
+/// A button next to an agent's task list, above its composer. It runs a
+/// `panel` or `code` command for that agent: the panel opens with
+/// `params: { agentId }`, the code command gets `args: { agentId }`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskListAction {
+    pub extension_id: String,
+    /// A qualified command id.
+    pub command: String,
+    /// The button's text; defaults to the command's title.
+    pub title: String,
+    /// `lucide:<name>`; defaults to the command's icon.
+    pub icon: Option<String>,
+}
+
 /// Text in the title bar, set at runtime with `muon.ui.setStatus`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1786,6 +1980,7 @@ pub struct UiContributions {
     pub editor_themes: Vec<EditorThemeContribution>,
     pub commands: Vec<CommandContribution>,
     pub composer_actions: Vec<ComposerAction>,
+    pub task_list_actions: Vec<TaskListAction>,
     pub status_items: Vec<StatusItem>,
     pub previews: Vec<PreviewContribution>,
     pub panels: Vec<PanelContribution>,
@@ -1815,6 +2010,9 @@ pub enum InstallRequest {
     File { path: String },
     /// A folder to copy: a Muon extension or a Claude Code plugin.
     Folder { path: String },
+    /// A Muon extension folder to link for development, reloaded whenever
+    /// it changes. Asked again when a reload adds capabilities.
+    Dev { path: String },
 }
 
 /// What an install would do, for the consent dialog. Valid for 10 minutes.
@@ -1997,6 +2195,27 @@ pub enum MarketplaceSort {
     Downloads,
     Updated,
     Name,
+    /// Best rated first, by a Bayesian average; unrated entries last.
+    Rating,
+}
+
+/// A source's star rating summary for one extension. Sources differ, so
+/// each entry carries its own source's.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketplaceRating {
+    /// 1 to 5, to one decimal.
+    pub average: f64,
+    pub count: u32,
+}
+
+/// Another source's rating of the same extension.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceRating {
+    /// The [`MarketplaceSource`] id.
+    pub source: String,
+    pub rating: MarketplaceRating,
 }
 
 /// A search over every enabled source: static sources' cached indexes and
@@ -2088,6 +2307,8 @@ pub struct MarketplaceEntry {
     pub permissions: Vec<String>,
     /// `latest`'s contribution counts, e.g. `{"themes": 1}`.
     pub contributes: BTreeMap<String, u32>,
+    /// The source's star rating; `None` when it has none or doesn't rate.
+    pub rating: Option<MarketplaceRating>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2117,6 +2338,11 @@ pub struct MarketplaceDetail {
     pub capabilities: Vec<Capability>,
     /// Other enabled sources that list the same id, to install from instead.
     pub also_in: Vec<String>,
+    /// The ratings those other sources give it, where they have one.
+    pub also_rated: Vec<SourceRating>,
+    /// The source takes ratings (`capabilities.ratings`). Muon sends one
+    /// only for an extension installed from it, or rated before.
+    pub accepts_ratings: bool,
 }
 
 // ---- Hooks ---------------------------------------------------------------------
@@ -2424,14 +2650,158 @@ pub struct ExternalAgentSummary {
     pub share: ShareMode,
     pub extension_id: Option<String>,
     pub auth: ExternalAuthStatus,
-    /// Its auth is a bearer token saved in Settings (none given inline).
+    /// Its auth is a secret saved in Settings (none given inline).
     pub takes_token: bool,
+    /// What that secret is, e.g. "API key (X-Api-Key header)".
+    #[serde(default)]
+    pub credential: Option<String>,
     /// May it be sent files, in the project asked about.
     pub files: ExternalFilePolicy,
+    /// May the thread's agent ask it on its own, in the project asked about.
+    pub agent_initiated: AgentContactPolicy,
     /// Off when listed in `externalAgents.disabled`: it can't be mentioned.
     pub enabled: bool,
     /// The `~/.muon/agents` file that declares it; `None` for an extension's.
     pub file: Option<String>,
+    /// Its Agent Card as last read; `None` until Muon has read it.
+    #[serde(default)]
+    pub card: Option<AgentCardInfo>,
+}
+
+// ---- Agent cards (docs/external-agents.md §10) -------------------------------
+
+/// What an agent's card says, as Muon read it and what it makes of it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentCardInfo {
+    pub card_url: String,
+    pub name: String,
+    pub description: String,
+    pub version: String,
+    pub provider: Option<AgentProviderInfo>,
+    pub documentation_url: Option<String>,
+    pub icon_url: Option<String>,
+    /// The interface Muon talks to; `None` when it offers none Muon speaks.
+    pub endpoint: Option<AgentInterfaceInfo>,
+    /// Every interface it declares, preferred first.
+    pub interfaces: Vec<AgentInterfaceInfo>,
+    pub streaming: bool,
+    pub push_notifications: bool,
+    pub extended_card: ExtendedCardState,
+    /// A2A extensions it declares, by URI, and whether it requires them.
+    pub extensions: Vec<AgentExtensionInfo>,
+    /// What it takes and returns (media types), its skills' own included.
+    pub input_modes: Vec<String>,
+    pub output_modes: Vec<String>,
+    pub skills: Vec<AgentSkillInfo>,
+    pub auth: CardAuth,
+    pub signature: CardSignature,
+    /// Where it falls short of the spec, by field.
+    pub problems: Vec<CardProblem>,
+    /// What Muon makes of it: unsupported transports, auth it can't do, …
+    pub notes: Vec<String>,
+    /// When it was read (ms since the epoch).
+    pub fetched_at: u64,
+    /// Why this is an older copy: the last read failed (e.g. offline).
+    pub stale: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentProviderInfo {
+    pub organization: String,
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentInterfaceInfo {
+    pub url: String,
+    pub binding: String,
+    pub protocol_version: String,
+    pub tenant: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentExtensionInfo {
+    pub uri: String,
+    pub required: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentSkillInfo {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub tags: Vec<String>,
+    pub examples: Vec<String>,
+    pub input_modes: Vec<String>,
+    pub output_modes: Vec<String>,
+}
+
+/// The credential a card asks for.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CardAuth {
+    /// "an API key in the X-Api-Key header"; `None` when it needs none.
+    pub needs: Option<String>,
+    /// Muon can send it.
+    pub supported: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ExtendedCardState {
+    /// It has none.
+    #[default]
+    None,
+    /// It has one for signed-in clients, and Muon has no credentials yet.
+    NeedsCredentials,
+    Fetched,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SignatureState {
+    #[default]
+    Unsigned,
+    Verified,
+    /// Signed, but Muon couldn't check it (no key, an algorithm it lacks, …).
+    Unverified,
+    /// Signed, and the signature doesn't match the card.
+    Invalid,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CardSignature {
+    pub state: SignatureState,
+    /// Which key, or what's missing.
+    pub detail: Option<String>,
+}
+
+/// A card field that breaks the spec. Fatal ones keep Muon from using it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CardProblem {
+    /// e.g. `skills[2].tags`; empty for the card as a whole.
+    pub path: String,
+    pub message: String,
+    pub fatal: bool,
+}
+
+/// An agent found from a URL, before it's added (`discover_external_agent`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoveredAgent {
+    /// An id for `~/.muon/agents/<id>.json`, free to use.
+    pub suggested_id: String,
+    pub card: AgentCardInfo,
+    /// The agent already added with this card, if any.
+    pub existing: Option<String>,
 }
 
 // ---- Files and external agents (docs/external-agents.md §8) -----------------
@@ -2498,6 +2868,8 @@ pub enum FileRequester {
     User,
     /// The agent asked (A2A input-required with a `muonFileRequest`).
     Agent,
+    /// The thread's agent named them in `ask_external_agent`.
+    ThreadAgent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -2535,4 +2907,177 @@ pub struct ReceivedFile {
     /// `artifact:external/<agent>/<name>`.
     pub path: String,
     pub bytes: u64,
+}
+
+// ---- Agents asking external agents (docs/external-agents.md §9) -------------
+
+/// Whether the thread's agent may ask an external agent on its own, with
+/// `ask_external_agent`. Separate from the user's @mentions.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentContact {
+    /// A card asks the user before each call.
+    #[default]
+    Ask,
+    /// Calls go without asking (once the agent is in the thread).
+    Allow,
+    /// It's never offered to the agent.
+    Never,
+}
+
+/// An agent's `agentInitiated` setting in one project: its declaration, the
+/// user's choice (which wins), and the result.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentContactPolicy {
+    pub contact: AgentContact,
+    pub declared: AgentContact,
+    pub user: Option<AgentContact>,
+}
+
+/// Who started an exchange with an external agent, when it wasn't the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Initiator {
+    Agent,
+}
+
+/// What an agent asked an external agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentQuestion {
+    /// The thread, or the subagent that asked.
+    pub agent_id: AgentId,
+    pub text: String,
+    /// False when only this message was sent, without the conversation.
+    pub shares_thread: bool,
+}
+
+/// The card shown before an agent asks an external agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalAskRequest {
+    pub participant_id: String,
+    pub name: String,
+    pub icon: Option<String>,
+    pub source: String,
+    /// Which agent asks: the thread's, or a subagent (by its title).
+    pub asked_by: AgentId,
+    pub asked_by_name: Option<String>,
+    pub message: String,
+    pub shares_thread: bool,
+    pub files: Vec<String>,
+    /// Not in the thread yet: allowing also shares the thread with it.
+    pub joins: bool,
+}
+
+// ---- Scheduled threads (docs/scheduled-threads.md) ------------------------
+
+/// A thread that waits for its trigger before it runs its prompt.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Schedule {
+    /// What the thread is asked to do once it starts.
+    pub prompt: String,
+    /// It starts once every condition holds.
+    pub trigger: Vec<ScheduleCondition>,
+    pub state: ScheduleState,
+    /// Why it waits for the user, while `state` is `blocked`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked_reason: Option<String>,
+    /// What its worktree is planned to start from; decided again when it fires.
+    pub base: ScheduleBase,
+    /// The thread whose agent scheduled it; `None` when the user did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduled_by: Option<AgentId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ScheduleCondition {
+    /// Other threads, with their subagents, are done: idle after a turn, or moved to Done.
+    AfterThreads {
+        thread_ids: Vec<AgentId>,
+        when: WaitFor,
+    },
+    /// A moment (ms since the epoch), picked in the user's local time.
+    At { time: Millis },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WaitFor {
+    AllDone,
+    AnyDone,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ScheduleState {
+    Waiting,
+    /// A dependency failed or was stopped: waits for the user.
+    Blocked,
+    Fired,
+}
+
+/// What a scheduled thread's worktree starts from.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleBase {
+    /// The one dependency whose unmerged branch it builds on; `None`: the
+    /// project's checkout as it is when it fires.
+    pub thread_id: Option<AgentId>,
+    /// That branch, or the project's current branch; `None` outside git.
+    pub branch: Option<String>,
+}
+
+/// An agent's `schedule_thread` call, waiting for the user to confirm.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleProposal {
+    pub id: String,
+    pub title: String,
+    pub prompt: String,
+    pub trigger: Vec<ScheduleCondition>,
+    pub base: ScheduleBase,
+}
+
+/// A new scheduled thread, from the composer.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleRequest {
+    pub prompt: String,
+    pub trigger: Vec<ScheduleCondition>,
+    #[serde(default)]
+    pub title: Option<String>,
+    pub options: AgentOptions,
+}
+
+/// Changes to a schedule or a proposal; absent fields stay as they are.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleEdit {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub prompt: Option<String>,
+    #[serde(default)]
+    pub trigger: Option<Vec<ScheduleCondition>>,
+}
+
+/// What the running engine was built from (`engine_info`). The UI compares `protocol` with the
+/// fingerprint it was served with to notice an engine older than itself.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineInfo {
+    /// The protocol fingerprint (`muon_core::build_info::PROTOCOL`).
+    pub protocol: String,
+    /// The package version, plus `+<short commit>` from a git checkout.
+    pub version: String,
+    /// `restart_app` can bring up a rebuilt engine: only under `pnpm dev:steady`'s launcher.
+    pub can_restart: bool,
 }

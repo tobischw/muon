@@ -2,20 +2,24 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
+use super::compaction::ContextState;
 use super::emitter::Emitter;
 use crate::attachments::Attached;
 use crate::extensions::external_agents::ExternalAgentSpec;
-use crate::protocol::{AgentEvent, AgentInfo, AgentOptions, AgentStatus, Millis, Usage, now_ms};
+use crate::protocol::{
+    AgentEvent, AgentInfo, AgentOptions, AgentStatus, Millis, Schedule, Usage, now_ms,
+};
 use crate::store::ThreadRecord;
-use crate::tools::ToolSet;
+use crate::tools::{ReadLedger, ToolSet};
 
 /// The Messages API history plus what's needed to fork and diff.
 #[derive(Default)]
@@ -34,6 +38,8 @@ pub(crate) struct Conversation {
     pub folder_id: Option<String>,
     /// Moved by the user: never moved automatically again (threads only).
     pub folder_locked: bool,
+    /// What it waits for before it starts, for a scheduled thread (see `schedule`).
+    pub schedule: Option<Schedule>,
 }
 
 /// The result recorded for a tool call whose real result was never saved.
@@ -56,6 +62,7 @@ impl Conversation {
             title_locked: record.title_locked,
             folder_id: record.folder_id,
             folder_locked: record.folder_locked,
+            schedule: record.schedule,
         };
         (record.info, conversation)
     }
@@ -145,6 +152,8 @@ impl From<&str> for UserMessage {
 pub(crate) struct Inbound {
     pub message: UserMessage,
     pub message_id: Option<String>,
+    /// Not a message: run the last turn's failed step again (`message` is empty).
+    pub retry: bool,
 }
 
 /// Messages the user sent while the agent was working, until delivered.
@@ -164,6 +173,9 @@ struct Turns {
     /// Cancels the current turn. Replaced at the start of each thread turn;
     /// a subagent's token is a child of its parent's, so stopping a thread stops its subagents.
     token: CancellationToken,
+    /// Cancels the thread's work outside its turns: direct chats with its
+    /// subagents. Replaced at each stop.
+    side: CancellationToken,
     /// Messages ever queued, and turns ever started (the inbox is FIFO, so
     /// message n starts turn n).
     queued: u64,
@@ -190,6 +202,18 @@ pub(crate) struct Agent {
     /// When the agent last emitted anything; idle threads move to Done after a while.
     last_activity: AtomicU64,
     pending: Mutex<PendingMessages>,
+    /// Cancelled once the agent is deleted: it stops for good, and its
+    /// worker ends. Every later turn and side job is a child of it.
+    retired: CancellationToken,
+    /// The task that runs a thread's turns in order (threads only).
+    worker: Mutex<Option<JoinHandle<()>>>,
+    /// What it has read, for efficient reads (see `tools::reads`).
+    pub reads: Arc<ReadLedger>,
+    /// How full its context is, for compaction (see `compaction`).
+    pub context: Mutex<ContextState>,
+    /// It works with its own tools alone: no subagents, questions, widgets
+    /// or task list. Scouts run like this.
+    pub own_tools_only: bool,
 }
 
 impl Agent {
@@ -201,6 +225,7 @@ impl Agent {
         turn: CancellationToken,
         inbox: Option<mpsc::UnboundedSender<Inbound>>,
     ) -> Self {
+        let retired = CancellationToken::new();
         Self {
             options: Mutex::new(info.options.clone()),
             title: Mutex::new(info.title.clone()),
@@ -211,6 +236,7 @@ impl Agent {
             usage: Mutex::new(Usage::default()),
             turns: Mutex::new(Turns {
                 token: turn,
+                side: retired.child_token(),
                 queued: 0,
                 started: 0,
                 stopped_through: 0,
@@ -220,7 +246,18 @@ impl Agent {
             status: Mutex::new(AgentStatus::Idle),
             last_activity: AtomicU64::new(now_ms()),
             pending: Mutex::new(PendingMessages::default()),
+            retired,
+            worker: Mutex::new(None),
+            reads: Arc::default(),
+            context: Mutex::default(),
+            own_tools_only: false,
         }
+    }
+
+    /// This agent, limited to its own tools.
+    pub fn with_own_tools_only(mut self) -> Self {
+        self.own_tools_only = true;
+        self
     }
 
     pub fn status(&self) -> AgentStatus {
@@ -262,13 +299,30 @@ impl Agent {
         message: impl Into<UserMessage>,
         message_id: Option<String>,
     ) -> Result<()> {
+        self.enqueue(Inbound {
+            message: message.into(),
+            message_id,
+            retry: false,
+        })
+    }
+
+    /// Queue a run of the last turn's failed step, as if it were a message.
+    pub fn queue_retry(&self) -> Result<()> {
+        self.enqueue(Inbound {
+            message: UserMessage::default(),
+            message_id: None,
+            retry: true,
+        })
+    }
+
+    fn enqueue(&self, inbound: Inbound) -> Result<()> {
         let inbox = self
             .inbox
             .as_ref()
             .ok_or_else(|| anyhow!("Subagents only take instructions from their parent"))?;
         // Counted under the lock so a concurrent stop sees this message.
         let mut turns = self.turns.lock().expect("turns lock");
-        if let Some(id) = &message_id {
+        if let Some(id) = &inbound.message_id {
             self.pending
                 .lock()
                 .expect("pending lock")
@@ -276,10 +330,7 @@ impl Agent {
                 .insert(id.clone());
         }
         inbox
-            .send(Inbound {
-                message: message.into(),
-                message_id,
-            })
+            .send(inbound)
             .map_err(|_| anyhow!("This thread has stopped"))?;
         turns.queued += 1;
         Ok(())
@@ -358,21 +409,58 @@ impl Agent {
     pub fn start_turn(&self) -> CancellationToken {
         let mut turns = self.turns.lock().expect("turns lock");
         turns.started += 1;
-        turns.token = CancellationToken::new();
+        turns.token = self.retired.child_token();
         if turns.started <= turns.stopped_through {
             turns.token.cancel();
         }
         turns.token.clone()
     }
 
-    /// Stop the current turn and every turn already queued.
+    /// Stop the current turn, every turn already queued, and side work.
     pub fn cancel(&self) {
         let mut turns = self.turns.lock().expect("turns lock");
         turns.token.cancel();
         turns.stopped_through = turns.queued;
+        turns.side.cancel();
+        turns.side = self.retired.child_token();
+    }
+
+    /// A token for work the thread does outside its turns, stopped with the
+    /// thread (see [`Self::cancel`]) and when it's deleted.
+    pub fn side_token(&self) -> CancellationToken {
+        self.turns.lock().expect("turns lock").side.child_token()
+    }
+
+    /// Stop for good, as the agent is deleted: its turn, its side work and
+    /// its worker, which ends once the turn has wound down.
+    pub fn retire(&self) {
+        self.retired.cancel();
+        self.cancel();
+    }
+
+    pub fn is_retired(&self) -> bool {
+        self.retired.is_cancelled()
+    }
+
+    /// Resolves once the agent is retired.
+    pub async fn until_retired(&self) {
+        self.retired.cancelled().await
+    }
+
+    pub fn set_worker(&self, worker: JoinHandle<()>) {
+        *self.worker.lock().expect("worker lock") = Some(worker);
+    }
+
+    pub fn take_worker(&self) -> Option<JoinHandle<()>> {
+        self.worker.lock().expect("worker lock").take()
     }
 
     pub fn emit(&self, emitter: &Emitter, event: AgentEvent) {
+        // Compaction (server- or client-side) can hide earlier reads from the
+        // model, so nothing counts as already read after one.
+        if matches!(event, AgentEvent::Compacted { .. }) {
+            self.reads.reset();
+        }
         self.last_activity.store(now_ms(), Ordering::Relaxed);
         emitter.emit(&self.info.root_id, &self.info.id, event);
     }
@@ -443,6 +531,7 @@ impl Agent {
             title_locked: conversation.title_locked,
             folder_id: conversation.folder_id.clone(),
             folder_locked: conversation.folder_locked,
+            schedule: conversation.schedule.clone(),
         }
     }
 }
@@ -650,5 +739,27 @@ pub(crate) mod tests {
         assert_eq!(content[0]["type"], "tool_result");
         assert_eq!(content[1]["type"], "text");
         assert_eq!(conversation.messages.len(), 3);
+    }
+
+    #[test]
+    fn retiring_stops_turns_and_side_work_for_good() {
+        let (agent, _messages) = thread_agent();
+        agent.queue_message("one", None).unwrap();
+        let turn = agent.start_turn();
+        let chat = agent.side_token();
+        agent.retire();
+        assert!(turn.is_cancelled() && chat.is_cancelled());
+        assert!(agent.side_token().is_cancelled());
+        agent.queue_message("two", None).unwrap();
+        assert!(agent.start_turn().is_cancelled(), "no turn runs after");
+    }
+
+    #[test]
+    fn a_stop_ends_side_work_but_not_the_next() {
+        let (agent, _messages) = thread_agent();
+        let chat = agent.side_token();
+        agent.cancel();
+        assert!(chat.is_cancelled());
+        assert!(!agent.side_token().is_cancelled());
     }
 }

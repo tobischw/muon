@@ -3,7 +3,7 @@
 import { toast } from "sonner";
 import { create } from "zustand";
 import { api } from "@/lib/api";
-import type { CommandContribution, ExtensionCommandOutput } from "@/lib/protocol";
+import type { AgentId, CommandContribution, ExtensionCommandOutput } from "@/lib/protocol";
 import { useAgents } from "@/store/agents-store";
 import { useDrafts } from "@/features/chat/drafts-store";
 import { activeThreadId, openAgent, openProjectThread } from "@/features/workspace/open";
@@ -50,8 +50,13 @@ export function lastLine(output: string): string {
   return output.trimEnd().split("\n").at(-1)?.trim() ?? "";
 }
 
-export async function runCommand(command: CommandContribution): Promise<void> {
+/**
+ * Runs a command. With `forAgent` (a task-list action), a panel opens with `params: { agentId }`
+ * and a code command gets `args: { agentId }`.
+ */
+export async function runCommand(command: CommandContribution, forAgent?: AgentId): Promise<void> {
   const { action } = command;
+  const target = forAgent ? { agentId: forAgent } : undefined;
   switch (action.kind) {
     case "shell":
       if (action.confirm && !(await confirmRun(command.title, action.command))) return;
@@ -59,10 +64,10 @@ export async function runCommand(command: CommandContribution): Promise<void> {
     case "prompt":
       return runPrompt(command, action.text, action.send);
     case "panel":
-      return openExtensionPanel(command.extensionId, action.panel);
+      return openExtensionPanel(command.extensionId, action.panel, target);
     case "code":
       try {
-        await runCodeCommand(command.extensionId, action.name);
+        await runCodeCommand(command.extensionId, action.name, target ?? null);
       } catch (err) {
         toast.error(`${command.title} failed`, { description: errorMessage(err) });
       }

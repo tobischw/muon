@@ -3,7 +3,7 @@ import { useShallow } from "zustand/react/shallow";
 import type { Project } from "@/lib/protocol";
 import { useAgents } from "@/store/agents-store";
 import { useWorkspace } from "@/store/workspace";
-import { CopyButton } from "@/features/preferences/CopyButton";
+import { CopyButton } from "@/components/CopyButton";
 import { ModelName } from "@/features/providers";
 import { selectProjectCounts } from "./context-agents";
 

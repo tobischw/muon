@@ -3,7 +3,7 @@ import { RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { INITIAL_VIEW, isInitialView, panBy, wheelFactor, zoomAt } from "./pan-zoom";
-import { SVG_FIT } from "./Diagram";
+import { SVG_FIT } from "./theme";
 
 /** A rendered diagram filling its box: wheel to zoom at the pointer, drag to pan, reset to fit again. */
 export function PanZoom({ svg, className }: { svg: string; className?: string }) {
@@ -49,11 +49,16 @@ export function PanZoom({ svg, className }: { svg: string; className?: string })
         onPointerCancel={endDrag}
         className="h-full w-full cursor-grab touch-none select-none active:cursor-grabbing"
       >
-        <div
-          className={cn("h-full w-full origin-top-left p-6", SVG_FIT)}
-          style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
-          dangerouslySetInnerHTML={{ __html: svg }}
-        />
+        {/* Translate moves, `zoom` scales: a scale() transform lets WebKit stretch a cached bitmap
+            of the diagram (blurry when zoomed in); zoom lays it out again at the new size, so the
+            vector stays sharp. Same geometry: a point p lands at translate + scale × p. */}
+        <div className="h-full w-full" style={{ transform: `translate(${view.x}px, ${view.y}px)` }}>
+          <div
+            className={cn("h-full w-full p-6", SVG_FIT)}
+            style={{ zoom: view.scale }}
+            dangerouslySetInnerHTML={{ __html: svg }}
+          />
+        </div>
       </div>
       <div className="absolute right-2 bottom-2 flex items-center gap-2">
         <span className="text-xs text-muted-foreground tabular-nums">{Math.round(view.scale * 100)}%</span>

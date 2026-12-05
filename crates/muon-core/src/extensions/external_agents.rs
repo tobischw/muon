@@ -9,7 +9,7 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
 use super::subst::Vars;
-use crate::protocol::{FileAccess, ShareMode};
+use crate::protocol::{AgentContact, FileAccess, ShareMode};
 
 /// How long one reply may take, unless the declaration says otherwise.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(300);
@@ -44,6 +44,10 @@ pub struct ExternalAgentDecl {
     pub timeout_seconds: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files: Option<FilesDecl>,
+    /// May the thread's agent ask it on its own (docs/external-agents.md §9).
+    /// The user's choice in a project wins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_initiated: Option<AgentContact>,
 }
 
 /// The file access an agent declares as its default (docs/external-agents.md
@@ -77,6 +81,28 @@ pub enum ExternalAuth {
         name: String,
         value: String,
     },
+    /// An API key where the agent's card puts it (`apiKeySecurityScheme`).
+    /// Without a value, the one saved in Settings, as with `bearer`.
+    ApiKey {
+        location: ApiKeyLocation,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<String>,
+    },
+    /// HTTP Basic, as `user:password`. Without it, the one saved in Settings.
+    Basic {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        credentials: Option<String>,
+    },
+}
+
+/// Where an API key goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ApiKeyLocation {
+    Header,
+    Query,
+    Cookie,
 }
 
 /// A usable external agent: validated, variables substituted, icon resolved.
@@ -97,6 +123,8 @@ pub struct ExternalAgentSpec {
     pub timeout: Duration,
     pub extension_id: Option<String>,
     pub files: FilesDecl,
+    /// Its declared `agentInitiated`.
+    pub agent_initiated: AgentContact,
     /// The `~/.muon/agents` file it was read from; `None` for an extension's.
     pub file: Option<PathBuf>,
 }
@@ -190,6 +218,11 @@ pub fn from_folder(dir: &Path) -> Vec<ExternalAgentSpec> {
         .collect()
 }
 
+/// Whether a user file's declaration is valid, as `from_folder` would read it.
+pub fn check(decl: &ExternalAgentDecl) -> Result<(), String> {
+    spec(decl, None, None).map(|_| ())
+}
+
 fn substitute(decl: &mut ExternalAgentDecl, vars: &Vars) {
     for field in [&mut decl.url, &mut decl.agent_card_url] {
         if let Some(value) = field.as_mut() {
@@ -198,7 +231,13 @@ fn substitute(decl: &mut ExternalAgentDecl, vars: &Vars) {
     }
     match &mut decl.auth {
         Some(ExternalAuth::Bearer { token: Some(token) }) => *token = vars.apply(token),
-        Some(ExternalAuth::Header { value, .. }) => *value = vars.apply(value),
+        Some(ExternalAuth::Header { value, .. })
+        | Some(ExternalAuth::ApiKey {
+            value: Some(value), ..
+        })
+        | Some(ExternalAuth::Basic {
+            credentials: Some(value),
+        }) => *value = vars.apply(value),
         _ => {}
     }
 }
@@ -273,6 +312,7 @@ fn spec(
             .min(MAX_TIMEOUT),
         extension_id: extension_id.map(str::to_owned),
         files,
+        agent_initiated: decl.agent_initiated.unwrap_or_default(),
         file: None,
     })
 }

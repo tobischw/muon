@@ -26,7 +26,9 @@ pub(super) async fn run(
     timeout: Duration,
 ) -> Result<ExtensionCommandOutput> {
     let (reader, writer) = std::io::pipe().context("Couldn't create a pipe")?;
-    let mut child = Command::new("bash")
+    let mut shell = Command::new("bash");
+    crate::child_env::scrub(shell.as_std_mut());
+    let mut child = shell
         .arg("-lc")
         .arg(command)
         .current_dir(cwd)
@@ -39,7 +41,8 @@ pub(super) async fn run(
         .kill_on_drop(true)
         .spawn()
         .with_context(|| format!("Couldn't run {command}"))?;
-    // The `Command` above is gone, so the child holds the only write ends.
+    // Without the `Command`'s copies, the child holds the only write ends.
+    drop(shell);
     let group = child.id();
     let mut output = tokio::task::spawn_blocking(move || read_tail(reader));
 

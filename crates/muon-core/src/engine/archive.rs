@@ -2,16 +2,18 @@
 //! their own. Archiving can remove a thread's worktree folder to keep disk use
 //! down; the branch keeps every commit, and reopening checks it out again.
 
+use std::collections::HashSet;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use anyhow::{Result, bail};
+use tokio::task::JoinHandle;
 
 use super::agent::Agent;
 use super::{Engine, Inner};
 use crate::git;
 use crate::preferences::keys;
-use crate::protocol::{AgentEvent, now_ms};
+use crate::protocol::{AgentEvent, AgentId, now_ms};
 
 /// How often idle threads are looked for.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(5 * 60);
@@ -19,22 +21,31 @@ const SWEEP_INTERVAL: Duration = Duration::from_secs(5 * 60);
 impl Engine {
     /// Delete a thread for good: stop it, its subagents and its processes, remove its worktree,
     /// branch and checkpoints (only Muon's own, never a project folder or the
-    /// user's branches), and everything stored for it.
+    /// user's branches), and everything stored for it. Nothing it does after
+    /// this reaches the UI or the disk, so it can't come back after a restart.
     pub async fn delete_thread(&self, agent_id: &str) -> Result<()> {
         let thread = self.inner.agent(agent_id)?;
         if thread.inbox().is_none() {
             bail!("Only threads can be deleted");
         }
-        thread.cancel();
+        let id = &thread.info.id;
+        self.inner.unregister_thread(id);
+        thread.retire();
         thread.withdraw_all();
-        self.inner.unregister_thread(agent_id);
+        self.inner.external.cancel(id);
+        // Its turn winds down at its next step; wait for it, so no commit or
+        // checkpoint lands after the branch and refs are gone.
+        if let Some(worker) = thread.take_worker() {
+            wait_for_worker(worker).await;
+        }
         // Before its files go: stopping records each process in its log.
-        self.inner.processes.stop_thread(&thread.info.id).await;
+        self.inner.processes.stop_thread(id).await;
         if let Err(e) = self.inner.remove_thread_git(&thread).await {
             tracing::warn!("couldn't fully clean up git for {agent_id}: {e:#}");
         }
-        self.inner.store.delete_thread(&thread.info.id)?;
-        self.inner.emitter.delete_thread(&thread.info.id);
+        self.inner.store.delete_thread(id)?;
+        let agents = self.inner.emitter.delete_thread(id);
+        self.inner.forget_agents(id, &agents);
         Ok(())
     }
 
@@ -76,6 +87,14 @@ impl Inner {
             .lock()
             .expect("agents lock")
             .retain(|_, a| a.info.root_id != thread);
+    }
+
+    /// Drop what this session kept about a deleted thread's agents.
+    fn forget_agents(&self, thread: &str, agents: &HashSet<AgentId>) {
+        self.notes.forget(agents);
+        self.tasks.forget(agents);
+        self.widgets.forget_thread(thread);
+        self.hooks.forget_thread(thread);
     }
 
     /// Remove a thread's worktree, branch and checkpoint refs, if they're Muon's.
@@ -145,7 +164,10 @@ impl Inner {
         let mut archived = 0;
         for agent in candidates {
             let conversation = agent.conversation.lock().await;
-            let keep = conversation.archived || conversation.pinned;
+            // A scheduled thread that hasn't started is idle on purpose.
+            let keep = conversation.archived
+                || conversation.pinned
+                || super::schedule::is_waiting(&conversation);
             drop(conversation);
             if !keep {
                 self.set_archived(&agent, true, true).await;
@@ -210,6 +232,22 @@ pub(super) fn start_sweeper(inner: Weak<Inner>) {
             }
         }
     });
+}
+
+/// How long a deleted thread's turn gets to wind down before its worker is aborted.
+const WORKER_STOP_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Wait for a retired thread's worker to end. One stuck in a step that
+/// doesn't watch for a stop is aborted, which drops it where it waits.
+async fn wait_for_worker(mut worker: JoinHandle<()>) {
+    if tokio::time::timeout(WORKER_STOP_TIMEOUT, &mut worker)
+        .await
+        .is_err()
+    {
+        tracing::warn!("a deleted thread's turn didn't stop in time; aborting it");
+        worker.abort();
+        let _ = worker.await;
+    }
 }
 
 /// Git steps can lose a race for the repository's lock files with work that was still finishing

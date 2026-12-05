@@ -145,7 +145,7 @@ export function formatEditedFile(input) {
   };
 }
 
-/** `--enabled false` turns the hook off; empty or unsubstituted values mean the default (on). */
+/** `--enabled false` turns the hook off; an empty value means the default (on). */
 export function isEnabled(argv) {
   const at = argv.indexOf("--enabled");
   return at === -1 || argv[at + 1] !== "false";

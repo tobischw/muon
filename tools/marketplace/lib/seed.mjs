@@ -1,5 +1,6 @@
 // Seeding: publish the mock marketplace's sample extensions to a running
-// server, so a fresh local marketplace has something in it.
+// server, with made-up sample ratings, so a fresh local marketplace has
+// something in it.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -7,11 +8,12 @@ import { fileURLToPath } from "node:url";
 
 import { isClaudeCodePlugin } from "../../mock-marketplace/lib/manifest.mjs";
 import { packExtension } from "../../mock-marketplace/pack.mjs";
-import { publishArchive, updateSettings } from "./client.mjs";
+import { publishArchive, setSampleRatings, updateSettings } from "./client.mjs";
 
 const MOCK_DIR = fileURLToPath(new URL("../../mock-marketplace/", import.meta.url));
 export const SAMPLE_EXTENSIONS = join(MOCK_DIR, "extensions");
 const SAMPLE_CATALOG = join(MOCK_DIR, "catalog.json");
+const SAMPLE_RATINGS = fileURLToPath(new URL("../sample-ratings.json", import.meta.url));
 
 /**
  * Publish every Muon extension folder in `extensionsDir`. Versions already
@@ -21,10 +23,21 @@ const SAMPLE_CATALOG = join(MOCK_DIR, "catalog.json");
  * and each extension's download count (as the starting count of a new
  * extension), and sets `featured` and `verifiedPublishers` to the catalog's.
  * Its name, display name and categories stay the local marketplace's own.
- * @returns {Promise<{published: string[], existing: string[], skipped: string[]}>}
+ *
+ * Then it sets the sample ratings in sample-ratings.json on the extensions it
+ * published or found. They replace only earlier sample ratings, never real ones.
+ * @returns {Promise<{published: string[], existing: string[], skipped: string[], rated: string[]}>}
  */
-export async function seedMarketplace({ url, token, extensionsDir = SAMPLE_EXTENSIONS, catalog = readCatalog(), log = () => {} }) {
-  const result = { published: [], existing: [], skipped: [] };
+export async function seedMarketplace({
+  url,
+  token,
+  extensionsDir = SAMPLE_EXTENSIONS,
+  catalog = readJson(SAMPLE_CATALOG),
+  ratings = readJson(SAMPLE_RATINGS).ratings,
+  log = () => {},
+}) {
+  const result = { published: [], existing: [], skipped: [], rated: [] };
+  const seeded = new Set();
   const folders = readdirSync(extensionsDir, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
@@ -42,6 +55,7 @@ export async function seedMarketplace({ url, token, extensionsDir = SAMPLE_EXTEN
     const query = new URLSearchParams();
     if (history.published?.[version]) query.set("publishedAt", history.published[version]);
     if (history.downloads) query.set("downloads", String(history.downloads));
+    seeded.add(id);
     try {
       await publishArchive(url, token, packed.archive, query);
       result.published.push(`${id}@${version}`);
@@ -54,9 +68,15 @@ export async function seedMarketplace({ url, token, extensionsDir = SAMPLE_EXTEN
     }
   }
   await updateSettings(url, token, { featured: catalog.featured ?? [], verifiedPublishers: catalog.verifiedPublishers ?? [] });
+  for (const [id, distribution] of Object.entries(ratings)) {
+    if (!seeded.has(id)) continue;
+    const { samples } = await setSampleRatings(url, token, id, distribution);
+    result.rated.push(id);
+    log(`sample ratings: ${id} (${samples})`);
+  }
   return result;
 }
 
-function readCatalog() {
-  return JSON.parse(readFileSync(SAMPLE_CATALOG, "utf8"));
+function readJson(path) {
+  return JSON.parse(readFileSync(path, "utf8"));
 }

@@ -1,0 +1,151 @@
+import { Check, Search, X } from "lucide-react";
+import { useMemo, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import type { AgentId, ProjectId, WaitFor } from "@/lib/protocol";
+import { cn } from "@/lib/utils";
+import { useAgents } from "@/store/agents-store";
+import { candidateThreads, draftProblem, filterByTitle, nextHour, toggleThread, type ScheduleDraft } from "./picker";
+import { DEPENDENCY_LABEL, dependencyStatus } from "./schedule";
+
+interface ScheduleDialogProps {
+  projectId: ProjectId;
+  /** The thread being edited, which can't wait for itself. */
+  exclude?: AgentId | null;
+  initial: ScheduleDraft;
+  heading: string;
+  submitLabel: string;
+  /** Throws to keep the dialog open (with the error shown). */
+  onSubmit: (draft: ScheduleDraft) => Promise<void>;
+  onClose: () => void;
+}
+
+const WAIT_FOR: { value: WaitFor; label: string }[] = [
+  { value: "allDone", label: "All of them" },
+  { value: "anyDone", label: "Any of them" },
+];
+
+/** Picks what a scheduled thread waits for: threads to finish, a time, or both. */
+export function ScheduleDialog({ projectId, exclude = null, initial, heading, submitLabel, onSubmit, onClose }: ScheduleDialogProps) {
+  const [draft, setDraft] = useState(initial);
+  const [query, setQuery] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const agents = useAgents((s) => s.agents);
+  const candidates = useAgents(useShallow((s) => candidateThreads(s, projectId, exclude, initial.threadIds)));
+  const shown = useMemo(() => filterByTitle(candidates, query), [candidates, query]);
+  const problem = draftProblem(draft);
+
+  const submit = async () => {
+    if (problem || saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await onSubmit(draft);
+      onClose();
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="flex max-h-[85vh] flex-col gap-4 sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{heading}</DialogTitle>
+        </DialogHeader>
+        <Textarea
+          value={draft.prompt}
+          onChange={(e) => setDraft({ ...draft, prompt: e.target.value })}
+          placeholder="What should it do?"
+          rows={3}
+          className="max-h-40 resize-none"
+        />
+        <section className="flex min-h-0 flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm text-muted-foreground">Start after</span>
+            {draft.threadIds.length > 1 && (
+              <div className="flex gap-1">
+                {WAIT_FOR.map(({ value, label }) => (
+                  <Button
+                    key={value}
+                    size="sm"
+                    variant={draft.when === value ? "secondary" : "ghost"}
+                    onClick={() => setDraft({ ...draft, when: value })}
+                    className="h-7"
+                  >
+                    {label}
+                  </Button>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search threads" className="pl-8" />
+          </div>
+          <ul className="max-h-56 min-h-0 overflow-y-auto">
+            {shown.length === 0 && <li className="px-2 py-1.5 text-sm text-muted-foreground">No threads.</li>}
+            {shown.map((thread) => {
+              const id = thread.info.id;
+              const picked = draft.threadIds.includes(id);
+              const status = dependencyStatus(agents, id);
+              return (
+                <li key={id}>
+                  <button
+                    type="button"
+                    aria-pressed={picked}
+                    onClick={() => setDraft(toggleThread(draft, id))}
+                    className="flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-accent"
+                  >
+                    <span className={cn("grid size-4 shrink-0 place-items-center rounded border", picked && "border-foreground bg-foreground text-background")}>
+                      {picked && <Check className="size-3" strokeWidth={3} />}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate">{thread.info.title}</span>
+                    <span className={cn("shrink-0 text-xs", status === "failed" ? "text-status-failed" : "text-muted-foreground")}>
+                      {DEPENDENCY_LABEL[status]}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+        <section className="flex items-center gap-2">
+          <span className="text-sm text-muted-foreground">At</span>
+          {draft.time === "" ? (
+            <Button size="sm" variant="ghost" onClick={() => setDraft({ ...draft, time: nextHour(Date.now()) })}>
+              Add a time
+            </Button>
+          ) : (
+            <>
+              <Input
+                type="datetime-local"
+                value={draft.time}
+                onChange={(e) => setDraft({ ...draft, time: e.target.value })}
+                className="w-auto"
+              />
+              <Button size="icon" variant="ghost" aria-label="No time" onClick={() => setDraft({ ...draft, time: "" })} className="size-8">
+                <X className="size-4" />
+              </Button>
+            </>
+          )}
+        </section>
+        <DialogFooter className="items-center">
+          <span className={cn("mr-auto text-sm", error ? "text-status-failed" : "text-muted-foreground")}>{error ?? problem}</span>
+          <Button variant="ghost" onClick={onClose} disabled={saving}>
+            Cancel
+          </Button>
+          <Button onClick={() => void submit()} disabled={problem !== null || saving}>
+            {submitLabel}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

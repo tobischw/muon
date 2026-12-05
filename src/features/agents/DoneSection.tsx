@@ -8,6 +8,8 @@ import { selectDoneThreads, type AgentState } from "@/store/agents";
 import { useAgents } from "@/store/agents-store";
 import { AgentBranch } from "./AgentBranch";
 import { useDone } from "./done-store";
+import { SECTION_HEADER } from "./section";
+import { ROW_FOCUS } from "./tree";
 import { sortThreads, type ThreadSort } from "./thread-sort";
 
 interface DoneSectionProps {
@@ -34,19 +36,19 @@ export function DoneSection({ projectId, sort, threadsOverride, forceOpen = fals
   if (threads.length === 0) return null;
 
   return (
-    <section className="mt-3 flex flex-col">
+    <section className="mt-4 flex flex-col">
       <button
         type="button"
         aria-expanded={open}
         onClick={() => !forceOpen && setOpen(!storedOpen)}
-        className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+        className={cn("group rounded-lg hover:text-foreground", SECTION_HEADER, ROW_FOCUS)}
       >
-        <ChevronRight className={cn("size-3.5 transition-transform", open && "rotate-90")} />
         Done
-        <span className="rounded-full bg-muted px-1.5 text-[11px] tabular-nums">{threads.length}</span>
+        <span className="tabular-nums">{threads.length}</span>
+        <ChevronRight className={cn("size-3.5 opacity-70 transition-transform", open && "rotate-90")} />
       </button>
       <Collapse open={open}>
-        <div className="mt-px flex flex-col gap-px opacity-70">
+        <div className="mt-1 flex flex-col gap-1 opacity-70">
           {threads.map((thread) => (
             <AgentBranch
               key={thread.info.id}

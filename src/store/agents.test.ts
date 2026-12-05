@@ -241,6 +241,42 @@ describe("applyEvent", () => {
     expect(items[2]).toMatchObject({ summary: null });
   });
 
+  it("keeps why and how much a compaction saved", () => {
+    const state = applyEvents(
+      initialAgentsState,
+      stream(
+        ["t1", 0, { type: "spawned", agent: info("t1") }],
+        ["t1", 1, { type: "compacted", summary: null, reason: "idle", clearedOutputs: 14, savedTokens: 38_000 }],
+      ),
+    );
+    expect(state.agents.t1.transcript[0]).toMatchObject({ kind: "compacted", reason: "idle", clearedOutputs: 14, savedTokens: 38_000 });
+    expect(state.agents.t1.transcript[0]).not.toHaveProperty("type");
+  });
+
+  it("keeps the latest context usage", () => {
+    const usage = (promptTokens: number) => ({
+      model: "anthropic:claude-opus-5-5",
+      promptTokens,
+      cachedTokens: 0,
+      turnOutputTokens: 0,
+      contextWindow: 200_000,
+      maxOutputTokens: 32_000,
+      compactAt: 150_000,
+    });
+    const spawned = applyEvents(initialAgentsState, stream(["t1", 0, { type: "spawned", agent: info("t1") }]));
+    expect(spawned.agents.t1.context).toBeNull();
+    const state = applyEvents(
+      initialAgentsState,
+      stream(
+        ["t1", 0, { type: "spawned", agent: info("t1") }],
+        ["t1", 1, { type: "contextUsed", context: usage(10_000) }],
+        ["t1", 2, { type: "contextUsed", context: usage(84_000) }],
+      ),
+    );
+    expect(state.agents.t1.context?.promptTokens).toBe(84_000);
+    expect(state.agents.t1.transcript).toEqual([]);
+  });
+
   it("ignores duplicate or out-of-order sequence numbers", () => {
     const events = stream(
       ["t1", 0, { type: "spawned", agent: info("t1") }],
@@ -431,6 +467,19 @@ describe("external participants", () => {
     expect(agent.everJoined[river.id]).toEqual(river);
   });
 
+  it("keeps who asked when the agent started the exchange", () => {
+    const question = { agentId: "t1", text: "Is the retry idempotent?", sharesThread: false };
+    const state = applyEvents(
+      initialAgentsState,
+      stream(
+        ["t1", 0, { type: "spawned", agent: info("t1") }],
+        ["t1", 1, { type: "externalReplyStarted", messageId: "x1", participantId: river.id, initiatedBy: "agent", question }],
+        ["t1", 2, { type: "externalMessage", messageId: "x1", participantId: river.id, text: "Yes.", status: "done", error: null, initiatedBy: "agent" }],
+      ),
+    );
+    expect(state.agents.t1.transcript[0]).toMatchObject({ kind: "external", question, text: "Yes.", status: "done" });
+  });
+
   it("folds file requests, sent files and received files into the reply", () => {
     const request = {
       id: "fr_1",
@@ -486,5 +535,76 @@ describe("external participants", () => {
       ),
     );
     expect(state.agents.t1.transcript[0]).toMatchObject({ kind: "external", status: "interrupted" });
+  });
+});
+
+describe("scheduled threads", () => {
+  const schedule = {
+    prompt: "Run a linter audit",
+    trigger: [{ type: "afterThreads" as const, threadIds: ["t0"], when: "allDone" as const }],
+    state: "waiting" as const,
+    base: { threadId: null, branch: "main" },
+  };
+
+  it("keeps the schedule through a block and an edit, and marks where it started", () => {
+    const state = applyEvents(
+      initialAgentsState,
+      stream(
+        ["t1", 0, { type: "spawned", agent: info("t1") }],
+        ["t1", 1, { type: "scheduled", schedule }],
+        ["t1", 2, { type: "scheduleBlocked", reason: "t0 failed" }],
+      ),
+    );
+    expect(state.agents.t1.schedule).toMatchObject({ state: "blocked", blockedReason: "t0 failed" });
+
+    const later = applyEvents(state, [
+      { seq: 4, agentId: "t1", at: 3, event: { type: "scheduleChanged", schedule: { ...schedule, prompt: "Lint it all" } } },
+      { seq: 5, agentId: "t1", at: 4, event: { type: "scheduleFired", reason: "You ran it now" } },
+    ]);
+    expect(later.agents.t1.schedule).toMatchObject({ prompt: "Lint it all", state: "fired" });
+    expect(later.agents.t1.transcript).toEqual([expect.objectContaining({ kind: "scheduleFired", reason: "You ran it now" })]);
+  });
+
+  it("folds a proposal and its answer into one transcript item", () => {
+    const proposal = { id: "sp1", title: "Linter audit", prompt: "Lint", trigger: schedule.trigger, base: schedule.base };
+    const proposed = stream(
+      ["t1", 0, { type: "spawned", agent: info("t1") }],
+      ["t1", 1, { type: "scheduleProposed", proposal }],
+    );
+    const pending = applyEvents(initialAgentsState, proposed);
+    expect(pending.agents.t1.transcript[0]).toMatchObject({ kind: "scheduleProposal", state: "pending", threadId: null });
+
+    const confirmed = applyEvents(initialAgentsState, [
+      ...proposed,
+      { seq: 3, agentId: "t1", at: 2, event: { type: "scheduleProposalResolved", proposalId: "sp1", threadId: "t2" } },
+    ]);
+    expect(confirmed.agents.t1.transcript).toHaveLength(1);
+    expect(confirmed.agents.t1.transcript[0]).toMatchObject({ state: "confirmed", threadId: "t2" });
+
+    const cancelled = applyEvents(initialAgentsState, [
+      ...proposed,
+      { seq: 3, agentId: "t1", at: 2, event: { type: "scheduleProposalResolved", proposalId: "sp1", threadId: null } },
+    ]);
+    expect(cancelled.agents.t1.transcript[0]).toMatchObject({ state: "cancelled" });
+  });
+});
+
+describe("finishedTurn after the user writes", () => {
+  it("is gone once the user writes after the turn ended, e.g. only to an external agent", () => {
+    const info = { id: "t", parentId: null, rootId: "t", projectId: "p", kind: "thread", title: "T", color: 0, options: { model: "m", effort: "high", mode: "autoEdit" }, cwd: "/", branch: null, forkedFrom: null, createdAt: 1 } as const;
+    const events: AgentEvent[] = [
+      { type: "spawned", agent: info as never },
+      { type: "userMessage", turn: 1, text: "Hi" },
+      { type: "status", status: "thinking", activity: null },
+      { type: "status", status: "idle", activity: null },
+    ];
+    const envs = events.map((event, i) => ({ seq: i + 1, agentId: "t", at: i + 1, event }));
+    const ended = applyEvents(initialAgentsState, envs).agents.t;
+    expect(finishedTurn(ended)).toBe(1);
+    const mentioned = applyEvents(applyEvents(initialAgentsState, envs), [
+      { seq: 9, agentId: "t", at: 9, event: { type: "mentionSent", text: "@River hi", to: ["x/river"], attachments: [] } as never },
+    ]).agents.t;
+    expect(mentioned.transcript.at(-1)?.kind).toBe("mention");
+    expect(finishedTurn(mentioned)).toBeNull();
   });
 });

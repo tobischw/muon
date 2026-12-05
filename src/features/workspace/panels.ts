@@ -2,6 +2,7 @@
 import { artifactLabel } from "@/features/artifacts/kind";
 import { diffSourceKey, diffSourceLabel, type DiffSource } from "@/features/diffs/source";
 import type { AgentId, JsonValue, ProcessId, ProjectId } from "@/lib/protocol";
+import { fileName } from "@/lib/path";
 
 /** Where to put the cursor when a file opens: a line, optionally a column range to highlight. */
 export interface FileTarget {
@@ -127,9 +128,9 @@ export function panelTitle(spec: PanelSpec, agentTitle?: string): string {
     case "agent":
       return agentTitle ?? "Agent";
     case "file":
-      return basename(spec.path);
+      return fileName(spec.path);
     case "diff":
-      return `${basename(spec.path)} (${diffSourceLabel(spec.source)})`;
+      return `${fileName(spec.path)} (${diffSourceLabel(spec.source)})`;
     case "changes":
       return spec.turn ? `Turn ${spec.turn} changes` : "Changes";
     case "artifact":
@@ -143,8 +144,4 @@ export function panelTitle(spec: PanelSpec, agentTitle?: string): string {
 
 export function isPanelParams(value: unknown): value is PanelParams {
   return typeof value === "object" && value !== null && PANEL_KINDS.includes((value as { kind?: PanelKind }).kind as PanelKind);
-}
-
-function basename(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1);
 }

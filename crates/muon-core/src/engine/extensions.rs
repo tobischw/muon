@@ -10,6 +10,7 @@ use anyhow::{Context, Result, anyhow, bail};
 
 use super::{Engine, Inner};
 use crate::extensions::install::{self, InstallReport};
+use crate::extensions::manifest::Manifest;
 use crate::extensions::migration::{self, BUILDING_EXTENSION};
 use crate::extensions::{
     DevLink, DevWatcher, Extension, ExtensionAsset, Installed, Overrides, Registry, State, Toggle,
@@ -108,6 +109,7 @@ impl Inner {
             self.reload_providers();
         }
         self.refresh_mcp_servers();
+        self.retire_code_hooks();
         self.watch_dev_folders();
         self.emitter
             .engine_event(EngineEvent::ExtensionsChanged { generation });
@@ -143,6 +145,32 @@ impl Inner {
             Ok(started) => *watcher = Some(started),
             Err(e) => tracing::warn!("can't watch development extensions: {e}"),
         }
+    }
+
+    /// Link a dev folder, or record what the user approved for one already
+    /// linked: exactly `granted`, whatever it declares now. It's validated
+    /// now and reloaded on change.
+    pub(super) fn link_dev(
+        self: &Arc<Self>,
+        folder: &Path,
+        id: &str,
+        granted: Vec<String>,
+    ) -> Result<ExtensionSummary> {
+        let path = folder.to_string_lossy().into_owned();
+        self.update_state(|state| {
+            match state.dev.iter_mut().find(|link| link.path == path) {
+                Some(link) => link.granted = granted,
+                None => state.dev.push(DevLink {
+                    path: path.clone(),
+                    enabled: true,
+                    id: id.to_owned(),
+                    granted,
+                }),
+            }
+            Ok(())
+        })?;
+        self.reload_extensions();
+        self.summary(id, None)
     }
 
     /// Record a contribution that failed at runtime (an MCP server crashed,
@@ -266,6 +294,20 @@ impl Inner {
 }
 
 /// The provider definitions the globally active extensions contribute.
+/// A folder that can be linked for development, made canonical, with its
+/// manifest. Only Muon extensions can be linked; a Claude Code plugin is
+/// converted, so it's installed from the folder instead.
+pub(super) fn dev_folder(path: &str) -> Result<(PathBuf, Manifest)> {
+    let folder = Path::new(path)
+        .canonicalize()
+        .with_context(|| format!("Cannot open {path}"))?;
+    let manifest = install::folder_manifest(&folder)?;
+    if !folder.join("muon-extension.json").is_file() {
+        bail!("A Claude Code plugin can't be linked; install it from the folder instead");
+    }
+    Ok((folder, manifest))
+}
+
 pub(super) fn provider_files(registry: &Registry) -> Vec<(String, String)> {
     registry
         .effective(None)
@@ -434,31 +476,18 @@ impl Engine {
         Ok(())
     }
 
-    /// Link a folder as a dev extension: validated now, reloaded on change.
-    /// Only Muon extensions can be linked; a Claude Code plugin is
-    /// converted, so it's installed from the folder instead.
+    /// Link a folder as a dev extension, granting everything it declares
+    /// now, as if the user approved it. The app links through an install
+    /// plan (`InstallRequest::Dev`), which asks first.
+    #[cfg(test)]
     pub fn extension_add_dev(&self, path: &str) -> Result<ExtensionSummary> {
-        let folder = Path::new(path)
-            .canonicalize()
-            .with_context(|| format!("Cannot open {path}"))?;
-        let manifest = install::folder_manifest(&folder)?;
-        if !folder.join("muon-extension.json").is_file() {
-            bail!("A Claude Code plugin can't be linked; install it from the folder instead");
-        }
-        let path = folder.to_string_lossy().into_owned();
-        let id = manifest.id.clone();
-        self.inner.update_state(|state| {
-            if !state.dev.iter().any(|link| link.path == path) {
-                state.dev.push(DevLink {
-                    path: path.clone(),
-                    enabled: true,
-                    id: id.clone(),
-                });
-            }
-            Ok(())
-        })?;
-        self.inner.reload_extensions();
-        self.inner.summary(&id, None)
+        let (folder, manifest) = dev_folder(path)?;
+        let providers = super::marketplace::provider_texts(&folder, &manifest)?;
+        let declared = crate::extensions::capabilities::capabilities(&manifest, &providers)
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
+        self.inner.link_dev(&folder, &manifest.id, declared)
     }
 
     /// Reload from disk: all extensions, which picks up any dev folder's
@@ -483,9 +512,10 @@ impl Engine {
         Ok(())
     }
 
-    /// A file of a valid extension for the `muon-ext` scheme. The path is
-    /// checked to stay inside the extension.
-    pub fn extension_asset(&self, id: &str, path: &str) -> Result<ExtensionAsset> {
-        self.inner.extensions().asset(id, path)
+    /// A file of a valid extension for the `muon-ext` scheme, at the version
+    /// the URL names (`muon-ext://localhost/<id>/<version>/<path>`). The
+    /// path is checked to stay inside the extension.
+    pub fn extension_asset(&self, id: &str, version: &str, path: &str) -> Result<ExtensionAsset> {
+        self.inner.extensions().asset(id, version, path)
     }
 }

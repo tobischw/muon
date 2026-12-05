@@ -40,7 +40,16 @@ describe("agent summaries", () => {
       { type: "spawned", agent: info },
       { type: "usage", usage: { inputTokens: 2_000_000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 } },
     ]);
-    expect(toAgentSummary(agent, models)).toMatchObject({ id: "t1", title: "Fix the build", projectId: "p1", costUsd: 6, branch: "muon/fix-t1" });
+    expect(toAgentSummary(agent, models)).toMatchObject({ id: "t1", title: "Fix the build", projectId: "p1", costUsd: 6, branch: "muon/fix-t1", color: 0, archived: false });
+  });
+
+  it("tells frames when a thread is renamed or moves to Done", () => {
+    const agent = agentAfter([
+      { type: "spawned", agent: info },
+      { type: "archived", archived: true, automatic: false },
+    ]);
+    expect(toEventLite({ type: "archived", archived: true, automatic: false }, agent, models, false)).toMatchObject({ type: "status", agent: { archived: true } });
+    expect(toEventLite({ type: "retitled", title: "New", automatic: false }, agent, models, false)).toMatchObject({ type: "status" });
   });
 
   it("keeps message text and tool lines out of events without transcripts:read", () => {

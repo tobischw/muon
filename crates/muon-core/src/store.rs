@@ -14,42 +14,36 @@
 //! projects/<project>/context.json the project's context document
 //! projects/<project>/extensions.json the project's extension overrides
 //! projects/<project>/folders.json  folders grouping its threads in the sidebar
+//! install-id                     a random UUID, made on the first marketplace rating
 //! threads/<thread>/events.jsonl  every event of the thread and its subagents
 //! threads/<thread>/thread.json   conversation history needed to resume
 //! threads/<thread>/artifacts/    session artifacts (never committed)
 //! threads/<thread>/subagents/    each subagent's conversation, so it can be resumed
 //! worktrees/…                    git worktrees, one per thread
 //! ```
+//!
+//! The folder is owner-only (0700): it holds keys, histories and logs.
+
+mod config;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLock};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
+pub use self::config::Config;
+use self::config::ConfigFile;
 use crate::history::EventHistory;
 use crate::permissions::ProjectRules;
 use crate::protocol::{
     AgentEvent, AgentId, AgentInfo, AgentStatus, Envelope, Project, ProjectContext, ProjectId,
     ThreadFolder,
 };
-
-/// Secrets only. Preferences live in settings.json, which users edit.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Config {
-    /// Keyed by provider id.
-    #[serde(default)]
-    pub api_keys: BTreeMap<String, String>,
-    /// The Anthropic key from before there were other providers; moved to
-    /// `api_keys` when read.
-    #[serde(default, skip_serializing)]
-    api_key: Option<String>,
-}
 
 /// Everything needed to continue or fork a thread after a restart.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -79,6 +73,9 @@ pub struct ThreadRecord {
     /// Moved by the user, so never moved automatically again.
     #[serde(default)]
     pub folder_locked: bool,
+    /// What a scheduled thread waits for (docs/scheduled-threads.md).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<crate::protocol::Schedule>,
 }
 
 /// A subagent's conversation and how it ended, kept so it can be resumed.
@@ -94,15 +91,18 @@ pub struct SubagentRecord {
 
 pub struct Store {
     root: PathBuf,
+    config: ConfigFile,
     logs: Mutex<HashMap<AgentId, BufWriter<File>>>,
     /// Held across read-modify-write of rules files, so concurrent
     /// "Always allow" answers don't overwrite each other.
     rules_lock: Mutex<()>,
     /// The same for folders files.
     folders_lock: Mutex<()>,
-    /// Threads deleted this session. Late events (a process's final record, a
-    /// delta still in flight) must not bring their folder back.
-    deleted: Mutex<HashSet<AgentId>>,
+    /// Threads deleted this session. Late writes (a turn's last save, a
+    /// process's final record, a delta still in flight) must not bring their
+    /// folder back. Saves hold it for reading while they write, so a delete
+    /// waits for a save in progress and every later save sees the tombstone.
+    deleted: RwLock<HashSet<AgentId>>,
 }
 
 impl Store {
@@ -110,10 +110,12 @@ impl Store {
         fs::create_dir_all(root.join("threads"))
             .with_context(|| format!("cannot create {}", root.display()))?;
         fs::create_dir_all(root.join("rules"))?;
+        restrict_to_owner(&root)?;
         Ok(Self {
+            config: ConfigFile::new(root.join("config.json")),
             root,
             logs: Mutex::new(HashMap::new()),
-            deleted: Mutex::default(),
+            deleted: RwLock::default(),
             rules_lock: Mutex::new(()),
             folders_lock: Mutex::new(()),
         })
@@ -129,21 +131,20 @@ impl Store {
         self.root.join("worktrees")
     }
 
+    /// The saved keys; none while config.json is unreadable (see `config_problem`).
     pub fn config(&self) -> Config {
-        let mut config: Config = read_json(&self.root.join("config.json")).unwrap_or_default();
-        if let Some(key) = config.api_key.take() {
-            config.api_keys.entry("anthropic".into()).or_insert(key);
-            if let Err(e) = self.save_config(&config) {
-                tracing::warn!("couldn't move the API key to the new format: {e:#}");
-            }
-        }
-        config
+        self.config.read()
     }
 
-    /// Created owner-only (0600) from the start, so the key is never readable by others.
-    pub fn save_config(&self, config: &Config) -> Result<()> {
-        let bytes = serde_json::to_vec_pretty(config)?;
-        write_atomic(&self.root.join("config.json"), &bytes, OWNER_ONLY)
+    /// Change the saved keys under the config lock. Refused while
+    /// config.json is unreadable, so a bad file never loses its keys.
+    pub fn update_config<T>(&self, change: impl FnOnce(&mut Config) -> T) -> Result<T> {
+        self.config.update(change)
+    }
+
+    /// Why keys can't be read or saved, if they can't.
+    pub fn config_problem(&self) -> Option<String> {
+        self.config.problem()
     }
 
     pub fn providers_dir(&self) -> PathBuf {
@@ -153,6 +154,25 @@ impl Store {
     /// Installed extensions and their state.json.
     pub fn extensions_dir(&self) -> PathBuf {
         self.root.join("extensions")
+    }
+
+    /// This install's random id, once something needed one. Only
+    /// marketplace ratings send it, so a source can replace a re-rating
+    /// instead of counting it twice; it says nothing about who the user is.
+    pub fn install_id(&self) -> Option<String> {
+        let text = fs::read_to_string(self.root.join(INSTALL_ID)).ok()?;
+        let id = text.trim();
+        uuid::Uuid::parse_str(id).is_ok().then(|| id.to_owned())
+    }
+
+    /// [`Self::install_id`], made now (a random v4 UUID) if there's none yet.
+    pub fn ensure_install_id(&self) -> Result<String> {
+        if let Some(id) = self.install_id() {
+            return Ok(id);
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        write_atomic(&self.root.join(INSTALL_ID), id.as_bytes(), DEFAULT_MODE)?;
+        Ok(id)
     }
 
     /// A project's extension overrides, kept on this machine, not in the repo.
@@ -176,6 +196,11 @@ impl Store {
     /// The user's own external agents, one JSON file each (docs/external-agents.md §5).
     pub fn agents_dir(&self) -> PathBuf {
         self.root.join("agents")
+    }
+
+    /// External agents' cards as last read, with their icons (docs/external-agents.md §10).
+    pub fn agent_cards_dir(&self) -> PathBuf {
+        self.root.join("cache").join("agent-cards")
     }
 
     /// The last model list fetched for a provider.
@@ -310,13 +335,23 @@ impl Store {
         self.root.join("threads").join(thread)
     }
 
+    /// Save a thread, unless it was deleted.
     pub fn save_thread(&self, record: &ThreadRecord) -> Result<()> {
+        let deleted = self.deleted.read().expect("deleted lock");
+        if deleted.contains(&record.info.id) {
+            return Ok(());
+        }
         let dir = self.thread_dir(&record.info.id);
         fs::create_dir_all(&dir)?;
         write_json(&dir.join("thread.json"), record)
     }
 
+    /// Save a subagent, unless its thread was deleted.
     pub fn save_subagent(&self, record: &SubagentRecord) -> Result<()> {
+        let deleted = self.deleted.read().expect("deleted lock");
+        if deleted.contains(&record.info.root_id) {
+            return Ok(());
+        }
         let dir = self.thread_dir(&record.info.root_id).join("subagents");
         fs::create_dir_all(&dir)?;
         write_json(&dir.join(format!("{}.json", record.info.id)), record)
@@ -355,7 +390,7 @@ impl Store {
             let mut logs = self.logs.lock().expect("log lock");
             logs.remove(thread);
             self.deleted
-                .lock()
+                .write()
                 .expect("deleted lock")
                 .insert(thread.clone());
         }
@@ -389,7 +424,7 @@ impl Store {
     /// structural event, so token-by-token output doesn't mean a write each.
     pub fn append_event(&self, thread: &AgentId, envelope: &Envelope) -> Result<()> {
         let mut logs = self.logs.lock().expect("log lock");
-        if self.deleted.lock().expect("deleted lock").contains(thread) {
+        if self.deleted.read().expect("deleted lock").contains(thread) {
             return Ok(());
         }
         if !logs.contains_key(thread) {
@@ -513,9 +548,28 @@ fn write_json<T: Serialize + ?Sized>(path: &Path, value: &T) -> Result<()> {
     write_atomic(path, &serde_json::to_vec_pretty(value)?, DEFAULT_MODE)
 }
 
+/// This install's random id (see `Store::install_id`).
+const INSTALL_ID: &str = "install-id";
+
 /// Unix permission bits for new files (before the umask).
 const DEFAULT_MODE: u32 = 0o666;
 const OWNER_ONLY: u32 = 0o600;
+
+/// Make `dir` owner-only (0700), also when an older version created it open.
+fn restrict_to_owner(dir: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(dir)?.permissions().mode();
+        if mode & 0o077 != 0 {
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+                .with_context(|| format!("cannot restrict {}", dir.display()))?;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
+}
 
 /// Write via a uniquely named temp file that is synced and then renamed, so a
 /// crash never leaves half a file and concurrent writers never share a temp file.
@@ -643,15 +697,28 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path().to_path_buf()).unwrap();
-        let mut config = Config::default();
-        config.api_keys.insert("openai".into(), "k".into());
-        store.save_config(&config).unwrap();
+        store
+            .update_config(|config| config.api_keys.insert("openai".into(), "k".into()))
+            .unwrap();
         let mode = fs::metadata(dir.path().join("config.json"))
             .unwrap()
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o600);
         assert_eq!(store.config().api_keys["openai"], "k");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_folder_is_made_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("muon");
+        fs::create_dir(&root).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+        Store::open(root.clone()).unwrap();
+        let mode = fs::metadata(&root).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
     }
 
     #[cfg(unix)]

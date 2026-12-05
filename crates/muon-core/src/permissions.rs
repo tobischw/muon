@@ -4,10 +4,13 @@
 //! ask. Everything else depends on the agent's mode and the project's saved
 //! "Always allow" rules, so the user only sees prompts that matter.
 
+mod command_paths;
+mod external_contact;
 mod external_files;
 
 use serde::{Deserialize, Serialize};
 
+pub use self::external_contact::{AgentContactRule, contact_policy, set_contact_rule};
 pub use self::external_files::{
     ExternalFileRule, FileGate, FileVerdict, check_file_glob, file_policy, remember_file_glob,
     set_file_rule,
@@ -16,7 +19,8 @@ use crate::hooks::project_file::HookFileDecision;
 use crate::mcp::ServerDecision;
 use crate::pending::Pending;
 use crate::protocol::{PermissionDecision, PermissionMode};
-use crate::tools::Access;
+use crate::tools::{Access, Roots};
+use command_paths::{Operands, PathScope};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,14 +40,18 @@ pub struct ProjectRules {
     /// Per external agent: which files it may be sent (docs/external-agents.md §8).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub external_files: Vec<ExternalFileRule>,
+    /// Per external agent: may the thread's agent ask it on its own (§9).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agent_initiated: Vec<AgentContactRule>,
 }
 
 pub const EDIT_RULE_LABEL: &str = "file edits in this project";
 
-/// What a call is allowed by: the shell command it runs, or else its tool.
+/// What a call is allowed by: the shell command it runs (and where its
+/// paths may lead without asking), or else its tool.
 #[derive(Debug, Clone, Copy)]
 pub enum Subject<'a> {
-    Command(&'a str),
+    Command(&'a str, &'a Roots),
     Tool(&'a str),
 }
 
@@ -88,7 +96,7 @@ pub fn evaluate(
             suggested_rule: Some(Rule::Edits),
         },
         (Access::Execute, _) => match subject {
-            Subject::Command(command) => evaluate_command(command.trim(), rules),
+            Subject::Command(command, roots) => evaluate_command(command.trim(), roots, rules),
             Subject::Tool(name) if rules.tools.iter().any(|t| t == name) => Verdict::Allow,
             Subject::Tool(name) => Verdict::Ask {
                 suggested_rule: Some(Rule::Tool(name.to_owned())),
@@ -97,13 +105,17 @@ pub fn evaluate(
     }
 }
 
-fn evaluate_command(command: &str, rules: &ProjectRules) -> Verdict {
-    if is_read_only(command)
-        || rules
+fn evaluate_command(command: &str, roots: &Roots, rules: &ProjectRules) -> Verdict {
+    let scope = PathScope::new(roots);
+    let ruled = || {
+        let words = simple_command(command)?;
+        let matched = rules
             .commands
             .iter()
-            .any(|rule| rule_matches(rule, command))
-    {
+            .any(|rule| rule_matches(rule, command));
+        Some(matched && !scope.names_secret(&words))
+    };
+    if is_read_only(command, &scope) || ruled() == Some(true) {
         Verdict::Allow
     } else {
         Verdict::Ask {
@@ -137,6 +149,8 @@ struct Word {
     /// text before it (`*`), or after a leading dash (`--p*`). `src/*.rs`
     /// can only expand to paths under `src/`.
     glob: bool,
+    /// Has any unquoted glob, so it may expand to other paths.
+    pattern: bool,
 }
 
 /// Split a command into pipeline stages of words, or `None` if it uses any
@@ -190,6 +204,7 @@ fn parse_pipeline(command: &str) -> Option<Vec<Vec<Word>>> {
             '*' | '?' | '[' | ']' | '^' => {
                 let word = word.get_or_insert_default();
                 word.glob |= word.text.is_empty() || word.text.starts_with('-');
+                word.pattern = true;
                 word.text.push(c);
             }
             // zsh expands a leading `=` (`=cmd`, `=(…)`).
@@ -247,43 +262,89 @@ enum Args {
 }
 
 /// A command (with subcommand) that only reads, given acceptable arguments.
+///
+/// Nothing here may run code a project file controls: an agent in Auto-edit
+/// can write those files without asking. So `cargo` is out (`.cargo/config.toml`
+/// sets `build.rustc-wrapper`, which even `cargo metadata` runs), as are
+/// `node`, `python` and friends (version-manager shims read project files like
+/// `.mise.toml`), `make`, `gradle` and package scripts. Read-only git stays:
+/// the config it runs code from (`core.fsmonitor`, `diff.external`, textconv
+/// drivers) lives in `.git`, which the file tools refuse to write, aliases
+/// can't shadow built-in subcommands, and with no terminal there's no pager.
 struct ReadOnly {
     words: &'static [&'static str],
     args: Args,
+    operands: Operands,
 }
 
+/// Reads its operands as files, so they must stay inside the roots.
 const fn read_only(words: &'static [&'static str], args: Args) -> ReadOnly {
-    ReadOnly { words, args }
+    ReadOnly {
+        words,
+        args,
+        operands: Operands::Paths,
+    }
+}
+
+/// Takes a pattern, then files (`grep`, `rg`).
+const fn search(words: &'static [&'static str], args: Args) -> ReadOnly {
+    ReadOnly {
+        words,
+        args,
+        operands: Operands::PatternThenPaths,
+    }
+}
+
+/// Reads no files (`echo`, `which`).
+const fn prints(words: &'static [&'static str]) -> ReadOnly {
+    ReadOnly {
+        words,
+        args: ANY_ARGS,
+        operands: Operands::Ignored,
+    }
 }
 
 const ANY_ARGS: Args = Args::Except(&[]);
 const GIT_OUTPUT: Args = Args::Except(&[Flag::Long("output"), Flag::Short('o')]);
 
+// Flags that follow symlinks while recursing are out: a link in the project
+// could lead anywhere, and only the paths given are checked.
 const READ_ONLY_COMMANDS: &[ReadOnly] = &[
-    read_only(&["ls"], ANY_ARGS),
-    read_only(&["pwd"], ANY_ARGS),
+    read_only(
+        &["ls"],
+        Args::Except(&[Flag::Short('L'), Flag::Long("dereference")]),
+    ),
+    prints(&["pwd"]),
     read_only(&["cat"], ANY_ARGS),
     read_only(&["head"], ANY_ARGS),
     read_only(&["tail"], ANY_ARGS),
     read_only(&["wc"], ANY_ARGS),
-    read_only(&["echo"], ANY_ARGS),
-    read_only(&["which"], ANY_ARGS),
-    read_only(&["grep"], ANY_ARGS),
+    prints(&["echo"]),
+    prints(&["which"]),
+    search(
+        &["grep"],
+        Args::Except(&[Flag::Short('R'), Flag::Long("dereference-recursive")]),
+    ),
     read_only(&["stat"], ANY_ARGS),
-    read_only(&["du"], ANY_ARGS),
-    read_only(&["df"], ANY_ARGS),
-    read_only(&["whoami"], ANY_ARGS),
     read_only(
+        &["du"],
+        Args::Except(&[Flag::Short('L'), Flag::Long("dereference")]),
+    ),
+    read_only(&["df"], ANY_ARGS),
+    prints(&["whoami"]),
+    search(
         &["rg"],
         Args::Except(&[
             Flag::Long("pre"),
             Flag::Long("pre-glob"),
             Flag::Long("hostname-bin"),
+            Flag::Short('L'),
+            Flag::Long("follow"),
         ]),
     ),
     read_only(
         &["tree"],
-        Args::Except(&[Flag::Short('o'), Flag::Short('R')]),
+        Args::Except(&[Flag::Short('o'), Flag::Short('R'), Flag::Short('l')]),
     ),
     read_only(
         &["file"],
@@ -309,6 +370,8 @@ const READ_ONLY_COMMANDS: &[ReadOnly] = &[
             Flag::Word("-delete"),
             Flag::Word("-fprint"),
             Flag::Word("-fls"),
+            Flag::Word("-L"),
+            Flag::Word("-follow"),
         ]),
     ),
     read_only(&["git", "status"], ANY_ARGS),
@@ -332,12 +395,10 @@ const READ_ONLY_COMMANDS: &[ReadOnly] = &[
     read_only(&["git", "rev-parse"], ANY_ARGS),
     read_only(&["git", "ls-files"], ANY_ARGS),
     read_only(&["git", "blame"], ANY_ARGS),
-    read_only(&["cargo", "metadata"], ANY_ARGS),
-    read_only(&["node", "--version"], Args::Only(&[])),
 ];
 
 impl ReadOnly {
-    fn allows(&self, stage: &[Word]) -> bool {
+    fn allows(&self, stage: &[Word], scope: &PathScope) -> bool {
         let Some((command, args)) = stage.split_at_checked(self.words.len()) else {
             return false;
         };
@@ -345,25 +406,28 @@ impl ReadOnly {
             .iter()
             .zip(self.words)
             .all(|(word, expected)| !word.glob && word.text == *expected);
-        named
-            && match self.args {
-                Args::Except([]) => true,
-                Args::Except(flags) => args
-                    .iter()
-                    .all(|arg| !arg.glob && !flags.iter().any(|flag| flag.matches(&arg.text))),
-                Args::Only(allowed) => args
-                    .iter()
-                    .all(|arg| !arg.glob && allowed.contains(&arg.text.as_str())),
-            }
+        let args_ok = match self.args {
+            Args::Except([]) => true,
+            Args::Except(flags) => args
+                .iter()
+                .all(|arg| !arg.glob && !flags.iter().any(|flag| flag.matches(&arg.text))),
+            Args::Only(allowed) => args
+                .iter()
+                .all(|arg| !arg.glob && allowed.contains(&arg.text.as_str())),
+        };
+        named && args_ok && scope.allows(args, self.operands)
     }
 }
 
-/// Known read-only commands, alone or in a pipeline of them.
-fn is_read_only(command: &str) -> bool {
+/// Known read-only commands, alone or in a pipeline of them, reading only
+/// inside the roots.
+fn is_read_only(command: &str, scope: &PathScope) -> bool {
     parse_pipeline(command).is_some_and(|stages| {
-        stages
-            .iter()
-            .all(|stage| READ_ONLY_COMMANDS.iter().any(|known| known.allows(stage)))
+        stages.iter().all(|stage| {
+            READ_ONLY_COMMANDS
+                .iter()
+                .any(|known| known.allows(stage, scope))
+        })
     })
 }
 
@@ -567,8 +631,19 @@ mod tests {
 
     const WRITE: Subject = Subject::Tool("write_file");
 
+    /// The verdict for `command` run in an empty worktree.
     fn bash(mode: PermissionMode, command: &str, rules: &ProjectRules) -> Verdict {
-        evaluate(mode, Access::Execute, Subject::Command(command), rules)
+        let dir = tempfile::tempdir().unwrap();
+        let roots = Roots {
+            cwd: dir.path().to_path_buf(),
+            artifacts: dir.path().join(".artifacts"),
+        };
+        evaluate(
+            mode,
+            Access::Execute,
+            Subject::Command(command, &roots),
+            rules,
+        )
     }
 
     #[test]
@@ -696,6 +771,88 @@ mod tests {
             "sort notes.txt | head",
         ] {
             assert_eq!(bash(Ask, command, &rules), Verdict::Allow, "{command}");
+        }
+    }
+
+    #[test]
+    fn read_only_never_covers_commands_that_run_project_code() {
+        let rules = ProjectRules::default();
+        for command in [
+            "cargo metadata",
+            "cargo metadata --format-version 1 --no-deps",
+            "node --version",
+            "make -n",
+            "npm run build",
+            "pnpm test",
+            "gradle tasks",
+            "python -c 'print(1)'",
+            "git -c core.fsmonitor=x status",
+            "git -c core.pager=sh log",
+            "git --config-env=core.pager=X log",
+        ] {
+            assert_ne!(bash(Ask, command, &rules), Verdict::Allow, "{command}");
+        }
+    }
+
+    #[test]
+    fn read_only_commands_read_only_inside_the_worktree() {
+        let rules = ProjectRules::default();
+        let home = dirs::home_dir().unwrap();
+        let config = home.join(".muon/config.json");
+        for command in [
+            "cat ~/.muon/config.json".to_owned(),
+            format!("cat {}", config.display()),
+            format!("cat '{}'", config.display()),
+            "cat ~/.ssh/id_ed25519".into(),
+            "head -n 5 ~/.aws/credentials".into(),
+            "cat /etc/passwd".into(),
+            "cat ../other/secret".into(),
+            "cat src/../../secret".into(),
+            "wc -l ../*".into(),
+            "ls ~".into(),
+            "ls /".into(),
+            "grep -r key ~/.aws".into(),
+            "grep -R key .".into(),
+            "rg x /".into(),
+            "rg -L x .".into(),
+            "rg --follow x .".into(),
+            "rg -f /etc/patterns src".into(),
+            "find / -name x".into(),
+            "find -L . -name x".into(),
+            "tree -l".into(),
+            "git diff --no-index /etc/passwd x".into(),
+            "git blame --contents=/etc/passwd x".into(),
+            "sort --files0-from=/etc/x".into(),
+            "cat notes.txt | head --x=~/y".into(),
+            "file -m/etc/magic x".into(),
+        ] {
+            assert_ne!(bash(Ask, &command, &rules), Verdict::Allow, "{command}");
+        }
+        for command in [
+            "cat notes.txt",
+            "rg '/api/' src",
+            "grep -rn TODO src",
+            "echo /etc/passwd",
+            "git diff HEAD~1 -- src",
+            "head -n 20 src/main.rs | wc -l",
+        ] {
+            assert_eq!(bash(Ask, command, &rules), Verdict::Allow, "{command}");
+        }
+    }
+
+    #[test]
+    fn rules_never_cover_reading_secrets() {
+        let rules = ProjectRules {
+            commands: vec!["cat *".into()],
+            ..Default::default()
+        };
+        assert_eq!(bash(Ask, "cat ../notes.txt", &rules), Verdict::Allow);
+        for command in [
+            "cat ~/.muon/config.json",
+            "cat ~/.ssh/id_ed25519",
+            "cat ~/.ss*/id_ed25519",
+        ] {
+            assert_ne!(bash(Ask, command, &rules), Verdict::Allow, "{command}");
         }
     }
 

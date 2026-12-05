@@ -3,6 +3,7 @@ import { api } from "@/lib/api";
 import type { AgentOptions } from "@/lib/protocol";
 import { isActive, type AgentState } from "@/store/agents";
 import { Composer } from "./Composer";
+import { ContextMeter } from "./ContextMeter";
 import { useDrafts } from "./drafts-store";
 
 /** Direct chat with a subagent that isn't running: each message runs a new turn and its parent is told. */
@@ -13,7 +14,12 @@ export function SubagentComposer({ agent }: { agent: AgentState }) {
   const restored = useDrafts((s) => s.restored[id] ?? 0);
   const setDraft = useDrafts((s) => s.setDraft);
   if (isActive(agent.status)) {
-    return <p className="border-t px-6 py-3 text-center text-sm text-muted-foreground">You can message it once it finishes</p>;
+    return (
+      <div className="flex items-center justify-center gap-2 border-t px-6 py-2 text-sm text-muted-foreground">
+        <p>You can message it once it finishes</p>
+        <ContextMeter context={agent.context} />
+      </div>
+    );
   }
 
   const configure = (next: AgentOptions) =>
@@ -27,6 +33,7 @@ export function SubagentComposer({ agent }: { agent: AgentState }) {
       <Composer
         options={options}
         onOptionsChange={configure}
+        context={agent.context}
         onSend={(text) => api.sendMessage(id, text)}
         placeholder={`Message ${title}`}
         errorTitle={`Couldn't message ${title}`}

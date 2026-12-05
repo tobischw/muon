@@ -4,6 +4,9 @@ import type { KeyStatus, ModelInfo, ProviderSummary } from "@/lib/protocol";
 /** The Settings category that lists providers and their keys. */
 export const PROVIDERS = "Providers";
 
+/** What the Providers page answers to in search. */
+export const PROVIDERS_TERMS = "providers api key keys account anthropic claude openai chatgpt gpt gemini google models credit balance usage rate limits";
+
 /** The provider that bare model ids (from before providers existed) belong to. */
 export const DEFAULT_PROVIDER_ID = "anthropic";
 
@@ -80,13 +83,6 @@ export function isUsable(provider: ProviderSummary): boolean {
   return provider.error === null && provider.keyStatus !== "missing";
 }
 
-/** 200000 → "200K", 1048576 → "1M". */
-export function formatTokens(tokens: number): string {
-  if (tokens >= 1_000_000) return `${Number((tokens / 1_000_000).toFixed(1))}M`;
-  if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}K`;
-  return String(tokens);
-}
-
 /**
  * A short name for the model an agent ran on, when it isn't its thread's model: the label without
  * the leading words both share ("Claude Haiku 5.5" next to "Claude Opus 5.5" is "Haiku 5.5").
@@ -102,4 +98,10 @@ export function routedModelLabel(models: ModelInfo[], model: string, threadModel
   let shared = 0;
   while (shared < words.length - 1 && words[shared] === threadWords[shared]) shared++;
   return words.slice(shared).join(" ");
+}
+
+/** Tooltip words for the model an agent ran on, never its raw id: "Ran on Haiku 5.5 · Anthropic". */
+export function ranOnText(models: ModelInfo[], model: string, label: string): string {
+  const provider = findModel(models, model)?.provider;
+  return provider ? `Ran on ${label} · ${provider}` : `Ran on ${label}`;
 }

@@ -200,7 +200,13 @@ impl ReadLedger {
     }
 
     /// When lines `start..=end` of this version were all already sent.
-    pub fn already_sent(&self, path: &Path, hash: u64, start: usize, end: usize) -> Option<EarlierRead> {
+    pub fn already_sent(
+        &self,
+        path: &Path,
+        hash: u64,
+        start: usize,
+        end: usize,
+    ) -> Option<EarlierRead> {
         let state = self.state();
         let file = state.files.get(path).filter(|f| f.hash == hash)?;
         let step = covering_step(&file.sent, start, end)?;
@@ -282,7 +288,11 @@ impl ReadLedger {
 pub fn shift_known(spans: &[(usize, usize)], hunk: &Hunk) -> Vec<(usize, usize)> {
     let spans: Vec<Span> = spans
         .iter()
-        .map(|&(start, end)| Span { start, end, step: 0 })
+        .map(|&(start, end)| Span {
+            start,
+            end,
+            step: 0,
+        })
         .collect();
     hunk.shift_known(&spans, 0)
         .into_iter()
@@ -294,14 +304,21 @@ pub fn shift_known(spans: &[(usize, usize)], hunk: &Hunk) -> Vec<(usize, usize)>
 pub fn covered(spans: &[(usize, usize)], start: usize, end: usize) -> bool {
     let spans: Vec<Span> = spans
         .iter()
-        .map(|&(start, end)| Span { start, end, step: 0 })
+        .map(|&(start, end)| Span {
+            start,
+            end,
+            step: 0,
+        })
         .collect();
     covering_step(&spans, start, end).is_some()
 }
 
 /// The latest step among `spans` if together they cover `start..=end`.
 fn covering_step(spans: &[Span], start: usize, end: usize) -> Option<u32> {
-    let mut sorted: Vec<&Span> = spans.iter().filter(|s| s.end >= start && s.start <= end).collect();
+    let mut sorted: Vec<&Span> = spans
+        .iter()
+        .filter(|s| s.end >= start && s.start <= end)
+        .collect();
     sorted.sort_by_key(|s| s.start);
     let mut next = start;
     let mut step = 0;
@@ -344,7 +361,11 @@ mod tests {
             ledger.already_sent(path, 7, 40, 100),
             Some(EarlierRead { step: 3, ago: 1 })
         );
-        assert_eq!(ledger.already_sent(path, 7, 100, 121), None, "line 121 is new");
+        assert_eq!(
+            ledger.already_sent(path, 7, 100, 121),
+            None,
+            "line 121 is new"
+        );
         assert_eq!(ledger.already_sent(path, 8, 1, 10), None, "another version");
     }
 
@@ -376,9 +397,15 @@ mod tests {
         ledger.record_edit(path, 1, 2, &[hunk]);
         assert_eq!(ledger.known(path, 2), vec![(10, 22), (52, 62), (15, 18)]);
         assert!(ledger.already_sent(path, 2, 52, 62).is_some(), "shifted");
-        assert!(ledger.already_sent(path, 2, 10, 14).is_some(), "above the edit");
+        assert!(
+            ledger.already_sent(path, 2, 10, 14).is_some(),
+            "above the edit"
+        );
         assert_eq!(ledger.already_sent(path, 2, 10, 20), None, "edited lines");
-        assert!(ledger.already_sent(path, 2, 19, 22).is_some(), "below the edit");
+        assert!(
+            ledger.already_sent(path, 2, 19, 22).is_some(),
+            "below the edit"
+        );
     }
 
     #[test]

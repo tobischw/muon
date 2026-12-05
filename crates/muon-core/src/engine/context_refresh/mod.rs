@@ -504,10 +504,7 @@ impl Inner {
 
     /// Leave a note, dropping unread ones that start with `prefix` (they're out of date).
     fn replace_note(&self, agent: &AgentId, prefix: &str, note: String) {
-        let mut notes = self.notes.lock().expect("notes lock");
-        let pending = notes.entry(agent.clone()).or_default();
-        pending.retain(|n| !n.starts_with(prefix));
-        pending.push(note);
+        self.notes.replace(&self.emitter, agent, prefix, note);
     }
 }
 

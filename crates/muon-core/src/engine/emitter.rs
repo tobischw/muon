@@ -7,11 +7,12 @@
 //! slow UI nor disk I/O serializes the agents. Concurrent emitters may append
 //! to a log file out of `seq` order; that's fine because loading sorts by `seq`.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use crate::history::EventHistory;
-use crate::protocol::{AgentEvent, AgentId, AgentInfo, EngineEvent, Envelope, now_ms};
+use crate::protocol::{AgentEvent, AgentId, AgentInfo, EngineEvent, Envelope, Snapshot, now_ms};
 use crate::store::Store;
 
 /// Receives every event as it happens, in `seq` order, on a dedicated thread.
@@ -34,16 +35,39 @@ enum Delivery {
 pub(crate) struct Emitter {
     seq: AtomicU64,
     /// Held while sequencing so the history and the sink queue keep `seq` order.
-    history: Mutex<EventHistory>,
+    state: Mutex<State>,
     sink: mpsc::Sender<Delivery>,
     store: Arc<Store>,
 }
 
+/// What the emit lock guards.
+struct State {
+    history: EventHistory,
+    /// Every agent that ever existed, from its (first) `Spawned` event; an
+    /// index so lookups don't scan the history under this lock.
+    spawned: HashMap<AgentId, AgentInfo>,
+    /// Threads deleted this session. Whatever their agents still say as they
+    /// wind down goes nowhere: not to the UI, the history or the log.
+    deleted: HashSet<AgentId>,
+}
+
 impl Emitter {
     pub fn new(history: EventHistory, store: Arc<Store>, sink: Arc<dyn EventSink>) -> Self {
+        let mut spawned = HashMap::new();
+        for envelope in history.events() {
+            if let AgentEvent::Spawned { agent } = &envelope.event {
+                spawned
+                    .entry(agent.id.clone())
+                    .or_insert_with(|| agent.clone());
+            }
+        }
         Self {
             seq: AtomicU64::new(history.max_seq()),
-            history: Mutex::new(history),
+            state: Mutex::new(State {
+                history,
+                spawned,
+                deleted: HashSet::new(),
+            }),
             sink: spawn_delivery(sink),
             store,
         }
@@ -52,7 +76,16 @@ impl Emitter {
     /// Publish `event` for `agent`, recorded in the log of `thread`.
     pub fn emit(&self, thread: &AgentId, agent: &AgentId, event: AgentEvent) {
         let envelope = {
-            let mut history = self.history.lock().expect("history lock");
+            let mut state = self.state.lock().expect("emit lock");
+            if state.deleted.contains(thread) {
+                return;
+            }
+            if let AgentEvent::Spawned { agent: info } = &event {
+                state
+                    .spawned
+                    .entry(info.id.clone())
+                    .or_insert_with(|| info.clone());
+            }
             let envelope = Envelope {
                 seq: self.seq.fetch_add(1, Ordering::SeqCst) + 1,
                 agent_id: agent.clone(),
@@ -61,7 +94,7 @@ impl Emitter {
             };
             // Fails only once the delivery thread is gone (shutting down).
             let _ = self.sink.send(Delivery::Agent(envelope.clone()));
-            history.push(envelope.clone());
+            state.history.push(envelope.clone());
             envelope
         };
         if let Err(e) = self.store.append_event(thread, &envelope) {
@@ -70,19 +103,20 @@ impl Emitter {
     }
 
     /// Forget a deleted thread and its subagents, and tell the UI. Unlike
-    /// `emit`, nothing is persisted: the thread's log is gone.
-    pub fn delete_thread(&self, thread: &AgentId) {
-        let mut history = self.history.lock().expect("history lock");
-        let mut agents: std::collections::HashSet<AgentId> = history
-            .events()
-            .iter()
-            .filter_map(|e| match &e.event {
-                AgentEvent::Spawned { agent } if &agent.root_id == thread => Some(agent.id.clone()),
-                _ => None,
-            })
+    /// `emit`, nothing is persisted: the thread's log is gone. Anything its
+    /// agents emit from now on is dropped. Returns the agents it forgot.
+    pub fn delete_thread(&self, thread: &AgentId) -> HashSet<AgentId> {
+        let mut state = self.state.lock().expect("emit lock");
+        state.deleted.insert(thread.clone());
+        let mut agents: HashSet<AgentId> = state
+            .spawned
+            .values()
+            .filter(|info| &info.root_id == thread)
+            .map(|info| info.id.clone())
             .collect();
         agents.insert(thread.clone());
-        history.remove_agents(&agents);
+        state.spawned.retain(|id, _| !agents.contains(id));
+        state.history.remove_agents(&agents);
         let envelope = Envelope {
             seq: self.seq.fetch_add(1, Ordering::SeqCst) + 1,
             agent_id: thread.clone(),
@@ -90,6 +124,7 @@ impl Emitter {
             event: AgentEvent::Deleted,
         };
         let _ = self.sink.send(Delivery::Agent(envelope));
+        agents
     }
 
     /// Tell the UI something engine-wide. Never persisted.
@@ -98,13 +133,24 @@ impl Emitter {
     }
 
     pub fn snapshot(&self) -> Vec<Envelope> {
-        self.history.lock().expect("history lock").events().to_vec()
+        self.read(<[Envelope]>::to_vec)
+    }
+
+    /// The history with the last `seq` handed out, taken under the emit lock so every event up to
+    /// that `seq` is in it (or was dropped with a deleted thread). Merged deltas keep their first
+    /// `seq`, so the UI needs this, not the events' own seqs, to drop live events it already has.
+    pub fn snapshot_for_ui(&self) -> Snapshot {
+        let state = self.state.lock().expect("emit lock");
+        Snapshot {
+            events: state.history.events().to_vec(),
+            last_seq: self.seq.load(Ordering::SeqCst),
+        }
     }
 
     /// Look through the history in place, without copying it. Keep `f` quick:
     /// every emit waits for it.
     pub fn read<R>(&self, f: impl FnOnce(&[Envelope]) -> R) -> R {
-        f(self.history.lock().expect("history lock").events())
+        f(self.state.lock().expect("emit lock").history.events())
     }
 
     /// The thread an agent that ever existed belongs to, from its `Spawned` event.
@@ -114,11 +160,8 @@ impl Emitter {
 
     /// How an agent that ever existed was spawned, from its `Spawned` event.
     pub fn info_of(&self, agent: &str) -> Option<AgentInfo> {
-        let history = self.history.lock().expect("history lock");
-        history.events().iter().find_map(|e| match &e.event {
-            AgentEvent::Spawned { agent: info } if info.id == agent => Some(info.clone()),
-            _ => None,
-        })
+        let state = self.state.lock().expect("emit lock");
+        state.spawned.get(agent).cloned()
     }
 }
 
@@ -214,5 +257,66 @@ mod tests {
         release.send(()).unwrap();
         let seqs = wait_for_count(&sink, 400);
         assert_eq!(seqs, (1..=400).collect::<Vec<u64>>());
+    }
+
+    #[test]
+    fn a_deleted_thread_says_nothing_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(dir.path().to_path_buf()).unwrap());
+        let sink = Arc::new(GatedSink {
+            seqs: Mutex::new(Vec::new()),
+            gate: Mutex::new(mpsc::channel().1),
+        });
+        let emitter = Emitter::new(EventHistory::default(), store, sink);
+        let (thread, other) = ("t".to_owned(), "u".to_owned());
+        let mut info = crate::engine::agent::tests::thread_info("t");
+        emitter.emit(
+            &thread,
+            &thread,
+            AgentEvent::Spawned {
+                agent: info.clone(),
+            },
+        );
+        info.id = "a".into();
+        emitter.emit(
+            &thread,
+            &"a".to_owned(),
+            AgentEvent::Spawned { agent: info },
+        );
+        assert_eq!(emitter.root_of("a").as_deref(), Some("t"));
+
+        let forgotten = emitter.delete_thread(&thread);
+        assert_eq!(forgotten.len(), 2);
+        emitter.emit(&thread, &"a".to_owned(), notice());
+        emitter.emit(&other, &other, notice());
+        let left: Vec<String> = emitter.snapshot().into_iter().map(|e| e.agent_id).collect();
+        assert_eq!(left, vec![other]);
+        assert_eq!(emitter.root_of("a"), None);
+    }
+
+    /// A merged delta keeps its first seq; the UI snapshot must still cover the later ones, or the
+    /// UI applies the buffered live copy of "lo" again after a reload ("Hellolo").
+    #[test]
+    fn the_ui_snapshot_covers_deltas_merged_into_earlier_events() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(dir.path().to_path_buf()).unwrap());
+        let sink = Arc::new(GatedSink {
+            seqs: Mutex::new(Vec::new()),
+            gate: Mutex::new(mpsc::channel().1),
+        });
+        let emitter = Emitter::new(EventHistory::default(), store, sink);
+        let thread = "t".to_owned();
+        for text in ["Hel", "lo"] {
+            emitter.emit(
+                &thread,
+                &thread,
+                AgentEvent::TextDelta { text: text.into() },
+            );
+        }
+
+        let snapshot = emitter.snapshot_for_ui();
+        assert_eq!(snapshot.events.len(), 1);
+        assert_eq!(snapshot.events[0].seq, 1);
+        assert_eq!(snapshot.last_seq, 2);
     }
 }

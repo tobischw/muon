@@ -9,9 +9,6 @@ import { ProviderRow } from "./ProviderRow";
 import { useProviders } from "./store";
 import { useProviderLimits } from "./use-provider-limits";
 
-/** What the Providers page answers to in search. */
-export const PROVIDERS_TERMS = "providers api key keys account anthropic claude openai chatgpt gpt gemini google models credit balance usage rate limits";
-
 /** Model providers and their keys. Keys are secrets kept by the engine, deliberately not in settings.json. */
 export function ProvidersSection() {
   const providers = useProviders((s) => s.providers);

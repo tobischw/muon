@@ -14,7 +14,7 @@ use super::contributions;
 use super::effective::{self, EffectiveSet};
 use super::state::{Overrides, State};
 use super::validate::{self, Header, Package, camel_name};
-use super::{ExtensionAsset, install};
+use super::{ExtensionAsset, install, subst};
 use crate::preferences::{self, Additions};
 use crate::protocol::{EnumOption, ExtensionSource, Millis, ProjectId, ThemeAppearance, now_ms};
 use crate::store::Store;
@@ -45,9 +45,13 @@ pub struct Extension {
     /// A dev folder (or installed folder) that's gone.
     pub missing: bool,
     pub enabled_globally: bool,
-    /// Permission ids the user consented to. Bundled and dev extensions are
-    /// trusted with everything they declare.
+    /// Permission ids the user consented to. Bundled extensions are trusted
+    /// with everything they declare.
     pub granted: Vec<String>,
+    /// A dev extension's capabilities the user hasn't approved yet (it
+    /// gained them on a reload, or was linked before links asked). It stays
+    /// off until they're approved.
+    pub pending_permissions: Vec<String>,
     pub reloaded_at: Option<Millis>,
 }
 
@@ -61,6 +65,26 @@ impl Extension {
 
     pub fn is_bundled(&self) -> bool {
         self.source == ExtensionSource::Bundled
+    }
+
+    /// The environment its shell commands get: `MUON_EXTENSION_PATH` and a
+    /// `MUON_SETTING_*` variable per own setting, from `settings` or the
+    /// default. Shell text itself is never substituted (see `subst`).
+    pub fn shell_env(
+        &self,
+        settings: &serde_json::Map<String, serde_json::Value>,
+    ) -> Vec<(String, String)> {
+        let declared = self
+            .package
+            .as_deref()
+            .ok()
+            .map(|p| p.manifest.contributes.settings.as_slice())
+            .unwrap_or_default();
+        subst::shell_env(
+            declared.iter().map(|s| (s.key.as_str(), &s.default)),
+            settings,
+            &self.dir,
+        )
     }
 
     pub fn display_name(&self) -> String {
@@ -155,12 +179,7 @@ impl Registry {
         let active = self.active(&self.overrides(project));
         let additions = self.additions(&active);
         let prefs = preferences::load(&self.store.settings_text(), &additions).prefs;
-        Arc::new(effective::build(
-            &active,
-            &prefs,
-            additions,
-            self.generation,
-        ))
+        Arc::new(effective::build(&active, &prefs, self.generation))
     }
 
     fn active(&self, overrides: &Overrides) -> Vec<&Extension> {
@@ -227,12 +246,19 @@ impl Registry {
 
     /// A file of a valid extension, for the `muon-ext` scheme. The path
     /// must stay inside the extension and may not cross a symlink.
-    pub fn asset(&self, id: &str, path: &str) -> Result<ExtensionAsset> {
+    pub fn asset(&self, id: &str, version: &str, path: &str) -> Result<ExtensionAsset> {
         let ext = self
             .extension(id)
             .ok_or_else(|| anyhow!("There's no extension \"{id}\""))?;
-        if ext.usable().is_none() {
-            bail!("\"{id}\" isn't loaded");
+        let package = ext
+            .usable()
+            .ok_or_else(|| anyhow!("\"{id}\" isn't loaded"))?;
+        // A frame of a replaced version mustn't get the new version's files.
+        if package.manifest.version != version {
+            bail!(
+                "\"{id}\" is version {}, not {version}",
+                package.manifest.version
+            );
         }
         let parts = validate::relative(path)
             .ok_or_else(|| anyhow!("\"{path}\" isn't inside the extension"))?;
@@ -320,9 +346,40 @@ fn dev(state: &State) -> Vec<Extension> {
             );
             ext.enabled_globally = link.enabled;
             ext.reloaded_at = Some(now_ms());
+            hold_unapproved(&mut ext, &link.granted);
             ext
         })
         .collect()
+}
+
+/// A dev folder can change at any time: what it declares beyond what the
+/// user approved isn't granted, and keeps the extension off until approved.
+fn hold_unapproved(ext: &mut Extension, approved: &[String]) {
+    let (granted, pending): (Vec<String>, Vec<String>) = std::mem::take(&mut ext.granted)
+        .into_iter()
+        .partition(|id| approved.contains(id));
+    ext.granted = granted;
+    if pending.is_empty() {
+        return;
+    }
+    let texts: Vec<String> = ext
+        .package
+        .as_deref()
+        .ok()
+        .map(|p| {
+            let providers: Vec<String> = p.providers.iter().map(|(_, t)| t.clone()).collect();
+            capabilities(&p.manifest, &providers)
+        })
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|c| pending.contains(&c.id))
+        .map(|c| c.text)
+        .collect();
+    ext.problems.push(format!(
+        "Off until you approve what it can now do: {}",
+        texts.join("; ")
+    ));
+    ext.pending_permissions = pending;
 }
 
 /// Load the folder; `fallback_id` names it when the manifest can't.
@@ -343,8 +400,8 @@ fn loaded(dir: PathBuf, source: ExtensionSource, bundled: bool, fallback_id: &st
         Ok(p) => p.manifest.id.clone(),
         Err(h) => h.id.clone().unwrap_or_else(|| fallback_id.to_owned()),
     };
-    // Bundled and dev extensions are trusted with what they declare;
-    // installed ones get what the user consented to instead.
+    // Bundled extensions are trusted with what they declare; installed and
+    // dev ones get what the user consented to instead (set by the caller).
     let granted = match &package {
         Ok(p) => package_capability_ids(p),
         Err(_) => Vec::new(),
@@ -358,6 +415,7 @@ fn loaded(dir: PathBuf, source: ExtensionSource, bundled: bool, fallback_id: &st
         missing,
         enabled_globally: true,
         granted,
+        pending_permissions: Vec::new(),
         reloaded_at: None,
     }
 }
@@ -649,6 +707,7 @@ mod tests {
                 path: dev.path().to_string_lossy().into(),
                 enabled: true,
                 id: "acme.kit".into(),
+                granted: Vec::new(),
             })
         });
         let registry = f.registry();
@@ -660,6 +719,70 @@ mod tests {
         assert_eq!(kits.len(), 1);
         assert!(matches!(kits[0].source, ExtensionSource::Dev { .. }));
         assert!(kits[0].reloaded_at.is_some());
+    }
+
+    #[test]
+    fn a_dev_folder_gets_only_what_was_approved() {
+        let f = Fixture::new();
+        let dev = tempfile::tempdir().unwrap();
+        let hooks = json!({ "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "./a.sh" }] }] } });
+        write_extension(dev.path(), manifest("acme.dev", hooks.clone()), &[]);
+        let link = |granted: Vec<String>| DevLink {
+            path: dev.path().to_string_lossy().into(),
+            enabled: true,
+            id: "acme.dev".into(),
+            granted,
+        };
+        f.change_state(|s| s.dev.push(link(Vec::new())));
+        let registry = f.registry();
+        let ext = registry.extension("acme.dev").unwrap();
+        assert!(ext.usable().is_none(), "off until approved");
+        assert!(ext.granted.is_empty());
+        let declared = ext.pending_permissions.clone();
+        assert!(!declared.is_empty());
+        assert!(
+            ext.problems[0].starts_with("Off until you approve"),
+            "{:?}",
+            ext.problems
+        );
+        assert_eq!(
+            registry
+                .summary(ext, &Overrides::default())
+                .pending_permissions,
+            declared
+        );
+
+        f.change_state(|s| s.dev[0] = link(declared.clone()));
+        let registry = f.registry();
+        let ext = registry.extension("acme.dev").unwrap();
+        assert!(ext.usable().is_some());
+        assert_eq!(ext.granted, declared);
+
+        // A reload that adds a shell permission and an MCP server holds them back.
+        let mut more = manifest(
+            "acme.dev",
+            json!({
+                "hooks": hooks["hooks"],
+                "mcpServers": { "fetch": { "command": "uvx", "args": ["mcp-server-fetch"] } }
+            }),
+        );
+        more["permissions"] = json!(["shell"]);
+        write_extension(dev.path(), more, &[]);
+        let registry = f.registry();
+        let ext = registry.extension("acme.dev").unwrap();
+        assert!(ext.usable().is_none());
+        assert_eq!(ext.granted, declared, "what was approved stays");
+        assert!(
+            ext.pending_permissions.contains(&"shell".to_owned()),
+            "{:?}",
+            ext.pending_permissions
+        );
+        assert!(
+            ext.pending_permissions.iter().any(|p| p.starts_with("mcp")),
+            "{:?}",
+            ext.pending_permissions
+        );
+        assert!(!ext.pending_permissions.iter().any(|p| declared.contains(p)));
     }
 
     #[test]
@@ -743,7 +866,12 @@ mod tests {
             );
         }
         let active = active_ids(&registry, None);
-        for id in ["muon.web-research", "muon.pr-helper", "muon.cost-guard"] {
+        for id in [
+            "muon.web-research",
+            "muon.pr-helper",
+            "muon.cost-guard",
+            "muon.ticket-board",
+        ] {
             assert!(active.iter().any(|a| a == id), "{id} in {active:?}");
         }
 
@@ -753,12 +881,20 @@ mod tests {
             ("muon.cost-guard", "spend.js"),
             ("muon.pr-helper", "panel.js"),
         ] {
-            let asset = registry.asset(id, page).unwrap();
+            let version = registry
+                .extension(id)
+                .unwrap()
+                .usable()
+                .unwrap()
+                .manifest
+                .version
+                .clone();
+            let asset = registry.asset(id, &version, page).unwrap();
             assert!(!asset.bytes.is_empty(), "{id}/{page}");
         }
         assert!(
             registry
-                .asset("muon.cost-guard", "../muon.themes/README.md")
+                .asset("muon.cost-guard", "1.0.0", "../muon.themes/README.md")
                 .is_err()
         );
         // Bundled code is trusted with what it declares, so its host calls work.
@@ -825,6 +961,7 @@ mod tests {
                 path: "/nonexistent/ext".into(),
                 enabled: true,
                 id: "acme.gone".into(),
+                granted: Vec::new(),
             })
         });
         let registry = f.registry();
@@ -914,8 +1051,10 @@ mod tests {
             ],
             "install order"
         );
-        assert_eq!(set.settings().len(), 2);
-        assert_eq!(set.settings()[0].extension_id.as_deref(), Some("zeta.kit"));
+        let registry = f.registry();
+        let settings = &registry.global_additions().settings;
+        assert_eq!(settings.len(), 2);
+        assert_eq!(settings[0].extension_id.as_deref(), Some("zeta.kit"));
 
         f.store
             .save_settings_text(r#"{ "kit.notes": true }"#)
@@ -923,6 +1062,64 @@ mod tests {
         let set = f.registry().effective(None);
         assert_eq!(set.instructions(Role::Thread).count(), 3);
         assert_eq!(set.instructions(Role::Subagent).count(), 2);
+    }
+
+    #[test]
+    fn hook_commands_get_settings_as_environment_never_as_text() {
+        let f = Fixture::new();
+        let hostile = "'; touch /tmp/pwned; echo '\"$(id)`id`\nx";
+        f.installed(
+            "acme.kit",
+            json!({
+                "settings": [
+                    { "key": "kit.pattern", "title": "Pattern", "description": "", "type": "string", "default": "" },
+                    { "key": "kit.strict", "title": "Strict", "description": "", "type": "boolean", "default": false }
+                ],
+                "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node \"$MUON_EXTENSION_PATH/a.mjs\" --p \"$MUON_SETTING_KIT_PATTERN\"" }] }] }
+            }),
+            &[],
+            1,
+        );
+        f.store
+            .save_settings_text(&json!({ "kit.pattern": hostile }).to_string())
+            .unwrap();
+        let set = f.registry().effective(None);
+        let hook = &set.hooks()[0];
+        assert_eq!(
+            hook.action,
+            crate::hooks::HookAction::Command {
+                command: "node \"$MUON_EXTENSION_PATH/a.mjs\" --p \"$MUON_SETTING_KIT_PATTERN\""
+                    .into()
+            },
+            "the command line is used as written"
+        );
+        let env: std::collections::HashMap<_, _> = hook.env.iter().cloned().collect();
+        assert_eq!(env["MUON_SETTING_KIT_PATTERN"], hostile);
+        assert_eq!(env["MUON_SETTING_KIT_STRICT"], "false", "the default");
+        assert!(env["MUON_EXTENSION_PATH"].ends_with("acme.kit@1.0.0"));
+
+        // The old substituted form is refused, naming what to write instead.
+        f.installed(
+            "acme.old",
+            json!({
+                "settings": [{ "key": "old.pattern", "title": "P", "description": "", "type": "string", "default": "" }],
+                "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "x '${setting:old.pattern}' ${extensionPath}" }] }] }
+            }),
+            &[],
+            2,
+        );
+        let registry = f.registry();
+        let problems = &registry.extension("acme.old").unwrap().problems;
+        assert!(
+            problems.iter().any(|p| p.contains("${setting:old.pattern} isn't substituted in shell commands; use \"$MUON_SETTING_OLD_PATTERN\"")),
+            "{problems:?}"
+        );
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("use \"$MUON_EXTENSION_PATH\"")),
+            "{problems:?}"
+        );
     }
 
     #[test]
@@ -961,13 +1158,22 @@ mod tests {
         let f = Fixture::new();
         f.bundled("muon.ui", json!({ "panels": [{ "id": "p", "title": "P", "entry": "ui/p.html", "scope": "global" }] }), &[("ui/p.html", "<p>")]);
         let registry = f.registry();
-        let asset = registry.asset("muon.ui", "ui/p.html").unwrap();
+        let asset = registry.asset("muon.ui", "1.0.0", "ui/p.html").unwrap();
         assert_eq!(
             (asset.mime, asset.bytes.as_slice()),
             ("text/html", b"<p>".as_slice())
         );
-        assert!(registry.asset("muon.ui", "../muon.ui/ui/p.html").is_err());
-        assert!(registry.asset("muon.ui", "/etc/passwd").is_err());
+        assert!(
+            registry
+                .asset("muon.ui", "1.0.0", "../muon.ui/ui/p.html")
+                .is_err()
+        );
+        assert!(registry.asset("muon.ui", "1.0.0", "/etc/passwd").is_err());
+        let old = registry.asset("muon.ui", "0.9.0", "ui/p.html").unwrap_err();
+        assert!(
+            old.to_string().contains("is version 1.0.0, not 0.9.0"),
+            "{old}"
+        );
         let ui = registry.effective(None).ui().clone();
         assert_eq!(
             ui.panels[0].entry,

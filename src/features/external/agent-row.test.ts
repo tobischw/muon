@@ -18,6 +18,7 @@ function agent(id: string, name: string, more: Partial<ExternalAgentSummary> = {
     auth: "none",
     takesToken: false,
     files: { access: "ask", globs: [], declaredAccess: "ask", declaredGlobs: [], userAccess: null, userGlobs: [] },
+    agentInitiated: { contact: "ask", declared: "ask", user: null },
     enabled: true,
     file: null,
     ...more,

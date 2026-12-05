@@ -3,7 +3,9 @@
 
 mod commands;
 mod extension_scheme;
+mod handshake;
 mod menu;
+mod preview_scheme;
 mod shell_env;
 
 use std::path::PathBuf;
@@ -64,6 +66,7 @@ pub fn run() {
             extension_scheme::SCHEME,
             extension_scheme::handle,
         )
+        .register_asynchronous_uri_scheme_protocol(preview_scheme::SCHEME, preview_scheme::handle)
         .menu(menu::build)
         .on_menu_event(menu::on_event)
         .setup(|app| {

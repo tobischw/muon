@@ -59,6 +59,10 @@ pub struct DevLink {
     /// The id it had when last loaded, so it can be named while the folder
     /// is missing or broken.
     pub id: String,
+    /// Capability ids the user approved when linking it, or after a reload
+    /// added some. Anything else it declares keeps it off until approved.
+    #[serde(default)]
+    pub granted: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

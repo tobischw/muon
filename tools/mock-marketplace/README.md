@@ -37,7 +37,6 @@ Featured demos (§20 of the design), each with a README and a 30-second "Try it"
 | `muon-samples.local-models` | Ollama and LM Studio as providers, with their URLs as settings, and a panel of pulled models with "Pull model" | works (panel needs Ollama) |
 | `muon-samples.mika` | Mika, a demo external agent: a colleague at a fictional company, reached over A2A at `localhost:4747` | works (needs `pnpm mika` running and an Anthropic key) |
 | `muon-samples.claude-code-plugin` | A real Claude Code plugin folder (skill, commands, hooks, `.mcp.json`) | installs through "Install from folder" |
-| `muon-samples.ticket-board` | A thread's task list as a kanban board, with drag and drop | works (code tier: panel) |
 
 Web research, PR helper and Cost guard started here and are now built into Muon, as `muon.web-research`, `muon.pr-helper` and `muon.cost-guard` in [`src-tauri/resources/extensions/`](../../src-tauri/resources/extensions/). Their tests stay in `test/demos/` and read them from there. A copy of the old `muon-samples.*` version that someone installed is turned off as superseded, with a hint to uninstall it.
 
@@ -45,4 +44,4 @@ Small fixtures (§11) that exercise one contribution point each: `paper-theme` (
 
 ## Hook scripts and settings
 
-Hook commands find their scripts through `${extensionPath}`, and settings reach them as `${setting:<key>}` inside single quotes, for example `node "${extensionPath}/hooks/gate.mjs" --max-attempts '${setting:testGate.maxAttempts}'`. Each script treats an empty value, or one left unsubstituted, as its default. Scripts read the hook input as JSON on stdin. Exit 0 means proceed, with optional camelCase output on stdout; exit 2 blocks, with the reason on stderr.
+Hook commands find their scripts through `"$MUON_EXTENSION_PATH"`, and settings reach them as environment variables, `"$MUON_SETTING_<KEY>"` (camelCase split, other characters `_`), for example `node "$MUON_EXTENSION_PATH/hooks/gate.mjs" --max-attempts "$MUON_SETTING_TEST_GATE_MAX_ATTEMPTS"`. Muon never substitutes `${setting:…}` into a command line, because a value would then run as shell; keep the double quotes so a value stays one argument. Each script treats an empty value as its default. Scripts read the hook input as JSON on stdin. Exit 0 means proceed, with optional camelCase output on stdout; exit 2 blocks, with the reason on stderr.

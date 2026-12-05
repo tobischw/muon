@@ -217,3 +217,6 @@ export function mermaidConfig(tokens: ThemeTokens, dark: boolean): MermaidConfig
     },
   };
 }
+
+/** Fits Mermaid's SVG (width 100%, max-width its natural size) into its box, centered. */
+export const SVG_FIT = "[&_svg]:mx-auto [&_svg]:block [&_svg]:h-full [&_svg]:w-full";

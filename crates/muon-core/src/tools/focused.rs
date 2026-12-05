@@ -63,7 +63,7 @@ pub fn read(reading: &Reading, request: &Request, default_limit: usize) -> ToolO
         return outline_only(reading, request.force, total);
     }
     if let Some(symbol) = request.symbol {
-        return symbol(reading, symbol, request.force);
+        return symbol_read(reading, symbol, request.force);
     }
     let ranged = request.offset.is_some() || request.limit.is_some();
     if ranged || request.full || total <= LARGE_FILE_LINES {
@@ -75,7 +75,7 @@ pub fn read(reading: &Reading, request: &Request, default_limit: usize) -> ToolO
 }
 
 /// `lines[start..=end]` (1-based) numbered like `cat -n`, long lines clipped.
-pub fn numbered(lines: &[&str], start: usize, end: usize, max_chars: usize) -> String {
+fn numbered(lines: &[&str], start: usize, end: usize, max_chars: usize) -> String {
     let mut out = String::new();
     for (i, line) in lines.iter().enumerate().take(end).skip(start - 1) {
         let line: String = line.chars().take(max_chars).collect();
@@ -108,15 +108,16 @@ fn range(reading: &Reading, start: usize, limit: usize, force: bool) -> ToolOutp
     }
     if start > total {
         return ToolOutput::ok(
-            format!("{} has {total} lines; offset {start} is past the end.", reading.shown),
+            format!(
+                "{} has {total} lines; offset {start} is past the end.",
+                reading.shown
+            ),
             "past the end",
         );
     }
     let end = total.min(start - 1 + limit);
     let hash = reading.hash();
-    if !force
-        && let Some(earlier) = reading.ledger.already_sent(reading.path, hash, start, end)
-    {
+    if !force && let Some(earlier) = reading.ledger.already_sent(reading.path, hash, start, end) {
         return unchanged(&format!("lines {start}-{end}"), reading.shown, earlier);
     }
     let mut out = numbered(&lines, start, end, super::fs::MAX_LINE_CHARS);
@@ -165,7 +166,12 @@ fn opening(reading: &Reading, force: bool, total: usize) -> ToolOutput {
         }
         None => out.push_str("(No outline for this kind of file: grep it, or read ranges.)\n\n"),
     }
-    out.push_str(&numbered(&reading.lines(), 1, head, super::fs::MAX_LINE_CHARS));
+    out.push_str(&numbered(
+        &reading.lines(),
+        1,
+        head,
+        super::fs::MAX_LINE_CHARS,
+    ));
     out.push_str(&format!(
         "… {} more lines. Use offset to continue.\n",
         total - head
@@ -206,7 +212,7 @@ fn outline_only(reading: &Reading, force: bool, total: usize) -> ToolOutput {
     )
 }
 
-fn symbol(reading: &Reading, name: &str, force: bool) -> ToolOutput {
+fn symbol_read(reading: &Reading, name: &str, force: bool) -> ToolOutput {
     let shown = reading.shown;
     let Some(symbols) = outline::outline(reading.path, reading.text) else {
         return ToolOutput::error(format!(
@@ -266,7 +272,12 @@ fn symbol(reading: &Reading, name: &str, force: bool) -> ToolOutput {
         if !members.is_empty() {
             out.push_str(&format!("Members:\n{}\n", outline::render(&members)));
         }
-        out.push_str(&numbered(&lines, start, head_end, super::fs::MAX_LINE_CHARS));
+        out.push_str(&numbered(
+            &lines,
+            start,
+            head_end,
+            super::fs::MAX_LINE_CHARS,
+        ));
         reading
             .ledger
             .record_read(reading.path, reading.hash(), start, head_end);
@@ -275,9 +286,16 @@ fn symbol(reading: &Reading, name: &str, force: bool) -> ToolOutput {
 
     let hash = reading.hash();
     if !force && let Some(earlier) = reading.ledger.already_sent(reading.path, hash, start, end) {
-        return unchanged(&format!("`{}` (lines {start}-{end})", target.name), shown, earlier);
+        return unchanged(
+            &format!("`{}` (lines {start}-{end})", target.name),
+            shown,
+            earlier,
+        );
     }
-    let mut out = format!("{} in {shown}, lines {start}-{end}:{also}\n", describe(target));
+    let mut out = format!(
+        "{} in {shown}, lines {start}-{end}:{also}\n",
+        describe(target)
+    );
     out.push_str(&numbered(&lines, start, end, super::fs::MAX_LINE_CHARS));
     reading.ledger.record_read(reading.path, hash, start, end);
     ToolOutput::ok(out, format!("lines {start}–{end}"))
@@ -298,7 +316,9 @@ mod tests {
     fn rust_file(functions: usize) -> String {
         (0..functions)
             .map(|i| {
-                let body: String = (0..7).map(|j| format!("    let v{j} = {i} + {j};\n")).collect();
+                let body: String = (0..7)
+                    .map(|j| format!("    let v{j} = {i} + {j};\n"))
+                    .collect();
                 format!("/// Function {i}.\nfn f{i}() {{\n{body}}}\n")
             })
             .collect()
@@ -336,7 +356,14 @@ mod tests {
         assert!(out.content.contains("    80\t"));
         assert!(!out.content.contains("    81\t"));
 
-        let full = read_with(&ledger, &text, &Request { full: true, ..request() });
+        let full = read_with(
+            &ledger,
+            &text,
+            &Request {
+                full: true,
+                ..request()
+            },
+        );
         assert_eq!(full.summary, "1000 lines");
         assert!(full.content.contains("  1000\t}"));
 
@@ -349,14 +376,31 @@ mod tests {
     fn symbols_read_one_definition_with_its_docs() {
         let text = rust_file(100);
         let ledger = ReadLedger::default();
-        let out = read_with(&ledger, &text, &Request { symbol: Some("f42"), ..request() });
+        let out = read_with(
+            &ledger,
+            &text,
+            &Request {
+                symbol: Some("f42"),
+                ..request()
+            },
+        );
         assert!(out.ok, "{}", out.content);
         // f42 is lines 422-430; its doc comment is 421, plus two lines of context.
         assert_eq!(out.summary, "lines 419–432");
-        assert!(out.content.starts_with("fn f42 (422-430) in lib.rs, lines 419-432:"));
+        assert!(
+            out.content
+                .starts_with("fn f42 (422-430) in lib.rs, lines 419-432:")
+        );
         assert!(out.content.contains("   421\t/// Function 42."));
 
-        let missing = read_with(&ledger, &text, &Request { symbol: Some("nope"), ..request() });
+        let missing = read_with(
+            &ledger,
+            &text,
+            &Request {
+                symbol: Some("nope"),
+                ..request()
+            },
+        );
         assert!(!missing.ok);
         assert!(missing.content.contains("f0, f1, f2"));
     }
@@ -366,23 +410,55 @@ mod tests {
         let text = rust_file(100);
         let ledger = ReadLedger::default();
         ledger.next_step();
-        let ranged = Request { offset: Some(100), limit: Some(20), ..request() };
+        let ranged = Request {
+            offset: Some(100),
+            limit: Some(20),
+            ..request()
+        };
         assert_eq!(read_with(&ledger, &text, &ranged).summary, "lines 100–119");
         ledger.next_step();
         ledger.next_step();
-        let again = read_with(&ledger, &text, &Request { offset: Some(105), limit: Some(5), ..request() });
+        let again = read_with(
+            &ledger,
+            &text,
+            &Request {
+                offset: Some(105),
+                limit: Some(5),
+                ..request()
+            },
+        );
         assert_eq!(again.summary, "unchanged");
-        assert!(again.content.contains("lines 105-109 of lib.rs at step 1 (2 steps ago)"));
+        assert!(
+            again
+                .content
+                .contains("lines 105-109 of lib.rs at step 1 (2 steps ago)")
+        );
 
-        let forced = read_with(&ledger, &text, &Request { force: true, ..ranged });
+        let forced = read_with(
+            &ledger,
+            &text,
+            &Request {
+                force: true,
+                ..ranged
+            },
+        );
         assert_eq!(forced.summary, "lines 100–119");
 
         // The file changed: the read comes back in full.
         let changed = text.replacen("let v0 = 0", "let v0 = 9", 1);
-        assert_eq!(read_with(&ledger, &changed, &ranged).summary, "lines 100–119");
+        assert_eq!(
+            read_with(&ledger, &changed, &ranged).summary,
+            "lines 100–119"
+        );
 
-        let outline = Request { mode: Some(Mode::Outline), ..request() };
-        assert_eq!(read_with(&ledger, &text, &outline).summary, "outline · 1000 lines");
+        let outline = Request {
+            mode: Some(Mode::Outline),
+            ..request()
+        };
+        assert_eq!(
+            read_with(&ledger, &text, &outline).summary,
+            "outline · 1000 lines"
+        );
         assert_eq!(read_with(&ledger, &text, &outline).summary, "unchanged");
     }
 }

@@ -81,6 +81,16 @@ impl Marketplaces {
         self.fetch_icons(source, entries).await
     }
 
+    /// Drop `source`'s cached API responses, after something changed them.
+    pub(super) fn forget_responses(&self, source: &MarketplaceSource) {
+        let prefix = source.url.trim_end_matches('/');
+        self.responses
+            .lock()
+            .expect("responses lock")
+            .by_url
+            .retain(|url, _| !url.as_str().starts_with(prefix));
+    }
+
     /// GET an API document: from memory while fresh, else revalidated
     /// with its ETag.
     async fn api_get(

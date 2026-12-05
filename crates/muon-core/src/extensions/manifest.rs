@@ -111,6 +111,8 @@ pub struct Contributes {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub mcp_servers: BTreeMap<String, McpServerDecl>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub provider_tools: Vec<ProviderToolDecl>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<CommandDecl>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub settings: Vec<SettingDecl>,
@@ -127,6 +129,8 @@ pub struct Contributes {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub composer_actions: Vec<ComposerActionDecl>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub task_list_actions: Vec<TaskListActionDecl>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub status_items: Vec<StatusItemDecl>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub panels: Vec<PanelDecl>,
@@ -141,6 +145,7 @@ impl Contributes {
             && self.writing_styles.is_empty()
             && self.providers.is_empty()
             && self.mcp_servers.is_empty()
+            && self.provider_tools.is_empty()
             && self.commands.is_empty()
             && self.settings.is_empty()
             && self.themes.is_empty()
@@ -149,6 +154,7 @@ impl Contributes {
             && self.permission_presets.is_empty()
             && self.hooks.is_empty()
             && self.composer_actions.is_empty()
+            && self.task_list_actions.is_empty()
             && self.status_items.is_empty()
             && self.panels.is_empty()
             && self.external_agents.is_empty()
@@ -221,11 +227,55 @@ pub struct McpServerDecl {
     pub read_only_tools: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_seconds: Option<u64>,
+    /// Leave the server out of threads whose model has this provider tool
+    /// (e.g. `webFetch`), so its runtime isn't even set up for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unless_provider_tool: Option<String>,
 }
 
 impl McpServerDecl {
     pub fn is_http(&self) -> bool {
         self.kind.as_deref() == Some("http")
+    }
+}
+
+/// A tool the model provider runs itself, by its generic name (`webSearch`,
+/// `webFetch`), optionally with the extension's own settings that hold its
+/// options.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ProviderToolDecl {
+    Name(String),
+    WithOptions(ProviderToolOptions),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ProviderToolOptions {
+    pub name: String,
+    /// Keys of the extension's own settings: an integer setting for the
+    /// per-turn limit, string lists for the domains.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_uses: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_domains: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked_domains: Option<String>,
+}
+
+impl ProviderToolDecl {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Name(name) => name,
+            Self::WithOptions(options) => &options.name,
+        }
+    }
+
+    pub fn options(&self) -> Option<&ProviderToolOptions> {
+        match self {
+            Self::Name(_) => None,
+            Self::WithOptions(options) => Some(options),
+        }
     }
 }
 
@@ -386,6 +436,16 @@ pub struct HookCommandDecl {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ComposerActionDecl {
     pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct TaskListActionDecl {
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
 }

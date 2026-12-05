@@ -68,7 +68,8 @@ function seed() {
 
 describe("ThreadSearchSortBar and AgentTree", () => {
   beforeEach(() => {
-    useThreadSearch.setState({ query: "" });
+    // The row shows once opened from the header button.
+    useThreadSearch.setState({ query: "", open: true });
     useThreadSort.setState({ sort: "newest" });
     seed();
   });

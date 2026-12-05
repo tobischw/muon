@@ -6,8 +6,8 @@ describe("status glyph", () => {
     expect(glyphFor("waiting")).toMatchObject({ className: "m-status m-status-waiting", label: "Needs you", color: null });
   });
 
-  it("tints neutral states with the agent color only", () => {
-    expect(glyphFor("done", 3).color).toBe("var(--agent-3)");
+  it("keeps the status color for every agent, so done is always green", () => {
+    expect(glyphFor("done", 3).color).toBeNull();
     expect(glyphFor("working", 3).color).toBeNull();
   });
 

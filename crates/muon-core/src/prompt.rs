@@ -10,6 +10,8 @@ pub enum Role {
     Subagent,
     /// Builds a project's context document, read-only.
     Context,
+    /// Finds where something is in the code for another agent, read-only.
+    Scout,
 }
 
 pub struct PromptInputs<'a> {
@@ -31,13 +33,15 @@ pub struct PromptInputs<'a> {
     pub writing_style: &'a str,
     /// `(extension id, text)` blocks from active extensions, sorted by id.
     pub extension_instructions: &'a [(String, String)],
+    /// Whether `read_file` works structure first (`agent.efficientReads`).
+    pub efficient_reads: bool,
 }
 
 const THREAD_GUIDANCE: &str = "\
 You are Muon, a coding agent working in the user's project. You read, edit and run code with the tools provided.
 
 How to work:
-- Investigate before changing code, and read a file before editing it.
+- Investigate before changing code, and read the part of a file you'll change before editing it.
 - Make focused changes that follow the codebase's conventions. Don't add what wasn't asked for.
 - After changing code, verify it with the project's own tests, type checks or build when they exist.
 - Hand independent, well-scoped work (broad searches, separate investigations, parallel subtasks) to subagents with the `task` tool. Start several in one message when they don't depend on each other. Do small or tightly coupled work yourself.
@@ -47,6 +51,7 @@ How to work:
 - For work that takes three or more steps, lay out the plan with the `tasks` tool before you start, and keep it current as you go: exactly one task in progress, each marked done as you finish it (not in a batch at the end), tasks added or cancelled as the plan changes, none left in progress when you end your turn. Skip it for quick, single-step requests.
 - Start dev servers, watchers and other long-running commands with `bash` and `background: true`, never with `&`. The user watches them live; check on them with `process_output` and stop them with `stop_process` once they're no longer needed.
 - After iterating on something (redrawing a diagram, retrying a layout, fixing and re-running), fold the superseded attempts with `collapse_steps` and a one-line summary, so the user sees the result, not the churn. Don't fold steps the user needs to see, such as decisions or failures that matter.
+- When the user asks for work to happen after other work finishes or at a time (\"after the UI refactor finishes, run a linter audit\"), don't do it now: find the threads with `list_threads` and schedule it with `schedule_thread`.
 - Subagents keep their work. To continue ones that stopped, failed or were interrupted, or to follow up with one, call `list_subagents` and pass its id as `resume` to `task` rather than starting a new one.
 - Keep replies short. Lead with the outcome, then anything the user must decide. Reference code as path:line.";
 
@@ -59,6 +64,28 @@ You are Muon's project context agent. Explore this project without changing anyt
 Read what tells you the most: the README, manifests (package.json, Cargo.toml, pyproject.toml, go.mod and the like), CI and build config, and the main source folders. Skim; don't read everything.
 
 Your final message is the document itself, in Markdown, at most about 600 words, with these sections: What this is (two or three sentences), Stack, Layout (key folders and what lives in them), Commands (install, build, test, lint, run: exact commands you found evidence for), Conventions (style, patterns, how tests are written), Gotchas. State facts with file paths. Leave out guesses and filler, and write nothing after the document.";
+
+const SCOUT_GUIDANCE: &str = "\
+You are a Muon scout. Another agent asked you a question about this codebase. Answer it quickly and cheaply with your read-only tools, and report where the relevant code is, so the other agent can read just those parts.
+
+How to search:
+- Start with grep for names and words from the question, and glob for likely file names.
+- Read a file's outline (`read_file` with `mode: \"outline\"`) before its bodies, then read only the symbols or line ranges you need. Never read whole large files.
+- Stop as soon as you can answer. About ten tool calls is usually enough.
+
+Your final message is all the other agent sees. Write exactly this, and nothing else:
+
+Answer: one to three sentences.
+Ranges:
+- path:start-end — why it matters
+
+List at most 8 ranges, most relevant first. Make each as narrow as the code it points at (a function, not its whole file), with line numbers from your tool output.";
+
+const EFFICIENT_READS_GUIDANCE: &str = "\n\nReading code: read only what the work needs. To find \
+where something is in code you don't know, send a `scout` when you have that tool; otherwise grep for \
+names. Then read a large file's outline (`read_file` with `mode: \"outline\"`) before its bodies, and \
+read just the symbols or line ranges you need. To edit, read the region you'll change, not the whole \
+file. Don't re-read what you already have: an unchanged range comes back as \"unchanged\".";
 
 const COMMIT_GUIDANCE: &str = " Commit your work on this branch as you go: after each logical step that works, run \
 `git add -A && git commit -m \"<message>\"` with a short imperative message that says what changed and, when it \
@@ -83,6 +110,7 @@ pub fn system_prompt(inputs: &PromptInputs) -> String {
         Role::Thread => THREAD_GUIDANCE,
         Role::Subagent => SUBAGENT_GUIDANCE,
         Role::Context => CONTEXT_GUIDANCE,
+        Role::Scout => SCOUT_GUIDANCE,
     });
 
     prompt.push_str(&format!("\n\nWorking directory: {}", inputs.cwd.display()));
@@ -97,10 +125,13 @@ pub fn system_prompt(inputs: &PromptInputs) -> String {
         }
     }
     prompt.push_str(&format!("\nPlatform: {}", std::env::consts::OS));
-    if inputs.role != Role::Context {
+    if matches!(inputs.role, Role::Thread | Role::Subagent) {
         prompt.push_str(ARTIFACTS_GUIDANCE);
         if inputs.visual {
             prompt.push_str(VISUAL_GUIDANCE);
+        }
+        if inputs.efficient_reads {
+            prompt.push_str(EFFICIENT_READS_GUIDANCE);
         }
     }
 

@@ -4,17 +4,14 @@
 //! title the user gave by hand is never replaced. Off with `threads.autoTitle`.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::{Result, bail};
-use serde_json::json;
-use tokio_util::sync::CancellationToken;
 
 use super::agent::{Agent, UserMessage};
+use super::short_answer::{NoAnswer, ShortQuestion, one_line};
 use super::{Engine, Inner};
 use crate::preferences::keys;
-use crate::protocol::{AgentEvent, AgentKind, Effort, Usage};
-use crate::provider::ModelRequest;
+use crate::protocol::{AgentEvent, AgentKind};
 use crate::tools::truncate_middle;
 
 /// The system prompt of every title call. Tests recognize title calls by it.
@@ -26,8 +23,6 @@ written. Reply with only what is asked for.";
 
 /// Room for a short reasoning pass on models that always reason; a title is a dozen tokens.
 const MAX_TOKENS: u32 = 1024;
-/// A title call that takes longer than this is dropped.
-const TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_WORDS: usize = 8;
 const MAX_CHARS: usize = 60;
 /// How much of the first message the model sees.
@@ -115,8 +110,16 @@ impl Inner {
     }
 
     pub(super) async fn apply_title(&self, agent: &Agent, title: String, automatic: bool) {
-        agent.set_title(&title);
-        agent.emit(&self.emitter, AgentEvent::Retitled { title, automatic });
+        {
+            // Checked again under the lock: the user may have renamed the
+            // thread while its automatic title was being made.
+            let conversation = agent.conversation.lock().await;
+            if automatic && conversation.title_locked {
+                return;
+            }
+            agent.set_title(&title);
+            agent.emit(&self.emitter, AgentEvent::Retitled { title, automatic });
+        }
         self.save(agent).await;
     }
 
@@ -137,50 +140,21 @@ impl Inner {
     /// One small call to `model`; its tokens count toward the thread's
     /// usage. Failures are logged and give `None`.
     async fn ask_model(&self, agent: &Agent, model: &str, prompt: &str) -> Option<String> {
-        let (provider, local) = match self.providers().route(model) {
-            Ok(route) => route,
+        let question = ShortQuestion {
+            model,
+            system: SYSTEM,
+            prompt,
+            max_tokens: MAX_TOKENS,
+            charge_to: Some(agent),
+        };
+        match self.ask_short(question).await {
+            Ok(reply) => Some(reply),
+            Err(NoAnswer::Empty) => None,
             Err(e) => {
-                tracing::info!("no title model {model} for {}: {e}", agent.info.id);
-                return None;
+                tracing::info!("title call to {model} for {}: {e}", agent.info.id);
+                None
             }
-        };
-        let request = ModelRequest {
-            model: local,
-            system: SYSTEM.into(),
-            messages: vec![
-                json!({ "role": "user", "content": [{ "type": "text", "text": prompt }] }),
-            ],
-            tools: Vec::new(),
-            effort: Effort::Low,
-            compact_at_tokens: None,
-            long_cache: false,
-            cache_key: None,
-            max_tokens: Some(MAX_TOKENS),
-        };
-        let cancel = CancellationToken::new();
-        let mut ignore_stream = |_| {};
-        let call = provider.stream(&request, &mut ignore_stream, &cancel);
-        let response = match tokio::time::timeout(TIMEOUT, call).await {
-            Ok(Ok(response)) => response,
-            Ok(Err(e)) => {
-                tracing::info!("title call to {model} for {} failed: {e}", agent.info.id);
-                return None;
-            }
-            Err(_) => {
-                tracing::info!("title call to {model} for {} timed out", agent.info.id);
-                return None;
-            }
-        };
-        if has_tokens(&response.usage) {
-            agent.add_usage(&self.emitter, &response.usage);
         }
-        let text: Vec<&str> = response
-            .content
-            .iter()
-            .filter(|b| b["type"] == "text")
-            .filter_map(|b| b["text"].as_str())
-            .collect();
-        Some(text.join("\n")).filter(|t| !t.trim().is_empty())
     }
 
     /// The `threads.titleModel` setting, else a cheap model of the thread's
@@ -280,16 +254,6 @@ fn review_prompt(current: &str, recent: &[String], reply: &str, tasks: &[String]
 }
 
 /// `text` on one line, shortened.
-fn one_line(text: &str, max: usize) -> String {
-    let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    truncate_middle(&joined, max)
-}
-
-pub(super) fn has_tokens(usage: &Usage) -> bool {
-    usage.input_tokens + usage.output_tokens + usage.cache_read_tokens + usage.cache_write_tokens
-        > 0
-}
-
 #[derive(Debug, PartialEq)]
 pub(crate) enum Verdict {
     Keep,

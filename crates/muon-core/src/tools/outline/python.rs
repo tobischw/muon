@@ -56,7 +56,10 @@ fn collect(
         }
         let code = line.code.trim();
         let (kind, name) = if let Some(c) = BLOCK.captures(code) {
-            (if &c[1] == "class" { "class" } else { "def" }, c[2].to_owned())
+            (
+                if &c[1] == "class" { "class" } else { "def" },
+                c[2].to_owned(),
+            )
         } else if let Some(c) = CONSTANT.captures(code).filter(|_| level == 0) {
             ("const", c[1].to_owned())
         } else {
@@ -130,7 +133,9 @@ fn scan(text: &str) -> Vec<Line> {
                             continue;
                         }
                         let closes = c == quote
-                            && (!triple || (chars.get(i + 1) == Some(&quote) && chars.get(i + 2) == Some(&quote)));
+                            && (!triple
+                                || (chars.get(i + 1) == Some(&quote)
+                                    && chars.get(i + 2) == Some(&quote)));
                         if closes {
                             let width = if triple { 3 } else { 1 };
                             code.extend(std::iter::repeat_n(quote, width));
@@ -146,7 +151,8 @@ fn scan(text: &str) -> Vec<Line> {
                             break;
                         }
                         '"' | '\'' => {
-                            let triple = chars.get(i + 1) == Some(&c) && chars.get(i + 2) == Some(&c);
+                            let triple =
+                                chars.get(i + 1) == Some(&c) && chars.get(i + 2) == Some(&c);
                             string = Some((c, triple));
                             let width = if triple { 3 } else { 1 };
                             code.extend(std::iter::repeat_n(c, width));

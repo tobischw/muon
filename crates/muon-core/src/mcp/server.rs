@@ -73,10 +73,11 @@ impl Server {
         arguments: Option<JsonObject>,
         cancel: &CancellationToken,
     ) -> Result<CallToolResult, String> {
-        let connection = self.connection().await?;
         let timeout = self.spec.timeout;
-        tokio::select! {
-            result = tokio::time::timeout(timeout, connection.call(tool, arguments)) => match result {
+        // Starting the server (and its restart backoff) can take a while; a stop cuts that short too.
+        let call = async {
+            let connection = self.connection().await?;
+            match tokio::time::timeout(timeout, connection.call(tool, arguments)).await {
                 Ok(Ok(result)) => Ok(result),
                 Ok(Err(ServiceError::McpError(error))) => Err(error.message.to_string()),
                 Ok(Err(ServiceError::TransportClosed)) => Err(format!(
@@ -85,7 +86,10 @@ impl Server {
                 )),
                 Ok(Err(e)) => Err(e.to_string()),
                 Err(_) => Err(format!("Timed out after {}s.", timeout.as_secs())),
-            },
+            }
+        };
+        tokio::select! {
+            result = call => result,
             _ = cancel.cancelled() => Err("Cancelled.".into()),
         }
     }

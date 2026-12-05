@@ -10,6 +10,7 @@ import type {
   MarketplaceEntry,
   MarketplaceSourceSummary,
 } from "@/lib/protocol";
+import { fileName } from "@/lib/path";
 import { contributesKind } from "./contributes";
 
 // ---- Capabilities -------------------------------------------------------------------------------
@@ -101,6 +102,23 @@ export function addedCapabilities(capabilities: readonly Capability[], newIds: r
  */
 export function needsConsent(plan: { replaces: string | null; newPermissions: readonly string[] }): boolean {
   return plan.replaces === null || plan.newPermissions.length > 0;
+}
+
+/** A linked dev folder whose reload added capabilities the user hasn't approved. */
+export type DevAwaitingConsent = ExtensionSummary & { source: { kind: "dev"; path: string } };
+
+/**
+ * Dev extensions to ask about again: ones with unapproved capabilities, each set of them asked once
+ * (`asked` holds the keys of sets already asked, answered or not).
+ */
+export function devLinksAwaitingConsent(extensions: readonly ExtensionSummary[], asked: ReadonlySet<string>): DevAwaitingConsent[] {
+  return extensions.filter(
+    (e): e is DevAwaitingConsent => e.source.kind === "dev" && e.pendingPermissions.length > 0 && !asked.has(devConsentKey(e)),
+  );
+}
+
+export function devConsentKey(extension: Pick<ExtensionSummary, "id" | "pendingPermissions">): string {
+  return `${extension.id}:${[...extension.pendingPermissions].sort().join(",")}`;
 }
 
 /** Publisher from an extension id ("acme.web-kit" → "acme"), when nothing better is known. */
@@ -245,10 +263,6 @@ export function sourceDescription(source: ExtensionSource, sources: readonly Mar
     case "dev":
       return "Development";
   }
-}
-
-function fileName(path: string): string {
-  return path.split(/[\\/]/).at(-1) ?? path;
 }
 
 /** "Downloading 42%", "Verifying", … for the install progress bar. */

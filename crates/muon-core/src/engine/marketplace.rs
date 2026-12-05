@@ -23,7 +23,7 @@ use crate::protocol::{
     Capability, CapabilityGroup, EngineEvent, ExtensionSource, ExtensionSummary, ExtensionUpdate,
     InstallPhase, InstallPlan, InstallRequest, MarketplaceDetail, MarketplacePublisher,
     MarketplaceQuery, MarketplaceResults, MarketplaceSource, MarketplaceSourceSummary,
-    MarketplaceVersion,
+    MarketplaceVersion, SourceRating,
 };
 
 /// Emit download progress at most this often (bytes).
@@ -185,11 +185,15 @@ impl Engine {
             installed: &installed,
         };
         let others = enabled.iter().filter(|s| s.id != found.source.id);
-        let also_in = join_all(others.map(|s| async move {
-            let listed = self.inner.lookup(s, id, false).await.is_some();
-            listed.then(|| s.id.clone())
-        }))
-        .await;
+        let also_in: Vec<(String, Option<market::index::Rating>)> =
+            join_all(others.map(|s| async move {
+                let (entry, _) = self.inner.lookup(s, id, false).await?;
+                Some((s.id.clone(), entry.rating))
+            }))
+            .await
+            .into_iter()
+            .flatten()
+            .collect();
         Ok(MarketplaceDetail {
             entry: search::to_entry(&listing, &found.entry, &ctx),
             versions: found
@@ -208,7 +212,17 @@ impl Engine {
             readme,
             changelog,
             capabilities,
-            also_in: also_in.into_iter().flatten().collect(),
+            also_rated: also_in
+                .iter()
+                .filter_map(|(source, rating)| {
+                    Some(SourceRating {
+                        source: source.clone(),
+                        rating: (*rating)?,
+                    })
+                })
+                .collect(),
+            also_in: also_in.into_iter().map(|(source, _)| source).collect(),
+            accepts_ratings: found.accepts_ratings,
         })
     }
 
@@ -225,17 +239,25 @@ impl Engine {
             }
             InstallRequest::File { path } => self.plan_file(Path::new(&path)).await?,
             InstallRequest::Folder { path } => self.plan_folder(Path::new(&path)).await?,
+            InstallRequest::Dev { path } => self.plan_dev(&path).await?,
         };
-        let installed = self
-            .inner
-            .extensions()
-            .state()
-            .installed
-            .get(&plan.id)
-            .cloned();
-        let granted: BTreeSet<&str> = installed
+        let state = self.inner.extensions().state().clone();
+        // What was granted before: the installed copy's, or a linked dev
+        // folder's (a reload added capabilities); asking again marks the new ones.
+        let before = match &plan.source {
+            ExtensionSource::Dev { path } => state
+                .dev
+                .iter()
+                .find(|link| link.path == *path)
+                .map(|link| (plan.version.clone(), link.granted.clone())),
+            _ => state
+                .installed
+                .get(&plan.id)
+                .map(|i| (i.version.clone(), i.granted.clone())),
+        };
+        let granted: BTreeSet<&str> = before
             .iter()
-            .flat_map(|i| i.granted.iter().map(String::as_str))
+            .flat_map(|(_, granted)| granted.iter().map(String::as_str))
             .collect();
         plan.new_permissions = plan
             .capabilities
@@ -243,7 +265,7 @@ impl Engine {
             .map(|c| c.id.clone())
             .filter(|id| !granted.contains(id.as_str()))
             .collect();
-        plan.replaces = installed.map(|i| i.version);
+        plan.replaces = before.map(|(version, _)| version);
         self.inner.marketplaces.store_plan(plan.clone(), payload);
         Ok(plan)
     }
@@ -513,6 +535,7 @@ impl Engine {
             Ok((manifest, providers, folder_size(&folder)))
         })
         .await??;
+        let reviewed = install::Reviewed::new(&manifest, providers.clone())?;
         let plan = InstallPlan {
             plan_id: new_plan_id(),
             id: manifest.id.clone(),
@@ -531,8 +554,37 @@ impl Engine {
             plan,
             PlanPayload::Folder {
                 path: path.to_owned(),
+                reviewed,
             },
         ))
+    }
+
+    /// Linking a dev folder: the consent dialog lists what it declares now.
+    async fn plan_dev(&self, path: &str) -> Result<(InstallPlan, PlanPayload)> {
+        let path = path.to_owned();
+        let (folder, manifest, providers, size) =
+            tokio::task::spawn_blocking(move || -> Result<_> {
+                let (folder, manifest) = super::extensions::dev_folder(&path)?;
+                let providers = provider_texts(&folder, &manifest)?;
+                let size = folder_size(&folder);
+                Ok((folder, manifest, providers, size))
+            })
+            .await??;
+        let plan = InstallPlan {
+            plan_id: new_plan_id(),
+            id: manifest.id.clone(),
+            display_name: manifest.display_name.clone(),
+            publisher: local_publisher(&manifest),
+            version: manifest.version.clone(),
+            size,
+            source: ExtensionSource::Dev {
+                path: folder.to_string_lossy().into_owned(),
+            },
+            capabilities: capabilities(&manifest, &providers),
+            new_permissions: Vec::new(),
+            replaces: None,
+        };
+        Ok((plan, PlanPayload::Dev { path: folder }))
     }
 
     async fn install_stored(
@@ -541,6 +593,12 @@ impl Engine {
         payload: PlanPayload,
         progress: &(impl Fn(InstallPhase, u64, u64, Option<String>) + Sync),
     ) -> Result<ExtensionSummary> {
+        if let PlanPayload::Dev { path } = &payload {
+            // Only what the dialog showed is granted; anything the folder
+            // gained since keeps it off until asked again.
+            let granted = plan.capabilities.iter().map(|c| c.id.clone()).collect();
+            return self.inner.link_dev(path, &plan.id, granted);
+        }
         let expected = Expected {
             id: Some(plan.id.clone()),
             version: Some(plan.version.clone()),
@@ -602,8 +660,13 @@ impl Engine {
                 })
                 .await??
             }
-            PlanPayload::Folder { path } => {
+            PlanPayload::Dev { .. } => unreachable!("dev links return above"),
+            PlanPayload::Folder { path, reviewed } => {
                 progress(InstallPhase::Installing, 0, plan.size, None);
+                let expected = Expected {
+                    reviewed: Some(reviewed),
+                    ..expected
+                };
                 tokio::task::spawn_blocking(move || install::install_folder(&dir, &path, &expected))
                     .await??
             }
@@ -620,6 +683,8 @@ struct Found {
     featured: Vec<String>,
     icons: market::Icons,
     entry: IndexEntry,
+    /// The source takes star ratings.
+    accepts_ratings: bool,
 }
 
 impl Inner {
@@ -707,6 +772,7 @@ impl Inner {
                 featured: snapshot.featured().to_vec(),
                 icons,
                 entry,
+                accepts_ratings: snapshot.api.as_ref().is_some_and(|api| api.takes_ratings()),
             });
         }
         match source {
@@ -841,7 +907,7 @@ fn installed_manifest(dir: &Path) -> Result<(Manifest, Vec<String>)> {
     Ok((manifest, providers))
 }
 
-fn provider_texts(dir: &Path, manifest: &Manifest) -> Result<Vec<String>> {
+pub(super) fn provider_texts(dir: &Path, manifest: &Manifest) -> Result<Vec<String>> {
     manifest
         .contributes
         .providers
@@ -903,6 +969,9 @@ impl Drop for Scratch {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+
+#[path = "marketplace_ratings.rs"]
+mod ratings;
 
 #[cfg(test)]
 #[path = "marketplace_tests.rs"]

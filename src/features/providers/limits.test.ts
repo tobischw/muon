@@ -26,7 +26,7 @@ describe("balanceText", () => {
 
 describe("rate limits", () => {
   it("shows what is left until the reset, then the full limit", () => {
-    expect(rateLimitText(limit(), NOW)).toBe("380K of 400K left");
+    expect(rateLimitText(limit(), NOW)).toBe("380k of 400k left");
     expect(resetText(limit(), NOW)).toBe("resets in 12s");
     expect(remainingNow(limit(), NOW + 12_000)).toBe(400_000);
     expect(resetText(limit(), NOW + 12_000)).toBeNull();
@@ -38,7 +38,7 @@ describe("rate limits", () => {
 
   it("copes with missing counts", () => {
     expect(rateLimitText(limit({ limit: null, resetsAt: null, remaining: 49 }), NOW)).toBe("49 left");
-    expect(rateLimitText(limit({ remaining: null, resetsAt: null }), NOW)).toBe("400K");
+    expect(rateLimitText(limit({ remaining: null, resetsAt: null }), NOW)).toBe("400k");
     expect(rateLimitText(limit({ limit: null, remaining: null }), NOW)).toBeNull();
   });
 

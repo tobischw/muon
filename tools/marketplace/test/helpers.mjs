@@ -1,5 +1,6 @@
 // Shared by the marketplace tests: servers on temp data dirs and port 0,
-// seeded with the mock's sample extensions, and small fixture packages.
+// seeded with the mock's sample extensions and sample ratings, and small
+// fixture packages.
 
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,8 +19,8 @@ export function tempDataDir() {
 }
 
 /** A server on `dataDir` and a free port, without rate limits unless asked. */
-export function startTestServer({ dataDir, rateLimit = 0, flushDelayMs } = {}) {
-  return startMarketplace({ dataDir, port: 0, rateLimit, flushDelayMs });
+export function startTestServer({ dataDir, rateLimit = 0, ratingLimit = 0, flushDelayMs } = {}) {
+  return startMarketplace({ dataDir, port: 0, rateLimit, ratingLimit, flushDelayMs });
 }
 
 /** A server on a new temp data dir with every sample extension published. `stop` also deletes the dir. */

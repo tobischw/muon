@@ -3,6 +3,7 @@
 import { toast } from "sonner";
 import { create } from "zustand";
 import { api, onEngineEvent } from "@/lib/api";
+import { normalizeProvider } from "@/lib/normalize";
 import type { ProviderSummary } from "@/lib/protocol";
 import { useWorkspace } from "@/store/workspace";
 
@@ -57,7 +58,7 @@ export function followModelChanges(): Promise<() => void> {
     if (event.type !== "modelsChanged") return;
     // A change is news to any fetch still in flight; drop its stale result.
     latestRequest++;
-    useProviders.setState({ providers: event.providers, loaded: true, error: null });
+    useProviders.setState({ providers: event.providers.map(normalizeProvider), loaded: true, error: null });
     useWorkspace.setState({ models: event.models });
   });
 }

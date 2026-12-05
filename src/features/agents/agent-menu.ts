@@ -1,5 +1,5 @@
 // Right-click menu of an agent in the threads tree.
-import { AppWindow, Archive, ArchiveRestore, Columns2, GitFork, Pencil, Pin, PinOff, RefreshCw, Square, Trash2 } from "lucide-react";
+import { AppWindow, Archive, ArchiveRestore, Columns2, EyeOff, GitFork, Pencil, Pin, PinOff, RefreshCw, Square, Trash2 } from "lucide-react";
 import { isActive, latestCheckpointTurn, type AgentState } from "@/store/agents";
 import type { MenuGroup } from "@/lib/menu";
 import { copyText } from "@/lib/os";
@@ -8,6 +8,7 @@ import { rebuildContext } from "@/features/project/actions";
 import { detachSpec, openAgent } from "@/features/workspace/open";
 import { requestDelete } from "./delete-thread";
 import { requestRename } from "./rename-thread";
+import { useContextRow } from "./context-row-store";
 import { moveToFolderItem } from "./folder-menu";
 
 export function agentMenu(agent: AgentState): MenuGroup[] {
@@ -26,6 +27,11 @@ export function agentMenu(agent: AgentState): MenuGroup[] {
       forkTurn !== null && { label: "Fork from latest checkpoint", icon: GitFork, onSelect: () => void forkAt(id, forkTurn) },
       kind === "context" &&
         !active && { label: "Rebuild project context", icon: RefreshCw, onSelect: () => void rebuildContext(projectId) },
+      kind === "context" && {
+        label: "Hide from sidebar",
+        icon: EyeOff,
+        onSelect: () => useContextRow.getState().setHidden(projectId, true),
+      },
     ],
     [
       (kind === "thread" || kind === "fork") && { label: "Rename…", icon: Pencil, onSelect: () => requestRename(id) },

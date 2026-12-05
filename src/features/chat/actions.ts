@@ -14,6 +14,15 @@ export async function forkAt(agentId: AgentId, turn: number): Promise<void> {
   }
 }
 
+/** Runs a thread's failed last step again, without a new message. */
+export async function retryTurn(agentId: AgentId): Promise<void> {
+  try {
+    await api.retryTurn(agentId);
+  } catch (err) {
+    toast.error("Couldn't retry", { description: String(err) });
+  }
+}
+
 export async function stopAgent(agentId: AgentId): Promise<void> {
   try {
     await api.cancelAgent(agentId);

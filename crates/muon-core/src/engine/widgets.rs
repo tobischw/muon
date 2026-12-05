@@ -64,6 +64,13 @@ impl Default for Widgets {
 }
 
 impl Widgets {
+    /// Forget the widgets of a deleted thread.
+    pub(crate) fn forget_thread(&self, thread: &str) {
+        if let Some(shown) = self.shown.lock().expect("widgets lock").as_mut() {
+            shown.retain(|(owner_thread, _), _| owner_thread != thread);
+        }
+    }
+
     fn with<R>(
         &self,
         emitter: &Emitter,
@@ -321,9 +328,9 @@ impl Engine {
         rules
             .commands
             .extend(inner.prefs().strings(keys::ALLOWED_COMMANDS));
-        if let Verdict::Ask { .. } =
-            permissions::evaluate(mode, Access::Execute, Subject::Command(command), &rules)
-        {
+        let roots = inner.roots(&thread);
+        let subject = Subject::Command(command, &roots);
+        if let Verdict::Ask { .. } = permissions::evaluate(mode, Access::Execute, subject, &rules) {
             bail!("Needs permission: allow it from the agent or switch to Auto-allow");
         }
 

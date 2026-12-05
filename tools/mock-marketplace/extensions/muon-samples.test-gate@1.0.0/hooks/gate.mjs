@@ -130,7 +130,7 @@ function fileMentions(file, word) {
 function settingArg(argv, name) {
   const at = argv.indexOf(`--${name}`);
   const value = at === -1 ? undefined : argv[at + 1];
-  if (value === undefined || value.trim() === "" || value.startsWith("${setting:")) return undefined;
+  if (value === undefined || value.trim() === "") return undefined;
   return value.trim();
 }
 

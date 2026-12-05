@@ -1,0 +1,4 @@
+/* The app's styles, plus the sources Tailwind scans: from here it would only find the harness. */
+@import "../../src/index.css";
+@source "../../src";
+@source ".";

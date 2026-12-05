@@ -1187,6 +1187,40 @@ async fn installs_from_the_local_marketplace_server() {
     assert_eq!(plan.version, "1.1.0");
     engine.extension_install(&plan.plan_id).await.unwrap();
 
+    // Seeding added sample ratings; rating twice counts once.
+    let sample = engine
+        .marketplace_detail("muon-samples.paper-theme", None)
+        .await
+        .unwrap()
+        .entry
+        .rating
+        .unwrap();
+    for stars in [2, 5] {
+        let rated = engine
+            .rate_extension("muon-samples.paper-theme", None, stars)
+            .await
+            .unwrap();
+        assert_eq!(rated.count, sample.count + 1);
+    }
+    assert_eq!(
+        engine
+            .my_extension_rating("muon-samples.paper-theme", None)
+            .await
+            .unwrap(),
+        Some(5)
+    );
+    let top = engine
+        .marketplace_search(MarketplaceQuery {
+            sort: MarketplaceSort::Rating,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        top.entries[0].id, "muon-samples.guardrails",
+        "200 ratings of 4.6 beat one 5"
+    );
+
     cli(&["unpublish", "muon-samples.paper-theme@1.1.0"]);
     let detail = engine
         .marketplace_detail("muon-samples.paper-theme", None)
@@ -1406,3 +1440,6 @@ async fn every_install_path_announces_its_themes() {
     changed("unlink").await;
     assert!(!has(&editor_theme, true));
 }
+
+#[path = "marketplace_ratings_tests.rs"]
+mod ratings;

@@ -8,7 +8,7 @@ import type { HookEvent, JsonValue, StorageOp } from "@/lib/protocol";
 import { SHOW_PANEL_COMMAND_PREFIX, type FrameContext, type HostMethod, type RuntimeCommand } from "@/lib/extension-host-api";
 import { usePreferences } from "@/features/preferences/store";
 import { STANDALONE_KINDS, type StandaloneKind } from "@/features/workspace/panels";
-import { openNewThread, openPanel } from "@/features/workspace/open";
+import { openAgent, openNewThread, openPanel } from "@/features/workspace/open";
 import { useTabs } from "@/features/workspace/tabs-store";
 import { useAgents } from "@/store/agents-store";
 import { useWorkspace } from "@/store/workspace";
@@ -156,6 +156,13 @@ export function createHostHandler(frame: FrameHandle): (method: HostMethod, para
       case "ui.openFile": {
         const line = typeof p.line === "number" ? p.line : undefined;
         openPanel({ kind: "file", agentId: text(p, "threadId"), path: text(p, "path"), target: line ? { line } : undefined }, { keep: true });
+        return null;
+      }
+      case "ui.openAgent": {
+        const agent = agentOf(text(p, "agentId"));
+        // The tasks tool's changes are tracked in the store, so the frame needn't see transcripts.
+        const task = p.taskId === undefined || p.taskId === null ? undefined : agent.tasks.find((t) => t.id === p.taskId);
+        openAgent(agent.info.id, { keep: true, itemKey: task?.changeKey ?? undefined });
         return null;
       }
       case "ui.openUrl":

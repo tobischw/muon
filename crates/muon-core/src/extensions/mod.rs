@@ -46,6 +46,9 @@ pub const CODE_PERMISSIONS: &[&str] = &[
     "clipboard:write",
 ];
 
+/// Redirects an extension's or a marketplace's fetch follows at most.
+pub const MAX_REDIRECTS: usize = 5;
+
 /// Followed by one exact origin (`network:https://api.acme.dev`) or `*`.
 pub const NETWORK_PERMISSION_PREFIX: &str = "network:";
 

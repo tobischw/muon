@@ -30,7 +30,7 @@ export function CollapsedSteps({ agentId, group, children }: CollapsedStepsProps
               <Layers className="size-4 shrink-0" />
               <span className="min-w-0 flex-1 truncate text-foreground/90">{group.label}</span>
               <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                {open ? "Collapse" : `${group.steps} ${group.steps === 1 ? "step" : "steps"}`}
+                {open ? "Collapse" : (group.count ?? `${group.steps} ${group.steps === 1 ? "step" : "steps"}`)}
               </span>
             </>
           }

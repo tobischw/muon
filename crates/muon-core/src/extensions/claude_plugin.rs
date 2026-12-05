@@ -20,6 +20,7 @@ use crate::skills;
 
 const PLUGIN_FILE: &str = ".claude-plugin/plugin.json";
 /// Claude Code's variable for the plugin folder, in both shell spellings.
+/// MCP server fields are data, so it becomes `${extensionPath}` there.
 const PLUGIN_ROOT_VARIABLES: [&str; 2] = ["${CLAUDE_PLUGIN_ROOT}", "$CLAUDE_PLUGIN_ROOT"];
 
 pub fn is_plugin(folder: &Path) -> bool {
@@ -239,9 +240,11 @@ fn hooks(root: &Path) -> Result<BTreeMap<HookEvent, Vec<HookGroupDecl>>> {
                     .into_iter()
                     .filter(|h| h.kind == "command")
                     .filter_map(|h| {
+                        // Kept as written: command hooks get `CLAUDE_PLUGIN_ROOT`
+                        // in their environment, and shell text is never substituted.
                         Some(HookCommandDecl {
                             kind: h.kind,
-                            command: plugin_root(&h.command?),
+                            command: h.command?,
                             timeout: h.timeout.map(|t| t.clamp(1, 600)),
                         })
                     })

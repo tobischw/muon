@@ -24,7 +24,7 @@ after(() => marketplace.stop());
 test("index.json conforms to muon-marketplace/1, packages included, and advertises the API", async () => {
   assert.deepEqual(await validateMarketplace(marketplace.url), []);
   const index = (await getJson(`${marketplace.url}/index.json`)).body;
-  assert.deepEqual(index.capabilities, { search: "search", extension: "extensions/{id}", categories: "categories" });
+  assert.deepEqual(index.capabilities, { search: "search", extension: "extensions/{id}", categories: "categories", ratings: "extensions/{id}/ratings" });
   assert.ok(index.extensions.every((entry) => entry.versions.every((v) => !v.yanked)));
 });
 

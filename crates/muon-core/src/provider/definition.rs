@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use globset::Glob;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::ListedModel;
 use crate::protocol::{Effort, ModelPricing, ProviderApi};
@@ -78,6 +79,45 @@ pub struct ProviderDef {
     /// Where to ask how much credit the key has left.
     #[serde(default)]
     pub balance: Option<BalanceEndpoint>,
+    /// The provider's own tools behind Muon's generic names (`webSearch`,
+    /// `webFetch`), for extensions that ask for them (`providerTools`).
+    #[serde(default)]
+    pub server_tools: BTreeMap<String, ServerToolDef>,
+}
+
+/// A provider's own tool behind one of Muon's generic names. In a model
+/// hint, set fields replace the provider's and the rest are kept.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ServerToolDef {
+    /// Added to the request's tools as is, e.g.
+    /// `{"type": "web_search_20250305", "name": "web_search"}`.
+    #[serde(default)]
+    pub tool: Option<Value>,
+    /// JSON pointers into `tool` where the per-turn limit and the domain
+    /// lists go. Options without a pointer aren't sent.
+    #[serde(default)]
+    pub max_uses: Option<String>,
+    #[serde(default)]
+    pub allowed_domains: Option<String>,
+    #[serde(default)]
+    pub blocked_domains: Option<String>,
+    /// Merged into the request body: objects key by key, arrays appended.
+    #[serde(default)]
+    pub request: Option<Value>,
+}
+
+impl ServerToolDef {
+    fn merged(&self, over: &ServerToolDef) -> ServerToolDef {
+        let pick = |a: &Option<String>, b: &Option<String>| a.clone().or_else(|| b.clone());
+        ServerToolDef {
+            tool: over.tool.clone().or_else(|| self.tool.clone()),
+            max_uses: pick(&over.max_uses, &self.max_uses),
+            allowed_domains: pick(&over.allowed_domains, &self.allowed_domains),
+            blocked_domains: pick(&over.blocked_domains, &self.blocked_domains),
+            request: over.request.clone().or_else(|| self.request.clone()),
+        }
+    }
 }
 
 /// How big a job a model is for. Ordered smallest first, so tiers compare
@@ -218,6 +258,9 @@ pub struct ModelHint {
     /// Anthropic only: server-side context compaction.
     pub compaction: Option<bool>,
     pub pricing: Option<ModelPricing>,
+    /// Changes to the provider's `serverTools` for these models; `null`
+    /// removes one they don't offer.
+    pub server_tools: Option<BTreeMap<String, Option<ServerToolDef>>>,
 }
 
 /// Everything known about one model: what the list said, then the hints.
@@ -238,6 +281,8 @@ pub struct ModelDef {
     pub pricing: Option<ModelPricing>,
     /// Unix seconds.
     pub created: Option<i64>,
+    /// The provider tools this model offers, by generic name.
+    pub server_tools: BTreeMap<String, ServerToolDef>,
 }
 
 impl ModelDef {
@@ -261,6 +306,7 @@ impl ModelDef {
             compaction: false,
             pricing: None,
             created: None,
+            server_tools: BTreeMap::new(),
         }
     }
 
@@ -298,6 +344,7 @@ impl ModelDef {
             fallbacks,
             compaction,
             pricing,
+            server_tools,
         } = hint.clone();
         self.label = label.or(self.label.take());
         self.note = note.unwrap_or(std::mem::take(&mut self.note));
@@ -310,6 +357,20 @@ impl ModelDef {
         self.fallbacks = fallbacks.unwrap_or(self.fallbacks);
         self.compaction = compaction.unwrap_or(self.compaction);
         self.pricing = pricing.or(self.pricing.take());
+        for (name, over) in server_tools.unwrap_or_default() {
+            match over {
+                None => {
+                    self.server_tools.remove(&name);
+                }
+                Some(over) => {
+                    let merged = match self.server_tools.get(&name) {
+                        Some(base) => base.merged(&over),
+                        None => over,
+                    };
+                    self.server_tools.insert(name, merged);
+                }
+            }
+        }
     }
 }
 
@@ -337,6 +398,7 @@ impl ProviderDef {
         model.compaction = listed.compaction.unwrap_or(false);
         model.pricing = listed.pricing.clone();
         model.created = listed.created;
+        model.server_tools = self.server_tools.clone();
         for hint in self
             .model_hints
             .iter()
@@ -464,6 +526,17 @@ fn validate(def: &ProviderDef) -> Result<(), String> {
             return Err(format!("modelHints[{i}].pricing: prices can't be negative"));
         }
     }
+    for (name, tool) in &def.server_tools {
+        check_server_tool(&format!("serverTools.{name}"), name, tool, true)?;
+    }
+    for (i, hint) in def.model_hints.iter().enumerate() {
+        for (name, tool) in hint.server_tools.iter().flatten() {
+            if let Some(tool) = tool {
+                let path = format!("modelHints[{i}].serverTools.{name}");
+                check_server_tool(&path, name, tool, false)?;
+            }
+        }
+    }
     let mut seen = HashSet::new();
     for (i, id) in def.models.iter().enumerate() {
         if id.trim().is_empty() || !seen.insert(id.as_str()) {
@@ -492,6 +565,40 @@ fn validate(def: &ProviderDef) -> Result<(), String> {
                     "balance.{field}: use a JSON pointer such as \"/data/usage\""
                 ));
             }
+        }
+    }
+    Ok(())
+}
+
+fn check_server_tool(
+    path: &str,
+    name: &str,
+    tool: &ServerToolDef,
+    whole: bool,
+) -> Result<(), String> {
+    if !super::server_tools::NAMES.contains(&name) {
+        let names = super::server_tools::NAMES.join(", ");
+        return Err(format!("{path}: unknown provider tool; use one of {names}"));
+    }
+    if whole && tool.tool.is_none() && tool.request.is_none() {
+        return Err(format!("{path}: give a tool, a request or both"));
+    }
+    if tool.tool.as_ref().is_some_and(|t| !t.is_object()) {
+        return Err(format!("{path}.tool: must be an object"));
+    }
+    if tool.request.as_ref().is_some_and(|r| !r.is_object()) {
+        return Err(format!("{path}.request: must be an object"));
+    }
+    let pointers = [
+        ("maxUses", &tool.max_uses),
+        ("allowedDomains", &tool.allowed_domains),
+        ("blockedDomains", &tool.blocked_domains),
+    ];
+    for (field, pointer) in pointers {
+        if pointer.as_ref().is_some_and(|p| !p.starts_with('/')) {
+            return Err(format!(
+                "{path}.{field}: use a JSON pointer into the tool, such as \"/max_uses\""
+            ));
         }
     }
     Ok(())
@@ -631,6 +738,28 @@ mod tests {
                 format!(r#"{{"id":"x",{base},"balance":{{"path":"https://a/key"}}}}"#),
                 "balance.path:",
             ),
+            (
+                format!(r#"{{"id":"x",{base},"serverTools":{{"webSerach":{{"tool":{{}}}}}}}}"#),
+                "serverTools.webSerach: unknown provider tool",
+            ),
+            (
+                format!(
+                    r#"{{"id":"x",{base},"serverTools":{{"webSearch":{{"maxUses":"max_uses"}}}}}}"#
+                ),
+                "serverTools.webSearch: give a tool",
+            ),
+            (
+                format!(
+                    r#"{{"id":"x",{base},"serverTools":{{"webSearch":{{"tool":{{}},"maxUses":"max_uses"}}}}}}"#
+                ),
+                "serverTools.webSearch.maxUses: use a JSON pointer",
+            ),
+            (
+                format!(
+                    r#"{{"id":"x",{base},"modelHints":[{{"match":"m*","serverTools":{{"webSearch":{{"tool":"t"}}}}}}]}}"#
+                ),
+                "modelHints[0].serverTools.webSearch.tool: must be an object",
+            ),
             (format!(r#"{{"id":"x",{base},"colour":1}}"#), "colour"),
             (r#"{"id":"x","#.to_owned(), "EOF"),
         ];
@@ -671,6 +800,48 @@ mod tests {
             ..ListedModel::default()
         });
         assert!(!other.reasoning && !other.fallbacks && other.note.is_empty());
+    }
+
+    #[test]
+    fn hints_change_server_tools_field_by_field_or_remove_them() {
+        let def = parse(
+            r#"{"id":"x","name":"X","api":"anthropic-messages","baseUrl":"http://a",
+                "serverTools":{
+                  "webSearch":{"tool":{"type":"basic"},"maxUses":"/max_uses"},
+                  "webFetch":{"tool":{"type":"fetch"}}
+                },
+                "modelHints":[
+                  {"match":"new-*","serverTools":{"webSearch":{"tool":{"type":"newest"}}}},
+                  {"match":"old-*","serverTools":{"webFetch":null}}
+                ]}"#,
+        )
+        .unwrap();
+        let describe = |id: &str| {
+            def.describe(&ListedModel {
+                id: id.into(),
+                ..ListedModel::default()
+            })
+        };
+        let new = describe("new-1");
+        let search = &new.server_tools["webSearch"];
+        assert_eq!(search.tool, Some(serde_json::json!({"type": "newest"})));
+        assert_eq!(
+            search.max_uses.as_deref(),
+            Some("/max_uses"),
+            "kept from the provider"
+        );
+        assert!(new.server_tools.contains_key("webFetch"));
+        let old = describe("old-1");
+        assert!(!old.server_tools.contains_key("webFetch"));
+        assert_eq!(
+            old.server_tools["webSearch"].tool,
+            Some(serde_json::json!({"type": "basic"}))
+        );
+        assert!(
+            ModelDef::unlisted(ProviderApi::Gemini, "m")
+                .server_tools
+                .is_empty()
+        );
     }
 
     #[test]

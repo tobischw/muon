@@ -4,8 +4,10 @@ import { isActive, type TranscriptItem } from "@/store/agents";
 import { isScreenshotCall, screenshotTarget } from "../items/media/screenshots";
 import { TASKS_TOOL } from "@/features/tasks/tasks";
 import { isShownAsWidget } from "@/features/widgets/item";
+import { compactionLabel } from "../items/compaction";
 import { answerText, firstQuestion, isAskUserCall } from "../items/questions";
 import { isCollapseCall, type StepGroup, type TranscriptEntry } from "../tidy/groups";
+import { isScheduleCall } from "@/features/schedule/schedule";
 
 export type MarkerKind =
   | "turn"
@@ -110,7 +112,7 @@ function fieldsOf(item: TranscriptItem, ctx: MarkerContext): Fields | null {
       return { kind: "turn", title: firstLine(item.text), turn: item.turn };
     case "tool": {
       // Its question, widget or folded group carries the mark.
-      if (isAskUserCall(item.call) || isShownAsWidget(item) || isCollapseCall(item.call)) return null;
+      if (isAskUserCall(item.call) || isShownAsWidget(item) || isCollapseCall(item.call) || isScheduleCall(item.call)) return null;
       const durationMs = item.finishedAt != null ? item.finishedAt - item.at : null;
       const finished = item.call.name === TASKS_TOOL ? ctx.completedTasks?.get(item.key) : undefined;
       if (finished) return { kind: "task", title: finished, detail: "Done", tone: "done" };
@@ -157,7 +159,7 @@ function fieldsOf(item: TranscriptItem, ctx: MarkerContext): Fields | null {
     case "checkpoint":
       return { kind: "checkpoint", title: `Checkpoint ${item.turn}`, detail: item.sha.slice(0, 7) };
     case "compacted":
-      return { kind: "compaction", title: "Context compacted", detail: item.summary ? firstLine(item.summary) : null };
+      return { kind: "compaction", title: compactionLabel(item), detail: item.summary ? firstLine(item.summary) : null };
     case "turnEnd":
       return { kind: "end", title: `Turn ${item.turn} done`, tone: "done", durationMs: item.ms };
     case "outcome":
@@ -171,6 +173,11 @@ function fieldsOf(item: TranscriptItem, ctx: MarkerContext): Fields | null {
       const detail = waiting ? "Waiting for you" : item.submitted ? "Sent" : null;
       return { kind: "widget", title: item.widget.title || "Widget", detail, tone: waiting ? "waiting" : "neutral" };
     }
+    case "scheduleProposal": {
+      const waiting = item.state === "pending" && ctx.active;
+      const detail = waiting ? "Waiting for you" : item.state === "confirmed" ? "Scheduled" : "Cancelled";
+      return { kind: "question", title: `Schedule: ${item.proposal.title}`, detail, tone: waiting ? "waiting" : "neutral" };
+    }
     case "text":
     case "thinking":
     case "notice":
@@ -179,6 +186,7 @@ function fieldsOf(item: TranscriptItem, ctx: MarkerContext): Fields | null {
     case "external":
     case "focus":
     case "discarded":
+    case "scheduleFired":
       return null;
   }
 }

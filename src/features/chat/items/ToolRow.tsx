@@ -1,6 +1,7 @@
 import { FileDiff, Loader2, SquareTerminal } from "lucide-react";
 import type { ReactNode } from "react";
-import { isArtifactPath, type ProcessInfo, type ToolCall, type ToolResult } from "@/lib/protocol";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { isArtifactPath, type ProcessInfo, type ToolCall, type ToolResult, type WebSource } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
 import { useAgents } from "@/store/agents-store";
 import { ArtifactBadge } from "@/features/artifacts/ArtifactBadge";
@@ -19,6 +20,7 @@ import { ScreenshotStep } from "./media/ScreenshotStep";
 import { showsAsCard } from "./media/screenshots";
 import { useWorktreeAgent } from "./media/worktree";
 import { summaryShows } from "./tool-summary";
+import { hostOf } from "./web-sources";
 
 export function ToolRow({ call, result }: { call: ToolCall; result: ToolResult | null }) {
   const Icon = toolIcon(call.name);
@@ -48,7 +50,7 @@ export function ToolRow({ call, result }: { call: ToolCall; result: ToolResult |
                     className={cn(
                       "shrink-0 font-mono text-xs tabular-nums transition-opacity",
                       result.ok ? "text-muted-foreground" : "text-status-failed",
-                      summaryShows(result) === "hover" && "opacity-0 group-hover:opacity-100",
+                      summaryShows(result, call.name) === "hover" && "opacity-0 group-hover:opacity-100",
                     )}
                   >
                     {result.summary}
@@ -70,6 +72,30 @@ export function ToolRow({ call, result }: { call: ToolCall; result: ToolResult |
       )}
       {agentId && writtenArtifact && <ArtifactCard agentId={agentId} path={writtenArtifact} className="mt-1.5 mb-1" />}
     </div>
+  );
+}
+
+/** The pages a web search found or a read opened: titles linking out, with their sites. */
+function SourceLinks({ links }: { links: WebSource[] }) {
+  return (
+    <ul className="selectable space-y-1 text-[13px]">
+      {links.map((link) => (
+        <li key={link.url} className="flex min-w-0 items-baseline gap-2">
+          <a
+            href={link.url}
+            title={link.url}
+            onClick={(e) => {
+              e.preventDefault();
+              void openUrl(link.url);
+            }}
+            className="min-w-0 truncate hover:underline"
+          >
+            {link.title || link.url}
+          </a>
+          <span className="shrink-0 text-xs text-muted-foreground">{hostOf(link.url)}</span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -105,6 +131,7 @@ function DiffButton({ onClick }: { onClick: () => void }) {
 /** An edit shows its diff; anything else shows its input and output. Undefined when there's nothing to show. */
 function toolBody(call: ToolCall, result: ToolResult | null, onOpenDiff?: () => void): ReactNode {
   if (result?.patch) return <PatchDiff patch={result.patch} onOpen={onOpenDiff} />;
+  if (result?.links?.length) return <SourceLinks links={result.links} />;
   const output = [call.detail, result?.output].filter(Boolean).join("\n\n");
   if (!output) return undefined;
   return (

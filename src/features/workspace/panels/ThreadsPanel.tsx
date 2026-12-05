@@ -4,7 +4,9 @@ import { AgentTree } from "@/features/agents/AgentTree";
 import { CleanupBanner } from "@/features/agents/CleanupBanner";
 import { DeleteThreadDialog } from "@/features/agents/DeleteThreadDialog";
 import { NeedsYou } from "@/features/agents/NeedsYou";
-import { AutoGroupMenu, ThreadSearchSortBar } from "@/features/agents/ThreadControls";
+import { ScheduledThreads } from "@/features/schedule/ScheduledThreads";
+import { PinnedContextRow } from "@/features/agents/PinnedContextRow";
+import { AutoGroupMenu, ThreadSearchSortBar, ThreadSearchToggle } from "@/features/agents/ThreadControls";
 import { newFolder } from "@/features/agents/folders-store";
 import { openNewThread } from "../open";
 import { useActiveProject } from "../tabs-store";
@@ -34,12 +36,15 @@ export function ThreadsPanel() {
             <AutoGroupMenu projectId={projectId} />
           </>
         )}
+        <ThreadSearchToggle />
       </div>
       <ThreadSearchSortBar />
+      <PinnedContextRow />
       <NeedsYou />
+      <ScheduledThreads />
       <CleanupBanner />
       <DeleteThreadDialog />
-      <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-3">
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         <AgentTree />
       </div>
     </div>

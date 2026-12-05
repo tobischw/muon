@@ -102,7 +102,7 @@ export function assertManifestFilesExist(assert, name) {
   for (const groups of Object.values(c.hooks ?? {})) {
     for (const group of groups) {
       for (const hook of group.hooks) {
-        for (const [, rel] of hook.command.matchAll(/\$\{extensionPath\}\/([^"' ]+)/g)) paths.push(rel);
+        for (const [, rel] of hook.command.matchAll(/\$MUON_EXTENSION_PATH\/([^"' ]+)/g)) paths.push(rel);
       }
     }
   }
@@ -110,11 +110,19 @@ export function assertManifestFilesExist(assert, name) {
   assert.ok(fs.existsSync(path.join(dir, "README.md")), `${name}: README.md exists`);
 }
 
-/** The settings a hook command references are declared, with the extension's prefix. */
+/** Muon's environment variable for a setting (`subst::setting_env_name`). */
+export function settingEnvName(key) {
+  return `MUON_SETTING_${key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/[^A-Za-z0-9]/g, "_").toUpperCase()}`;
+}
+
+/** The settings a hook command or provider references are declared, with the extension's prefix. */
 export function assertSettingsDeclared(assert, name, prefix) {
   const manifest = readManifest(name);
-  const declared = new Set((manifest.contributes.settings ?? []).map((s) => s.key));
+  const declared = (manifest.contributes.settings ?? []).map((s) => s.key);
   for (const key of declared) assert.ok(key.startsWith(`${prefix}.`), `${key} starts with ${prefix}.`);
   const text = JSON.stringify(manifest.contributes);
-  for (const [, key] of text.matchAll(/\$\{setting:([^}]+)\}/g)) assert.ok(declared.has(key), `${key} is declared`);
+  for (const [, key] of text.matchAll(/\$\{setting:([^}]+)\}/g)) assert.ok(declared.includes(key), `${key} is declared`);
+  const envNames = new Set(declared.map(settingEnvName));
+  for (const [variable] of text.matchAll(/MUON_SETTING_[A-Z0-9_]+/g)) assert.ok(envNames.has(variable), `${variable} is a declared setting`);
+  assert.doesNotMatch(text, /'\$MUON_/, "environment variables are double-quoted, so the shell expands them");
 }

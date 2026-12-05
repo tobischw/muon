@@ -27,15 +27,9 @@ export function agentColor(index: number): string {
   return `var(--agent-${((index % 8) + 8) % 8})`;
 }
 
-/** Statuses that need no attention; their glyph can carry the agent's own color instead. */
-const NEUTRAL_STATUSES: ReadonlySet<AgentStatus> = new Set(["idle", "done", "cancelled", "interrupted"]);
 
 /** True while the agent is actively thinking or running a tool (not waiting on the user). */
 export function isRunning(status: AgentStatus): boolean {
   return status === "thinking" || status === "working";
 }
 
-/** The agent's color for a neutral status glyph, or null to keep the status color. */
-export function glyphTint(status: AgentStatus, color: number | undefined): string | null {
-  return color !== undefined && NEUTRAL_STATUSES.has(status) ? agentColor(color) : null;
-}

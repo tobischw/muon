@@ -14,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{bundled_extensions, reply, use_model};
 use crate::engine::{Engine, EventSink};
+use crate::engine::{NewMessage, NewThread};
 use crate::protocol::{
     AgentEvent, AgentOptions, AgentStatus, AttachmentUpload, Effort, EngineEvent, Envelope,
     ExternalReplyStatus, FileAccess, FileRequester, FileShareDecision, FileShareRequest,
@@ -24,6 +25,8 @@ use crate::provider::{
 };
 
 const RIVER: &str = "acme.river/river";
+
+mod agent_asks;
 
 #[derive(Default)]
 struct Sink {
@@ -339,7 +342,11 @@ async fn setup(
         mode: PermissionMode::FullAuto,
     };
     let thread = engine
-        .create_thread(&project.id, "Fix the flaky cart test", options)
+        .create_thread(NewThread::new(
+            &project.id,
+            "Fix the flaky cart test",
+            options,
+        ))
         .await
         .unwrap();
     sink.wait_for("the first turn", 1, idle).await;
@@ -368,7 +375,7 @@ async fn a_mentioned_external_agent_joins_answers_and_informs_the_thread_agent()
 
     // Nothing is shared without consent.
     let ask = "@river what do you think?";
-    let refused = engine.send_message_sharing(&thread, ask, &[], MessageMode::Steer, &[]);
+    let refused = engine.send_message(&thread, NewMessage::new(ask, MessageMode::Steer));
     assert!(
         refused
             .unwrap_err()
@@ -379,7 +386,13 @@ async fn a_mentioned_external_agent_joins_answers_and_informs_the_thread_agent()
 
     // With consent: River joins, gets the conversation, and streams its reply.
     engine
-        .send_message_sharing(&thread, ask, &[], MessageMode::Steer, &[RIVER.into()])
+        .send_message(
+            &thread,
+            NewMessage {
+                share_with: vec![RIVER.into()],
+                ..NewMessage::new(ask, MessageMode::Steer)
+            },
+        )
         .unwrap();
     sink.wait_for("River's reply", 1, external_message).await;
     let events = sink.events();
@@ -422,12 +435,9 @@ async fn a_mentioned_external_agent_joins_answers_and_informs_the_thread_agent()
 
     // Mentioning both: River answers first (continuing its context), then the agent.
     engine
-        .send_message_sharing(
+        .send_message(
             &thread,
-            "@River @agent apply that",
-            &[],
-            MessageMode::Steer,
-            &[],
+            NewMessage::new("@River @agent apply that", MessageMode::Steer),
         )
         .unwrap();
     sink.wait_for("the second turn", 2, idle).await;
@@ -474,8 +484,10 @@ async fn a_mentioned_external_agent_joins_answers_and_informs_the_thread_agent()
 
     // Stopping sharing means asking again.
     engine.remove_participant(&thread, RIVER).unwrap();
-    let again =
-        engine.send_message_sharing(&thread, "@River one more", &[], MessageMode::Steer, &[]);
+    let again = engine.send_message(
+        &thread,
+        NewMessage::new("@River one more", MessageMode::Steer),
+    );
     assert!(again.is_err());
 }
 
@@ -483,12 +495,12 @@ async fn a_mentioned_external_agent_joins_answers_and_informs_the_thread_agent()
 async fn stopping_the_thread_stops_an_external_reply() {
     let (engine, sink, _model, received, thread, _dirs) = setup(true).await;
     engine
-        .send_message_sharing(
+        .send_message(
             &thread,
-            "@River think hard",
-            &[],
-            MessageMode::Steer,
-            &[RIVER.into()],
+            NewMessage {
+                share_with: vec![RIVER.into()],
+                ..NewMessage::new("@River think hard", MessageMode::Steer)
+            },
         )
         .unwrap();
     sink.wait_for("the reply to start", 1, |e| {
@@ -533,7 +545,10 @@ async fn unknown_agents_stay_out() {
     let (engine, _sink, model, received, thread, _dirs) = setup(false).await;
     // `@Rivers` isn't River: it's an ordinary message for the thread's agent.
     engine
-        .send_message_sharing(&thread, "ask @Rivers team", &[], MessageMode::Steer, &[])
+        .send_message(
+            &thread,
+            NewMessage::new("ask @Rivers team", MessageMode::Steer),
+        )
         .unwrap();
     for _ in 0..200 {
         if model.0.lock().unwrap().len() == 2 {
@@ -549,12 +564,12 @@ async fn unknown_agents_stay_out() {
 async fn a_turned_off_agent_cant_be_mentioned_until_turned_back_on() {
     let (engine, sink, _model, received, thread, _dirs) = setup(false).await;
     engine
-        .send_message_sharing(
+        .send_message(
             &thread,
-            "@River first",
-            &[],
-            MessageMode::Steer,
-            &[RIVER.into()],
+            NewMessage {
+                share_with: vec![RIVER.into()],
+                ..NewMessage::new("@River first", MessageMode::Steer)
+            },
         )
         .unwrap();
     sink.wait_for("River's reply", 1, external_message).await;
@@ -565,7 +580,7 @@ async fn a_turned_off_agent_cant_be_mentioned_until_turned_back_on() {
     let listed = engine.external_agents(None);
     assert!(!listed[0].enabled, "still listed, as off");
     let refused = engine
-        .send_message_sharing(&thread, "@River again", &[], MessageMode::Steer, &[])
+        .send_message(&thread, NewMessage::new("@River again", MessageMode::Steer))
         .unwrap_err()
         .to_string();
     assert!(refused.contains("River is turned off"), "{refused}");
@@ -581,7 +596,7 @@ async fn a_turned_off_agent_cant_be_mentioned_until_turned_back_on() {
         .unwrap();
     assert!(engine.external_agents(None)[0].enabled);
     engine
-        .send_message_sharing(&thread, "@River again", &[], MessageMode::Steer, &[])
+        .send_message(&thread, NewMessage::new("@River again", MessageMode::Steer))
         .unwrap();
     sink.wait_for("River's second reply", 2, external_message)
         .await;
@@ -664,12 +679,13 @@ fn last_sent(sink: &Sink) -> (Vec<String>, Vec<(String, String)>) {
 async fn attached_files_go_without_asking() {
     let (engine, sink, _model, received, thread, _dirs) = setup(false).await;
     engine
-        .send_message_sharing(
+        .send_message(
             &thread,
-            "@River read this",
-            &[upload("notes.txt", b"remember the milk")],
-            MessageMode::Steer,
-            &[RIVER.into()],
+            NewMessage {
+                attachments: vec![upload("notes.txt", b"remember the milk")],
+                share_with: vec![RIVER.into()],
+                ..NewMessage::new("@River read this", MessageMode::Steer)
+            },
         )
         .unwrap();
     sink.wait_for("River's reply", 1, external_message).await;
@@ -692,12 +708,12 @@ async fn a_path_in_the_message_is_sent_after_allow_once() {
     write(dirs[0].path(), "big.txt", &"x".repeat(3 * 1024 * 1024));
     // The thread is on Auto-allow: sending files still asks.
     engine
-        .send_message_sharing(
+        .send_message(
             &thread,
-            "@River look at src/app.ts and big.txt",
-            &[],
-            MessageMode::Steer,
-            &[RIVER.into()],
+            NewMessage {
+                share_with: vec![RIVER.into()],
+                ..NewMessage::new("@River look at src/app.ts and big.txt", MessageMode::Steer)
+            },
         )
         .unwrap();
     let request = file_request(&sink, 0).await;
@@ -733,12 +749,9 @@ async fn a_path_in_the_message_is_sent_after_allow_once() {
 
     // Allow once saved nothing: the next mention asks again.
     engine
-        .send_message_sharing(
+        .send_message(
             &thread,
-            "@River and src/app.ts again?",
-            &[],
-            MessageMode::Steer,
-            &[],
+            NewMessage::new("@River and src/app.ts again?", MessageMode::Steer),
         )
         .unwrap();
     let again = file_request(&sink, 1).await;
@@ -766,12 +779,12 @@ async fn an_agent_asks_for_files_and_always_allow_skips_the_card_next_time() {
     write(root, "src/b/c.ts", "export const c = 3;\n");
     write(root, ".env", "API_KEY=abc123\n");
     engine
-        .send_message_sharing(
+        .send_message(
             &thread,
-            "@River review the store",
-            &[],
-            MessageMode::Steer,
-            &[RIVER.into()],
+            NewMessage {
+                share_with: vec![RIVER.into()],
+                ..NewMessage::new("@River review the store", MessageMode::Steer)
+            },
         )
         .unwrap();
     let request = file_request(&sink, 0).await;
@@ -852,12 +865,9 @@ async fn an_agent_asks_for_files_and_always_allow_skips_the_card_next_time() {
         .unwrap();
     assert_eq!(river.files.user_globs, ["src/**"]);
     engine
-        .send_message_sharing(
+        .send_message(
             &thread,
-            "@River review the app",
-            &[],
-            MessageMode::Steer,
-            &[],
+            NewMessage::new("@River review the app", MessageMode::Steer),
         )
         .unwrap();
     sink.wait_for("River's second reply", 2, external_message)
@@ -873,7 +883,7 @@ async fn an_agent_asks_for_files_and_always_allow_skips_the_card_next_time() {
 
     // The thread's agent hears where River's file was saved.
     engine
-        .send_message_sharing(&thread, "thanks", &[], MessageMode::Steer, &[])
+        .send_message(&thread, NewMessage::new("thanks", MessageMode::Steer))
         .unwrap();
     sink.wait_for("the next turn", 2, idle).await;
     let history = user_text(model.0.lock().unwrap().last().unwrap());
@@ -909,12 +919,13 @@ async fn never_refuses_files() {
         .unwrap();
 
     // Files only for River are refused before anything is sent.
-    let refused = engine.send_message_sharing(
+    let refused = engine.send_message(
         &thread,
-        "@River read this",
-        &[upload("notes.txt", b"x")],
-        MessageMode::Steer,
-        &[RIVER.into()],
+        NewMessage {
+            attachments: vec![upload("notes.txt", b"x")],
+            share_with: vec![RIVER.into()],
+            ..NewMessage::new("@River read this", MessageMode::Steer)
+        },
     );
     assert!(
         refused
@@ -924,12 +935,15 @@ async fn never_refuses_files() {
     );
 
     engine
-        .send_message_sharing(
+        .send_message(
             &thread,
-            "@River look at src/app.ts, and review the app",
-            &[],
-            MessageMode::Steer,
-            &[RIVER.into()],
+            NewMessage {
+                share_with: vec![RIVER.into()],
+                ..NewMessage::new(
+                    "@River look at src/app.ts, and review the app",
+                    MessageMode::Steer,
+                )
+            },
         )
         .unwrap();
     sink.wait_for("River's reply", 1, external_message).await;
@@ -960,12 +974,12 @@ async fn secrets_need_their_own_confirmation() {
         .set_external_file_access(&project, RIVER, None, vec!["config/**".into()])
         .unwrap();
     engine
-        .send_message_sharing(
+        .send_message(
             &thread,
-            "@River check config/keys.ts",
-            &[],
-            MessageMode::Steer,
-            &[RIVER.into()],
+            NewMessage {
+                share_with: vec![RIVER.into()],
+                ..NewMessage::new("@River check config/keys.ts", MessageMode::Steer)
+            },
         )
         .unwrap();
     let request = file_request(&sink, 0).await;
@@ -979,12 +993,9 @@ async fn secrets_need_their_own_confirmation() {
     assert!(files_in(&received, 0).is_empty());
 
     engine
-        .send_message_sharing(
+        .send_message(
             &thread,
-            "@River check config/keys.ts",
-            &[],
-            MessageMode::Steer,
-            &[],
+            NewMessage::new("@River check config/keys.ts", MessageMode::Steer),
         )
         .unwrap();
     let request = file_request(&sink, 1).await;
@@ -1103,7 +1114,10 @@ async fn a_new_project_can_start_by_asking_an_external_agent() {
 
     // Addressing the thread's agent starts its first turn, with River's answer in context.
     engine
-        .send_message_sharing(&thread, "@agent set it up", &[], MessageMode::Steer, &[])
+        .send_message(
+            &thread,
+            NewMessage::new("@agent set it up", MessageMode::Steer),
+        )
         .unwrap();
     wait_for_requests(&model, 1).await;
     let history = user_text(&model.0.lock().unwrap()[0]);

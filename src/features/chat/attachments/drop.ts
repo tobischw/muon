@@ -23,17 +23,21 @@ export function referencedPath(spec: PanelSpec | null): string | null {
 
 /**
  * Files dropped outside a chat would otherwise open in the window, replacing the app.
- * Runs last (on window), so chat drop zones have already taken their drops.
+ * Runs last (on window), so chat drop zones have already taken their drops. Returns the disposer.
  */
-export function guardFileDrops(): void {
-  const outsideChat = (e: DragEvent) =>
-    hasFiles(e.dataTransfer) && !(e.target instanceof Element && e.target.closest(`[${FILE_DROP_ATTR}]`));
-  window.addEventListener("dragover", (e) => {
-    if (!outsideChat(e)) return;
+export function guardFileDrops(target: Window = window): () => void {
+  const onDragOver = (e: DragEvent) => {
+    if (!hasFiles(e.dataTransfer) || (e.target instanceof Element && e.target.closest(`[${FILE_DROP_ATTR}]`))) return;
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
-  });
-  window.addEventListener("drop", (e) => {
+  };
+  const onDrop = (e: DragEvent) => {
     if (hasFiles(e.dataTransfer)) e.preventDefault();
-  });
+  };
+  target.addEventListener("dragover", onDragOver);
+  target.addEventListener("drop", onDrop);
+  return () => {
+    target.removeEventListener("dragover", onDragOver);
+    target.removeEventListener("drop", onDrop);
+  };
 }

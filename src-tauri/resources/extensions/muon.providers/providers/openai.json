@@ -8,6 +8,14 @@
     { "name": "Requests", "headers": "x-ratelimit-{field}-requests" },
     { "name": "Tokens", "headers": "x-ratelimit-{field}-tokens" }
   ],
+  "serverTools": {
+    "webSearch": {
+      "tool": { "type": "web_search" },
+      "allowedDomains": "/filters/allowed_domains",
+      "blockedDomains": "/filters/blocked_domains",
+      "request": { "include": ["web_search_call.action.sources"] }
+    }
+  },
   "preferred": ["gpt-*-astra", "gpt-*-sol", "gpt-*-terra", "gpt-*-luna"],
   "tiers": {
     "frontier": ["gpt-*-astra"],

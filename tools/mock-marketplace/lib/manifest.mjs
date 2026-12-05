@@ -91,6 +91,11 @@ function semanticProblems(manifest, folder, files) {
   (c.composerActions ?? []).forEach((action, i) => {
     if (!commandIds.has(action.command)) problems.push(`contributes.composerActions[${i}].command: no command "${action.command}"`);
   });
+  (c.taskListActions ?? []).forEach((action, i) => {
+    const command = (c.commands ?? []).find((cmd) => cmd.id === action.command);
+    if (!command) problems.push(`contributes.taskListActions[${i}].command: no command "${action.command}"`);
+    else if (!command.panel && !command.code) problems.push(`contributes.taskListActions[${i}].command: task list actions run panel or code commands`);
+  });
   for (const [event, groups] of Object.entries(c.hooks ?? {})) {
     groups.forEach((group, i) => {
       if (group.matcher === undefined) return;
@@ -141,6 +146,7 @@ export function computePermissions(manifest, readFile) {
     ids.add(`provider:${provider.id}`);
   }
   for (const agent of c.externalAgents ?? []) ids.add(`externalAgent:${agent.id}`);
+  for (const tool of c.providerTools ?? []) ids.add(`providerTool:${typeof tool === "string" ? tool : tool.name}`);
   const implied = {
     skills: c.skills,
     instructions: c.instructions,

@@ -6,8 +6,8 @@ import type { FileTarget } from "@/features/workspace/panels";
 
 export type { FileTarget };
 
-/** What ⌘K shows: commands, or one of the quick theme pickers. */
-export type PalettePage = "commands" | PickerKind;
+/** What ⌘K shows: commands, thread search, or one of the quick theme pickers. */
+export type PalettePage = "commands" | "threads" | PickerKind;
 
 interface UiStore {
   paletteOpen: boolean;

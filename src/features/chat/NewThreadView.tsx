@@ -13,6 +13,10 @@ import { Composer } from "./Composer";
 import { useDrafts } from "./drafts-store";
 import type { SendAction } from "./send-mode";
 import { TargetToggle } from "./TargetToggle";
+import { scheduleThread } from "@/features/schedule/actions";
+import { emptyDraft } from "@/features/schedule/picker";
+import { ScheduleButton } from "@/features/schedule/ScheduleButton";
+import { ScheduleDialog } from "@/features/schedule/ScheduleDialog";
 
 interface NewThreadViewProps {
   projectId: ProjectId;
@@ -35,6 +39,7 @@ export function NewThreadView({ projectId, newProject, onNewProjectChange, onCre
   const draft = useDrafts((s) => s.drafts[attachKey] ?? "");
   const setDraft = useDrafts((s) => s.setDraft);
   const externalAgents = useMentionableAgents(projectId);
+  const [scheduling, setScheduling] = useState(false);
   if (!options) return null;
 
   const start = async (prompt: string, _action: SendAction, attachments: AttachmentUpload[], shareWith: string[], focusFile: string | null) => {
@@ -67,6 +72,22 @@ export function NewThreadView({ projectId, newProject, onNewProjectChange, onCre
           attachKey={attachKey}
           placeholder="Describe a task"
           mentions={newThreadMentions(externalAgents)}
+          onSchedule={() => setScheduling(true)}
+          accessory={<ScheduleButton onClick={() => setScheduling(true)} />}
+        />
+      )}
+      {scheduling && (
+        <ScheduleDialog
+          projectId={projectId}
+          initial={emptyDraft(draft)}
+          heading="Schedule a thread"
+          submitLabel="Schedule"
+          onSubmit={async (picked) => {
+            const threadId = await scheduleThread(projectId, picked, options);
+            setDraft(attachKey, "");
+            onCreated(threadId);
+          }}
+          onClose={() => setScheduling(false)}
         />
       )}
     </main>

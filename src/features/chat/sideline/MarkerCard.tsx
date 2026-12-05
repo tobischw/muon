@@ -1,5 +1,5 @@
 import { useNow } from "@/hooks/use-now";
-import { formatRelative } from "@/features/artifacts/format";
+import { formatRelative } from "@/lib/format";
 import { formatDuration } from "@/features/agents/format";
 import { LazyImage } from "../items/media/LazyImage";
 import { useTranscriptAgentId } from "../transcript-agent";

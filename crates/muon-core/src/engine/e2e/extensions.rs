@@ -11,6 +11,7 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use super::{bundled_extensions, is_idle, reply, use_model};
+use crate::engine::NewThread;
 use crate::engine::{Engine, EventSink};
 use crate::extensions::install::{self, Expected};
 use crate::protocol::{
@@ -213,7 +214,11 @@ async fn installed_extensions_reach_new_threads() {
         mode: PermissionMode::FullAuto,
     };
     let thread = engine
-        .create_thread(&project.id, "Review the form", options.clone())
+        .create_thread(NewThread::new(
+            &project.id,
+            "Review the form",
+            options.clone(),
+        ))
         .await
         .unwrap();
     sink.wait_idle(&thread).await;
@@ -254,7 +259,7 @@ async fn installed_extensions_reach_new_threads() {
     assert_eq!(kit.status, ExtensionStatus::Disabled);
     assert!(kit.enabled_globally);
     let second = engine
-        .create_thread(&project.id, "Review again", options)
+        .create_thread(NewThread::new(&project.id, "Review again", options))
         .await
         .unwrap();
     sink.wait_idle(&second).await;
