@@ -17,7 +17,7 @@ interface ModelProfileMenuProps {
 /** Picks a model profile. One that needs a key can't be picked; it opens Settings → Providers instead. */
 export function ModelProfileMenu({ options, value, onChange, align = "end", children }: ModelProfileMenuProps) {
   return (
-    <DropdownMenu.Root>
+    <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger asChild>{children}</DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content

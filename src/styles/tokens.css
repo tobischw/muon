@@ -48,6 +48,8 @@
   /* Motion: quick and quiet. Hover/press feedback, entrances, and how far things rise. */
   --motion-fast: 120ms;
   --motion-base: 160ms;
+  /* Menus, popovers and tooltips: they answer a click, so they arrive almost at once. */
+  --motion-pop: 90ms;
   --motion-rise: 3px;
   --motion-ease: cubic-bezier(0.215, 0.61, 0.355, 1);
   /* Transcript arrivals: a bit slower, so a new item reads as arriving rather than blinking in.
