@@ -38,7 +38,15 @@ const NODE_TYPES: &[&str] = &[
 ];
 const CONTAINERS: &[&str] = &["row", "column", "card"];
 
-/// A valid `show_widget` call.
+/// A valid `show_widget` call: show (or update) a widget, or remove one.
+#[derive(Debug)]
+pub(crate) enum Call {
+    Show(ShowInput),
+    /// The id of the widget to remove.
+    Remove(String),
+}
+
+/// A widget to show.
 #[derive(Debug)]
 pub(crate) struct ShowInput {
     pub id: Option<String>,
@@ -55,18 +63,39 @@ struct RawInput {
     title: Option<String>,
     pin: Option<bool>,
     wait: Option<bool>,
-    body: Vec<Value>,
+    remove: Option<bool>,
+    body: Option<Vec<Value>>,
 }
 
-pub(crate) fn parse(input: Value) -> Result<ShowInput, String> {
+pub(crate) fn parse(input: Value) -> Result<Call, String> {
     let raw: RawInput = serde_json::from_value(input).map_err(|e| format!("Invalid input: {e}"))?;
     if let Some(id) = &raw.id {
         check_widget_id(id)?;
     }
-    if raw.body.is_empty() {
+    if raw.remove == Some(true) {
+        return removal(raw).map(Call::Remove);
+    }
+    show(raw).map(Call::Show)
+}
+
+fn removal(raw: RawInput) -> Result<String, String> {
+    let Some(id) = raw.id else {
+        return Err("Pass the `id` of the widget to remove.".into());
+    };
+    if raw.body.is_some() || raw.title.is_some() || raw.pin.is_some() || raw.wait.is_some() {
+        return Err("To remove a widget, pass only `id` and `remove: true`.".into());
+    }
+    Ok(id)
+}
+
+fn show(raw: RawInput) -> Result<ShowInput, String> {
+    let Some(body) = raw.body else {
+        return Err("`body` is missing. Pass the nodes to show, or `id` with `remove: true` to remove a widget.".into());
+    };
+    if body.is_empty() {
         return Err("`body` is empty. Add at least one node.".into());
     }
-    let bytes = serde_json::to_string(&raw.body).map_or(0, |s| s.len());
+    let bytes = serde_json::to_string(&body).map_or(0, |s| s.len());
     if bytes > MAX_BYTES {
         return Err(format!(
             "The widget is {:.1} KB; the limit is {} KB. Shorten tables, lists and code, or split it into several widgets.",
@@ -75,7 +104,7 @@ pub(crate) fn parse(input: Value) -> Result<ShowInput, String> {
         ));
     }
     let mut count = 0;
-    let body = parse_nodes(&raw.body, "body", 1, &mut count)?;
+    let body = parse_nodes(&body, "body", 1, &mut count)?;
     let input = ShowInput {
         id: raw.id,
         title: raw
@@ -516,8 +545,15 @@ mod tests {
         json!({"type": "button", "label": "Apply", "action": {"kind": "submit"}})
     }
 
+    fn shown(input: Value) -> Result<ShowInput, String> {
+        match parse(input)? {
+            Call::Show(input) => Ok(input),
+            Call::Remove(id) => panic!("parsed as removing {id}"),
+        }
+    }
+
     fn with_body(body: Value) -> Result<ShowInput, String> {
-        parse(json!({ "body": body }))
+        shown(json!({ "body": body }))
     }
 
     fn error(input: Value) -> String {
@@ -530,7 +566,7 @@ mod tests {
 
     #[test]
     fn a_rich_widget_passes() {
-        let input = parse(json!({
+        let input = shown(json!({
             "id": "settings",
             "title": "Particles",
             "pin": true,
@@ -739,6 +775,18 @@ mod tests {
             json!([{"type": "button", "label": "Go", "action": {"kind": "open_file", "path": "/etc/hosts"}}]),
         );
         assert!(e.contains("isn't allowed"), "{e}");
+    }
+
+    #[test]
+    fn removing_takes_an_id_only() {
+        let call = parse(json!({"id": "launch", "remove": true})).unwrap();
+        assert!(matches!(call, Call::Remove(id) if id == "launch"));
+        assert!(error(json!({"remove": true})).contains("Pass the `id`"));
+        let e = error(json!({"id": "launch", "remove": true, "pin": false}));
+        assert!(e.contains("pass only `id`"), "{e}");
+        // `remove: false` is an ordinary show.
+        assert!(shown(json!({"remove": false, "body": [{"type": "divider"}]})).is_ok());
+        assert!(error(json!({"id": "launch"})).contains("`body` is missing"));
     }
 
     #[test]

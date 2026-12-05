@@ -1,8 +1,11 @@
-import { ChevronRight, Pin } from "lucide-react";
+import { ChevronRight, Pin, X } from "lucide-react";
 import { useState } from "react";
+import { toast } from "sonner";
+import { api } from "@/lib/api";
+import type { AgentId } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
 import type { AgentState } from "@/store/agents";
-import { isPinnedWidget } from "./item";
+import { canDismiss, isPinnedWidget } from "./item";
 import { WidgetView } from "./WidgetView";
 
 /**
@@ -32,11 +35,32 @@ export function PinnedWidgets({ agent }: { agent: AgentState }) {
       </button>
       <div hidden={!open} className="flex items-start gap-2 overflow-x-auto px-4 pb-2.5">
         {items.map((item) => (
-          <div key={item.key} className="max-h-72 w-80 shrink-0 overflow-y-auto">
-            <WidgetView agentId={agent.info.id} item={item} compact />
+          <div key={item.key} className="group relative w-80 shrink-0">
+            <div className="max-h-72 overflow-y-auto">
+              <WidgetView agentId={agent.info.id} item={item} compact />
+            </div>
+            {canDismiss(item) && <DismissButton agentId={agent.info.id} widgetId={item.widget.id} />}
           </div>
         ))}
       </div>
     </section>
+  );
+}
+
+/** Shown on hover or focus, over the widget's top-right corner. */
+function DismissButton({ agentId, widgetId }: { agentId: AgentId; widgetId: string }) {
+  const dismiss = () => {
+    api.dismissWidget(agentId, widgetId).catch((err: unknown) => toast.error("Couldn't dismiss", { description: String(err) }));
+  };
+  return (
+    <button
+      type="button"
+      aria-label="Dismiss"
+      title="Dismiss"
+      onClick={dismiss}
+      className="absolute top-1.5 right-1.5 grid size-5 place-items-center rounded-md bg-background text-muted-foreground opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100"
+    >
+      <X className="size-3.5" />
+    </button>
   );
 }

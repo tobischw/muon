@@ -48,6 +48,7 @@ const AGENT_EVENT_TAGS: Record<AgentEvent["type"], true> = {
   widgetShown: true,
   widgetSubmitted: true,
   widgetCommandRan: true,
+  widgetDismissed: true,
   messageQueued: true,
   messageDelivered: true,
   messageCancelled: true,

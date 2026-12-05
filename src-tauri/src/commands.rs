@@ -65,6 +65,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         submit_widget,
         edit_tasks,
         run_widget_command,
+        dismiss_widget,
         list_changes,
         file_versions,
         turn_changes,
@@ -519,6 +520,14 @@ fn submit_widget(
 ) -> Result<()> {
     engine
         .submit_widget(&agent_id, &widget_id, values)
+        .map_err(ui_error)
+}
+
+/// The user dismissed a pinned widget; its agent hears about it at its next step.
+#[tauri::command]
+fn dismiss_widget(engine: State<Engine>, agent_id: String, widget_id: String) -> Result<()> {
+    engine
+        .dismiss_widget(&agent_id, &widget_id)
         .map_err(ui_error)
 }
 

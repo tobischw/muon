@@ -182,6 +182,7 @@ fn agent_event_tag(event: &AgentEvent) -> &'static str {
         AgentEvent::WidgetShown { .. } => "widgetShown",
         AgentEvent::WidgetSubmitted { .. } => "widgetSubmitted",
         AgentEvent::WidgetCommandRan { .. } => "widgetCommandRan",
+        AgentEvent::WidgetDismissed { .. } => "widgetDismissed",
         AgentEvent::MessageQueued { .. } => "messageQueued",
         AgentEvent::MessageDelivered { .. } => "messageDelivered",
         AgentEvent::MessageCancelled { .. } => "messageCancelled",
@@ -353,6 +354,9 @@ fn agent_event_samples() -> Vec<AgentEvent> {
             command: "pnpm test".into(),
             ok: true,
             summary: "exit 0".into(),
+        },
+        AgentEvent::WidgetDismissed {
+            widget_id: "w-1".into(),
         },
         AgentEvent::MessageQueued {
             message_id: "msg-1".into(),

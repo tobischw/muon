@@ -37,6 +37,7 @@ mod provider_limits;
 mod schedule;
 mod smart_models;
 mod web_search;
+mod widget_pins;
 mod workspaces;
 
 /// The extensions the app ships, the built-in providers among them.

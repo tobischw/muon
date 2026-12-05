@@ -228,6 +228,10 @@ export const agentEvents = [
     "summary": "exit 0"
   },
   {
+    "type": "widgetDismissed",
+    "widgetId": "w-1"
+  },
+  {
     "type": "messageQueued",
     "messageId": "msg-1",
     "text": "Also update the docs",

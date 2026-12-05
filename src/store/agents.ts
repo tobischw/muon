@@ -394,6 +394,11 @@ function reduceAgent(agent: AgentState, { event, seq, at }: Envelope): AgentStat
           ? { ...item, runs: { ...item.runs, [event.command]: { ok: event.ok, summary: event.summary } } }
           : null,
       );
+    case "widgetDismissed": {
+      // Gone from the pinned bar and the transcript alike; its `show_widget` call stays hidden.
+      const transcript = agent.transcript.filter((item) => !(item.kind === "widget" && item.widget.id === event.widgetId));
+      return transcript.length === agent.transcript.length ? agent : { ...agent, transcript };
+    }
     case "messageQueued":
       return {
         ...agent,

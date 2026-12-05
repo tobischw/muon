@@ -65,6 +65,8 @@ export type AgentEvent =
   | { type: "widgetSubmitted"; widgetId: string; values: Record<string, JsonValue> }
   /** A widget button's `run` command finished. */
   | { type: "widgetCommandRan"; widgetId: string; command: string; ok: boolean; summary: string }
+  /** A widget is gone: the user dismissed it from the pinned bar, or its agent removed it. */
+  | { type: "widgetDismissed"; widgetId: string }
   /**
    * The user sent a message while the agent was working. `steer`: delivered at its next
    * step; `queue`: delivered as a new turn once the current one ends.

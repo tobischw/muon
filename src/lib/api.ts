@@ -155,6 +155,8 @@ export const api = {
   /** Runs a widget button's `run` command (permission rules apply); emits `widgetCommandRan`. */
   runWidgetCommand: (agentId: AgentId, widgetId: string, command: string) =>
     invoke<void>("run_widget_command", { agentId, widgetId, command }),
+  /** Dismisses a pinned widget (emits `widgetDismissed`); its agent hears about it at its next step. */
+  dismissWidget: (agentId: AgentId, widgetId: string) => invoke<void>("dismiss_widget", { agentId, widgetId }),
   /** Edits an agent's task list (emits `tasksChanged`); the agent hears about it at its next step. */
   editTasks: (agentId: AgentId, ops: TaskOp[]) => invoke<void>("edit_tasks", { agentId, ops }),
   configureAgent: (agentId: AgentId, options: AgentOptions) =>

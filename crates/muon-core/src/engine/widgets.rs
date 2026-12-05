@@ -7,6 +7,10 @@
 //! while nobody waits reaches its agent as a note at its next step. A button's
 //! `run` command runs only if it really is one of that widget's buttons, and
 //! only when the permission policy allows it without asking.
+//!
+//! Widgets go away with `WidgetDismissed`: the agent removes its own
+//! (`remove: true`), or the user dismisses a pinned one, which its agent hears
+//! about at its next step so it doesn't pin it again.
 
 mod schema;
 mod validate;
@@ -19,6 +23,7 @@ use serde_json::{Map, Value};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) use self::schema::{TOOL_NAME, definition};
+use self::validate::Call;
 use super::agent::Agent;
 use super::emitter::Emitter;
 use super::runner::{PendingCall, finish_call};
@@ -107,6 +112,11 @@ fn from_history(emitter: &Emitter) -> HashMap<(AgentId, String), Shown> {
                     },
                 );
             }
+            AgentEvent::WidgetDismissed { widget_id } => {
+                if let Some(root) = roots.get(&envelope.agent_id) {
+                    shown.remove(&(root.clone(), widget_id));
+                }
+            }
             _ => {}
         }
     }
@@ -123,7 +133,8 @@ pub(crate) async fn run(
         return ToolOutput::error("Widgets aren't available while building project context.");
     }
     let input = match validate::parse(call.input.clone()) {
-        Ok(input) => input,
+        Ok(Call::Show(input)) => input,
+        Ok(Call::Remove(id)) => return remove(inner, agent, call, &id),
         Err(message) => return ToolOutput::error(message),
     };
     let root = agent.info.root_id.clone();
@@ -249,6 +260,57 @@ pub(crate) async fn run(
     output
 }
 
+/// The agent removes a widget it showed: gone from the pinned bar and the transcript.
+fn remove(inner: &Inner, agent: &Agent, call: &PendingCall, id: &str) -> ToolOutput {
+    let root = &agent.info.root_id;
+    let removed = inner.widgets.with(&inner.emitter, |shown| {
+        let entry = owned_widget(shown, root, &agent.info.id, id)?;
+        let name = validate::display_name(entry.widget.title.as_deref(), &entry.widget.body)
+            .unwrap_or_else(|| id.to_owned());
+        take_unless_waiting(shown, root, id)?;
+        anyhow::Ok(name)
+    });
+    let name = match removed {
+        Ok(name) => name,
+        Err(e) => return ToolOutput::error(format!("{e}.")),
+    };
+    let tool_call = ToolCall {
+        id: call.id.clone(),
+        name: TOOL_NAME.into(),
+        title: format!("Remove widget: {name}"),
+        detail: None,
+        child_agent_id: None,
+    };
+    agent.emit(&inner.emitter, AgentEvent::ToolStarted { call: tool_call });
+    let event = AgentEvent::WidgetDismissed {
+        widget_id: id.to_owned(),
+    };
+    agent.emit(&inner.emitter, event);
+    let output = ToolOutput::ok(format!("Removed widget {id}."), "removed");
+    finish_call(inner, agent, &call.id, &output);
+    output
+}
+
+/// Forget a widget, unless its agent is blocked waiting for the user to submit it.
+fn take_unless_waiting(
+    shown: &mut HashMap<(AgentId, String), Shown>,
+    root: &str,
+    id: &str,
+) -> Result<Shown> {
+    let key = (root.to_owned(), id.to_owned());
+    if shown.get(&key).is_some_and(|entry| entry.request.is_some()) {
+        bail!("Widget {id} is waiting for the user to submit it");
+    }
+    shown
+        .remove(&key)
+        .ok_or_else(|| anyhow!("There's no widget {id} in this thread"))
+}
+
+/// How a note to the agent names a widget: its title and id, or just the id.
+fn note_name(title: Option<&str>, id: &str) -> String {
+    title.map_or_else(|| id.to_owned(), |t| format!("\"{t}\" ({id})"))
+}
+
 fn pretty(values: &Values) -> String {
     serde_json::to_string_pretty(values).unwrap_or_else(|_| "{}".into())
 }
@@ -282,18 +344,40 @@ impl Engine {
         {
             return Ok(());
         }
-        let name = title.map_or_else(
-            || widget_id.to_owned(),
-            |t| format!("\"{t}\" ({widget_id})"),
-        );
         let note = format!(
-            "[Muon] The user submitted the widget {name}:\n{}",
+            "[Muon] The user submitted the widget {}:\n{}",
+            note_name(title.as_deref(), widget_id),
             pretty(&values)
         );
         inner.leave_note(&agent_id.to_owned(), note);
         let event = AgentEvent::WidgetSubmitted {
             widget_id: widget_id.to_owned(),
             values,
+        };
+        inner.emitter.emit(&root, &agent_id.to_owned(), event);
+        Ok(())
+    }
+
+    /// The user dismissed a pinned widget. It goes away for good (`WidgetDismissed`),
+    /// and its agent hears about it at its next step so it doesn't pin it again.
+    /// Not while its agent waits for it to be submitted: that would leave it blocked.
+    pub fn dismiss_widget(&self, agent_id: &str, widget_id: &str) -> Result<()> {
+        let inner = &self.inner;
+        let root = thread_of(inner, agent_id)?;
+        let widget = inner.widgets.with(&inner.emitter, |shown| {
+            let entry = owned_widget(shown, &root, agent_id, widget_id)?;
+            if !entry.widget.pinned {
+                bail!("Only pinned widgets can be dismissed");
+            }
+            take_unless_waiting(shown, &root, widget_id).map(|entry| entry.widget)
+        })?;
+        let note = format!(
+            "[Muon] The user dismissed the pinned widget {}. Don't show it again unless they ask.",
+            note_name(widget.title.as_deref(), widget_id)
+        );
+        inner.leave_note(&agent_id.to_owned(), note);
+        let event = AgentEvent::WidgetDismissed {
+            widget_id: widget_id.to_owned(),
         };
         inner.emitter.emit(&root, &agent_id.to_owned(), event);
         Ok(())

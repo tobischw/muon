@@ -13,6 +13,7 @@ const DESCRIPTION: &str = r#"Show interactive UI in the thread, built from the n
 - To collect settings: slider/toggle/choice/select/text_input plus a submit button, with wait: true. You get the values back as JSON keyed by input id.
 - Summaries and long work: stat, badge, table, progress. Re-send the same id to update a widget in place.
 - Visual results: image or preview.
+- Once a widget is stale (a launch bar for a stopped server, progress for finished work, an answered form), remove it with {"id":"...","remove":true}, or re-send it with pin: false to unpin it and leave it in the transcript.
 Never restate a widget as prose, and never ask in prose for what a widget can collect.
 
 Nodes (`type`; ? = optional):
@@ -190,11 +191,11 @@ fn input_schema() -> Value {
         "properties": {
             "id": {"type": "string", "description": "Reuse a widget's id to update it in place"},
             "title": string,
-            "pin": {"type": "boolean", "description": "Keep it in the thread's pinned bar"},
+            "pin": {"type": "boolean", "description": "Keep it in the thread's pinned bar; false on an update unpins it"},
             "wait": {"type": "boolean", "description": "Wait until the user submits; returns the values"},
-            "body": {"type": "array", "items": {"$ref": "#/$defs/node"}}
+            "remove": {"type": "boolean", "description": "Remove the widget with this id; pass only id"},
+            "body": {"type": "array", "items": {"$ref": "#/$defs/node"}, "description": "Required unless removing"}
         },
-        "required": ["body"],
         "additionalProperties": false,
         "$defs": {
             "size": {"enum": ["sm", "md", "lg"]},

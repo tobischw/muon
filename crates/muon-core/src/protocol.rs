@@ -158,6 +158,11 @@ pub enum AgentEvent {
         ok: bool,
         summary: String,
     },
+    /// A widget is gone: the user dismissed it from the pinned bar, or its
+    /// agent removed it. It shows nowhere any more.
+    WidgetDismissed {
+        widget_id: String,
+    },
     /// The user sent a message while the agent was working. `steer`: delivered at
     /// its next step; `queue`: delivered as a new turn once the current one ends.
     MessageQueued {
