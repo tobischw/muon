@@ -86,7 +86,12 @@ delete it on GitHub before anyone checks.
 `.github/workflows/ci.yml` runs the type check, tests, builds and clippy on every push to `main` and
 every pull request.
 
-The workflow needs these repository secrets:
+The release job runs in the protected `release` environment: only `v*` tags reach it, and GitHub
+waits for a maintainer to approve the run (the run's page → **Review deployments** → Approve) before
+the job starts and can read the key. A ruleset (**Release tags**) lets only admins create, move or
+delete `v*` tags.
+
+The workflow needs these secrets in the `release` environment (not repository secrets):
 
 - `TAURI_SIGNING_PRIVATE_KEY`: the contents of `~/.tauri/muon.key`.
 - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: the key's password. Leave it empty if the key has none.
