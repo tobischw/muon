@@ -32,5 +32,7 @@ export default defineConfig({
     environment: "node",
     // tools/ has its own node:test suites (`pnpm test:marketplace`).
     exclude: [...configDefaults.exclude, "tools/**"],
+    // Stylesheets load empty in tests; the dock theme is read as text by Workspace.test.tsx.
+    css: { include: [/dock-theme\.css/] },
   },
 });

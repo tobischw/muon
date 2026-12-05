@@ -9,6 +9,9 @@ import { readSidebar, showView, sidebarGroup } from "./sidebar/sidebar-group";
 import { barItems, defaultViews } from "./sidebar/views";
 import { Workspace } from "./Workspace";
 
+// The stylesheet as written: jsdom applies no CSS, so what it hides is checked in its text.
+const dockTheme = Object.values(import.meta.glob<string>("./dock-theme.css", { eager: true, query: "?raw", import: "default" }))[0];
+
 // Panel contents are irrelevant here and would reach for Tauri.
 vi.mock("./panels/registry", () => ({
   PANEL_COMPONENTS: new Proxy({}, { get: () => () => null }),
@@ -74,5 +77,17 @@ describe("Workspace", () => {
     showView(api, diff);
     expect(panel.group).toBe(sidebarGroup(api));
     expect(readSidebar(api).front).toBe(panelKey(diff));
+  });
+
+  it("keeps the panels menu on the sidebar's header", async () => {
+    const { container } = render(<Workspace tab={{ id: "project:p4", kind: "project", projectId: "p4" }} shown />);
+    await waitFor(() => expect(mountedDocks().has("project:p4")).toBe(true));
+    const api = mountedDocks().get("project:p4")!;
+    const sidebar = sidebarGroup(api)!;
+    await waitFor(() => expect(sidebar.element.querySelector('[aria-label="Show panel"]')).not.toBeNull());
+    expect(container.querySelectorAll('[aria-label="Show panel"]')).toHaveLength(api.groups.length);
+    // The sidebar's quieter strip must not hide the header's buttons.
+    expect(dockTheme).toContain(".muon-sidebar");
+    expect(dockTheme).not.toMatch(/muon-sidebar[^{]*actions-container/);
   });
 });

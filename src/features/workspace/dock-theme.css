@@ -71,10 +71,9 @@
 }
 
 /* The activity bar's sidebar group: the bar lists its views, so the strip keeps only the front
-   view's tab, as a plain title that still drags the view out, and drops the group's buttons. */
-.muon-dock .muon-sidebar .dv-tab:not(.dv-active-tab),
-.muon-dock .muon-sidebar .dv-left-actions-container,
-.muon-dock .muon-sidebar .dv-right-actions-container {
+   view's tab, as a plain title that still drags the view out. The group's buttons stay, like
+   every group's: the panels menu, and New thread in front of a thread. */
+.muon-dock .muon-sidebar .dv-tab:not(.dv-active-tab) {
   display: none;
 }
 .muon-dock .muon-sidebar .dv-tab.dv-active-tab {
