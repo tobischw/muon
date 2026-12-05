@@ -58,6 +58,15 @@
     "resources": {
       "resources/extensions/": "extensions/",
       "extension-sdk/": "extension-sdk/"
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/OWNER/muon/releases/latest/download/latest.json"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEEwQjBEMEQ5QUM2OTI5QzgKUldUSUtXbXMyZEN3b0htdUlLS1F1YjQ2cTFSRjdkL3YweDVlN1lIblJYdDlCamtsV0VVUTFmYmgK"
     }
   }
 }

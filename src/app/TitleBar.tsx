@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { StatusItems } from "@/features/extensions/host";
 import { openExtensions } from "@/features/extensions/view";
 import { openPreferences } from "@/features/preferences";
+import { UpdateButton } from "@/features/updates/UpdateButton";
 import { TopTabs } from "@/features/workspace/TopTabs";
 import { useUi } from "@/store/ui";
 
@@ -17,6 +18,7 @@ export function TitleBar() {
       <TopTabs />
       <div data-tauri-drag-region className="h-full min-w-6 flex-1" />
       <StatusItems />
+      <UpdateButton />
       <button
         type="button"
         onClick={() => setPaletteOpen(true)}

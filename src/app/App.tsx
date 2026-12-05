@@ -8,6 +8,7 @@ import { followProcessOutput } from "@/features/processes/output-store";
 import { followExternalAgents } from "@/features/external/store";
 import { followModelChanges } from "@/features/providers";
 import { followRunners } from "@/features/runners/store";
+import { followUpdates } from "@/features/updates/store";
 import { DeleteArtifactDialog } from "@/features/artifacts/DeleteArtifactDialog";
 import { DiscardFileDialog } from "@/features/file-chat/DiscardFileDialog";
 import { ExtensionDialogs, ExtensionsPage, useExtensionsRuntime } from "@/features/extensions";
@@ -40,6 +41,7 @@ export function App() {
     let cancelled = false;
     const stopClosingDeleted = followDeletedAgents();
     const stopClosingExtensionPanels = followTurnedOffExtensions();
+    const stopCheckingForUpdates = followUpdates();
     Promise.all([
       useWorkspace.getState().load(),
       startSync(notifyOnEvent),
@@ -65,6 +67,7 @@ export function App() {
       stop?.();
       stopClosingDeleted();
       stopClosingExtensionPanels();
+      stopCheckingForUpdates();
     };
   }, []);
 

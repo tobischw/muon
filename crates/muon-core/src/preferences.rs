@@ -591,6 +591,15 @@ fn declarations() -> Vec<Spec> {
             default: json!(true),
             applies_to: Ui,
         },
+        Spec {
+            key: "updates.checkAutomatically",
+            category: "Updates",
+            title: "Check for updates automatically",
+            description: "Look for a new version at launch and every few hours, and download it in the background. It installs only when you restart.",
+            kind: SettingKind::Boolean,
+            default: json!(true),
+            applies_to: Ui,
+        },
     ]
 }
 
