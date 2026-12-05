@@ -136,7 +136,7 @@ describe("protocol fixtures from Rust", () => {
     ["ExternalAgentSummary", summaries.externalAgentSummary, {
       id: true, name: true, icon: true, color: true, description: true, source: true, url: true,
       share: true, extensionId: true, auth: true, takesToken: true, files: true, agentInitiated: true,
-      enabled: true, file: true,
+      enabled: true, file: true, credential: true, card: true,
     } satisfies AllKeys<ExternalAgentSummary>],
     ["ProcessInfo", summaries.processInfo, {
       id: true, agentId: true, threadId: true, callId: true, command: true, cwd: true, background: true,

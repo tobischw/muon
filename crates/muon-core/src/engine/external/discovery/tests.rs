@@ -76,7 +76,10 @@ impl Server {
 
     /// Answer `"GET /path"` (or POST) with `route`.
     fn route(&self, key: &str, route: impl Fn(&Request) -> Response + Send + Sync + 'static) {
-        self.routes.lock().unwrap().insert(key.into(), Arc::new(route));
+        self.routes
+            .lock()
+            .unwrap()
+            .insert(key.into(), Arc::new(route));
     }
 
     fn card(&self, path: &str, card: Value) {
@@ -215,7 +218,10 @@ async fn finds_the_card_at_the_well_known_path_of_a_base_url() {
     assert_eq!(info.endpoint.as_ref().unwrap().binding, "JSONRPC");
     assert_eq!(info.interfaces.len(), 2);
     assert_eq!(info.skills[0].examples, ["Review the cart"]);
-    assert!(info.problems.is_empty() && info.notes.is_empty(), "{info:?}");
+    assert!(
+        info.problems.is_empty() && info.notes.is_empty(),
+        "{info:?}"
+    );
     assert_eq!(
         skills_line(&parsed(&record)).as_deref(),
         Some("skills: Review (Reviews code), e.g. \"Review the cart\"")
@@ -238,16 +244,33 @@ async fn reads_a_direct_card_url_and_falls_back_to_the_legacy_path() {
             "defaultInputModes": ["text"], "defaultOutputModes": ["text"], "skills": [] }),
     );
     let found = candidates(&server.url("/rpc")).unwrap();
-    assert_eq!(found.len(), 3, "origin, under the path, then legacy: {found:?}");
+    assert_eq!(
+        found.len(),
+        3,
+        "origin, under the path, then legacy: {found:?}"
+    );
     let record = refresh(&found, &none(), None, None, false).await.unwrap();
     assert_eq!(record.url, server.url(LEGACY_WELL_KNOWN));
     let endpoint = endpoint_for(&parsed(&record), None).unwrap();
-    assert_eq!((endpoint.dialect, endpoint.streaming), (Dialect::V03, false));
+    assert_eq!(
+        (endpoint.dialect, endpoint.streaming),
+        (Dialect::V03, false)
+    );
 
-    let nothing = refresh(&candidates(&server.url("/none/")).unwrap(), &none(), None, None, false)
-        .await
-        .unwrap_err();
-    assert!(nothing.starts_with("couldn't find its agent card: tried "), "{nothing}");
+    let empty = Server::start().await;
+    let nothing = refresh(
+        &candidates(&empty.url("/none/")).unwrap(),
+        &none(),
+        None,
+        None,
+        false,
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        nothing.starts_with("couldn't find its agent card: tried "),
+        "{nothing}"
+    );
     assert!(nothing.contains("(HTTP 404)"));
 }
 
@@ -258,9 +281,12 @@ async fn sends_message_without_streaming_when_the_card_says_so() {
     card["capabilities"]["streaming"] = json!(false);
     card["supportedInterfaces"][1]["tenant"] = json!("acme");
     server.route("POST /a2a", |r| {
-        rpc_response(r, json!({ "task": { "id": "t1", "contextId": "c1",
+        rpc_response(
+            r,
+            json!({ "task": { "id": "t1", "contextId": "c1",
             "status": { "state": "TASK_STATE_COMPLETED" },
-            "artifacts": [{ "artifactId": "a", "parts": [{ "text": "Looks good." }] }] } }))
+            "artifacts": [{ "artifactId": "a", "parts": [{ "text": "Looks good." }] }] } }),
+        )
     });
     let endpoint = endpoint_for(&card::parse(&card).0.unwrap(), None).unwrap();
     let (reply, learned) = ask(&endpoint).await;
@@ -302,7 +328,15 @@ async fn ask(endpoint: &Endpoint) -> (a2a::Reply, Option<Endpoint>) {
         metadata: json!({}),
     };
     let deadline = Instant::now() + std::time::Duration::from_secs(10);
-    a2a::send(endpoint, &[], &message, deadline, &CancellationToken::new(), &mut |_| {}).await
+    a2a::send(
+        endpoint,
+        &[],
+        &message,
+        deadline,
+        &CancellationToken::new(),
+        &mut |_| {},
+    )
+    .await
 }
 
 #[tokio::test]
@@ -317,22 +351,31 @@ async fn reads_the_extended_card_once_it_has_credentials() {
     );
     server.route("POST /a2a", move |r| {
         match (r.body["method"].as_str(), r.headers.get("authorization")) {
-            (Some("GetExtendedAgentCard"), Some(auth)) if auth == "Bearer t" => rpc_response(r, extended.clone()),
+            (Some("GetExtendedAgentCard"), Some(auth)) if auth == "Bearer t" => {
+                rpc_response(r, extended.clone())
+            }
             _ => rpc_error(r, -32007, "Authentication required"),
         }
     });
     let found = [server.url(WELL_KNOWN)];
     let public = refresh(&found, &none(), None, None, false).await.unwrap();
     let info_public = info(&public, None);
-    assert_eq!(info_public.extended_card, ExtendedCardState::NeedsCredentials);
+    assert_eq!(
+        info_public.extended_card,
+        ExtendedCardState::NeedsCredentials
+    );
     assert_eq!(info_public.skills.len(), 1);
 
-    let signed_in = refresh(&found, &bearer("t"), None, Some(public), true).await.unwrap();
+    let signed_in = refresh(&found, &bearer("t"), None, Some(public), true)
+        .await
+        .unwrap();
     let info_signed_in = info(&signed_in, None);
     assert_eq!(info_signed_in.extended_card, ExtendedCardState::Fetched);
     assert_eq!(info_signed_in.skills[1].name, "Deploys");
 
-    let refused = refresh(&found, &bearer("wrong"), None, None, true).await.unwrap();
+    let refused = refresh(&found, &bearer("wrong"), None, None, true)
+        .await
+        .unwrap();
     let info_refused = info(&refused, None);
     assert_eq!(info_refused.extended_card, ExtendedCardState::Failed);
     assert!(info_refused.notes[0].contains("Authentication required"));
@@ -345,17 +388,25 @@ async fn revalidates_with_etags_and_falls_back_to_the_cache_offline() {
     server.route(&format!("GET {WELL_KNOWN}"), move |r| {
         let cache = ("Cache-Control", "max-age=0".to_owned());
         if r.headers.get("if-none-match").map(String::as_str) == Some("\"v1\"") {
-            return Response { status: 304, headers: vec![cache], body: Vec::new() };
+            return Response {
+                status: 304,
+                headers: vec![cache],
+                body: Vec::new(),
+            };
         }
         let mut response = json_response(card.clone());
-        response.headers.extend([("ETag", "\"v1\"".to_owned()), cache]);
+        response
+            .headers
+            .extend([("ETag", "\"v1\"".to_owned()), cache]);
         response
     });
     let found = [server.url(WELL_KNOWN)];
     let first = refresh(&found, &none(), None, None, false).await.unwrap();
     assert_eq!((first.etag.as_deref(), first.max_age), (Some("\"v1\""), 0));
 
-    let second = refresh(&found, &none(), None, Some(first.clone()), false).await.unwrap();
+    let second = refresh(&found, &none(), None, Some(first.clone()), false)
+        .await
+        .unwrap();
     let gets = server.requests(&format!("GET {WELL_KNOWN}"));
     assert_eq!(gets.len(), 2);
     assert_eq!(gets[1].headers["if-none-match"], "\"v1\"");
@@ -363,20 +414,37 @@ async fn revalidates_with_etags_and_falls_back_to_the_cache_offline() {
     assert!(second.fetched_at >= first.fetched_at);
 
     // Fresh for an hour: no request at all.
-    let fresh = CachedCard { max_age: 3600, ..second.clone() };
-    assert_eq!(refresh(&found, &none(), None, Some(fresh.clone()), false).await.unwrap(), fresh);
+    let fresh = CachedCard {
+        max_age: 3600,
+        ..second.clone()
+    };
+    assert_eq!(
+        refresh(&found, &none(), None, Some(fresh.clone()), false)
+            .await
+            .unwrap(),
+        fresh
+    );
     assert_eq!(server.requests(&format!("GET {WELL_KNOWN}")).len(), 2);
 
     // Unreachable: the last copy, marked stale.
     let dead = format!("http://127.0.0.1:{}{WELL_KNOWN}", free_port());
-    let offline = CachedCard { url: dead.clone(), ..second };
-    let stale = refresh(&[dead], &none(), None, Some(offline), false).await.unwrap();
+    let offline = CachedCard {
+        url: dead.clone(),
+        ..second
+    };
+    let stale = refresh(&[dead], &none(), None, Some(offline), false)
+        .await
+        .unwrap();
     assert!(stale.stale.is_some());
     assert_eq!(info(&stale, None).name, "River");
 }
 
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
 }
 
 #[test]
@@ -405,7 +473,9 @@ async fn explains_invalid_cards_field_by_field() {
         headers: vec![("Content-Type", "text/html".into())],
         body: b"<html>".to_vec(),
     });
-    let record = refresh(&[server.url(WELL_KNOWN)], &none(), None, None, false).await.unwrap();
+    let record = refresh(&[server.url(WELL_KNOWN)], &none(), None, None, false)
+        .await
+        .unwrap();
     let info = info(&record, None);
     assert_eq!(
         info.notes[0],
@@ -415,7 +485,9 @@ async fn explains_invalid_cards_field_by_field() {
     assert!(paths.contains(&"supportedInterfaces[0].url"));
     assert!(paths.contains(&"skills") && paths.contains(&"capabilities"));
 
-    let html = refresh(&[server.url("/html.json")], &none(), None, None, false).await.unwrap_err();
+    let html = refresh(&[server.url("/html.json")], &none(), None, None, false)
+        .await
+        .unwrap_err();
     assert!(html.ends_with("(it isn't JSON)"), "{html}");
 }
 
@@ -431,21 +503,40 @@ async fn checks_signatures_against_the_key_set_it_names() {
     let mut tampered = signed.clone();
     tampered["name"] = json!("Rivers");
     server.card("/tampered.json", tampered);
-    server.card("/lost-key.json", key.sign(&card, "k1", &server.url("/missing.json")));
+    server.card(
+        "/lost-key.json",
+        key.sign(&card, "k1", &server.url("/missing.json")),
+    );
     server.card("/unsigned.json", card);
 
     let state = |path: &'static str| {
         let url = server.url(path);
-        async move { refresh(&[url], &none(), None, None, false).await.unwrap().signature }
+        async move {
+            refresh(&[url], &none(), None, None, false)
+                .await
+                .unwrap()
+                .signature
+        }
     };
     let verified = state("/signed.json").await;
     assert_eq!(verified.state, SignatureState::Verified);
-    assert!(verified.detail.unwrap().starts_with("Signed with k1 from 127.0.0.1:"));
+    assert!(
+        verified
+            .detail
+            .unwrap()
+            .starts_with("Signed with k1 from 127.0.0.1:")
+    );
     assert_eq!(state("/tampered.json").await.state, SignatureState::Invalid);
     let lost = state("/lost-key.json").await;
     assert_eq!(lost.state, SignatureState::Unverified);
-    assert_eq!(lost.detail.as_deref(), Some("its key couldn't be fetched: HTTP 404"));
-    assert_eq!(state("/unsigned.json").await.state, SignatureState::Unsigned);
+    assert_eq!(
+        lost.detail.as_deref(),
+        Some("its key couldn't be fetched: HTTP 404")
+    );
+    assert_eq!(
+        state("/unsigned.json").await.state,
+        SignatureState::Unsigned
+    );
 }
 
 #[tokio::test]
@@ -461,9 +552,17 @@ async fn keeps_the_icon_as_a_small_data_url() {
     });
     let found = [server.url(WELL_KNOWN)];
     let record = refresh(&found, &none(), None, None, false).await.unwrap();
-    assert!(record.icon.as_deref().unwrap().starts_with("data:image/png;base64,"));
+    assert!(
+        record
+            .icon
+            .as_deref()
+            .unwrap()
+            .starts_with("data:image/png;base64,")
+    );
     // Read once: a refresh of the same card doesn't fetch it again.
-    refresh(&found, &none(), None, Some(record), true).await.unwrap();
+    refresh(&found, &none(), None, Some(record), true)
+        .await
+        .unwrap();
     assert_eq!(server.requests("GET /icon.png").len(), 1);
 
     card["iconUrl"] = json!(server.url("/huge.png"));
@@ -491,7 +590,10 @@ fn makes_candidates_from_what_the_user_pastes() {
         candidates("https://h/agents/river/").unwrap()[1],
         "https://h/agents/river/.well-known/agent-card.json"
     );
-    assert_eq!(candidates("http://h/x/card.json?v=2").unwrap(), ["http://h/x/card.json?v=2"]);
+    assert_eq!(
+        candidates("http://h/x/card.json?v=2").unwrap(),
+        ["http://h/x/card.json?v=2"]
+    );
     assert!(candidates("ftp://h").is_err());
 }
 
@@ -500,6 +602,9 @@ fn suggests_a_free_id() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("river.json"), "{}").unwrap();
     assert_eq!(free_id("River", &[], dir.path()), "river-2");
-    assert_eq!(free_id("Code Review Bot!", &[], dir.path()), "code-review-bot");
+    assert_eq!(
+        free_id("Code Review Bot!", &[], dir.path()),
+        "code-review-bot"
+    );
     assert_eq!(free_id("???", &[], dir.path()), "agent");
 }

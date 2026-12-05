@@ -75,17 +75,24 @@ pub(super) fn secret_label(auth: &ExternalAuth) -> Option<String> {
 }
 
 /// The credentials for requests to `agent`, or what's missing.
-pub(super) fn credentials(agent: &ExternalAgentSpec, config: &Config) -> Result<Credentials, String> {
+pub(super) fn credentials(
+    agent: &ExternalAgentSpec,
+    config: &Config,
+) -> Result<Credentials, String> {
     let saved = |given: &Option<String>| -> Result<String, String> {
         match given.as_deref().filter(|v| !v.is_empty()) {
             Some(value) => Ok(value.to_owned()),
-            None => config.api_keys.get(&agent.token_key()).cloned().ok_or_else(|| {
-                let what = secret_label(&agent.auth).unwrap_or_else(|| "token".into());
-                format!(
-                    "it needs its {what}; add it in Settings → External agents ({})",
-                    agent.name
-                )
-            }),
+            None => config
+                .api_keys
+                .get(&agent.token_key())
+                .cloned()
+                .ok_or_else(|| {
+                    let what = secret_label(&agent.auth).unwrap_or_else(|| "token".into());
+                    format!(
+                        "it needs its {what}; add it in Settings → External agents ({})",
+                        agent.name
+                    )
+                }),
         }
     };
     let header = |name: &str, value: String| Credentials {
@@ -126,7 +133,10 @@ pub(super) fn credentials(agent: &ExternalAgentSpec, config: &Config) -> Result<
             if !pair.contains(':') {
                 return Err("its Basic credentials should be user:password".into());
             }
-            Ok(header("Authorization", format!("Basic {}", STANDARD.encode(pair))))
+            Ok(header(
+                "Authorization",
+                format!("Basic {}", STANDARD.encode(pair)),
+            ))
         }
     }
 }
@@ -157,16 +167,24 @@ mod tests {
     #[test]
     fn sends_each_kind_of_credential_where_it_goes() {
         let mut config = Config::default();
-        config.api_keys.insert("agent:river".into(), "s3cret key".into());
+        config
+            .api_keys
+            .insert("agent:river".into(), "s3cret key".into());
         let key = |location| ExternalAuth::ApiKey {
             location,
             name: "api_key".into(),
             value: None,
         };
         let header = credentials(&agent(key(ApiKeyLocation::Header)), &config).unwrap();
-        assert_eq!(header.headers, vec![("api_key".into(), "s3cret key".into())]);
+        assert_eq!(
+            header.headers,
+            vec![("api_key".into(), "s3cret key".into())]
+        );
         let cookie = credentials(&agent(key(ApiKeyLocation::Cookie)), &config).unwrap();
-        assert_eq!(cookie.headers, vec![("Cookie".into(), "api_key=s3cret key".into())]);
+        assert_eq!(
+            cookie.headers,
+            vec![("Cookie".into(), "api_key=s3cret key".into())]
+        );
         let query = credentials(&agent(key(ApiKeyLocation::Query)), &config).unwrap();
         assert_eq!(
             query.apply_to("https://r/a2a?x=1"),
@@ -175,9 +193,14 @@ mod tests {
         let bearer = credentials(&agent(ExternalAuth::Bearer { token: None }), &config).unwrap();
         assert_eq!(bearer.headers[0].1, "Bearer s3cret key");
 
-        config.api_keys.insert("agent:river".into(), "ann:pw".into());
+        config
+            .api_keys
+            .insert("agent:river".into(), "ann:pw".into());
         let basic = credentials(&agent(ExternalAuth::Basic { credentials: None }), &config);
-        assert_eq!(basic.unwrap().headers[0].1, format!("Basic {}", STANDARD.encode("ann:pw")));
+        assert_eq!(
+            basic.unwrap().headers[0].1,
+            format!("Basic {}", STANDARD.encode("ann:pw"))
+        );
 
         let missing = credentials(&agent(key(ApiKeyLocation::Header)), &Config::default());
         assert_eq!(

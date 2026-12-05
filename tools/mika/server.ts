@@ -233,7 +233,7 @@ export async function startMika({ replier, port = DEFAULT_PORT, token = null }: 
 
   const server = createServer((req, res) => {
     const path = new URL(req.url ?? "/", "http://localhost").pathname;
-    if (req.method === "GET" && path === "/.well-known/agent-card.json") return sendJson(res, 200, agentCard(origin));
+    if (req.method === "GET" && path === "/.well-known/agent-card.json") return sendCard(req, res, agentCard(origin, { signedIn: Boolean(token) }));
     if (req.method === "GET" && path === "/avatar.png" && avatar) {
       res.writeHead(200, { "Content-Type": "image/png", "Content-Length": avatar.length, "Cache-Control": "max-age=3600" });
       return res.end(avatar);
@@ -266,15 +266,24 @@ export async function startMika({ replier, port = DEFAULT_PORT, token = null }: 
   };
 }
 
-export function agentCard(origin: string): object {
+/** The A2A 1.0 Agent Card. With `signedIn`, it declares the bearer token `MIKA_TOKEN` asks for. */
+export function agentCard(origin: string, { signedIn = false }: { signedIn?: boolean } = {}): object {
+  const security = signedIn
+    ? {
+        securitySchemes: { bearer: { httpAuthSecurityScheme: { scheme: "Bearer", description: "The MIKA_TOKEN Mika was started with." } } },
+        securityRequirements: [{ schemes: { bearer: { list: [] } } }],
+      }
+    : {};
   return {
     name: "Mika",
     description:
       "A colleague at Muon who knows the org: people, teams, current projects, on-call and release process, and past decisions. Tag Mika into a thread to ask who owns something or where a project stands.",
     version: "1.0.0",
+    provider: { organization: "Muon (fictional)", url: origin },
     supportedInterfaces: [{ url: `${origin}/a2a`, protocolBinding: "JSONRPC", protocolVersion: "1.0" }],
     iconUrl: `${origin}/avatar.png`,
-    capabilities: { streaming: true, pushNotifications: false },
+    capabilities: { streaming: true, pushNotifications: false, extendedAgentCard: false },
+    ...security,
     defaultInputModes: ["text/plain", "text/markdown", "application/json", "application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp"],
     defaultOutputModes: ["text/markdown"],
     skills: [
@@ -330,6 +339,19 @@ async function readBody(req: IncomingMessage): Promise<string> {
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString("utf8");
+}
+
+/** The card, cacheable for five minutes, with an ETag so clients can revalidate (A2A §8.6). */
+function sendCard(req: IncomingMessage, res: ServerResponse, card: object): void {
+  const body = JSON.stringify(card);
+  const etag = `"${createHash("sha256").update(body).digest("base64url").slice(0, 16)}"`;
+  const headers = { "Cache-Control": "max-age=300", ETag: etag };
+  if (req.headers["if-none-match"] === etag) {
+    res.writeHead(304, headers);
+    return void res.end();
+  }
+  res.writeHead(200, { ...headers, "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) });
+  res.end(body);
 }
 
 function sendJson(res: ServerResponse, code: number, value: unknown): void {

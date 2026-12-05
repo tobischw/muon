@@ -249,6 +249,25 @@
             "name": { "type": "string", "pattern": "^[A-Za-z0-9-]+$" },
             "value": { "type": "string" }
           }
+        },
+        {
+          "description": "An API key where the agent's card puts it. Without value, the one saved in Settings → External agents.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "location", "name"],
+          "properties": {
+            "type": { "const": "apiKey" },
+            "location": { "enum": ["header", "query", "cookie"] },
+            "name": { "type": "string", "minLength": 1 },
+            "value": { "type": "string", "minLength": 1 }
+          }
+        },
+        {
+          "description": "HTTP Basic, as user:password. Without credentials, the ones saved in Settings → External agents.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type"],
+          "properties": { "type": { "const": "basic" }, "credentials": { "type": "string", "pattern": ":" } }
         }
       ]
     },

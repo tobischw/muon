@@ -1,5 +1,6 @@
 // What the composer offers after `@`, and what it asks before sharing a thread.
 import type { ExternalAgentSummary } from "@/lib/protocol";
+import { mentionTooltip } from "./card";
 import { listNames, matchAgents, THREAD_AGENT } from "./mentions";
 import type { MentionConfig } from "./use-composer-mentions";
 
@@ -10,6 +11,8 @@ export interface MentionOption {
   insert: string;
   icon: string | null;
   detail: string;
+  /** What it is and its skills, from its Agent Card; shown on hover. */
+  tooltip: string;
 }
 
 /** Matching external agents, then `@agent` (the thread's own agent) when it matches too. */
@@ -21,9 +24,10 @@ export function mentionOptions(agents: readonly ExternalAgentSummary[], query: s
     insert: a.name,
     icon: a.icon,
     detail: a.source,
+    tooltip: mentionTooltip(a),
   }));
   if (THREAD_AGENT.startsWith(query.toLowerCase())) {
-    options.push({ id: THREAD_AGENT, name: "Agent", insert: THREAD_AGENT, icon: "lucide:bot", detail: "This thread's agent" });
+    options.push({ id: THREAD_AGENT, name: "Agent", insert: THREAD_AGENT, icon: "lucide:bot", detail: "This thread's agent", tooltip: "" });
   }
   return options;
 }

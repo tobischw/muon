@@ -113,6 +113,6 @@ const DEFAULT_FILE_POLICY: ExternalFilePolicy = {
 };
 
 export function normalizeExternalAgent(agent: ExternalAgentSummary): ExternalAgentSummary {
-  const filled = withDefaults(agent, { files: DEFAULT_FILE_POLICY, enabled: true, takesToken: false, file: null });
+  const filled = withDefaults(agent, { files: DEFAULT_FILE_POLICY, enabled: true, takesToken: false, file: null, credential: null, card: null });
   return { ...filled, files: withDefaults(filled.files, DEFAULT_FILE_POLICY) };
 }

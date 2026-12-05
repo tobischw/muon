@@ -845,6 +845,17 @@ fn summary_samples() -> Vec<(&'static str, &'static str, Value)> {
                 },
                 enabled: true,
                 file: Some("~/.muon/agents/reviewer.json".into()),
+                credential: Some("API key (X-Api-Key header)".into()),
+                card: Some(agent_card_info()),
+            }),
+        ),
+        (
+            "discoveredAgent",
+            "DiscoveredAgent",
+            to_value(&DiscoveredAgent {
+                suggested_id: "reviewer".into(),
+                card: agent_card_info(),
+                existing: None,
             }),
         ),
         ("processInfo", "ProcessInfo", to_value(&process_info())),
@@ -1078,5 +1089,62 @@ fn publisher() -> MarketplacePublisher {
         id: "acme".into(),
         display_name: "Acme".into(),
         verified: true,
+    }
+}
+
+fn agent_card_info() -> AgentCardInfo {
+    let interface = AgentInterfaceInfo {
+        url: "https://reviewer.acme.dev/a2a".into(),
+        binding: "JSONRPC".into(),
+        protocol_version: "1.0".into(),
+        tenant: None,
+    };
+    AgentCardInfo {
+        card_url: "https://reviewer.acme.dev/.well-known/agent-card.json".into(),
+        name: "Reviewer".into(),
+        description: "Reviews code".into(),
+        version: "1.2.0".into(),
+        provider: Some(AgentProviderInfo {
+            organization: "Acme".into(),
+            url: Some("https://acme.dev".into()),
+        }),
+        documentation_url: None,
+        icon_url: Some("https://reviewer.acme.dev/icon.png".into()),
+        endpoint: Some(interface.clone()),
+        interfaces: vec![interface],
+        streaming: true,
+        push_notifications: false,
+        extended_card: ExtendedCardState::NeedsCredentials,
+        extensions: vec![AgentExtensionInfo {
+            uri: "https://acme.dev/ext/trace".into(),
+            required: false,
+        }],
+        input_modes: vec!["text/plain".into()],
+        output_modes: vec!["text/markdown".into()],
+        skills: vec![AgentSkillInfo {
+            id: "review".into(),
+            name: "Review".into(),
+            description: "Reviews a change".into(),
+            tags: vec!["code".into()],
+            examples: vec!["Review the cart store".into()],
+            input_modes: vec![],
+            output_modes: vec![],
+        }],
+        auth: CardAuth {
+            needs: Some("an API key in the X-Api-Key header".into()),
+            supported: true,
+        },
+        signature: CardSignature {
+            state: SignatureState::Verified,
+            detail: Some("Signed with key-1 from acme.dev".into()),
+        },
+        problems: vec![CardProblem {
+            path: "skills[0].tags".into(),
+            message: "is required by A2A".into(),
+            fatal: false,
+        }],
+        notes: vec![],
+        fetched_at: 1_700_000_000_000,
+        stale: None,
     }
 }

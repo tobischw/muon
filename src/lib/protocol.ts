@@ -1391,6 +1391,105 @@ export interface ExternalAgentSummary {
   enabled: boolean;
   /** The `~/.muon/agents` file that declares it; null for an extension's. */
   file: string | null;
+  /** What its saved secret is, e.g. "API key (X-Api-Key header)"; null when it takes none. */
+  credential: string | null;
+  /** Its Agent Card as last read; null until Muon has read it. */
+  card: AgentCardInfo | null;
+}
+
+// ---- Agent cards (docs/external-agents.md §10) ----
+
+/** What an agent's card says, as Muon read it and what it makes of it. */
+export interface AgentCardInfo {
+  cardUrl: string;
+  name: string;
+  description: string;
+  version: string;
+  provider: AgentProviderInfo | null;
+  documentationUrl: string | null;
+  iconUrl: string | null;
+  /** The interface Muon talks to; null when it offers none Muon speaks. */
+  endpoint: AgentInterfaceInfo | null;
+  /** Every interface it declares, preferred first. */
+  interfaces: AgentInterfaceInfo[];
+  streaming: boolean;
+  pushNotifications: boolean;
+  extendedCard: ExtendedCardState;
+  extensions: AgentExtensionInfo[];
+  /** Media types it takes and returns, its skills' own included. */
+  inputModes: string[];
+  outputModes: string[];
+  skills: AgentSkillInfo[];
+  auth: CardAuth;
+  signature: CardSignature;
+  /** Where it falls short of the spec, by field. */
+  problems: CardProblem[];
+  /** What Muon makes of it: unsupported transports, auth it can't do, … */
+  notes: string[];
+  /** When it was read (ms since the epoch). */
+  fetchedAt: number;
+  /** Why this is an older copy: the last read failed (e.g. offline). */
+  stale: string | null;
+}
+
+export interface AgentProviderInfo {
+  organization: string;
+  url: string | null;
+}
+
+export interface AgentInterfaceInfo {
+  url: string;
+  binding: string;
+  protocolVersion: string;
+  tenant: string | null;
+}
+
+export interface AgentExtensionInfo {
+  uri: string;
+  required: boolean;
+}
+
+export interface AgentSkillInfo {
+  id: string;
+  name: string;
+  description: string;
+  tags: string[];
+  examples: string[];
+  inputModes: string[];
+  outputModes: string[];
+}
+
+/** The credential a card asks for: `needs` is e.g. "an API key in the X-Api-Key header". */
+export interface CardAuth {
+  needs: string | null;
+  supported: boolean;
+}
+
+export type ExtendedCardState = "none" | "needsCredentials" | "fetched" | "failed";
+
+export type SignatureState = "unsigned" | "verified" | "unverified" | "invalid";
+
+export interface CardSignature {
+  state: SignatureState;
+  /** Which key, or what's missing. */
+  detail: string | null;
+}
+
+/** A card field that breaks the spec; fatal ones keep Muon from using it. */
+export interface CardProblem {
+  /** e.g. `skills[2].tags`; empty for the card as a whole. */
+  path: string;
+  message: string;
+  fatal: boolean;
+}
+
+/** An agent found from a URL, before it's added (`discoverExternalAgent`). */
+export interface DiscoveredAgent {
+  /** An id for `~/.muon/agents/<id>.json`, free to use. */
+  suggestedId: string;
+  card: AgentCardInfo;
+  /** The agent already added with this card, if any. */
+  existing: string | null;
 }
 
 /** Whether the thread's agent may ask an external agent on its own (docs/external-agents.md §9). */

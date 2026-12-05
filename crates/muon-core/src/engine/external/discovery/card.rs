@@ -382,11 +382,13 @@ impl Reader {
         let name = self.string(card, "name", "", Need::Muon);
         let description = self.string(card, "description", "", Need::Spec);
         let version = self.string(card, "version", "", Need::Spec);
-        let provider = self.object(card, "provider", "", Need::Optional).and_then(|p| {
-            let organization = self.string(p, "organization", "provider", Need::Spec)?;
-            let url = self.url(p, "url", "provider", Need::Spec);
-            Some(Provider { organization, url })
-        });
+        let provider = self
+            .object(card, "provider", "", Need::Optional)
+            .and_then(|p| {
+                let organization = self.string(p, "organization", "provider", Need::Spec)?;
+                let url = self.url(p, "url", "provider", Need::Spec);
+                Some(Provider { organization, url })
+            });
         let icon_url = self.url(card, "iconUrl", "", Need::Optional);
         let documentation_url = self.url(card, "documentationUrl", "", Need::Optional);
         let interfaces = match shape {
@@ -566,7 +568,9 @@ impl Reader {
         .iter()
         .find_map(|key| member(key).map(|body| (*key, body)))
         {
-            let kind = key.trim_end_matches("SecurityScheme").replace("httpAuth", "http");
+            let kind = key
+                .trim_end_matches("SecurityScheme")
+                .replace("httpAuth", "http");
             (kind, body, join(path, key))
         } else {
             self.warn(path, "isn't a security scheme Muon knows");
@@ -584,7 +588,10 @@ impl Reader {
                     Some("query") => KeyIn::Query,
                     Some("cookie") => KeyIn::Cookie,
                     _ => {
-                        self.warn(&join(&path, "location"), "should be header, query or cookie");
+                        self.warn(
+                            &join(&path, "location"),
+                            "should be header, query or cookie",
+                        );
                         return None;
                     }
                 };
@@ -605,7 +612,10 @@ impl Reader {
             "openIdConnect" => Some(Scheme::OpenIdConnect),
             "mtls" | "mutualTLS" => Some(Scheme::MutualTls),
             other => {
-                self.warn(&join(&path, "type"), &format!("\"{other}\" isn't a known scheme"));
+                self.warn(
+                    &join(&path, "type"),
+                    &format!("\"{other}\" isn't a known scheme"),
+                );
                 None
             }
         }
@@ -643,7 +653,12 @@ impl Reader {
                     let scopes = scopes.get("list").unwrap_or(scopes);
                     let scopes = scopes
                         .as_array()
-                        .map(|s| s.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                        .map(|s| {
+                            s.iter()
+                                .filter_map(Value::as_str)
+                                .map(str::to_owned)
+                                .collect()
+                        })
                         .unwrap_or_default();
                     all.push((name.clone(), scopes));
                 } else {
@@ -757,7 +772,13 @@ pub(super) mod tests {
         assert!(card.capabilities.extensions[0].required);
         assert_eq!(
             card.schemes,
-            vec![("key".into(), Scheme::ApiKey { location: KeyIn::Header, name: "X-Api-Key".into() })]
+            vec![(
+                "key".into(),
+                Scheme::ApiKey {
+                    location: KeyIn::Header,
+                    name: "X-Api-Key".into()
+                }
+            )]
         );
         assert_eq!(card.requirements, vec![vec![("key".into(), vec![])]]);
         assert_eq!(card.accepted_inputs(), vec!["text/plain", "image/png"]);
@@ -795,7 +816,10 @@ pub(super) mod tests {
         });
         let (card, problems) = parse(&card);
         assert!(card.is_none());
-        let paths: Vec<(&str, bool)> = problems.iter().map(|p| (p.path.as_str(), p.fatal)).collect();
+        let paths: Vec<(&str, bool)> = problems
+            .iter()
+            .map(|p| (p.path.as_str(), p.fatal))
+            .collect();
         assert_eq!(paths[0], ("name", true));
         assert!(paths.contains(&("supportedInterfaces", true)));
         assert!(paths.contains(&("description", false)));
@@ -818,10 +842,12 @@ pub(super) mod tests {
             card_only_grpc.choose().unwrap_err(),
             "River offers only GRPC and HTTP+JSON; Muon speaks A2A over JSON-RPC"
         );
-        card["supportedInterfaces"] =
-            json!([{ "url": "https://r/a2a", "protocolBinding": "JSONRPC", "protocolVersion": "2.0" }]);
+        card["supportedInterfaces"] = json!([{ "url": "https://r/a2a", "protocolBinding": "JSONRPC", "protocolVersion": "2.0" }]);
         let future = parse(&card).0.unwrap();
-        assert_eq!(future.choose().unwrap_err(), "River speaks A2A 2.0 only; Muon speaks 1.0 and 0.3");
+        assert_eq!(
+            future.choose().unwrap_err(),
+            "River speaks A2A 2.0 only; Muon speaks 1.0 and 0.3"
+        );
     }
 
     #[test]

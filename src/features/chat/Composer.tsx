@@ -9,7 +9,8 @@ import { FocusChip } from "@/features/file-chat/FocusChip";
 import { useFocusDrafts } from "@/features/file-chat/store";
 import { MentionHighlights } from "@/features/external/MentionHighlights";
 import { MentionMenu } from "@/features/external/MentionMenu";
-import { needingConsent } from "@/features/external/mentions";
+import { unacceptedNote } from "@/features/external/card";
+import { mentionedAgents, needingConsent } from "@/features/external/mentions";
 import { useComposerMentions, type MentionConfig } from "@/features/external/use-composer-mentions";
 import type { AgentOptions, AttachmentUpload, ContextUsage, ExternalAgentSummary, MessageMode } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
@@ -110,6 +111,11 @@ export function Composer({
     setConsent(null);
   };
   const mentionMenu = useComposerMentions(mentions, draft, textareaRef, changeDraft);
+  // Attachments a mentioned agent's card says it doesn't take (docs/external-agents.md §10).
+  const unaccepted =
+    mentions && attachments.length > 0
+      ? unacceptedNote(mentionedAgents(draft, mentions.agents), attachments.map((a) => ({ name: a.file.name, type: a.file.type })))
+      : null;
 
   const send = async (action: SendAction = steering ? mode : "steer", shareWith: string[] = []) => {
     const text = draft.trim();
@@ -197,6 +203,7 @@ export function Composer({
         )}
         {attachKey && <FocusChip composerKey={attachKey} />}
         {attachKey && <AttachmentTray attachKey={attachKey} />}
+        {unaccepted && <p className="px-4 pt-2 text-xs text-muted-foreground">{unaccepted}</p>}
         {mentions && <MentionHighlights text={draft} agents={mentions.agents} textareaRef={textareaRef} />}
         <Textarea
           ref={textareaRef}

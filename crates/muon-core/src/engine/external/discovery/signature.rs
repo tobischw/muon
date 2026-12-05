@@ -78,12 +78,16 @@ async fn check_one(signature: &Value, payload: &Value, client: &reqwest::Client)
         Err(e) => return unverified(format!("its key couldn't be fetched: {e}")),
     };
     // Signers may drop default values first (§8.4.1); try as served, then without them.
-    let verified = [payload.clone(), without_defaults(payload, false), without_defaults(payload, true)]
-        .iter()
-        .any(|form| {
-            let input = format!("{protected}.{}", URL_SAFE_NO_PAD.encode(canonical(form)));
-            verifier.verify(&key, input.as_bytes(), &signature)
-        });
+    let verified = [
+        payload.clone(),
+        without_defaults(payload, false),
+        without_defaults(payload, true),
+    ]
+    .iter()
+    .any(|form| {
+        let input = format!("{protected}.{}", URL_SAFE_NO_PAD.encode(canonical(form)));
+        verifier.verify(&key, input.as_bytes(), &signature)
+    });
     let key_name = format!("{} from {}", kid.unwrap_or("its key"), host(jku));
     match verified {
         true => CardSignature {
@@ -98,8 +102,15 @@ async fn check_one(signature: &Value, payload: &Value, client: &reqwest::Client)
 }
 
 /// The JWK with `kid` (or the only one) in the set at `jku`.
-async fn fetch_key(client: &reqwest::Client, jku: &str, kid: Option<&str>) -> Result<Value, String> {
-    if !(jku.starts_with("https://") || jku.starts_with("http://localhost") || jku.starts_with("http://127.0.0.1")) {
+async fn fetch_key(
+    client: &reqwest::Client,
+    jku: &str,
+    kid: Option<&str>,
+) -> Result<Value, String> {
+    if !(jku.starts_with("https://")
+        || jku.starts_with("http://localhost")
+        || jku.starts_with("http://127.0.0.1"))
+    {
         return Err("its key URL isn't https".into());
     }
     let response = client
@@ -115,14 +126,17 @@ async fn fetch_key(client: &reqwest::Client, jku: &str, kid: Option<&str>) -> Re
     if bytes.len() > MAX_KEYS_BYTES {
         return Err("the key set is too large".into());
     }
-    let set: Value = serde_json::from_slice(&bytes).map_err(|_| "the key set isn't JSON".to_owned())?;
+    let set: Value =
+        serde_json::from_slice(&bytes).map_err(|_| "the key set isn't JSON".to_owned())?;
     let keys = set["keys"].as_array().ok_or("the key set has no keys")?;
     let found = match kid {
         Some(kid) => keys.iter().find(|k| k["kid"] == kid),
         None if keys.len() == 1 => keys.first(),
         None => None,
     };
-    found.cloned().ok_or_else(|| format!("no key {} in the set", kid.unwrap_or("")))
+    found
+        .cloned()
+        .ok_or_else(|| format!("no key {} in the set", kid.unwrap_or("")))
 }
 
 enum Verifier {
@@ -149,7 +163,11 @@ impl Verifier {
     }
 
     fn verify(&self, jwk: &Value, message: &[u8], signature: &[u8]) -> bool {
-        let part = |name: &str| jwk[name].as_str().and_then(|v| URL_SAFE_NO_PAD.decode(v).ok());
+        let part = |name: &str| {
+            jwk[name]
+                .as_str()
+                .and_then(|v| URL_SAFE_NO_PAD.decode(v).ok())
+        };
         match self {
             Self::Ecdsa(alg, size) => {
                 let (Some(x), Some(y)) = (part("x"), part("y")) else {
@@ -159,17 +177,24 @@ impl Verifier {
                     return false;
                 }
                 let point = [&[4u8][..], &x, &y].concat();
-                UnparsedPublicKey::new(*alg, point).verify(message, signature).is_ok()
+                UnparsedPublicKey::new(*alg, point)
+                    .verify(message, signature)
+                    .is_ok()
             }
             Self::Rsa(params) => {
                 let (Some(n), Some(e)) = (part("n"), part("e")) else {
                     return false;
                 };
-                let key = sig::RsaPublicKeyComponents { n: strip_zeros(&n), e: strip_zeros(&e) };
+                let key = sig::RsaPublicKeyComponents {
+                    n: strip_zeros(&n),
+                    e: strip_zeros(&e),
+                };
                 key.verify(params, message, signature).is_ok()
             }
             Self::Ed25519 => part("x").is_some_and(|x| {
-                UnparsedPublicKey::new(&sig::ED25519, x).verify(message, signature).is_ok()
+                UnparsedPublicKey::new(&sig::ED25519, x)
+                    .verify(message, signature)
+                    .is_ok()
             }),
         }
     }
@@ -192,7 +217,12 @@ fn without_defaults(value: &Value, strip_false: bool) -> Value {
                 .collect();
             Value::Object(kept)
         }
-        Value::Array(items) => Value::Array(items.iter().map(|v| without_defaults(v, strip_false)).collect()),
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|v| without_defaults(v, strip_false))
+                .collect(),
+        ),
         other => other.clone(),
     }
 }
@@ -298,7 +328,11 @@ pub(super) mod tests {
             let input = format!("{protected}.{}", URL_SAFE_NO_PAD.encode(canonical(card)));
             let signature = match self {
                 Self::Ed(key) => key.sign(input.as_bytes()).as_ref().to_vec(),
-                Self::Es(key) => key.sign(&SystemRandom::new(), input.as_bytes()).unwrap().as_ref().to_vec(),
+                Self::Es(key) => key
+                    .sign(&SystemRandom::new(), input.as_bytes())
+                    .unwrap()
+                    .as_ref()
+                    .to_vec(),
             };
             let mut signed = card.clone();
             signed["signatures"] =
@@ -310,13 +344,19 @@ pub(super) mod tests {
     #[test]
     fn canonicalizes_per_jcs() {
         let value = json!({ "b": [1.0, "é\n", true], "a": { "z": null, "\u{e9}": 1 }, "A": -0.5 });
-        assert_eq!(canonical(&value), r#"{"A":-0.5,"a":{"z":null,"é":1},"b":[1,"é\n",true]}"#);
+        assert_eq!(
+            canonical(&value),
+            r#"{"A":-0.5,"a":{"z":null,"é":1},"b":[1,"é\n",true]}"#
+        );
     }
 
     #[test]
     fn strips_default_values_for_protobuf_signers() {
         let value = json!({ "a": "", "b": [], "c": { "d": false, "e": {} }, "f": 0 });
-        assert_eq!(without_defaults(&value, false), json!({ "c": { "d": false }, "f": 0 }));
+        assert_eq!(
+            without_defaults(&value, false),
+            json!({ "c": { "d": false }, "f": 0 })
+        );
         assert_eq!(without_defaults(&value, true), json!({ "f": 0 }));
     }
 
@@ -332,7 +372,8 @@ pub(super) mod tests {
             let header: Value =
                 serde_json::from_slice(&URL_SAFE_NO_PAD.decode(protected).unwrap()).unwrap();
             let verifier = Verifier::for_alg(header["alg"].as_str().unwrap()).unwrap();
-            let input = |card: &Value| format!("{protected}.{}", URL_SAFE_NO_PAD.encode(canonical(card)));
+            let input =
+                |card: &Value| format!("{protected}.{}", URL_SAFE_NO_PAD.encode(canonical(card)));
             assert!(verifier.verify(&key.jwk("k1"), input(&card).as_bytes(), &signature));
             let tampered = json!({ "name": "Rivers", "version": "1" });
             assert!(!verifier.verify(&key.jwk("k1"), input(&tampered).as_bytes(), &signature));

@@ -48,8 +48,12 @@ pub async fn fetch(client: &reqwest::Client, url: &str) -> Result<String, String
             return Err(too_large());
         }
     }
-    let media_type = media_type(&bytes, &declared).ok_or("it isn't a PNG, JPEG, GIF, WebP or SVG image")?;
-    Ok(format!("data:{media_type};base64,{}", STANDARD.encode(&bytes)))
+    let media_type =
+        media_type(&bytes, &declared).ok_or("it isn't a PNG, JPEG, GIF, WebP or SVG image")?;
+    Ok(format!(
+        "data:{media_type};base64,{}",
+        STANDARD.encode(&bytes)
+    ))
 }
 
 fn too_large() -> String {
@@ -71,8 +75,14 @@ mod tests {
 
     #[test]
     fn takes_images_only() {
-        assert_eq!(media_type(b"\x89PNG\r\n\x1a\nrest", "text/plain"), Some("image/png"));
-        assert_eq!(media_type(b"<svg xmlns='x'/>", "image/svg+xml"), Some("image/svg+xml"));
+        assert_eq!(
+            media_type(b"\x89PNG\r\n\x1a\nrest", "text/plain"),
+            Some("image/png")
+        );
+        assert_eq!(
+            media_type(b"<svg xmlns='x'/>", "image/svg+xml"),
+            Some("image/svg+xml")
+        );
         assert_eq!(media_type(b"<svg/>", "text/html"), None);
         assert_eq!(media_type(b"<html>", "image/png"), None);
     }

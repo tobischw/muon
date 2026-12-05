@@ -17,29 +17,27 @@ Tag an agent that lives outside Muon into a thread: "@River, what do you think o
 
 **Versions:**
 - Muon sends 1.0, with the `A2A-Version: 1.0` header, member-tagged parts and `ROLE_USER`.
-- It also reads 0.3 agents, since many deployments still run 0.3 SDKs. It picks 0.3 when the card's `protocolVersion` says so, or when a 1.0 method name gets JSON-RPC `-32601`, and it then retries once with the 0.3 dialect (`message/stream`, `kind` tags, `"user"`).
+- It also reads 0.3 agents, since many deployments still run 0.3 SDKs. It picks 0.3 when the chosen interface's `protocolVersion` (1.0) or the card's top-level `protocolVersion` (0.3) says so, or when a 1.0 request gets JSON-RPC `-32601` (method not found) or `-32009` (`VersionNotSupportedError`), and it then retries once with the 0.3 dialect (`message/stream`, `kind` tags, `"user"`, `A2A-Version: 0.3`).
 - Responses from either version are normalized when parsed.
 
 ### The subset Muon implements
 
 | Piece | What Muon does |
 |---|---|
-| Agent Card | `GET agentCardUrl` (default `<origin of url>/.well-known/agent-card.json`), once per session. It picks the `JSONRPC` entry of `supportedInterfaces` (1.0) or the top-level `url` (0.3), and reads `capabilities.streaming` and `name`. A missing card isn't fatal when `url` is given: Muon assumes 1.0 with streaming. |
+| Agent Card | Discovery, validation, interface choice, caching, the extended card, auth, modes, skills, icon and signatures: §10. A missing card isn't fatal when `url` is given: Muon assumes 1.0 with streaming there. |
 | `SendStreamingMessage` | The normal path. The stream's `result` is a `StreamResponse`: exactly one of `task`, `message`, `statusUpdate`, `artifactUpdate`. |
-| `SendMessage` | When the card says `streaming: false`. |
+| `SendMessage` | When the card says `streaming: false`, or a streaming request gets `UnsupportedOperationError` (-32004); Muon then asks again without streaming and remembers that for the session. |
 | `CancelTask` | Best effort, when the user stops a reply that already has a task id. |
 | Conversation identity | Muon reuses the agent's `contextId` per thread and participant. It sends `taskId` only to continue a task that ended in `TASK_STATE_INPUT_REQUIRED`, including right away when that task asked for files (§8). |
 | Files | File parts both ways, and the `muonFileRequest` convention (§8). |
-| Auth | Static credentials only: none, bearer, an env var, or a custom header (§5). |
+| Auth | Static credentials: none, bearer, an env var, a custom header, an API key (header, query or cookie) or HTTP Basic (§5), mapped from the card's `securitySchemes` when added from a URL (§10). |
 
-**Left out:**
+**Left out** (reasons in §10):
 - push notifications;
-- `GetTask`, `ListTasks` and `SubscribeToTask` (a reply in flight when Muon quits is marked interrupted rather than resumed);
-- the extended card;
+- `ListTasks` (a reply in flight when Muon quits is marked interrupted rather than resumed);
 - the gRPC and HTTP+JSON bindings;
 - OAuth 2, OIDC and mTLS flows;
-- card signatures;
-- A2A extensions;
+- A2A extensions (required ones are flagged);
 - fetching file parts given by `url`: they're shown as links. Data parts other than `muonFileRequest` are ignored, with a note in the row.
 
 ### What Muon sends
@@ -183,7 +181,7 @@ The note goes at the end of the history when the agent is idle. While it's worki
 
 **The thread's agent asking on its own** is §9 (`ask_external_agent`).
 
-**v2, not built:** resuming interrupted replies with `SubscribeToTask`, OAuth flows, and push notifications for long tasks.
+**v2, not built:** resuming replies interrupted by quitting Muon, OAuth flows, and push notifications for long tasks.
 
 ## 5. Declaring external agents
 
@@ -219,6 +217,8 @@ The note goes at the end of the history when the agent is idle. While it's worki
 | `{ "type": "bearer", "token": "${env:RIVER_TOKEN}" }` | `Authorization: Bearer <token>`. Without `token`, it reads the token saved in Settings → External agents (`~/.muon/config.json`, `apiKeys["agent:<id>"]`). |
 | `{ "type": "env", "var": "RIVER_TOKEN" }` | `Authorization: Bearer $RIVER_TOKEN` |
 | `{ "type": "header", "name": "X-Api-Key", "value": "${env:RIVER_KEY}" }` | that header |
+| `{ "type": "apiKey", "location": "header" \| "query" \| "cookie", "name": "X-Api-Key", "value"?: "…" }` | the key in that header, query parameter (`?name=key` on the endpoint URL only) or cookie (`Cookie: name=key`). Without `value`, the one saved in Settings, like `bearer`. |
+| `{ "type": "basic", "credentials"?: "user:password" }` | `Authorization: Basic …`. Without `credentials`, the `user:password` saved in Settings. |
 
 `${env:}`, `${setting:}` and `${extensionPath}` are substituted as elsewhere in manifests. A secret never goes in `settings.json`.
 
@@ -235,7 +235,7 @@ The note goes at the end of the history when the agent is idle. While it's worki
 
 | Command (`api.ts`) | Arguments | Returns |
 |---|---|---|
-| `external_agents` (`externalAgents`) | `project_id?` | `ExternalAgentSummary[]`: `{id, name, icon, color, description, source, url, share, extensionId, auth: "none" \| "ready" \| "missing", takesToken, files, agentInitiated, enabled, file}`; `files` is the file policy in that project (§8), `agentInitiated` the §9 setting there, `file` the `~/.muon/agents` path (null for an extension's) |
+| `external_agents` (`externalAgents`) | `project_id?` | `ExternalAgentSummary[]`: `{id, name, icon, color, description, source, url, share, extensionId, auth: "none" \| "ready" \| "missing", takesToken, credential, files, agentInitiated, enabled, file, card}`; `files` is the file policy in that project (§8), `agentInitiated` the §9 setting there, `file` the `~/.muon/agents` path (null for an extension's), `credential` what the saved secret is ("API key (X-Api-Key header)"), `card` the `AgentCardInfo` last read (§10). An agent without its own `icon` or `description` shows its card's. |
 | `send_message` (`sendMessage`) | adds `share_with?: string[]` | |
 | `create_thread` (`createThread`) | adds `share_with?: string[]` | |
 | `create_project` (`createProject`) | adds `share_with?: string[]`; the first thread's message routes like `create_thread`'s, with the agents available everywhere (a new project has no settings of its own) | |
@@ -244,6 +244,9 @@ The note goes at the end of the history when the agent is idle. While it's worki
 | `resolve_external_files` (`resolveExternalFiles`) | `request_id, decision, glob?` | `()` |
 | `set_external_file_access` (`setExternalFileAccess`) | `project_id, agent_id, access?, allow[]` | `()` |
 | `set_external_agent_contact` (`setExternalAgentContact`) | `project_id, agent_id, contact?` (§9) | `()` |
+| `discover_external_agent` (`discoverExternalAgent`) | `url`: a base, endpoint or card URL (§10) | `DiscoveredAgent { suggestedId, card: AgentCardInfo, existing }` |
+| `add_external_agent` (`addExternalAgent`) | `card_url, id, name` | the new id; writes `~/.muon/agents/<id>.json` |
+| `refresh_external_agent_card` (`refreshExternalAgentCard`) | `id` | `()`; fails with why when the card can't be read now |
 
 ## 6. Mika, the demo agent
 
@@ -257,6 +260,7 @@ The note goes at the end of the history when the agent is idle. While it's worki
 | **The contribution point:** `contributes.externalAgents`, `EffectiveSet::external_agents()` and the capability line | `extensions/manifest.rs`, `effective.rs`, `capabilities.rs` |
 | **Mentions, consent, routing,** history notes, `Engine::external_agents`, `remove_participant` and `set_external_agent_token` | `crates/muon-core/src/engine/external/mod.rs` |
 | **The A2A client** (1.0 and 0.3) | `engine/external/a2a.rs` |
+| **Discovery and the Agent Card** (§10): candidates, HTTP caching, refresh, the extended card, `AgentCardInfo`; validation and interface choice; auth mapping; signatures (JCS + JWS); icons; credentials sent | `engine/external/discovery/` (`mod.rs`, `card.rs`, `security.rs`, `signature.rs`, `icon.rs`, `tests.rs`), `engine/external/auth.rs`; e2e in `engine/e2e/external/discovery.rs`. UI: `AddExternalAgent`, `AgentCardDetails`, `card.ts` |
 | **Mention parsing** | `engine/external/mentions.rs` |
 | **What's shared,** and redaction | `engine/external/share.rs` |
 | **Hooks into the engine** | `engine/mod.rs`: `send_message_sharing`, `create_thread_sharing`, `deliver`, the stop hook and interrupted replies at launch. `runner.rs`: the externals answer first when `@agent` is mentioned too (`UserMessage::ask_first`). |
@@ -347,7 +351,7 @@ The user can hand a conversation off: "ask Mika who owns billing", "work it out 
 
 `ask_external_agent { agent, message, share?: "thread" | "messageOnly", files?: [paths] }`
 
-- **Offered** only when at least one external agent is on and not `never` in the thread's project. The description lists them as `` `id` Name: first line of its description``, marking those that need approval. It says when to use it: when another agent clearly holds knowledge or a capability the agent lacks (a company's internal agent), not for things it can do itself; when the user asks it to talk to or coordinate with one, carry the conversation over several calls if needed, then relay the outcome and quote what matters; and say why it's asking.
+- **Offered** only when at least one external agent is on and not `never` in the thread's project. The description lists them as `` `id` Name: first line of its description``, marking those that need approval, with a second line of its card's skills when Muon has read it (`skills: Who owns what (Answers questions about …), e.g. "Who should review…"; …`, up to six). It says when to use it: when another agent clearly holds knowledge or a capability the agent lacks (a company's internal agent), not for things it can do itself; when the user asks it to talk to or coordinate with one, carry the conversation over several calls if needed, then relay the outcome and quote what matters; and say why it's asking.
 - **The same conversation:** it goes through the mention path, so the agent's `contextId` (and an open `input-required` task) is shared per thread and agent with the user's own @mentions. Mika remembers the earlier exchange whoever started it.
 - **`share`:** `thread` (default) sends the visible conversation (§3) with the message; `messageOnly` sends just the message. The message is redacted like the conversation.
 - **`files`:** worktree paths or globs. They follow §8 like paths in a user's message: the policy and "Always allow" globs apply, a card asks for the rest (`by: "threadAgent"`), and secrets never go without their own confirmation.
@@ -375,3 +379,109 @@ Per agent and **per project**, like the file policy (a project's sensitivity dec
 ### Events
 
 `externalReplyStarted` and `externalMessage` gain `initiatedBy: "agent"`; `externalReplyStarted` also carries `question: { agentId, text, sharesThread }`. So threads replay after a restart. `PermissionRequest.externalAsk: { participantId, name, icon, source, askedBy, askedByName, message, sharesThread, files, joins }`.
+
+## 10. Discovery and the Agent Card
+
+What Muon does with an agent's [Agent Card](https://a2a-protocol.org/latest/specification/#441-agentcard) (A2A 1.0 §4.4 and §8, and the 0.3 shape).
+
+### Finding it
+
+- **From a URL** (Settings → External agents → "Add agent…", or an agent declared with only `url`):
+  - a URL ending in `.json` is the card itself;
+  - otherwise Muon tries `<origin>/.well-known/agent-card.json`, then `<url>/.well-known/agent-card.json` (servers mounted under a path), then the 0.2 path `<origin>/.well-known/agent.json`;
+  - a bare host gets `https://`.
+- **Direct configuration:** `agentCardUrl` in a declaration, or `url` alone (above).
+- **Registries:** none yet. The marketplace's `externalAgents` extensions play that part.
+
+"Add agent…" shows what it found before anything is saved: the name, provider and version, the transport, the signature status, what Muon makes of it, the skills, the credential it needs and the endpoint it will use, plus any spec problems. On confirm, it writes `~/.muon/agents/<id>.json` with `agentCardUrl`, the name to mention it by, and the auth its card asks for, without the secret. The agent's row then shows a field for that secret, saved in `config.json`.
+
+### Validation
+
+Every field is checked against its version's shape, and problems are named by path (`skills[0].tags is required by A2A`):
+- **Fatal:** no `name`, or no endpoint Muon can use. The card can't be used, and Settings and "Add" say why.
+- **Warnings:** fields the spec requires that Muon can do without, wrong types, unknown security schemes. These are shown but don't block the agent.
+
+### Choosing an interface
+
+1. The first `supportedInterfaces` entry with `protocolBinding: "JSONRPC"` in a version Muon speaks (1.x, or 0.3 and 0.2) wins. The spec says to prefer earlier entries.
+2. 0.3 cards: the top-level `url` in `preferredTransport` (default JSON-RPC), then `additionalInterfaces`.
+3. If nothing fits, the error says what's offered: "River offers only GRPC and HTTP+JSON; Muon speaks A2A over JSON-RPC", or "River speaks A2A 2.0 only; Muon speaks 1.0 and 0.3".
+4. A declared `url` still wins, and takes the version of the matching interface when there is one.
+
+The interface's `tenant` goes in 1.0 request params. `A2A-Version` is sent on every request.
+
+### Caching
+
+- Cards are kept in `~/.muon/cache/agent-cards/<id>.json`, with the extended card, the icon and the signature status.
+- A card is fresh for its `Cache-Control: max-age`: 1 h when the response doesn't say, and at most 24 h, so new versions show up. `no-cache` and `no-store` mean revalidate each time.
+- After that, Muon revalidates with `If-None-Match` / `If-Modified-Since`, and a 304 keeps the copy.
+- When the card can't be read (offline, 5xx), the last copy is used and Settings says so.
+- A changed card (a new `version`, say) reads its extended card, icon and signature again.
+- "Refresh card" in Settings forces a read and forgets the session's endpoint.
+
+### What Muon uses
+
+- **Capabilities:**
+  - `streaming: false` means `SendMessage`, and the whole reply shows when it's done.
+  - Push notifications are never used, whatever the card says.
+  - With `extendedAgentCard` (0.3: `supportsAuthenticatedExtendedCard`) and credentials, Muon calls `GetExtendedAgentCard` (0.3: `agent/getAuthenticatedExtendedCard`) and uses that card, if it's valid, for skills, modes and interfaces. Without credentials, Settings says there's more to see.
+  - Required A2A extensions are flagged.
+- **`securitySchemes` and requirements** (1.0 `securityRequirements`, 0.3 `security`): the first alternative Muon can send becomes the agent's auth.
+  - `apiKeySecurityScheme` (header, query or cookie) maps to `apiKey`; HTTP `Bearer` to `bearer`; HTTP `Basic` to `basic`.
+  - OAuth 2, OpenID Connect and mTLS get "River asks for OAuth 2 sign-in (clientCredentials). Muon doesn't support OAuth 2 sign-in yet; ask its owner for an API key or token instead."
+  - An agent declared with no auth whose card requires some gets a note in Settings.
+- **Input and output modes:**
+  - `defaultInputModes` plus every skill's `inputModes` decide which files go. Wildcards (`image/*`), parameters and the bare `text`/`image`/`file` of older cards count.
+  - A file it doesn't take is never sent: the composer warns when such a file is attached and the agent is mentioned, and the reply row lists it under "not sent" ("River doesn't take image/png").
+  - Text always goes. Settings notes a card without text input, and output modes Muon can't show.
+- **Skills** show in Settings → External agents ("Details"), on the extension's page, in the @ menu's tooltip (each with its first example), and in `ask_external_agent`'s description (§9).
+- **`iconUrl`:** fetched once per URL, with images only (PNG, JPEG, GIF, WebP checked by their bytes, or SVG) up to 64 KB, kept as a `data:` URL and used as the avatar when the declaration has no icon. Avatars never load from the agent's host.
+- **`signatures`:** see below.
+
+### Signatures
+
+Each signature is a JWS whose protected header names `alg`, `kid` and `jku`. To check one, Muon:
+1. fetches the JWK set at `jku`, which must be https, or localhost;
+2. canonicalizes the card without `signatures` with JCS (RFC 8785), as served and again with default values removed (§8.4.1);
+3. verifies ES256/384/512, RS256/384/512, PS256/384/512 or EdDSA with `aws-lc-rs`, which is already in the build for TLS.
+
+The status shows in Settings and "Add":
+- "Signed with key-1 from keys.example.com";
+- "Signed, not verified: …" (no `jku`, an algorithm Muon lacks, the key couldn't be fetched);
+- "The signature doesn't match the card";
+- "Unsigned card".
+
+The status is never enforced. Muon keeps no trusted key store, so a key served by the agent's own host only shows that the card is what that host signed.
+
+### Coverage
+
+| Spec item | Before | Now |
+|---|---|---|
+| Well-known URI `/.well-known/agent-card.json` | partial: origin of `url` only | covered: origin, under the path, legacy `agent.json` |
+| Direct configuration (card URL, endpoint URL) | covered | covered, plus "Add agent…" from a pasted URL |
+| Curated registries | missing | missing (marketplace extensions instead) |
+| `name`, `description`, `version` | partial: `name` read | covered: validated, shown; the description fills an empty declaration |
+| `provider`, `documentationUrl` | missing | covered: validated, shown |
+| `iconUrl` | missing | covered: fetched once, ≤ 64 KB images, cached, used as the avatar |
+| `supportedInterfaces` / 0.3 `url`, `preferredTransport`, `additionalInterfaces` | partial: first JSON-RPC entry, no version check | covered: preference order, version check, clear errors, `tenant` |
+| Protocol version negotiation and `A2A-Version` | partial: `-32601` fallback | covered: interface version, plus `-32009` fallback |
+| `capabilities.streaming` | covered | covered, plus a `-32004` fallback |
+| `capabilities.pushNotifications` | not relied on | not relied on (shown) |
+| `capabilities.extendedAgentCard` / `GetExtendedAgentCard` | missing | covered, with credentials |
+| `capabilities.extensions` | missing | partial: listed, and required ones flagged; none implemented |
+| `securitySchemes` and requirements | missing | covered for API key and HTTP Bearer/Basic; OAuth 2, OIDC and mTLS explained, not done |
+| `defaultInputModes`, `defaultOutputModes`, skill modes | missing | covered: files filtered and warned about, outputs checked |
+| `skills` | missing | covered: Settings, the extension page, the @ tooltip, the tool description |
+| `signatures` | missing | covered: JCS + JWS with `jku` keys; status shown, never enforced |
+| Validation with field paths | missing | covered |
+| Caching (`Cache-Control`, `ETag`, `Last-Modified`, conditional requests) | missing (once per session) | covered, with offline fallback and "Refresh card" |
+
+### Still missing, and why
+
+- **OAuth 2, OpenID Connect and mTLS.** They need sign-in flows (a browser redirect or device code, refresh tokens, client certificates in the keychain), which is a feature of its own. Cards that ask for them are explained, and their owners can usually issue an API key.
+- **gRPC and HTTP+JSON bindings.** One binding keeps the client small, and every A2A SDK serves JSON-RPC. Agents with only other bindings get a clear error.
+- **A2A extensions.** Each extension is its own protocol, and none is widely deployed. Required ones are flagged so failures make sense.
+- **Push notifications.** Muon is a desktop app without a public webhook URL; replies stream, or Muon waits.
+- **Registries.** There's no standard registry API yet. The marketplace lists agent extensions.
+- **Trusted signing keys.** Without a key store or a PKI, verification only says which key signed. It's shown, not enforced.
+

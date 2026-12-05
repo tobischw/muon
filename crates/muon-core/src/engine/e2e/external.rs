@@ -27,6 +27,7 @@ use crate::provider::{
 const RIVER: &str = "acme.river/river";
 
 mod agent_asks;
+mod discovery;
 
 #[derive(Default)]
 struct Sink {

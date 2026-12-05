@@ -23,6 +23,7 @@ export function MentionMenu({ options, active, onPick, onHover }: MentionMenuPro
           type="button"
           role="option"
           aria-selected={i === active}
+          title={option.tooltip || undefined}
           // Keep focus (and the caret) in the textarea.
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => onPick(option)}

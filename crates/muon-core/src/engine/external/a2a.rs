@@ -103,7 +103,10 @@ pub struct Endpoint {
 
 /// The agent's extended card (`GetExtendedAgentCard`), for a client that
 /// sends credentials.
-pub async fn extended_card(endpoint: &Endpoint, headers: &[(String, String)]) -> Result<Value, String> {
+pub async fn extended_card(
+    endpoint: &Endpoint,
+    headers: &[(String, String)],
+) -> Result<Value, String> {
     let body = rpc(endpoint, Method::GetExtendedAgentCard, json!({}));
     let response = post(endpoint, headers, &body, false)
         .timeout(CARD_TIMEOUT)
@@ -288,7 +291,11 @@ fn post(
 }
 
 fn rpc(endpoint: &Endpoint, method: Method, mut params: Value) -> Value {
-    if let Some(tenant) = endpoint.tenant.as_ref().filter(|_| endpoint.dialect == Dialect::V1) {
+    if let Some(tenant) = endpoint
+        .tenant
+        .as_ref()
+        .filter(|_| endpoint.dialect == Dialect::V1)
+    {
         params["tenant"] = json!(tenant);
     }
     json!({
@@ -432,7 +439,11 @@ impl Call<'_> {
             if !self.pause(wait, &Failure::Dropped).await? {
                 return Err(Failure::Dropped);
             }
-            let body = rpc(self.endpoint, Method::SubscribeToTask, json!({ "id": task }));
+            let body = rpc(
+                self.endpoint,
+                Method::SubscribeToTask,
+                json!({ "id": task }),
+            );
             let outcome = match self.open(&body, true).await {
                 Ok(response) => self.follow(response, reader, on_text).await,
                 Err(failure) => Err(failure),

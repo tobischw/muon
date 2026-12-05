@@ -21,7 +21,10 @@ pub struct AuthPlan {
 pub fn plan(card: &Card) -> AuthPlan {
     // No requirement listed but schemes declared: any one of them will do.
     let alternatives: Vec<Vec<&str>> = if card.requirements.is_empty() {
-        card.schemes.iter().map(|(name, _)| vec![name.as_str()]).collect()
+        card.schemes
+            .iter()
+            .map(|(name, _)| vec![name.as_str()])
+            .collect()
     } else {
         card.requirements
             .iter()
@@ -185,30 +188,58 @@ mod tests {
                 value: None
             }
         );
-        assert_eq!(header.info.needs.as_deref(), Some("an API key in the X-Key header"));
-        assert!(matches!(key("query").auth, ExternalAuth::ApiKey { location: ApiKeyLocation::Query, .. }));
-        assert!(matches!(key("cookie").auth, ExternalAuth::ApiKey { location: ApiKeyLocation::Cookie, .. }));
+        assert_eq!(
+            header.info.needs.as_deref(),
+            Some("an API key in the X-Key header")
+        );
+        assert!(matches!(
+            key("query").auth,
+            ExternalAuth::ApiKey {
+                location: ApiKeyLocation::Query,
+                ..
+            }
+        ));
+        assert!(matches!(
+            key("cookie").auth,
+            ExternalAuth::ApiKey {
+                location: ApiKeyLocation::Cookie,
+                ..
+            }
+        ));
 
-        let bearer = plan_for(json!({ "httpAuthSecurityScheme": { "scheme": "Bearer", "bearerFormat": "JWT" } }));
+        let bearer = plan_for(
+            json!({ "httpAuthSecurityScheme": { "scheme": "Bearer", "bearerFormat": "JWT" } }),
+        );
         assert_eq!(bearer.auth, ExternalAuth::Bearer { token: None });
         assert_eq!(bearer.info.needs.as_deref(), Some("a bearer token (JWT)"));
         let basic = plan_for(json!({ "httpAuthSecurityScheme": { "scheme": "basic" } }));
         assert_eq!(basic.auth, ExternalAuth::Basic { credentials: None });
         // 0.3's OpenAPI shape maps the same way.
         let legacy = plan_for(json!({ "type": "apiKey", "in": "query", "name": "key" }));
-        assert!(matches!(legacy.auth, ExternalAuth::ApiKey { location: ApiKeyLocation::Query, .. }));
+        assert!(matches!(
+            legacy.auth,
+            ExternalAuth::ApiKey {
+                location: ApiKeyLocation::Query,
+                ..
+            }
+        ));
     }
 
     #[test]
     fn explains_sign_in_flows_muon_lacks() {
-        let oauth = plan_for(json!({ "oauth2SecurityScheme": { "flows": { "clientCredentials": { "tokenUrl": "https://t" } } } }));
+        let oauth = plan_for(
+            json!({ "oauth2SecurityScheme": { "flows": { "clientCredentials": { "tokenUrl": "https://t" } } } }),
+        );
         assert_eq!(oauth.auth, ExternalAuth::None);
         assert!(!oauth.info.supported);
         assert_eq!(
             oauth.unsupported.as_deref(),
-            Some("River asks for OAuth 2 sign-in (clientCredentials). Muon doesn't support OAuth 2 sign-in yet; ask its owner for an API key or token instead.")
+            Some(
+                "River asks for OAuth 2 sign-in (clientCredentials). Muon doesn't support OAuth 2 sign-in yet; ask its owner for an API key or token instead."
+            )
         );
-        let oidc = plan_for(json!({ "openIdConnectSecurityScheme": { "openIdConnectUrl": "https://o" } }));
+        let oidc =
+            plan_for(json!({ "openIdConnectSecurityScheme": { "openIdConnectUrl": "https://o" } }));
         assert!(oidc.unsupported.unwrap().contains("OpenID Connect"));
         let mtls = plan_for(json!({ "mtlsSecurityScheme": {} }));
         assert!(mtls.unsupported.unwrap().contains("mTLS"));
@@ -227,11 +258,19 @@ mod tests {
         assert!(matches!(plan.auth, ExternalAuth::ApiKey { .. }));
         assert_eq!(
             mismatch(&ExternalAuth::None, &plan, "River").as_deref(),
-            Some("Its card asks for an API key in the X-Key header, but River is set up to send none.")
+            Some(
+                "Its card asks for an API key in the X-Key header, but River is set up to send none."
+            )
         );
         // Optional sign-in, or none declared.
-        let optional = card_with(json!({ "key": { "apiKeySecurityScheme": { "location": "header", "name": "K" } } }), json!([{ "schemes": {} }, { "schemes": { "key": {} } }]));
+        let optional = card_with(
+            json!({ "key": { "apiKeySecurityScheme": { "location": "header", "name": "K" } } }),
+            json!([{ "schemes": {} }, { "schemes": { "key": {} } }]),
+        );
         assert_eq!(super::plan(&optional).info.needs, None);
-        assert_eq!(super::plan(&card_with(json!({}), json!([]))).auth, ExternalAuth::None);
+        assert_eq!(
+            super::plan(&card_with(json!({}), json!([]))).auth,
+            ExternalAuth::None
+        );
     }
 }

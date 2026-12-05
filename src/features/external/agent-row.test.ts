@@ -21,6 +21,8 @@ function agent(id: string, name: string, more: Partial<ExternalAgentSummary> = {
     agentInitiated: { contact: "ask", declared: "ask", user: null },
     enabled: true,
     file: null,
+    credential: null,
+    card: null,
     ...more,
   };
 }

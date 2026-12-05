@@ -135,6 +135,9 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         resolve_external_files,
         set_external_file_access,
         set_external_agent_contact,
+        discover_external_agent,
+        add_external_agent,
+        refresh_external_agent_card,
     ]
 }
 
@@ -1127,6 +1130,35 @@ fn set_external_file_access(
 ) -> Result<()> {
     engine
         .set_external_file_access(&project_id, &agent_id, access, allow)
+        .map_err(ui_error)
+}
+
+#[tauri::command]
+async fn discover_external_agent(
+    engine: State<'_, Engine>,
+    url: String,
+) -> Result<muon_core::protocol::DiscoveredAgent> {
+    engine.discover_external_agent(&url).await.map_err(ui_error)
+}
+
+#[tauri::command]
+async fn add_external_agent(
+    engine: State<'_, Engine>,
+    card_url: String,
+    id: String,
+    name: String,
+) -> Result<String> {
+    engine
+        .add_external_agent(&card_url, &id, &name)
+        .await
+        .map_err(ui_error)
+}
+
+#[tauri::command]
+async fn refresh_external_agent_card(engine: State<'_, Engine>, id: String) -> Result<()> {
+    engine
+        .refresh_external_agent_card(&id)
+        .await
         .map_err(ui_error)
 }
 

@@ -17,7 +17,9 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow, bail};
-use reqwest::header::{CACHE_CONTROL, ETAG, HeaderMap, IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIFIED};
+use reqwest::header::{
+    CACHE_CONTROL, ETAG, HeaderMap, IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIFIED,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -111,7 +113,10 @@ pub(super) fn candidates(input: &str) -> Result<Vec<String>, String> {
     else {
         return Err(format!("\"{input}\" isn't an http(s) URL"));
     };
-    let host = after_scheme.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = after_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default();
     if host.is_empty() {
         return Err(format!("\"{input}\" has no host"));
     }
@@ -147,11 +152,7 @@ enum Got {
     Missing(u16),
 }
 
-async fn get(
-    url: &str,
-    creds: &Credentials,
-    cached: Option<&CachedCard>,
-) -> Result<Got, String> {
+async fn get(url: &str, creds: &Credentials, cached: Option<&CachedCard>) -> Result<Got, String> {
     let mut request = a2a::client()
         .get(url)
         .timeout(CARD_TIMEOUT)
@@ -185,7 +186,10 @@ async fn get(
             .map(str::to_owned)
     };
     let (etag, last_modified) = (header(ETAG), header(LAST_MODIFIED));
-    if response.content_length().is_some_and(|n| n > MAX_CARD_BYTES as u64) {
+    if response
+        .content_length()
+        .is_some_and(|n| n > MAX_CARD_BYTES as u64)
+    {
         return Err("the card is larger than 1 MB".into());
     }
     let bytes = response.bytes().await.map_err(|e| a2a::describe(&e))?;
@@ -234,14 +238,21 @@ pub(super) async fn refresh(
 ) -> Result<CachedCard, String> {
     let now = now_ms();
     let cached = cached.filter(|c| candidates.contains(&c.url));
-    if let Some(cached) = cached.as_ref().filter(|c| !force && c.is_fresh(now) && c.stale.is_none()) {
+    if let Some(cached) = cached
+        .as_ref()
+        .filter(|c| !force && c.is_fresh(now) && c.stale.is_none())
+    {
         return Ok(cached.clone());
     }
     let mut tried = Vec::new();
     let mut found = None;
     // The place it was found last time first.
     let mut order: Vec<&String> = cached.iter().map(|c| &c.url).collect();
-    order.extend(candidates.iter().filter(|c| cached.as_ref().is_none_or(|k| &k.url != *c)));
+    order.extend(
+        candidates
+            .iter()
+            .filter(|c| cached.as_ref().is_none_or(|k| &k.url != *c)),
+    );
     for url in order {
         match get(url, creds, cached.as_ref()).await {
             Ok(Got::Missing(status)) => tried.push(format!("{url} (HTTP {status})")),
@@ -298,7 +309,12 @@ pub(super) async fn refresh(
                 ..cached
             });
         }
-        (_, None) => return Err(format!("couldn't find its agent card: tried {}", tried.join(", "))),
+        (_, None) => {
+            return Err(format!(
+                "couldn't find its agent card: tried {}",
+                tried.join(", ")
+            ));
+        }
     };
     Ok(complete(record, creds, declared_url, force).await)
 }
@@ -410,7 +426,11 @@ pub(super) fn info(record: &CachedCard, agent: Option<&ExternalAgentSpec>) -> Ag
     let mut notes = Vec::new();
     let raw = |key: &str| record.card[key].as_str().unwrap_or_default().to_owned();
     let Some(card) = card else {
-        let fatal: Vec<String> = problems.iter().filter(|p| p.fatal).map(describe_problem).collect();
+        let fatal: Vec<String> = problems
+            .iter()
+            .filter(|p| p.fatal)
+            .map(describe_problem)
+            .collect();
         notes.push(format!("Muon can't use this card: {}.", fatal.join("; ")));
         return AgentCardInfo {
             card_url: record.url.clone(),
@@ -487,7 +507,10 @@ pub(super) fn info(record: &CachedCard, agent: Option<&ExternalAgentSpec>) -> Ag
     }
     let outputs = &card.output_modes;
     if !outputs.is_empty() && !outputs.iter().any(|m| can_show(m)) {
-        notes.push(format!("It replies in {}, which Muon can't show.", outputs.join(", ")));
+        notes.push(format!(
+            "It replies in {}, which Muon can't show.",
+            outputs.join(", ")
+        ));
     }
     let inputs = card.accepted_inputs();
     if !accepts(&inputs, "text/plain") {
@@ -585,7 +608,8 @@ impl Inner {
 
     fn card_path(&self, id: &str) -> PathBuf {
         // Participant ids are `[a-z0-9.-]` plus one `/`.
-        self.cards_dir().join(format!("{}.json", id.replace('/', "~")))
+        self.cards_dir()
+            .join(format!("{}.json", id.replace('/', "~")))
     }
 
     /// The card last read for agent `id`, from this session or from disk.
@@ -601,13 +625,12 @@ impl Inner {
 
     fn keep_card(&self, id: &str, record: &CachedCard) {
         let path = self.card_path(id);
-        let saved = std::fs::create_dir_all(self.cards_dir())
-            .and_then(|_| {
-                let text = serde_json::to_string_pretty(record).map_err(std::io::Error::other)?;
-                let temp = path.with_extension("json.tmp");
-                std::fs::write(&temp, text)?;
-                std::fs::rename(&temp, &path)
-            });
+        let saved = std::fs::create_dir_all(self.cards_dir()).and_then(|_| {
+            let text = serde_json::to_string_pretty(record).map_err(std::io::Error::other)?;
+            let temp = path.with_extension("json.tmp");
+            std::fs::write(&temp, text)?;
+            std::fs::rename(&temp, &path)
+        });
         if let Err(e) = saved {
             tracing::warn!("couldn't save the agent card of {id}: {e}");
         }
@@ -648,8 +671,11 @@ impl Inner {
             ((Some(card), _), declared) => endpoint_for(&card, declared),
             ((None, _), Some(url)) => Ok(assumed(url)),
             ((None, problems), None) => {
-                let fatal: Vec<String> =
-                    problems.iter().filter(|p| p.fatal).map(describe_problem).collect();
+                let fatal: Vec<String> = problems
+                    .iter()
+                    .filter(|p| p.fatal)
+                    .map(describe_problem)
+                    .collect();
                 Err(format!("its agent card isn't valid: {}", fatal.join("; ")))
             }
         }
@@ -657,7 +683,8 @@ impl Inner {
 
     /// What `agent`'s card says, once Muon has read it.
     pub(super) fn card_info(&self, agent: &ExternalAgentSpec) -> Option<AgentCardInfo> {
-        self.cached_card(&agent.id).map(|record| info(&record, Some(agent)))
+        self.cached_card(&agent.id)
+            .map(|record| info(&record, Some(agent)))
     }
 
     /// Its card's icon, as a `data:` URL.
@@ -694,7 +721,12 @@ impl Engine {
         let info = info(&record, None);
         let suggested_id = free_id(&info.name, &known, &self.inner.store.agents_dir());
         // Kept for `add_external_agent`, which reads it fresh anyway when it's gone.
-        self.inner.external.discovered.lock().expect("discovered lock").insert(record.url.clone(), record);
+        self.inner
+            .external
+            .discovered
+            .lock()
+            .expect("discovered lock")
+            .insert(record.url.clone(), record);
         Ok(DiscoveredAgent {
             suggested_id,
             card: info,
@@ -718,16 +750,32 @@ impl Engine {
         {
             bail!("An external agent named {name} already exists");
         }
-        let remembered = self.inner.external.discovered.lock().expect("discovered lock").remove(card_url);
+        let remembered = self
+            .inner
+            .external
+            .discovered
+            .lock()
+            .expect("discovered lock")
+            .remove(card_url);
         let record = match remembered {
             Some(record) => record,
-            None => refresh(&[card_url.to_owned()], &Credentials::default(), None, None, true)
-                .await
-                .map_err(|e| anyhow!("Couldn't read the agent card: {e}"))?,
+            None => refresh(
+                &[card_url.to_owned()],
+                &Credentials::default(),
+                None,
+                None,
+                true,
+            )
+            .await
+            .map_err(|e| anyhow!("Couldn't read the agent card: {e}"))?,
         };
         let (card, problems) = card::parse(&record.card);
         let card = card.ok_or_else(|| {
-            let fatal: Vec<String> = problems.iter().filter(|p| p.fatal).map(describe_problem).collect();
+            let fatal: Vec<String> = problems
+                .iter()
+                .filter(|p| p.fatal)
+                .map(describe_problem)
+                .collect();
             anyhow!("Its agent card isn't valid: {}", fatal.join("; "))
         })?;
         card.choose().map_err(|e| anyhow!("{e}."))?;
@@ -783,11 +831,16 @@ fn free_id(name: &str, known: &[ExternalAgentSpec], dir: &std::path::Path) -> St
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
-    base = base.split('-').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-");
+    base = base
+        .split('-')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
     if base.is_empty() {
         base = "agent".into();
     }
-    let taken = |id: &str| known.iter().any(|a| a.id == id) || dir.join(format!("{id}.json")).exists();
+    let taken =
+        |id: &str| known.iter().any(|a| a.id == id) || dir.join(format!("{id}.json")).exists();
     let mut id = base.clone();
     let mut n = 2;
     while taken(&id) {

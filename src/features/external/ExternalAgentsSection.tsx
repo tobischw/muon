@@ -8,6 +8,8 @@ import type { AgentContact, ExternalAgentSummary, FileAccess } from "@/lib/proto
 import { useSettingsSection } from "@/features/preferences/host";
 import { cn, scrollBehavior } from "@/lib/utils";
 import { useWorkspace } from "@/store/workspace";
+import { AddExternalAgent } from "./AddExternalAgent";
+import { AgentCardDetails } from "./AgentCardDetails";
 import { AgentOrigin } from "./AgentOrigin";
 import { AgentSwitch } from "./AgentSwitch";
 import { CONTACT_CHOICES, CONTACT_LABEL, contactChoice, contactSummary } from "./agent-contact";
@@ -32,13 +34,14 @@ export function ExternalAgentsSection() {
     <div className="flex flex-col gap-1 py-2 pl-5">
       <p className="pb-2 text-sm text-muted-foreground">
         Mention one in a thread with <span className="font-mono">@name</span>. Muon asks before it first shares a thread.
-        Add your own as JSON in <span className="font-mono">~/.muon/agents/</span>. One that's off can't be mentioned;
-        threads it's in keep their history.
+        Add one by its URL, or as JSON in <span className="font-mono">~/.muon/agents/</span>. One that's off can't be
+        mentioned; threads it's in keep their history.
       </p>
-      {agents.length === 0 && <p className="py-2 text-sm text-muted-foreground">None yet. Extensions can add them.</p>}
+      {agents.length === 0 && <p className="py-2 text-sm text-muted-foreground">None yet.</p>}
       {agents.map((agent) => (
         <AgentRow key={agent.id} agent={agent} projectId={project?.id ?? null} projectName={project?.name ?? null} />
       ))}
+      <AddExternalAgent />
       <button
         type="button"
         onClick={() => browseContributions("externalAgents")}
@@ -50,11 +53,11 @@ export function ExternalAgentsSection() {
   );
 }
 
-const AUTH_LABEL: Record<ExternalAgentSummary["auth"], string | null> = {
-  none: null,
-  ready: "Signed in",
-  missing: "Needs a token",
-};
+function authLabel(agent: ExternalAgentSummary): string | null {
+  if (agent.auth === "ready") return "Signed in";
+  if (agent.auth === "missing") return `Needs ${agent.credential ?? "a token"}`;
+  return null;
+}
 
 interface AgentRowProps {
   agent: ExternalAgentSummary;
@@ -65,7 +68,7 @@ interface AgentRowProps {
 
 function AgentRow({ agent, projectId, projectName }: AgentRowProps) {
   const { rowRef, highlighted } = useHighlight(agent.id);
-  const auth = AUTH_LABEL[agent.auth];
+  const auth = authLabel(agent);
   return (
     <div
       ref={rowRef}
@@ -86,6 +89,7 @@ function AgentRow({ agent, projectId, projectName }: AgentRowProps) {
         </div>
         {agent.description && <p className="text-sm text-muted-foreground">{agent.description}</p>}
         <AgentOrigin agent={agent} />
+        {agent.enabled && <AgentCardDetails agent={agent} />}
         {agent.enabled && <AgentSettings agent={agent} projectId={projectId} projectName={projectName} />}
       </div>
     </div>
@@ -134,7 +138,7 @@ function TokenField({ agent }: { agent: ExternalAgentSummary }) {
       autoComplete="off"
       spellCheck={false}
       aria-label={`${agent.name} token`}
-      placeholder={agent.auth === "ready" ? "Paste a new token to replace it" : "Paste token"}
+      placeholder={agent.auth === "ready" ? "Paste a new one to replace it" : `Paste ${agent.credential ?? "token"}`}
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={() => void save()}

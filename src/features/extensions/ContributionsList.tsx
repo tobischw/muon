@@ -5,7 +5,7 @@ import { useWorkspace } from "@/store/workspace";
 import { contributedAgentId } from "@/features/external/agent-row";
 import { AgentSwitch } from "@/features/external/AgentSwitch";
 import { shareSummary } from "@/features/external/share";
-import { useAgentEnabled } from "@/features/external/store";
+import { useAgentEnabled, useExternalAgents } from "@/features/external/store";
 import { openPreferencesAt } from "@/features/preferences/host";
 import { McpServerRow } from "@/features/project/McpServerRow";
 import { useMcpServers } from "@/features/project/use-project-tools";
@@ -173,6 +173,8 @@ function McpServers({ extensionId, servers }: { extensionId: string; servers: Co
 function ExternalAgentItem({ extensionId, agent }: { extensionId: string; agent: ContributionSummary["externalAgents"][number] }) {
   const id = contributedAgentId(extensionId, agent.id);
   const enabled = useAgentEnabled(id);
+  // Its skills, from its Agent Card once Muon has read it.
+  const skills = useExternalAgents(null).find((a) => a.id === id)?.card?.skills ?? [];
   const detail = enabled ? [agent.description, `${shareSummary(agent.share)} when mentioned.`].filter(Boolean).join(" ") : "Off: can't be mentioned.";
   return (
     <li className="flex items-start gap-3">
@@ -181,6 +183,11 @@ function ExternalAgentItem({ extensionId, agent }: { extensionId: string; agent:
           {agent.name} · {agent.source}
         </span>
         <span className="text-muted-foreground">{detail}</span>
+        {enabled && skills.length > 0 && (
+          <span className="text-muted-foreground" title={skills.map((s) => `${s.name}: ${s.description}`).join("\n")}>
+            Skills: {skills.map((s) => s.name).join(", ")}
+          </span>
+        )}
         <code className="selectable font-mono text-xs break-all text-muted-foreground">{agent.url}</code>
       </span>
       <AgentSwitch id={id} name={agent.name} enabled={enabled} />

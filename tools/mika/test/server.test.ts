@@ -105,6 +105,20 @@ test("serves a v1.0 agent card and the avatar", async () => {
   assert.ok(card.skills.length >= 3 && card.skills.every((s: any) => s.id && s.name && s.description && s.tags.length));
   assert.equal(card.iconUrl, `${mika.origin}/avatar.png`);
 
+  // Spec-valid: every field A2A 1.0 requires, and caching headers for revalidation.
+  for (const field of ["name", "description", "version", "supportedInterfaces", "capabilities", "defaultInputModes", "defaultOutputModes", "skills"]) {
+    assert.ok(field in card, `card.${field} is required`);
+  }
+  assert.equal(card.provider.organization, "Muon (fictional)");
+  assert.equal(card.capabilities.pushNotifications, false);
+  assert.equal(card.capabilities.extendedAgentCard, false);
+  assert.equal(card.securitySchemes, undefined);
+  const head = await fetch(`${mika.origin}/.well-known/agent-card.json`);
+  assert.equal(head.headers.get("cache-control"), "max-age=300");
+  const etag = head.headers.get("etag")!;
+  const again = await fetch(`${mika.origin}/.well-known/agent-card.json`, { headers: { "If-None-Match": etag } });
+  assert.equal(again.status, 304);
+
   const avatar = await fetch(card.iconUrl);
   assert.equal(avatar.headers.get("content-type"), "image/png");
   const bytes = Buffer.from(await avatar.arrayBuffer());
@@ -246,7 +260,9 @@ test("with MIKA_TOKEN set, /a2a needs the bearer token", async () => {
     const ok = await call({ Authorization: "Bearer s3cret" });
     assert.equal(ok.status, 200);
     assert.equal((await ok.json()).result.task.status.state, "TASK_STATE_COMPLETED");
-    assert.equal((await fetch(`${guarded.origin}/.well-known/agent-card.json`)).status, 200);
+    const card = await (await fetch(`${guarded.origin}/.well-known/agent-card.json`)).json();
+    assert.deepEqual(card.securitySchemes.bearer.httpAuthSecurityScheme.scheme, "Bearer");
+    assert.deepEqual(card.securityRequirements, [{ schemes: { bearer: { list: [] } } }]);
   } finally {
     await guarded.close();
   }

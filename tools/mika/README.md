@@ -74,7 +74,7 @@ The subset of A2A 1.0's JSON-RPC binding that Muon uses (`docs/external-agents.m
 
 | Endpoint | |
 |---|---|
-| `GET /.well-known/agent-card.json` | The Agent Card: `supportedInterfaces` with one `JSONRPC` 1.0 entry, `capabilities.streaming: true`, two skills and `iconUrl`. |
+| `GET /.well-known/agent-card.json` | The A2A 1.0 Agent Card: `provider`, `supportedInterfaces` with one `JSONRPC` 1.0 entry, `capabilities` (streaming; no push notifications or extended card), input and output modes, three skills with examples, `iconUrl`, and with `MIKA_TOKEN` a bearer `securitySchemes` entry. Sent with `Cache-Control: max-age=300` and an `ETag` (304 on `If-None-Match`). |
 | `GET /avatar.png` | The 64×64 avatar. |
 | `POST /a2a` `SendStreamingMessage` | SSE: a `task` (working), `artifactUpdate` chunks (the first with `append: false`, the last with `lastChunk: true`), then a `statusUpdate` (completed, input-required with a file request, failed with a `status.message`, or canceled). |
 | `POST /a2a` `SendMessage` | The finished `task`, with its `artifacts`. |

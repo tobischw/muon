@@ -13,6 +13,7 @@ import type {
   Snapshot,
   ExtensionAgentCall,
   ExternalAgentSummary,
+  DiscoveredAgent,
   ExtensionCommandOutput,
   ExtensionDetail,
   ExtensionList,
@@ -360,6 +361,12 @@ export const api = {
     invoke<void>("remove_participant", { agentId, participantId }),
   /** Saves an external agent's bearer token in config.json; null forgets it. */
   setExternalAgentToken: (id: string, token: string | null) => invoke<void>("set_external_agent_token", { id, token }),
+  /** Finds the agent at a base, endpoint or card URL and reads its card, before it's added. */
+  discoverExternalAgent: (url: string) => invoke<DiscoveredAgent>("discover_external_agent", { url }),
+  /** Adds a discovered agent as `~/.muon/agents/<id>.json`; returns its id. */
+  addExternalAgent: (cardUrl: string, id: string, name: string) => invoke<string>("add_external_agent", { cardUrl, id, name }),
+  /** Reads an agent's card again now, whatever its caching headers say. */
+  refreshExternalAgentCard: (id: string) => invoke<void>("refresh_external_agent_card", { id }),
   /** Answers a file request; `glob` replaces the suggested one for `allowAlways`. */
   resolveExternalFiles: (requestId: string, decision: FileShareDecision, glob: string | null = null) =>
     invoke<void>("resolve_external_files", { requestId, decision, glob }),
