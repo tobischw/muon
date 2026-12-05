@@ -69,7 +69,7 @@
       "endpoints": [
         "https://github.com/tobischw/muon/releases/latest/download/latest.json"
       ],
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEEwQjBEMEQ5QUM2OTI5QzgKUldUSUtXbXMyZEN3b0htdUlLS1F1YjQ2cTFSRjdkL3YweDVlN1lIblJYdDlCamtsV0VVUTFmYmgK"
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDE1NzVBMUREODE0RjA5MDYKUldRR0NVK0IzYUYxRlRKMi8zZ0lmZit0SmhDdkhVU1VpQm1adlZ1cEFqVVdBY2JSa1pVNmNqeW0K"
     }
   }
 }
