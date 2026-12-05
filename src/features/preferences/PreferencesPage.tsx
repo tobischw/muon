@@ -143,6 +143,7 @@ function SettingsUi({ prefs, onEditJson }: { prefs: Preferences | null; onEditJs
       ...groups.map((g) => ({
         name: g.category,
         extension: groupExtension(g) !== null,
+        extensionId: groupExtension(g),
         count: searching ? (matches.find((m) => m.category === g.category)?.specs.length ?? 0) : g.specs.length,
       })),
     ],
