@@ -1,0 +1,79 @@
+@import "../../../src/index.css";
+@source "../../../src";
+@source ".";
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: transparent !important;
+  user-select: none;
+}
+
+.capture-stage {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 36px 48px 64px;
+  box-sizing: border-box;
+  background: transparent;
+}
+
+.mac-window {
+  position: relative;
+  width: 1280px;
+  height: 800px;
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  /* Light mode true macOS window rim + layered ambient/key drop shadow */
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.10),
+    0 24px 58px -12px rgba(0, 0, 0, 0.20),
+    0 8px 20px -6px rgba(0, 0, 0, 0.10);
+}
+
+.dark .mac-window {
+  /* Dark mode specular hairline rim + deep soft macOS drop shadow */
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.13),
+    0 28px 68px -12px rgba(0, 0, 0, 0.68),
+    0 10px 24px -6px rgba(0, 0, 0, 0.44);
+}
+
+/* Native macOS overlay traffic lights inside TitleBar's pl-24 left inset. */
+.mac-lights {
+  position: absolute;
+  top: 16px;
+  left: 20px;
+  z-index: 60;
+  display: flex;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.mac-lights span {
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+}
+
+.mac-lights .close {
+  background: #ff5f57;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.16);
+}
+
+.mac-lights .min {
+  background: #febc2e;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.16);
+}
+
+.mac-lights .max {
+  background: #28c840;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.16);
+}
