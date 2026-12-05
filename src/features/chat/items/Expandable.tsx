@@ -35,7 +35,11 @@ export function Expandable({ header, body, open: controlled, onOpenChange }: Exp
         <ChevronRight className={cn("size-3.5 shrink-0 opacity-0 transition group-hover:opacity-100", open && "rotate-90 opacity-100")} />
       </button>
       <Collapse open={open}>
-        <div className="mt-1 ml-[7px] border-l pl-4">{body}</div>
+        {/* Room above and below an opened body, so it doesn't run into the rows around it. Padding
+            outside the guide line, so the line stays as long as the text. */}
+        <div className="pt-1.5 pb-4">
+          <div className="ml-[7px] border-l pl-4">{body}</div>
+        </div>
       </Collapse>
     </div>
   );
