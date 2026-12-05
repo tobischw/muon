@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { ArrowUpDown, Check, FolderSync, Loader2, Search, X } from "lucide-react";
+import { ArrowUpDown, Check, Folder, FolderPlus, FolderSync, Loader2, Search, X } from "lucide-react";
 import { Collapse } from "@/components/Collapse";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,14 +16,14 @@ import { usePreferences, useSetting } from "@/features/preferences/store";
 import type { ProjectId } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
 import { useFocus } from "@/store/focus";
-import { autoGroupThreads, useFolders } from "./folders-store";
+import { autoGroupThreads, newFolder, useFolders } from "./folders-store";
 import { THREAD_SORT_OPTIONS, type ThreadSort } from "./thread-sort";
 import { useThreadSearch, useThreadSort } from "./thread-view-store";
 
 const AUTO_GROUP_KEY = "threads.autoGroup";
 
-/** Auto-group menu: organize threads now, or toggle automatic grouping for new threads. */
-export function AutoGroupMenu({ projectId }: { projectId: ProjectId }) {
+/** The folders menu: a new folder, grouping threads into folders now, and grouping new threads automatically. */
+export function FoldersMenu({ projectId }: { projectId: ProjectId }) {
   const grouping = useFolders((s) => s.grouping[projectId] === true);
   const autoGroup = useSetting<boolean>(AUTO_GROUP_KEY, true);
   const loadPrefs = usePreferences((s) => s.load);
@@ -39,17 +39,18 @@ export function AutoGroupMenu({ projectId }: { projectId: ProjectId }) {
         <Button
           variant="ghost"
           size="icon"
-          aria-label="Auto-group threads"
-          title={autoGroup ? "Auto-group threads (automatic on)" : "Auto-group threads"}
-          className={cn("relative text-muted-foreground", autoGroup && "text-foreground")}
+          aria-label="Folders"
+          title={grouping ? "Grouping threads…" : "Folders"}
+          className="size-8 text-muted-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground"
         >
-          {grouping ? <Loader2 className="size-4 animate-spin" /> : <FolderSync className="size-4" />}
-          {autoGroup && !grouping && (
-            <span aria-hidden className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-foreground" />
-          )}
+          {grouping ? <Loader2 className="size-4 animate-spin" /> : <Folder className="size-4" />}
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-72">
+        <DropdownMenuItem onSelect={() => void newFolder(projectId)}>
+          <FolderPlus />
+          New folder
+        </DropdownMenuItem>
         <DropdownMenuItem disabled={grouping} onSelect={() => void autoGroupThreads(projectId)}>
           {grouping ? <Loader2 className="animate-spin" /> : <FolderSync />}
           {grouping ? "Grouping threads…" : "Group threads into folders now"}
@@ -93,7 +94,7 @@ export function ThreadSearchToggle() {
       aria-expanded={open}
       title="Search threads"
       onClick={() => setOpen(!open)}
-      className={cn("relative text-muted-foreground", open && "bg-accent text-foreground")}
+      className={cn("relative size-8 text-muted-foreground", open && "bg-accent text-foreground")}
     >
       <Search className="size-4" />
       {sorted && !open && <span aria-hidden className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-foreground" />}
