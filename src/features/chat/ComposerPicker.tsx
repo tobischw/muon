@@ -27,7 +27,7 @@ export function PickerTrigger({ className, children, ...props }: ComponentProps<
 // Below this container width the icon stands in for the label. Static strings, so Tailwind finds them.
 const COMPACT = {
   sm: { icon: "@sm:hidden", label: "hidden @sm:inline" },
-  md: { icon: "@md:hidden", label: "hidden @md:inline" },
+  lg: { icon: "@lg:hidden", label: "hidden @lg:inline" },
 };
 
 interface PickerProps {
@@ -43,7 +43,7 @@ interface PickerProps {
 }
 
 /** A toolbar dropdown: the current value as the trigger, the choices under a small heading. */
-export function Picker({ label, heading, icon: Icon, compactBelow = "md", keepIcon = false, align = "start", children }: PickerProps) {
+export function Picker({ label, heading, icon: Icon, compactBelow = "lg", keepIcon = false, align = "start", children }: PickerProps) {
   const compact = COMPACT[compactBelow];
   return (
     <DropdownMenu>

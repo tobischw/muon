@@ -3,7 +3,9 @@ import { sendBlocked } from "@/features/runners/runners";
 import { useRunner } from "@/features/runners/store";
 import { api } from "@/lib/api";
 import type { AgentOptions } from "@/lib/protocol";
+import { cn } from "@/lib/utils";
 import { isActive, type AgentState } from "@/store/agents";
+import { COLUMN } from "./column";
 import { Composer } from "./Composer";
 import { ContextMeter } from "./ContextMeter";
 import { useDrafts } from "./drafts-store";
@@ -18,7 +20,7 @@ export function SubagentComposer({ agent }: { agent: AgentState }) {
   const blocked = sendBlocked(useRunner(agent.info.runner));
   if (isActive(agent.status)) {
     return (
-      <div className="flex items-center justify-center gap-2 border-t px-6 py-2 text-sm text-muted-foreground">
+      <div className={cn(COLUMN, "flex items-center justify-center gap-2 pt-2 pb-4 text-sm text-muted-foreground")}>
         <p>You can message it once it finishes</p>
         <ContextMeter context={agent.context} />
       </div>

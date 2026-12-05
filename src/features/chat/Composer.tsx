@@ -16,6 +16,7 @@ import type { AgentOptions, AttachmentUpload, ContextUsage, ExternalAgentSummary
 import { cn } from "@/lib/utils";
 import { useFocus } from "@/store/focus";
 import { AttachButton } from "./attachments/AttachButton";
+import { COLUMN } from "./column";
 import { AttachmentTray } from "./attachments/AttachmentTray";
 import { referencedPath } from "./attachments/drop";
 import { toUploads } from "./attachments/read";
@@ -185,12 +186,12 @@ export function Composer({
   const spinner = <Loader2 className="size-4 animate-spin" />;
 
   return (
-    <div className="px-4 pt-2 pb-4">
+    <div className={cn(COLUMN, "pt-2 pb-4")}>
       <div
         {...{ [REFERENCE_DROP_ATTR]: "" }}
         onDragOver={onDragOver}
         onDrop={onDrop}
-        className="relative mx-auto max-w-3xl rounded-2xl border bg-background shadow-xs focus-within:border-ring"
+        className="relative rounded-2xl border bg-background shadow-xs focus-within:border-ring"
       >
         {mentionMenu.menu && (
           <MentionMenu

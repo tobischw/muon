@@ -450,6 +450,20 @@ impl Store {
         }
     }
 
+    /// Remember that Muon is quitting normally, so the next launch can tell
+    /// a quit from a crash (see [`Self::take_clean_exit`]).
+    pub fn mark_clean_exit(&self) {
+        if let Err(e) = fs::write(self.root.join(CLEAN_EXIT), "") {
+            tracing::warn!("couldn't record a clean exit: {e}");
+        }
+    }
+
+    /// Whether the last session ended with [`Self::mark_clean_exit`]. Clears
+    /// the mark, so a crash in this session doesn't look like a quit.
+    pub fn take_clean_exit(&self) -> bool {
+        fs::remove_file(self.root.join(CLEAN_EXIT)).is_ok()
+    }
+
     /// Every recorded event across all threads, in order. Lines that can't be
     /// read (a write torn by a crash) are skipped; the rest of the log still loads.
     pub fn events(&self) -> EventHistory {
@@ -550,6 +564,9 @@ fn write_json<T: Serialize + ?Sized>(path: &Path, value: &T) -> Result<()> {
 
 /// This install's random id (see `Store::install_id`).
 const INSTALL_ID: &str = "install-id";
+
+/// Present between a normal quit and the next launch.
+const CLEAN_EXIT: &str = "clean-exit";
 
 /// Unix permission bits for new files (before the umask).
 const DEFAULT_MODE: u32 = 0o666;

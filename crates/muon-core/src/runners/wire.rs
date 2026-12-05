@@ -81,6 +81,9 @@ pub enum Command {
     RetryTurn {
         agent_id: AgentId,
     },
+    ResumeTurn {
+        agent_id: AgentId,
+    },
     Configure {
         agent_id: AgentId,
         options: AgentOptions,
@@ -261,6 +264,7 @@ impl Command {
             SendMessage { agent_id, .. }
             | CancelQueuedMessage { agent_id, .. }
             | RetryTurn { agent_id }
+            | ResumeTurn { agent_id }
             | Configure { agent_id, .. }
             | Cancel { agent_id }
             | Archive { agent_id, .. }

@@ -114,7 +114,7 @@ pub(crate) async fn before_request(
         policy::Moment {
             turn_start,
             idle: state.last_reply_at.map(|at| at.elapsed()),
-            cache_ttl: policy::cache_ttl(&prefs.str(keys::CACHE_DURATION)),
+            cache_ttl: policy::cache_ttl(prefs.str(keys::CACHE_DURATION)),
             tasks_done: tasks_done.saturating_sub(state.tasks_done_at_compaction),
         }
     };

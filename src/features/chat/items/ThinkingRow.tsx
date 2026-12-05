@@ -20,9 +20,7 @@ export function ThinkingRow({ text, at, live = false }: { text: string; at?: num
           header={
             <>
               <Brain className={cn("size-4 shrink-0", live && "text-status-working animate-pulse-dot")} />
-              <span className="min-w-0 flex-1">
-                <span className={cn("block w-fit max-w-full truncate italic", live && "shimmer-text")}>{preview}</span>
-              </span>
+              <span className={cn("min-w-0 truncate italic", live && "shimmer-text")}>{preview}</span>
             </>
           }
           body={

@@ -9,6 +9,7 @@ import { useAgents } from "@/store/agents-store";
 import { useUi } from "@/store/ui";
 import { openPreferences } from "@/features/preferences";
 import { openExtensions } from "@/features/extensions/view";
+import { checkFromMenu } from "@/features/updates/store";
 
 /** Must match MENU_COMMAND in src-tauri/src/menu.rs. */
 const MENU_COMMAND = "muon://menu-command";
@@ -55,6 +56,8 @@ function menuCommand(id: string): (() => void) | null {
       return commandFor("k", false);
     case "settings":
       return openPreferences;
+    case "checkForUpdates":
+      return checkFromMenu;
     default:
       return null;
   }

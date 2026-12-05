@@ -10,7 +10,7 @@ import { contextProgress, count } from "@/features/project/context-progress";
 import { openAgent, openPanel } from "@/features/workspace/open";
 import { useTabs } from "@/features/workspace/tabs-store";
 import { nativeNotificationsEnabled } from "@/features/preferences";
-import { useDone } from "./done-store";
+import { DONE_TOAST_MS, useDone } from "./done-store";
 
 type Kind = "needsYou" | "question" | "done" | "failed" | "started";
 
@@ -108,6 +108,7 @@ function queueAutoArchived(projectId: ProjectId) {
     autoArchived = [];
     const n = projects.length;
     toast(`Moved ${n === 1 ? "1 idle thread" : `${n} idle threads`} to Done`, {
+      duration: DONE_TOAST_MS,
       action: { label: "Show", onClick: () => showDone(projects.at(-1)!) },
     });
   }, AUTO_ARCHIVE_SETTLE_MS);

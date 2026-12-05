@@ -10,7 +10,8 @@ export function LiveLine({ agent }: { agent: AgentState }) {
   const running = isRunning(agent.status);
   return (
     <div className="flex animate-fade-in items-center gap-2.5 text-sm text-muted-foreground">
-      <StatusGlyph status={agent.status} />
+      {/* In a 16px box, centered on the same line as the tool icons above it. */}
+      <StatusGlyph status={agent.status} className="size-4" />
       <span className={cn("min-w-0 truncate", running ? "shimmer-text" : "text-foreground/80")}>{activityLine(agent)}</span>
       <span aria-hidden>·</span>
       <Elapsed agent={agent} />

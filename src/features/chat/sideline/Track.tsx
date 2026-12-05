@@ -5,7 +5,7 @@ import type { SidelineMarker } from "./markers";
 import { LINE_X } from "./layout";
 import { MarkerGlyph } from "./MarkerGlyph";
 
-const ROW_H = 12;
+const ROW_H = 14;
 
 interface TrackProps {
   markers: readonly SidelineMarker[];
@@ -52,7 +52,7 @@ export const Track = memo(function Track({ markers, ys, liveY, waiting, seen, on
       {liveY !== null && (
         <span
           aria-hidden
-          className={cn("absolute size-1 -translate-1/2 rounded-full animate-pulse-dot", waiting ? "bg-status-waiting" : "bg-status-working")}
+          className={cn("absolute size-1.5 -translate-1/2 rounded-full animate-pulse-dot", waiting ? "bg-status-waiting" : "bg-status-working")}
           style={{ left: LINE_X, top: liveY }}
         />
       )}

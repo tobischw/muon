@@ -49,6 +49,8 @@ export type AgentEvent =
   | { type: "usage"; usage: Usage }
   | { type: "checkpoint"; turn: number; sha: string }
   | { type: "notice"; message: string }
+  /** The agent's turn was cut off when Muon closed; recorded once, at the next launch. A thread offers Resume from it. */
+  | { type: "turnInterrupted"; message: string }
   /** A model call failed and is tried again at `retryAt`; one notice per step, updated in place. `offline`: waiting for the network. */
   | { type: "retrying"; message: string; retryAt: number; offline: boolean }
   /** The reply broke off and is requested again: drop the step's streamed `discarded` parts (its last ones, oldest first). */

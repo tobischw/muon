@@ -1,5 +1,7 @@
+import { COLUMN, COLUMN_INSET } from "@/features/chat/column";
 import { openPreferencesAt } from "@/features/preferences/host";
 import type { RunnerId } from "@/lib/protocol";
+import { cn } from "@/lib/utils";
 import { connectionNotice } from "./runners";
 import { RUNNERS } from "./settings";
 import { useRunner } from "./store";
@@ -9,20 +11,22 @@ export function RunnerNotice({ runnerId }: { runnerId: RunnerId | undefined }) {
   const notice = connectionNotice(useRunner(runnerId));
   if (!notice) return null;
   return (
-    <p role="status" className="mx-auto w-full max-w-3xl px-6 pt-2 text-sm text-muted-foreground">
-      {notice.text}
-      {notice.repair && (
-        <>
-          {" "}
-          <button
-            type="button"
-            onClick={() => openPreferencesAt(RUNNERS)}
-            className="text-foreground underline-offset-2 hover:underline"
-          >
-            Pair again in Settings
-          </button>
-        </>
-      )}
-    </p>
+    <div className={cn(COLUMN, "pt-2")}>
+      <p role="status" className={cn(COLUMN_INSET, "text-sm text-muted-foreground")}>
+        {notice.text}
+        {notice.repair && (
+          <>
+            {" "}
+            <button
+              type="button"
+              onClick={() => openPreferencesAt(RUNNERS)}
+              className="text-foreground underline-offset-2 hover:underline"
+            >
+              Pair again in Settings
+            </button>
+          </>
+        )}
+      </p>
+    </div>
   );
 }

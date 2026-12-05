@@ -8,6 +8,7 @@ import { useAgents } from "@/store/agents-store";
 import { AutoCleanupNote } from "./AutoCleanupNote";
 import { AUTO_ARCHIVE_KEY, AUTO_CLEANUP_HOURS, countThreads, threadsToReopen } from "./cleanup";
 import { useCleanup } from "./cleanup-store";
+import { DONE_TOAST_MS } from "./done-store";
 
 /**
  * Moves `ids` to Done, out of `offered` finished threads. The rest stay quiet until more finish,
@@ -21,7 +22,7 @@ export async function moveFinished(projectId: ProjectId, ids: AgentId[], offered
   if (moved.length === 0) return;
   toast(`Moved ${countThreads(moved.length)} to Done`, {
     description: automatic ? createElement(AutoCleanupNote, { hours: AUTO_CLEANUP_HOURS }) : undefined,
-    duration: 10_000,
+    duration: DONE_TOAST_MS,
     action: { label: "Undo", onClick: () => void undoMove(projectId, moved, offered) },
   });
 }

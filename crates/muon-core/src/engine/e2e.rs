@@ -29,6 +29,7 @@ mod extensions;
 mod external;
 mod file_focus;
 mod hooks;
+mod interruptions;
 mod mcp;
 mod mcp_add;
 mod network_retries;
@@ -2751,7 +2752,8 @@ struct Titling {
 async fn titling_engine(model: Arc<TitlingModel>, settings: Value) -> Titling {
     let repo = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
-    let mut all = json!({ "threads.useWorktrees": false, "context.projectContext": false });
+    // Auto-grouping makes a model call of its own, which would add to the token counts checked here.
+    let mut all = json!({ "threads.useWorktrees": false, "context.projectContext": false, "threads.autoGroup": false });
     all.as_object_mut()
         .unwrap()
         .extend(settings.as_object().unwrap().clone());

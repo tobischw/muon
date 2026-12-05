@@ -1,7 +1,9 @@
 import { Button } from "@/components/ui/button";
 import { finishedTurn, type AgentState } from "@/store/agents";
 import { useDone } from "@/features/agents/done-store";
+import { cn } from "@/lib/utils";
 import { archiveThread } from "./actions";
+import { COLUMN, COLUMN_INSET } from "./column";
 
 /** After a thread finishes a turn: a slim "Done with this thread?" ask, until answered for that turn. */
 export function DonePrompt({ agent }: { agent: AgentState }) {
@@ -12,8 +14,8 @@ export function DonePrompt({ agent }: { agent: AgentState }) {
   if (turn === null || dismissed) return null;
 
   return (
-    <div className="px-4 pt-2">
-      <div className="mx-auto flex max-w-3xl items-center gap-2 px-2 text-sm text-muted-foreground">
+    <div className={cn(COLUMN, "pt-2")}>
+      <div className={cn(COLUMN_INSET, "flex items-center gap-2 text-sm text-muted-foreground")}>
         <span className="mr-auto">Done with this thread?</span>
         <Button size="xs" variant="outline" onClick={() => void archiveThread(id, true)}>
           Move to Done

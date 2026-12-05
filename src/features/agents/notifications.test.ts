@@ -26,7 +26,7 @@ vi.mock("@/features/project/context-progress", async (original) => ({
 vi.mock("@/features/workspace/open", () => ({ openAgent: mocks.openAgent, openPanel: mocks.openPanel }));
 vi.mock("@/features/workspace/tabs-store", () => ({ useTabs: { getState: () => ({ openProject: mocks.openProject }) } }));
 vi.mock("@/features/preferences", () => ({ nativeNotificationsEnabled: mocks.nativeEnabled }));
-vi.mock("./done-store", () => ({ useDone: { getState: () => ({ setSectionOpen: mocks.setSectionOpen }) } }));
+vi.mock("./done-store", () => ({ DONE_TOAST_MS: 12_000, useDone: { getState: () => ({ setSectionOpen: mocks.setSectionOpen }) } }));
 
 const { notifyOnEvent } = await import("./notifications");
 

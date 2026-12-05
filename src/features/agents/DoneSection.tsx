@@ -54,13 +54,13 @@ export function DoneSection({ projectId, folders, sort, threadsOverride, forceOp
         >
           <FolderCheck className="size-3.5 shrink-0 text-muted-foreground" />
           <span className={cn("min-w-0 flex-1 truncate", FOLDER_NAME)}>Done</span>
-          {threads.length > 0 && <span className="text-xs text-muted-foreground tabular-nums">{threads.length}</span>}
           <ChevronRight
             className={cn(
               "size-3.5 shrink-0 text-muted-foreground/70 opacity-0 transition group-hover:opacity-100",
               open && "rotate-90",
             )}
           />
+          {threads.length > 0 && <span className="text-xs text-muted-foreground tabular-nums">{threads.length}</span>}
         </button>
       </div>
       {open && threads.length > 0 && (

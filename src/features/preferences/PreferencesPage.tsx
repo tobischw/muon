@@ -10,6 +10,8 @@ import { PROVIDERS, PROVIDERS_TERMS, ProvidersSection } from "@/features/provide
 import { RunnersSection } from "@/features/runners/RunnersSection";
 import { RUNNERS, RUNNERS_TERMS } from "@/features/runners/settings";
 import { ThemeButton } from "@/features/themes/ThemeButton";
+import { UPDATES_SECTION } from "@/features/updates/model";
+import { UpdatesStatus } from "@/features/updates/UpdatesStatus";
 import type { JsonValue, Preferences, SettingSpec } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
 import { CategoryNav, type NavCategory } from "./CategoryNav";
@@ -43,6 +45,7 @@ const NAV_SECTIONS: NavSection[] = [
   { title: "Connections", categories: [MCP_SERVERS, RUNNERS] },
   { title: "Workspace", categories: ["Threads", "Projects"] },
   { title: "Interface", categories: [APPEARANCE, "Editor", "Notifications"] },
+  { title: "Muon", categories: [UPDATES_SECTION] },
   { title: EXTENSIONS_SECTION, categories: ["Marketplace"] },
 ];
 
@@ -220,6 +223,7 @@ function CategorySection({ group, values, sectionId, onEditJson }: { group: Sett
   return (
     <Section id={sectionId(group.category)} title={group.category}>
       {extensionId && <ExtensionSettingsSummary extensionId={extensionId} />}
+      {group.category === UPDATES_SECTION && <UpdatesStatus />}
       {group.specs.map((spec) => (
         <SettingRow key={spec.key} spec={spec} value={values[spec.key]} onChange={(value) => void set(spec.key, value)} onEditJson={onEditJson} />
       ))}

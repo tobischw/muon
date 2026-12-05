@@ -82,7 +82,8 @@ type ItemBody =
   | { kind: "discarded"; path: string }
   /** `approvals`: about project MCP servers or hooks waiting for approval; links to where they're approved. */
   /** `retryAt`: a retried model call's notice, tried again then; `offline` while waiting for the network. */
-  | { kind: "notice"; message: string; approvals?: boolean; retryAt?: number; offline?: boolean }
+  /** `interrupted`: the turn was cut off when Muon closed; Resume goes here. */
+  | { kind: "notice"; message: string; approvals?: boolean; retryAt?: number; offline?: boolean; interrupted?: boolean }
   /** An extension or project hook changed something: blocked, approved, rewrote, added context, or failed. */
   | ({ kind: "hook" } & Omit<Extract<AgentEvent, { type: "hookRan" }>, "type">)
   /** Earlier context was summarized, or old tool outputs cleared; `summary` is what the model kept. */
@@ -351,6 +352,8 @@ function reduceAgent(agent: AgentState, { event, seq, at }: Envelope): AgentStat
       return push(agent, { kind: "checkpoint", turn: event.turn, sha: event.sha, ...meta });
     case "notice":
       return push(agent, { kind: "notice", message: event.message, ...meta });
+    case "turnInterrupted":
+      return push(agent, { kind: "notice", message: event.message, interrupted: true, ...meta });
     case "retrying": {
       const notice = { kind: "notice" as const, message: event.message, retryAt: event.retryAt, offline: event.offline, ...meta };
       return { ...agent, transcript: withRetryNotice(agent.transcript, notice) };

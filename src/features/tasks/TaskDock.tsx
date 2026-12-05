@@ -1,4 +1,5 @@
 import { ChevronRight } from "lucide-react";
+import { COLUMN } from "@/features/chat/column";
 import { ExtensionTaskListActions } from "@/features/extensions/contributions/TaskListActions";
 import { cn } from "@/lib/utils";
 import { isActive, type AgentState } from "@/store/agents";
@@ -19,14 +20,14 @@ export function TaskDock({ agent }: { agent: AgentState }) {
   const current = headlineTask(agent.tasks);
 
   return (
-    <section aria-label="Tasks" className="px-4 pt-2">
-      <div className="mx-auto max-w-3xl rounded-xl border">
+    <section aria-label="Tasks" className={cn(COLUMN, "pt-2")}>
+      <div className="rounded-xl border">
         <div className="flex h-9 min-w-0 items-center">
           <button
             type="button"
             aria-expanded={open}
             onClick={() => setOpen(!open)}
-            className="flex h-full min-w-0 flex-1 items-center gap-2.5 px-3 text-left text-sm"
+            className="flex h-full min-w-0 flex-1 items-center gap-2.5 px-4 text-left text-sm"
           >
             <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
             {open ? (

@@ -1,13 +1,13 @@
-import { FolderPlus, Plus } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Plus } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { AgentTree } from "@/features/agents/AgentTree";
 import { CleanupBanner } from "@/features/agents/CleanupBanner";
 import { DeleteThreadDialog } from "@/features/agents/DeleteThreadDialog";
 import { NeedsYou } from "@/features/agents/NeedsYou";
 import { ScheduledThreads } from "@/features/schedule/ScheduledThreads";
 import { PinnedContextRow } from "@/features/agents/PinnedContextRow";
-import { AutoGroupMenu, ThreadSearchSortBar, ThreadSearchToggle } from "@/features/agents/ThreadControls";
-import { newFolder } from "@/features/agents/folders-store";
+import { FoldersMenu, ThreadSearchSortBar, ThreadSearchToggle } from "@/features/agents/ThreadControls";
+import { FOLDER_NAME, ROW_FOCUS, rowSurface } from "@/features/agents/tree";
 import { openNewThread } from "../open";
 import { useActiveProject } from "../tabs-store";
 
@@ -15,28 +15,20 @@ export function ThreadsPanel() {
   const projectId = useActiveProject();
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex gap-1 p-2 pb-1.5">
-        <Button variant="outline" onClick={openNewThread} className="h-9 min-w-0 flex-1 justify-start gap-2">
-          <Plus className="size-4" />
-          New thread
-          <kbd className="ml-auto font-mono text-[11px] opacity-60">⌘N</kbd>
-        </Button>
-        {projectId && (
-          <>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="New folder"
-              title="New folder"
-              onClick={() => void newFolder(projectId)}
-              className="text-muted-foreground"
-            >
-              <FolderPlus className="size-4" />
-            </Button>
-            <AutoGroupMenu projectId={projectId} />
-          </>
-        )}
+      {/* Built like a folder row, so its icon and label line up with the tree's below. */}
+      <div className="flex items-center gap-0.5 px-2 pt-2 pb-1">
+        <button
+          type="button"
+          onClick={openNewThread}
+          title="New thread (⌘N)"
+          className={cn("group flex min-w-0 flex-1 items-center gap-2.5 py-1.5 pr-2 pl-2 text-left", rowSurface(false), ROW_FOCUS)}
+        >
+          <Plus className="size-3.5 shrink-0" />
+          <span className={cn("min-w-0 flex-1 truncate", FOLDER_NAME, "text-foreground")}>New thread</span>
+          <kbd className="font-mono text-[11px] text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100">⌘N</kbd>
+        </button>
         <ThreadSearchToggle />
+        {projectId && <FoldersMenu projectId={projectId} />}
       </div>
       <ThreadSearchSortBar />
       <PinnedContextRow />

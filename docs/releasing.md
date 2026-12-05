@@ -1,0 +1,120 @@
+# Releasing Muon
+
+Muon updates itself with `tauri-plugin-updater`. The app reads
+`https://github.com/tobischw/muon/releases/latest/download/latest.json` (the `plugins.updater.endpoints`
+entry in `src-tauri/tauri.conf.json`). If that file names a newer version, the app downloads the bundle
+it points to. It installs the bundle only after the bundle's signature verifies against
+`plugins.updater.pubkey`. A release therefore needs three things: a signed bundle, its `.sig`, and a
+`latest.json` that names both.
+
+## The signing key
+
+The updater key is a minisign keypair, separate from any Apple code-signing certificate.
+
+- The public key is in `tauri.conf.json` (`plugins.updater.pubkey`).
+- The private key is on the maintainer's machine at `~/.tauri/muon.key`, and in CI as a repository secret.
+  It must never be committed.
+
+If the private key is lost, installed copies can't verify anything newer. To start over, generate a new
+pair with `pnpm tauri signer generate -w ~/.tauri/muon.key` and ship the new public key in a release
+signed with the old key. Users who don't take that release must download the new version by hand.
+
+## Building signed artifacts
+
+`bundle.createUpdaterArtifacts` is on, so `tauri build` also writes the updater bundle and its signature.
+The build fails unless it has the key:
+
+```sh
+export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/muon.key)"   # or the path to the file
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""                  # the key's password; empty if it has none
+pnpm tauri build --target aarch64-apple-darwin
+```
+
+The build writes these files to `target/aarch64-apple-darwin/release/bundle/`:
+
+- `dmg/Muon_<version>_aarch64.dmg`: the download for new users.
+- `macos/Muon.app.tar.gz`: the updater bundle.
+- `macos/Muon.app.tar.gz.sig`: its signature.
+
+Bump `version` in `package.json` before building; `tauri.conf.json` reads it from there. The updater
+compares that version, as semver, with the one in `latest.json`.
+
+## latest.json
+
+```json
+{
+  "version": "0.2.0",
+  "notes": "- Threads start faster\n- Fixed the diff view on wide screens",
+  "pub_date": "2026-12-05T12:00:00Z",
+  "platforms": {
+    "darwin-aarch64": {
+      "signature": "<contents of Muon.app.tar.gz.sig>",
+      "url": "https://github.com/tobischw/muon/releases/download/v0.2.0/Muon_aarch64.app.tar.gz"
+    }
+  }
+}
+```
+
+- `notes` is Markdown. The app shows it in the update popover and cuts it to a few lines, so put the
+  important changes first.
+- `signature` is the text of the `.sig` file, not a path or URL.
+- `url` is wherever the `.app.tar.gz` was uploaded. The workflow uploads it as
+  `Muon_aarch64.app.tar.gz`.
+- Intel Macs need a `darwin-x86_64` entry built with `--target x86_64-apple-darwin` (add it to the
+  workflow's matrix). Without that entry, Intel copies are told the platform isn't in the release.
+
+## Publishing on GitHub
+
+`.github/workflows/release.yml` does all of this when a version tag is pushed. Bump the version,
+commit, then tag that commit:
+
+```sh
+npm version 0.2.0 --no-git-tag-version      # writes package.json
+git commit -am "Muon 0.2.0"
+git tag -a v0.2.0 -m "Muon 0.2.0" -m "- Threads start faster
+- Fixed the diff view on wide screens"
+git push origin main v0.2.0
+```
+
+The tag message after the first line becomes the release notes. The workflow checks that the tag
+matches `package.json`, then builds, signs and **publishes** a release holding the `.dmg`, the
+`.app.tar.gz` and its `.sig`, and `latest.json`. Installed copies pick it up at their next check
+(on launch, then every 4 hours). `releases/latest/download/latest.json` serves the newest published
+release that isn't marked as a pre-release; to hold a release back, mark it as a pre-release or
+delete it on GitHub before anyone checks.
+
+`.github/workflows/ci.yml` runs the type check, tests, builds and clippy on every push to `main` and
+every pull request.
+
+The workflow needs these repository secrets:
+
+- `TAURI_SIGNING_PRIVATE_KEY`: the contents of `~/.tauri/muon.key`.
+- `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: the key's password. Leave it empty if the key has none.
+
+Without the workflow, build as above. Then create a release tagged `v<version>` and upload the three
+bundle files and a hand-written `latest.json` (named exactly that). Publish the release.
+
+The landing site's download link (`DOWNLOAD_URL` in `site/src/content.ts`) can point at the same
+release: `https://github.com/tobischw/muon/releases/latest/download/Muon_<version>_aarch64.dmg`.
+
+## Trying an update locally
+
+Dev builds don't check automatically, but **Settings → Updates → Check now** works in any build, and
+debug builds accept plain-HTTP endpoints:
+
+```sh
+mkdir -p /tmp/muon-update && cd /tmp/muon-update
+cat > latest.json <<'JSON'
+{ "version": "9.9.9", "notes": "- Test release", "platforms": {
+  "darwin-aarch64": { "signature": "x", "url": "http://127.0.0.1:8765/Muon.app.tar.gz" } } }
+JSON
+python3 -m http.server 8765 --bind 127.0.0.1 &
+pnpm tauri dev --config '{"plugins":{"updater":{"endpoints":["http://127.0.0.1:8765/latest.json"]}}}'
+```
+
+"Check now" finds 9.9.9 and the title bar shows **Update**. The download then fails because there is
+no bundle and the signature is fake, and Settings says so. To test the download as well, sign a real
+`Muon.app.tar.gz` with
+`pnpm tauri signer sign -f ~/.tauri/muon.key -p "" Muon.app.tar.gz` and paste the `.sig` contents into
+`signature`. Installing from a dev build replaces the app bundle at the running binary's path, so test
+the install itself with a release build.

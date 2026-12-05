@@ -11,7 +11,7 @@ use tauri::{AppHandle, Emitter, Runtime};
 
 /// Must match MENU_COMMAND in src/app/use-shortcuts.ts.
 const MENU_COMMAND: &str = "muon://menu-command";
-const APP_COMMANDS: &[&str] = &["palette", "settings"];
+const APP_COMMANDS: &[&str] = &["palette", "settings", "checkForUpdates"];
 
 /// The web inspector, in debug builds only: release builds don't include
 /// it, so nothing in the app can open it.
@@ -43,6 +43,13 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         true,
         &[
             &PredefinedMenuItem::about(app, Some("About Muon"), None)?,
+            &MenuItem::with_id(
+                app,
+                "checkForUpdates",
+                "Check for Updates…",
+                true,
+                None::<&str>,
+            )?,
             &separator()?,
             &MenuItem::with_id(app, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?,
             &separator()?,
