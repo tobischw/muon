@@ -1,0 +1,60 @@
+/* Shared by the app (index.css) and the extension SDK. */
+/* Assistant text rendered from markdown. */
+@layer components {
+  .markdown {
+    @apply text-base leading-relaxed;
+  }
+  .markdown > * + * {
+    @apply mt-2.5;
+  }
+  .markdown ul {
+    @apply list-disc pl-5;
+  }
+  .markdown ol {
+    @apply list-decimal pl-5;
+  }
+  .markdown li + li {
+    @apply mt-1;
+  }
+  .markdown h1,
+  .markdown h2,
+  .markdown h3 {
+    @apply font-semibold tracking-tight;
+  }
+  .markdown a {
+    @apply underline underline-offset-2;
+  }
+  .markdown blockquote {
+    @apply border-l-2 pl-3 text-muted-foreground;
+  }
+  .markdown :not(pre) > code {
+    @apply rounded bg-muted px-1 py-0.5 font-mono text-[0.875em];
+  }
+  .markdown pre {
+    @apply overflow-x-auto rounded-lg border bg-muted/50 p-3 font-mono text-[13px] leading-relaxed;
+  }
+  .markdown-table {
+    @apply overflow-x-auto rounded-lg border;
+  }
+  .markdown table {
+    @apply w-full border-collapse text-sm tabular-nums;
+  }
+  .markdown th {
+    @apply border-b bg-muted/40 px-3 py-1.5 text-left font-medium whitespace-nowrap;
+  }
+  .markdown td {
+    @apply border-b px-3 py-1.5 align-top;
+  }
+  .markdown tr:last-child td {
+    @apply border-b-0;
+  }
+  .markdown del {
+    @apply text-muted-foreground;
+  }
+  .markdown li:has(> input[type="checkbox"]) {
+    @apply -ml-5 list-none;
+  }
+  .markdown input[type="checkbox"] {
+    @apply mr-2 align-[-0.1em] accent-foreground;
+  }
+}

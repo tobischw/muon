@@ -1,0 +1,34 @@
+/* The stylesheet adopted by every ui.js shadow root: the same component classes as muon.css.
+   Token values aren't declared here; they inherit from the page, where muon.js updates them. */
+@layer theme, base, components, utilities;
+
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+@reference "../../styles/tokens.css";
+@import "../../styles/motion.css";
+@import "../../styles/markdown.css";
+@import "./base.css";
+@import "./components.css";
+
+@layer base {
+  :host {
+    display: inline-block;
+  }
+  :host([hidden]) {
+    display: none !important;
+  }
+  /* Each shadow root's single top element; it carries `dark` (see ui/element.ts). */
+  .m-frame {
+    display: contents;
+  }
+  :host(muon-tooltip),
+  :host(muon-dialog) {
+    display: contents;
+  }
+  :host(muon-input),
+  :host(muon-select),
+  :host(muon-markdown),
+  :host(muon-code) {
+    display: block;
+  }
+}

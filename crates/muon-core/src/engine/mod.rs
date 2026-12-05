@@ -1,0 +1,1252 @@
+//! The engine: owns every agent and is the only API the UI layer talks to.
+
+mod agent;
+mod archive;
+mod ask;
+mod auto_group;
+mod code;
+mod code_hooks;
+mod collapse;
+mod commands;
+mod compaction;
+mod context_refresh;
+mod delegate;
+mod direct_chat;
+#[cfg(test)]
+mod e2e;
+mod emitter;
+mod focus;
+mod folders;
+mod hook_points;
+mod extension_host;
+mod extensions;
+mod external;
+mod marketplace;
+mod mcp;
+mod new_project;
+mod processes;
+mod project_context;
+mod provider_limits;
+mod providers;
+mod recovery;
+mod routing;
+mod runner;
+mod runtimes;
+mod settings;
+mod tasks;
+mod titles;
+mod widgets;
+
+pub use emitter::EventSink;
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+
+use anyhow::{Context, Result, anyhow, bail};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+use self::agent::{Agent, Conversation, Inbound, UserMessage};
+use self::emitter::Emitter;
+use crate::history::EventHistory;
+use crate::mcp::McpManager;
+use crate::pending::Pending;
+use crate::permissions::PermissionBroker;
+use crate::preferences::{self, Prefs, keys};
+use crate::processes::Processes;
+use crate::prompt::{self, PromptInputs, Role};
+use crate::protocol::{
+    AgentEvent, AgentId, AgentInfo, AgentKind, AgentOptions, AgentStatus, AttachmentUpload,
+    Envelope, ForkOrigin, MessageMode, Millis, PermissionDecision, Project, ProjectId,
+    QuestionAnswer, now_ms,
+};
+use crate::provider::Registry;
+use crate::skills::Skill;
+use crate::store::{Store, SubagentRecord};
+use crate::tools::{Roots, ToolSet};
+use crate::{attachments, git, skills};
+
+/// Number of colors in the UI's agent palette.
+const PALETTE_SIZE: u8 = 8;
+
+pub(crate) struct Inner {
+    store: Arc<Store>,
+    emitter: Arc<Emitter>,
+    /// Every shell command agents ran this session, and the ones still running.
+    processes: Processes,
+    broker: PermissionBroker,
+    /// Notes waiting for an agent's next step, e.g. that the user talked to one of its subagents.
+    notes: Mutex<HashMap<AgentId, Vec<String>>>,
+    /// Questions agents asked with `ask_user`; `None` answers mean the user skipped.
+    questions: Pending<Option<Vec<QuestionAnswer>>>,
+    /// Widgets agents showed with `show_widget`, and those waiting for a submit.
+    widgets: widgets::Widgets,
+    /// Every agent's task list (the `tasks` tool).
+    tasks: tasks::TaskLists,
+    /// Model providers; replaced whole when keys, files or model lists change.
+    providers: RwLock<Arc<Registry>>,
+    /// What providers last said about their rate limits and credit.
+    provider_limits: provider_limits::LimitsStore,
+    /// Installed extensions and what outlives each reload of them.
+    extensions: extensions::ExtensionRuntime,
+    /// Marketplace sources' cached indexes and pending install plans.
+    marketplaces: crate::extensions::marketplace::Marketplaces,
+    /// For background work started from synchronous calls.
+    runtime: tokio::runtime::Handle,
+    agents: Mutex<HashMap<AgentId, Arc<Agent>>>,
+    projects: Mutex<Vec<Project>>,
+    next_color: AtomicU8,
+    /// Projects created from a prompt whose context gets rebuilt once their first turn ends.
+    seed_context_after_first_turn: Mutex<HashSet<ProjectId>>,
+    /// Keeping context documents current after major changes.
+    context_refresh: context_refresh::ContextRefresh,
+    /// MCP clients, shared by every thread of a project.
+    mcp: McpManager,
+    /// What code extensions' host calls share, like the storage lock.
+    extension_host: extension_host::HostState,
+    /// Code hook registrations and calls, and which threads ran `SessionStart`.
+    hooks: hook_points::HookState,
+    /// External agents' endpoints, and stopping their replies.
+    external: external::ExternalRuntime,
+    /// Programs Muon downloads for extensions that need them (uv).
+    runtimes: runtimes::RuntimeState,
+}
+
+/// A new thread's first message, and who it goes to when it mentions
+/// external agents (see `external::Routing`).
+struct FirstMessage {
+    message: UserMessage,
+    routing: Option<external::Routing>,
+    /// The file the thread is about, if it was started from one (see `focus`).
+    focus: Option<String>,
+}
+
+impl From<UserMessage> for FirstMessage {
+    fn from(message: UserMessage) -> Self {
+        Self {
+            message,
+            routing: None,
+            focus: None,
+        }
+    }
+}
+
+/// Where a thread works.
+struct Workspace {
+    cwd: PathBuf,
+    branch: Option<String>,
+    base_sha: Option<String>,
+}
+
+impl Inner {
+    fn next_color(&self) -> u8 {
+        self.next_color.fetch_add(1, Ordering::Relaxed) % PALETTE_SIZE
+    }
+
+    fn agent(&self, id: &str) -> Result<Arc<Agent>> {
+        self.agents
+            .lock()
+            .expect("agents lock")
+            .get(id)
+            .cloned()
+            .ok_or_else(|| anyhow!("No agent {id}"))
+    }
+
+    /// The thread an agent belongs to; code queries always work on the thread's
+    /// worktree. Finished subagents are no longer registered, so they are
+    /// resolved through their `Spawned` event.
+    /// How many subagent levels `agent` is below its thread (0 for a thread).
+    fn subagent_depth(&self, agent: &Agent) -> usize {
+        if agent.info.kind != AgentKind::Subagent {
+            return 0;
+        }
+        let agents = self.agents.lock().expect("agents lock");
+        let mut depth = 1;
+        let mut parent = agent
+            .info
+            .parent_id
+            .as_deref()
+            .and_then(|id| agents.get(id));
+        while let Some(ancestor) = parent.filter(|a| a.info.kind == AgentKind::Subagent) {
+            depth += 1;
+            parent = ancestor
+                .info
+                .parent_id
+                .as_deref()
+                .and_then(|id| agents.get(id));
+        }
+        depth
+    }
+
+    fn thread_of(&self, id: &str) -> Result<Arc<Agent>> {
+        let root = match self.agent(id) {
+            Ok(agent) => agent.info.root_id.clone(),
+            Err(e) => self.emitter.root_of(id).ok_or(e)?,
+        };
+        self.agent(&root)
+    }
+
+    fn project(&self, id: &str) -> Result<Project> {
+        let projects = self.projects.lock().expect("projects lock");
+        projects
+            .iter()
+            .find(|p| p.id == id)
+            .cloned()
+            .ok_or_else(|| anyhow!("No project {id}"))
+    }
+
+    /// Add `project` unless a project with its path exists (which is then
+    /// returned instead). Saved while the lock is held, so concurrent adds
+    /// can't save a stale list over each other.
+    fn insert_project(&self, project: Project) -> Result<Project> {
+        let mut projects = self.projects.lock().expect("projects lock");
+        if let Some(existing) = projects.iter().find(|p| p.path == project.path) {
+            return Ok(existing.clone());
+        }
+        projects.push(project.clone());
+        if let Err(e) = self.store.save_projects(&projects) {
+            projects.pop();
+            return Err(e);
+        }
+        Ok(project)
+    }
+
+    /// Current preferences; read fresh so edits to settings.json apply right away.
+    fn prefs(&self) -> Prefs {
+        let extensions = self.extensions();
+        preferences::load(&self.store.settings_text(), extensions.global_additions()).prefs
+    }
+
+    fn roots(&self, agent: &Agent) -> Roots {
+        Roots {
+            cwd: agent.cwd(),
+            artifacts: self.store.artifacts_dir(&agent.info.root_id),
+        }
+    }
+
+    fn register(&self, agent: Arc<Agent>) {
+        self.agents
+            .lock()
+            .expect("agents lock")
+            .insert(agent.info.id.clone(), agent);
+    }
+
+    /// Forget a finished subagent. Its events stay in the history.
+    fn unregister(&self, id: &str) {
+        self.agents.lock().expect("agents lock").remove(id);
+    }
+
+    /// Create a thread agent and the worker that processes its messages in order.
+    fn start_thread(self: &Arc<Self>, info: AgentInfo, conversation: Conversation) -> Arc<Agent> {
+        let role = if info.kind == AgentKind::Context {
+            Role::Context
+        } else {
+            Role::Thread
+        };
+        let cwd = PathBuf::from(&info.cwd);
+        let (system_prompt, skills) = self.prompt_for(
+            role,
+            &cwd,
+            info.branch.as_deref(),
+            &info.project_id,
+            &info.id,
+        );
+        let tools = if role == Role::Context {
+            ToolSet::read_only()
+        } else {
+            ToolSet::standard(skills)
+        };
+        let (inbox, mut messages) = mpsc::unbounded_channel::<Inbound>();
+        let agent = Arc::new(Agent::new(
+            info,
+            system_prompt,
+            tools,
+            conversation,
+            CancellationToken::new(),
+            Some(inbox),
+        ));
+        self.register(agent.clone());
+
+        let (inner, worker) = (Arc::clone(self), Arc::clone(&agent));
+        tokio::spawn(async move {
+            while let Some(inbound) = messages.recv().await {
+                if let Some(id) = inbound.message_id {
+                    if !worker.deliver_queued(&id) {
+                        continue; // Withdrawn by the user.
+                    }
+                    worker.emit(
+                        &inner.emitter,
+                        AgentEvent::MessageDelivered { message_id: id },
+                    );
+                }
+                runner::run_thread_turn(&inner, &worker, inbound.message).await;
+            }
+        });
+        agent
+    }
+
+    /// The system prompt (and the skills it lists) for an agent of `role`.
+    fn prompt_for(
+        &self,
+        role: Role,
+        cwd: &Path,
+        branch: Option<&str>,
+        project: &ProjectId,
+        own_thread: &AgentId,
+    ) -> (String, Vec<Skill>) {
+        let prefs = self.prefs();
+        let builds_context = role == Role::Context;
+        let extensions = self.extensions().effective(Some(project));
+        let skills = if builds_context {
+            Vec::new()
+        } else {
+            skills::discover(cwd, &self.store.skills_dir(), extensions.skills_roots())
+        };
+        let extension_instructions: Vec<(String, String)> = extensions
+            .instructions(role)
+            .map(|i| (i.extension_id.clone(), i.text.clone()))
+            .collect();
+        let project_context = (!builds_context && prefs.bool(keys::PROJECT_CONTEXT))
+            .then(|| self.store.project_context(project))
+            .flatten()
+            .map(|c| c.text);
+        let other_threads = if builds_context {
+            Vec::new()
+        } else {
+            self.other_threads(project, own_thread)
+        };
+        let prompt = prompt::system_prompt(&PromptInputs {
+            role,
+            cwd,
+            branch,
+            skills: &skills,
+            custom_instructions: prefs.str(keys::CUSTOM_INSTRUCTIONS),
+            project_context: project_context.as_deref(),
+            other_threads: &other_threads,
+            auto_commit: prefs.bool(keys::AUTO_COMMIT),
+            visual: prefs.bool(keys::VISUAL_PROGRESS),
+            writing_style: if builds_context {
+                ""
+            } else {
+                extensions.writing_style().unwrap_or_default()
+            },
+            extension_instructions: &extension_instructions,
+        });
+        (prompt, skills)
+    }
+
+    /// One line per other working thread in the project, newest first.
+    fn other_threads(&self, project: &ProjectId, own_thread: &AgentId) -> Vec<String> {
+        const MAX_LISTED: usize = 15;
+        let agents = self.agents.lock().expect("agents lock");
+        let mut threads: Vec<&Arc<Agent>> = agents
+            .values()
+            .filter(|a| &a.info.project_id == project && &a.info.id != own_thread)
+            .filter(|a| matches!(a.info.kind, AgentKind::Thread | AgentKind::Fork))
+            .collect();
+        threads.sort_by_key(|a| std::cmp::Reverse(a.info.created_at));
+        threads
+            .into_iter()
+            .take(MAX_LISTED)
+            .map(|a| match &a.info.branch {
+                Some(branch) => format!("{} (`{branch}`)", a.title()),
+                None => a.title(),
+            })
+            .collect()
+    }
+
+    fn is_registered(&self, id: &str) -> bool {
+        self.agents.lock().expect("agents lock").contains_key(id)
+    }
+
+    /// Bring back one of `parent`'s subagents with its saved conversation, to continue it.
+    fn resume_subagent(
+        &self,
+        parent: &Agent,
+        id: &str,
+        cancel: CancellationToken,
+    ) -> std::result::Result<Arc<Agent>, String> {
+        if self.is_registered(id) {
+            return Err(format!("Subagent {id} is still running."));
+        }
+        let record = self
+            .store
+            .subagent(&parent.info.root_id, id)
+            .ok_or_else(|| {
+                format!("There's no subagent {id} in this thread. `list_subagents` shows yours.")
+            })?;
+        if record.info.parent_id.as_deref() != Some(parent.info.id.as_str()) {
+            return Err(format!("Subagent {id} was started by another agent."));
+        }
+        Ok(self.revive_subagent(record, cancel))
+    }
+
+    /// Register a saved subagent again, with its conversation, ready for its next instruction.
+    fn revive_subagent(&self, record: SubagentRecord, cancel: CancellationToken) -> Arc<Agent> {
+        let cwd = PathBuf::from(&record.info.cwd);
+        let (system_prompt, skills) = self.prompt_for(
+            Role::Subagent,
+            &cwd,
+            record.info.branch.as_deref(),
+            &record.info.project_id,
+            &record.info.root_id,
+        );
+        let mut messages = record.messages;
+        agent::close_unanswered_tool_calls(&mut messages);
+        let conversation = Conversation {
+            messages,
+            ..Conversation::default()
+        };
+        let agent = Arc::new(Agent::new(
+            record.info,
+            system_prompt,
+            ToolSet::standard(skills),
+            conversation,
+            cancel,
+            None,
+        ));
+        self.register(agent.clone());
+        agent
+    }
+
+    /// Leave a note an agent reads at its next step (see `take_notes`).
+    fn leave_note(&self, agent: &AgentId, note: String) {
+        self.notes
+            .lock()
+            .expect("notes lock")
+            .entry(agent.clone())
+            .or_default()
+            .push(note);
+    }
+
+    fn take_notes(&self, agent: &AgentId) -> Vec<String> {
+        self.notes
+            .lock()
+            .expect("notes lock")
+            .remove(agent)
+            .unwrap_or_default()
+    }
+
+    /// What the user sent to `thread`, with the files they attached saved into its artifacts.
+    fn user_message(
+        &self,
+        thread: &AgentId,
+        text: &str,
+        uploads: &[AttachmentUpload],
+    ) -> Result<UserMessage> {
+        if text.trim().is_empty() && uploads.is_empty() {
+            bail!("The message is empty");
+        }
+        let attached = attachments::attach(&self.store.artifacts_dir(thread), uploads)?;
+        Ok(UserMessage {
+            text: text.to_owned(),
+            attached,
+            ask_first: Vec::new(),
+        })
+    }
+
+    /// Save a subagent's conversation so it can be resumed later.
+    async fn save_subagent(&self, agent: &Agent, status: AgentStatus, report: Option<String>) {
+        let record = SubagentRecord {
+            info: agent.info.clone(),
+            messages: agent.conversation.lock().await.messages.clone(),
+            status,
+            report,
+        };
+        if let Err(e) = self.store.save_subagent(&record) {
+            tracing::error!("failed to save subagent {}: {e:#}", agent.info.id);
+        }
+    }
+
+    /// Create (and announce) a subagent working for `parent`, running with
+    /// `options` (the parent's, or routed to a smaller model).
+    fn spawn_subagent(
+        &self,
+        parent: &Agent,
+        title: &str,
+        options: AgentOptions,
+        cancel: CancellationToken,
+    ) -> Arc<Agent> {
+        let cwd = parent.cwd();
+        let (system_prompt, skills) = self.prompt_for(
+            Role::Subagent,
+            &cwd,
+            parent.info.branch.as_deref(),
+            &parent.info.project_id,
+            &parent.info.root_id,
+        );
+        let info = AgentInfo {
+            id: new_id("a"),
+            parent_id: Some(parent.info.id.clone()),
+            root_id: parent.info.root_id.clone(),
+            project_id: parent.info.project_id.clone(),
+            kind: AgentKind::Subagent,
+            title: title.to_owned(),
+            color: self.next_color(),
+            options,
+            cwd: parent.info.cwd.clone(),
+            branch: parent.info.branch.clone(),
+            forked_from: None,
+            created_at: now_ms(),
+            updates_context: false,
+        };
+        let agent = Arc::new(Agent::new(
+            info.clone(),
+            system_prompt,
+            ToolSet::standard(skills),
+            Conversation::default(),
+            cancel,
+            None,
+        ));
+        self.register(agent.clone());
+        agent.emit(&self.emitter, AgentEvent::Spawned { agent: info });
+        agent
+    }
+
+    /// A worktree on a fresh branch for a new thread, or the project folder
+    /// itself when the project isn't a git repository with commits.
+    async fn prepare_workspace(
+        &self,
+        project: &Project,
+        title: &str,
+        id: &str,
+        from: Option<&str>,
+    ) -> Result<Workspace> {
+        let in_place = Workspace {
+            cwd: PathBuf::from(&project.path),
+            branch: None,
+            base_sha: None,
+        };
+        if !project.is_git || !self.prefs().bool(keys::USE_WORKTREES) {
+            return Ok(in_place);
+        }
+        let base = match from {
+            Some(sha) => sha.to_owned(),
+            None => match git::head(Path::new(&project.path)).await {
+                Ok(head) => head,
+                Err(_) => return Ok(in_place),
+            },
+        };
+        let suffix = id_suffix(id);
+        let slug = slugify(title);
+        let branch = format!("muon/{slug}-{suffix}");
+        let cwd = self
+            .store
+            .worktrees_dir()
+            .join(format!(
+                "{}-{}",
+                slugify(&project.name),
+                id_suffix(&project.id)
+            ))
+            .join(format!("{slug}-{suffix}"));
+        git::add_worktree(Path::new(&project.path), &cwd, &branch, &base).await?;
+        Ok(Workspace {
+            cwd,
+            branch: Some(branch),
+            base_sha: Some(base),
+        })
+    }
+
+    /// Hand a user message to a thread: a new turn when it's idle, otherwise
+    /// at its next step (`Steer`) or after this turn (`Queue`).
+    fn deliver(&self, agent: &Agent, message: UserMessage, mode: MessageMode) -> Result<()> {
+        if !agent.is_busy() {
+            return agent.queue_message(message, None);
+        }
+        let message_id = new_id("m");
+        let event = AgentEvent::MessageQueued {
+            message_id: message_id.clone(),
+            text: message.text.clone(),
+            mode,
+            attachments: message.attached.attachments.clone(),
+        };
+        agent.emit(&self.emitter, event);
+        match mode {
+            MessageMode::Steer => {
+                agent.steer(message_id, message);
+                Ok(())
+            }
+            MessageMode::Queue => agent.queue_message(message, Some(message_id)),
+        }
+    }
+
+    async fn save(&self, agent: &Agent) {
+        let conversation = agent.conversation.lock().await;
+        if let Err(e) = self.store.save_thread(&agent.to_record(&conversation)) {
+            tracing::error!("failed to save thread: {e:#}");
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Engine {
+    inner: Arc<Inner>,
+}
+
+impl Engine {
+    /// Load state from `root` (usually `~/.muon`) and resume every thread.
+    /// `bundled_extensions` is the folder of extensions shipped with the app
+    /// (its resources' `extensions/`). Must be called inside a Tokio runtime.
+    pub fn open(
+        root: PathBuf,
+        bundled_extensions: PathBuf,
+        sink: Arc<dyn EventSink>,
+    ) -> Result<Self> {
+        let store = Arc::new(Store::open(root)?);
+        let registry = extensions::open_registry(&store, &bundled_extensions);
+        let providers =
+            providers::load_registry(&store, registry.effective(None).providers());
+        let history = store.events();
+        let interrupted = interrupted_agents(&history);
+        let last_activity = last_activity_by_thread(&history);
+        let agent_count = history
+            .events()
+            .iter()
+            .filter(|e| matches!(e.event, AgentEvent::Spawned { .. }))
+            .count();
+        let threads: Vec<(AgentInfo, Conversation)> = store
+            .threads()
+            .into_iter()
+            .map(|record| {
+                let (info, mut conversation) = Conversation::restore(record);
+                recovery::recover_interrupted_turn(history.events(), &info.id, &mut conversation);
+                (info, conversation)
+            })
+            .collect();
+
+        let (mcp_events, mcp_receiver) = mpsc::unbounded_channel();
+        let emitter = Arc::new(Emitter::new(history, store.clone(), sink));
+        let inner = Arc::new(Inner {
+            processes: Processes::new(Arc::new(processes::Reporter(emitter.clone()))),
+            emitter,
+            broker: PermissionBroker::new("perm"),
+            questions: Pending::new("question"),
+            widgets: Default::default(),
+            tasks: Default::default(),
+            notes: Mutex::new(HashMap::new()),
+            providers: RwLock::new(Arc::new(providers)),
+            provider_limits: Default::default(),
+            extensions: extensions::ExtensionRuntime::new(registry),
+            marketplaces: crate::extensions::marketplace::Marketplaces::new(
+                store.extensions_dir().join(".cache").join("marketplaces"),
+            ),
+            runtime: tokio::runtime::Handle::current(),
+            agents: Mutex::new(HashMap::new()),
+            projects: Mutex::new(store.projects()),
+            next_color: AtomicU8::new((agent_count % PALETTE_SIZE as usize) as u8),
+            seed_context_after_first_turn: Mutex::new(HashSet::new()),
+            context_refresh: Default::default(),
+            mcp: McpManager::new(mcp_events),
+            extension_host: Default::default(),
+            hooks: hook_points::HookState::new(),
+            external: Default::default(),
+            runtimes: runtimes::RuntimeState::new(store.runtimes_dir()),
+            store,
+        });
+        inner.hooks.bind(&inner);
+        mcp::start(&inner, mcp_receiver);
+        for (info, conversation) in threads {
+            let at = last_activity.get(&info.id).copied();
+            let agent = inner.start_thread(info, conversation);
+            if let Some(at) = at {
+                agent.set_last_activity(at);
+            }
+        }
+        archive::start_sweeper(Arc::downgrade(&inner));
+        context_refresh::start_drift_watch(Arc::downgrade(&inner));
+        inner.watch_dev_folders();
+        // Tests never reach the network.
+        #[cfg(not(test))]
+        inner.refresh_models(None);
+        #[cfg(not(test))]
+        marketplace::start_update_checks(&inner);
+        for (thread, agent) in interrupted {
+            let event = AgentEvent::Status {
+                status: AgentStatus::Interrupted,
+                activity: Some("Muon was closed".into()),
+            };
+            inner.emitter.emit(&thread, &agent, event);
+        }
+        inner.mark_lost_processes();
+        inner.close_interrupted_replies();
+        Ok(Self { inner })
+    }
+
+    /// Flush buffered log writes and stop MCP servers. Call before exiting.
+    pub fn shutdown(&self) {
+        // Before flushing, so the processes' final records reach the log.
+        self.inner.processes.shutdown();
+        self.inner.store.flush();
+        // MCP clients clean up through the runtime, which this may be outside of.
+        let _runtime = self.inner.runtime.enter();
+        self.inner.mcp.shutdown();
+    }
+
+    pub fn snapshot(&self) -> Vec<Envelope> {
+        self.inner.emitter.snapshot()
+    }
+
+    // ---- Projects ---------------------------------------------------------
+
+    pub fn projects(&self) -> Vec<Project> {
+        self.inner.projects.lock().expect("projects lock").clone()
+    }
+
+    pub async fn add_project(&self, path: &str) -> Result<Project> {
+        let path = Path::new(path)
+            .canonicalize()
+            .with_context(|| format!("Cannot open {path}"))?;
+        if !path.is_dir() {
+            bail!("{} is not a folder", path.display());
+        }
+        let (project, added) = self.register_project(&path).await?;
+        let prefs = self.inner.prefs();
+        let wants_context = added
+            && self.settings().has_api_key
+            && prefs.bool(keys::PROJECT_CONTEXT)
+            && prefs.bool(keys::BUILD_CONTEXT_AUTOMATICALLY);
+        if wants_context && let Err(e) = self.inner.start_context_agent(&project.id).await {
+            tracing::warn!("couldn't start building project context: {e:#}");
+        }
+        Ok(project)
+    }
+
+    /// Set the model for new threads in a project, or go back to the global
+    /// default with `None`. Threads that exist keep their own model.
+    pub fn set_project_model(&self, project_id: &str, model: Option<String>) -> Result<Project> {
+        let mut projects = self.inner.projects.lock().expect("projects lock");
+        let mut changed = projects.clone();
+        let project = changed
+            .iter_mut()
+            .find(|p| p.id == project_id)
+            .ok_or_else(|| anyhow!("No project {project_id}"))?;
+        project.default_model = model.filter(|m| !m.trim().is_empty());
+        let project = project.clone();
+        self.inner.store.save_projects(&changed)?;
+        *projects = changed;
+        Ok(project)
+    }
+
+    /// Remember a (canonical) folder as a project; `false` if it already was one.
+    async fn register_project(&self, path: &Path) -> Result<(Project, bool)> {
+        let path_str = path.to_string_lossy().into_owned();
+        let id = new_id("p");
+        let project = Project {
+            id: id.clone(),
+            name: path
+                .file_name()
+                .map_or_else(|| path_str.clone(), |n| n.to_string_lossy().into_owned()),
+            path: path_str,
+            is_git: git::is_repo(path).await,
+            default_model: None,
+        };
+        // An already-known folder comes back as the existing project, with its own id.
+        let stored = self.inner.insert_project(project)?;
+        let added = stored.id == id;
+        Ok((stored, added))
+    }
+
+    // ---- Agents -----------------------------------------------------------
+
+    /// Start a thread in its own worktree and send it the first message.
+    pub async fn create_thread(
+        &self,
+        project_id: &str,
+        prompt: &str,
+        options: AgentOptions,
+    ) -> Result<AgentId> {
+        self.create_thread_with_attachments(project_id, prompt, &[], options)
+            .await
+    }
+
+    /// [`Self::create_thread`], with files attached to the first message.
+    pub async fn create_thread_with_attachments(
+        &self,
+        project_id: &str,
+        prompt: &str,
+        attachments: &[AttachmentUpload],
+        options: AgentOptions,
+    ) -> Result<AgentId> {
+        self.create_thread_sharing(project_id, prompt, attachments, options, &[])
+            .await
+    }
+
+    /// [`Self::create_thread_with_attachments`], where the first message may
+    /// mention external agents: `share_with` names those the user agreed to
+    /// share the thread with (docs/external-agents.md §3).
+    pub async fn create_thread_sharing(
+        &self,
+        project_id: &str,
+        prompt: &str,
+        attachments: &[AttachmentUpload],
+        options: AgentOptions,
+        share_with: &[String],
+    ) -> Result<AgentId> {
+        self.create_thread_inner(project_id, prompt, attachments, options, share_with, None)
+            .await
+    }
+
+    /// [`Self::create_thread_sharing`] for a conversation about one file:
+    /// the thread is named after it and its first message names it.
+    pub async fn create_thread_about(
+        &self,
+        project_id: &str,
+        path: &str,
+        prompt: &str,
+        attachments: &[AttachmentUpload],
+        options: AgentOptions,
+        share_with: &[String],
+    ) -> Result<AgentId> {
+        self.create_thread_inner(
+            project_id,
+            prompt,
+            attachments,
+            options,
+            share_with,
+            Some(path),
+        )
+        .await
+    }
+
+    async fn create_thread_inner(
+        &self,
+        project_id: &str,
+        prompt: &str,
+        attachments: &[AttachmentUpload],
+        options: AgentOptions,
+        share_with: &[String],
+        focus: Option<&str>,
+    ) -> Result<AgentId> {
+        let project = self.inner.project(project_id)?;
+        let routing = self.inner.plan_mentions(
+            Some(&project.id),
+            None,
+            prompt,
+            !attachments.is_empty(),
+            share_with,
+        )?;
+        let id = new_id("t");
+        // Saved before the thread exists, so a file that can't be read stops it from starting.
+        let mut message = self.inner.user_message(&id, prompt, attachments)?;
+        let title = match (focus, attachments.first()) {
+            (Some(path), _) => focus::file_title(path),
+            (None, Some(file)) if prompt.trim().is_empty() => title_from(&file.name),
+            _ => title_from(prompt),
+        };
+        let workspace = self
+            .inner
+            .prepare_workspace(&project, &title, &id, None)
+            .await?;
+        if let Some(path) = focus {
+            let roots = Roots {
+                cwd: workspace.cwd.clone(),
+                artifacts: self.inner.store.artifacts_dir(&id),
+            };
+            let has_base = workspace.base_sha.is_some();
+            self.inner
+                .focus_message(&id, &roots, has_base, path, &mut message)?;
+        }
+        let focus = focus.map(str::to_owned);
+        let first = FirstMessage {
+            message,
+            routing,
+            focus,
+        };
+        // Commits made outside Muon may call for a context update.
+        self.inner.check_context_drift_soon(&project.id);
+        self.start_thread_in(&project, id, title, first, options, workspace)
+            .await
+    }
+
+    /// Start a thread working in `workspace` and send it its first message.
+    async fn start_thread_in(
+        &self,
+        project: &Project,
+        id: AgentId,
+        title: String,
+        first: FirstMessage,
+        options: AgentOptions,
+        workspace: Workspace,
+    ) -> Result<AgentId> {
+        let FirstMessage {
+            message,
+            routing,
+            focus,
+        } = first;
+        let info = AgentInfo {
+            id: id.clone(),
+            parent_id: None,
+            root_id: id.clone(),
+            project_id: project.id.clone(),
+            kind: AgentKind::Thread,
+            title,
+            color: self.inner.next_color(),
+            options,
+            cwd: workspace.cwd.to_string_lossy().into_owned(),
+            branch: workspace.branch,
+            forked_from: None,
+            created_at: now_ms(),
+            updates_context: false,
+        };
+        let conversation = Conversation {
+            base_sha: workspace.base_sha,
+            // A thread about a file keeps the file's name.
+            title_locked: focus.is_some(),
+            ..Conversation::default()
+        };
+        let agent = self.inner.start_thread(info.clone(), conversation);
+        agent.emit(&self.inner.emitter, AgentEvent::Spawned { agent: info });
+        self.inner.save(&agent).await;
+        match &focus {
+            Some(path) => self.inner.announce_focus(&agent, path),
+            None => self.inner.title_from_first_message(&agent, &message),
+        }
+        self.inner
+            .group_from_first_message(&agent, &message, focus.as_deref());
+        match routing {
+            Some(routing) => self.inner.dispatch_mentions(&agent, routing, message)?,
+            None => agent.queue_message(message, None)?,
+        }
+        Ok(id)
+    }
+
+    /// Queue a message for a thread. It runs as soon as the current turn ends.
+    /// Send a message. A thread that's working gets it at its next step
+    /// (`Steer`) or as a new turn after this one (`Queue`); an idle thread
+    /// starts a turn right away. A subagent that isn't running gets it as a
+    /// direct chat (see `direct_chat`).
+    pub fn send_message(&self, agent_id: &str, text: &str, mode: MessageMode) -> Result<()> {
+        self.send_message_with_attachments(agent_id, text, &[], mode)
+    }
+
+    /// [`Self::send_message`], with files attached. They're saved with the
+    /// thread's artifacts as soon as they arrive, even if delivered later.
+    pub fn send_message_with_attachments(
+        &self,
+        agent_id: &str,
+        text: &str,
+        attachments: &[AttachmentUpload],
+        mode: MessageMode,
+    ) -> Result<()> {
+        self.send_message_sharing(agent_id, text, attachments, mode, &[])
+    }
+
+    /// [`Self::send_message_with_attachments`]. A message that mentions
+    /// external agents goes to them (docs/external-agents.md §4);
+    /// `share_with` names those the user just agreed to share the thread with.
+    pub fn send_message_sharing(
+        &self,
+        agent_id: &str,
+        text: &str,
+        attachments: &[AttachmentUpload],
+        mode: MessageMode,
+        share_with: &[String],
+    ) -> Result<()> {
+        self.send_message_inner(agent_id, text, attachments, mode, share_with, None)
+    }
+
+    /// [`Self::send_message_sharing`] that makes `path` the subject of the
+    /// thread's conversation from here on.
+    pub fn send_message_about(
+        &self,
+        agent_id: &str,
+        path: &str,
+        text: &str,
+        attachments: &[AttachmentUpload],
+        mode: MessageMode,
+        share_with: &[String],
+    ) -> Result<()> {
+        self.send_message_inner(agent_id, text, attachments, mode, share_with, Some(path))
+    }
+
+    fn send_message_inner(
+        &self,
+        agent_id: &str,
+        text: &str,
+        attachments: &[AttachmentUpload],
+        mode: MessageMode,
+        share_with: &[String],
+        focus: Option<&str>,
+    ) -> Result<()> {
+        let agent = match self.inner.agent(agent_id) {
+            Ok(agent) if agent.inbox().is_some() => agent,
+            Ok(_) => bail!("This subagent is working. Message it once it has finished."),
+            // Not running: a finished, stopped or interrupted subagent.
+            Err(_) if attachments.is_empty() => {
+                return self.inner.chat_with_subagent(agent_id, text);
+            }
+            Err(_) => bail!("Files can only be attached to messages to threads"),
+        };
+        let routing = self.inner.plan_mentions(
+            Some(&agent.info.project_id),
+            Some(&agent.info.id),
+            text,
+            !attachments.is_empty(),
+            share_with,
+        )?;
+        let mut message = self
+            .inner
+            .user_message(&agent.info.root_id, text, attachments)?;
+        if let Some(path) = focus {
+            if agent.info.id != agent.info.root_id {
+                bail!("Only threads can be asked about a file");
+            }
+            let roots = self.inner.roots(&agent);
+            let has_base = agent.info.branch.is_some();
+            self.inner
+                .focus_message(&agent.info.id, &roots, has_base, path, &mut message)?;
+            self.inner.announce_focus(&agent, path);
+        }
+        match routing {
+            Some(routing) => self.inner.dispatch_mentions(&agent, routing, message),
+            None => self.inner.deliver(&agent, message, mode),
+        }
+    }
+
+    /// Withdraw a message sent while the agent was working, before it's delivered.
+    pub fn cancel_queued_message(&self, agent_id: &str, message_id: &str) -> Result<()> {
+        let agent = self.inner.agent(agent_id)?;
+        if !agent.withdraw(message_id) {
+            bail!("That message was already delivered");
+        }
+        let message_id = message_id.to_owned();
+        agent.emit(
+            &self.inner.emitter,
+            AgentEvent::MessageCancelled { message_id },
+        );
+        Ok(())
+    }
+
+    pub async fn configure(&self, agent_id: &str, options: AgentOptions) -> Result<()> {
+        let agent = self.inner.agent(agent_id)?;
+        *agent.options.lock().expect("options lock") = options.clone();
+        agent.emit(&self.inner.emitter, AgentEvent::Configured { options });
+        if agent.inbox().is_some() {
+            self.inner.save(&agent).await;
+        }
+        Ok(())
+    }
+
+    /// Stop the agent's current turn, including any subagents it started.
+    /// Stopping a subagent that already finished does nothing.
+    pub fn cancel(&self, agent_id: &str) -> Result<()> {
+        self.inner.external.cancel(agent_id);
+        match self.inner.agent(agent_id) {
+            Ok(agent) => {
+                agent.cancel();
+                // Stopping also drops what was waiting to be said to it.
+                for message_id in agent.withdraw_all() {
+                    agent.emit(
+                        &self.inner.emitter,
+                        AgentEvent::MessageCancelled { message_id },
+                    );
+                }
+            }
+            Err(e) if self.inner.emitter.root_of(agent_id).is_none() => return Err(e),
+            Err(_) => {}
+        }
+        Ok(())
+    }
+
+    pub fn resolve_permission(&self, request_id: &str, decision: PermissionDecision) -> Result<()> {
+        if self.inner.broker.resolve(request_id, decision) {
+            Ok(())
+        } else {
+            bail!("This request is no longer pending")
+        }
+    }
+
+    /// Branch a thread as it was at the end of `turn`: same history, and a new
+    /// worktree starting from that turn's checkpoint.
+    pub async fn fork(&self, agent_id: &str, turn: u32) -> Result<AgentId> {
+        let source = self.inner.agent(agent_id)?;
+        if source.inbox().is_none() {
+            bail!("Only threads can be forked");
+        }
+        let (conversation, checkpoint) = {
+            let c = source.conversation.lock().await;
+            let end = *c
+                .turn_ends
+                .get((turn as usize).wrapping_sub(1))
+                .ok_or_else(|| anyhow!("No turn {turn}"))?;
+            let forked = Conversation {
+                messages: c.messages[..end].to_vec(),
+                turn_ends: c.turn_ends[..turn as usize].to_vec(),
+                checkpoints: c
+                    .checkpoints
+                    .range(..=turn)
+                    .map(|(k, v)| (*k, v.clone()))
+                    .collect(),
+                // Deliberately the source thread's base, not the checkpoint the
+                // fork starts from: the fork's Changes show everything since
+                // the original base, including the turns it inherited.
+                base_sha: c.base_sha.clone(),
+                // A fork starts active even when branched from a thread in Done.
+                archived: false,
+                pinned: false,
+                // The fork has its own subject from here on, so it may be renamed again.
+                title_locked: false,
+                // It shows under the thread it came from, not in a folder.
+                folder_id: None,
+                folder_locked: false,
+            };
+            (forked, c.checkpoints.get(&turn).cloned())
+        };
+        let checkpoint = checkpoint.ok_or_else(|| {
+            anyhow!("Forking needs a git repository with a checkpoint for turn {turn}")
+        })?;
+
+        let project = self.inner.project(&source.info.project_id)?;
+        let id = new_id("t");
+        let workspace = self
+            .inner
+            .prepare_workspace(&project, &source.title(), &id, Some(&checkpoint))
+            .await?;
+        let info = AgentInfo {
+            id: id.clone(),
+            parent_id: Some(source.info.id.clone()),
+            root_id: id.clone(),
+            project_id: project.id,
+            kind: AgentKind::Fork,
+            // The parent's title, until the fork's own subject changes it.
+            title: source.title(),
+            color: self.inner.next_color(),
+            options: source.options(),
+            cwd: workspace.cwd.to_string_lossy().into_owned(),
+            branch: workspace.branch,
+            forked_from: Some(ForkOrigin {
+                agent_id: source.info.id.clone(),
+                turn,
+            }),
+            created_at: now_ms(),
+            updates_context: false,
+        };
+        self.inner.store.copy_artifacts(&source.info.root_id, &id)?;
+        let agent = self.inner.start_thread(info.clone(), conversation);
+        agent.emit(&self.inner.emitter, AgentEvent::Spawned { agent: info });
+        agent.set_status(&self.inner.emitter, AgentStatus::Idle, None);
+        self.inner.save(&agent).await;
+        Ok(id)
+    }
+}
+
+/// When each thread, counting its subagents, last recorded anything.
+fn last_activity_by_thread(history: &EventHistory) -> HashMap<AgentId, Millis> {
+    let mut roots: HashMap<&str, &str> = HashMap::new();
+    let mut last: HashMap<AgentId, Millis> = HashMap::new();
+    for envelope in history.events() {
+        if let AgentEvent::Spawned { agent } = &envelope.event {
+            roots.insert(&agent.id, &agent.root_id);
+        }
+        if let Some(root) = roots.get(envelope.agent_id.as_str()) {
+            let at = last.entry((*root).to_owned()).or_default();
+            *at = (*at).max(envelope.at);
+        }
+    }
+    last
+}
+
+/// Agents whose last recorded status was active, as (thread, agent).
+fn interrupted_agents(history: &EventHistory) -> Vec<(AgentId, AgentId)> {
+    let mut roots: HashMap<&str, &str> = HashMap::new();
+    let mut last_status: HashMap<&str, AgentStatus> = HashMap::new();
+    for envelope in history.events() {
+        match &envelope.event {
+            AgentEvent::Spawned { agent } => {
+                roots.insert(&agent.id, &agent.root_id);
+            }
+            AgentEvent::Status { status, .. } => {
+                last_status.insert(&envelope.agent_id, *status);
+            }
+            _ => {}
+        }
+    }
+    let mut interrupted: Vec<(AgentId, AgentId)> = last_status
+        .into_iter()
+        .filter(|(_, status)| status.is_active())
+        .filter_map(|(agent, _)| {
+            roots
+                .get(agent)
+                .map(|root| (root.to_string(), agent.to_string()))
+        })
+        .collect();
+    interrupted.sort();
+    interrupted
+}
+
+fn new_id(prefix: &str) -> String {
+    format!(
+        "{prefix}_{}",
+        &uuid::Uuid::new_v4().simple().to_string()[..12]
+    )
+}
+
+/// The first line of the prompt, shortened at a word boundary.
+fn title_from(prompt: &str) -> String {
+    const MAX: usize = 60;
+    let line = prompt
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("New thread");
+    if line.chars().count() <= MAX {
+        return line.to_owned();
+    }
+    let cut: String = line.chars().take(MAX).collect();
+    let cut = cut.rsplit_once(' ').map_or(cut.as_str(), |(head, _)| head);
+    format!("{}…", cut.trim_end_matches([',', '.', ';', ':']))
+}
+
+/// Up to the last four ASCII alphanumerics of an id, to tell branch and
+/// folder names apart. Safe for any id, including short or hand-edited ones.
+fn id_suffix(id: &str) -> String {
+    let usable: Vec<char> = id.chars().filter(char::is_ascii_alphanumeric).collect();
+    usable[usable.len().saturating_sub(4)..].iter().collect()
+}
+
+fn slugify(text: &str) -> String {
+    let words: Vec<String> = text
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .take(5)
+        .map(str::to_ascii_lowercase)
+        .collect();
+    if words.is_empty() {
+        "thread".into()
+    } else {
+        words.join("-")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titles_and_slugs() {
+        assert_eq!(
+            title_from("\n  Fix the flaky cart test\nmore"),
+            "Fix the flaky cart test"
+        );
+        let long = "Add Stripe checkout to the cart page and reuse our Button and the server action pattern";
+        assert_eq!(
+            title_from(long),
+            "Add Stripe checkout to the cart page and reuse our Button…"
+        );
+        assert_eq!(
+            slugify("Add Stripe checkout: v2!"),
+            "add-stripe-checkout-v2"
+        );
+        assert_eq!(slugify("¿?"), "thread");
+    }
+
+    #[test]
+    fn id_suffixes_never_panic() {
+        assert_eq!(id_suffix("p_1a2b3c4d5e6f"), "5e6f");
+        assert_eq!(id_suffix("p1"), "p1");
+        assert_eq!(id_suffix(""), "");
+        assert_eq!(id_suffix("projé/../ü"), "proj");
+    }
+}

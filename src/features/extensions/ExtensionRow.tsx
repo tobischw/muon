@@ -1,0 +1,49 @@
+import { cn } from "@/lib/utils";
+import { ExtensionIcon } from "./ExtensionIcon";
+
+interface ExtensionRowProps {
+  icon: string | null;
+  name: string;
+  version: string;
+  /** One line: the description, or the problem count. */
+  line: string;
+  /** "Built-in", a source name, … */
+  label?: string | null;
+  glyph?: { char: string; label: string } | null;
+  selected: boolean;
+  onSelect: () => void;
+}
+
+/** One extension in the list column: icon, name and version, one line, and a state glyph. */
+export function ExtensionRow({ icon, name, version, line, label, glyph, selected, onSelect }: ExtensionRowProps) {
+  return (
+    <li>
+      <button
+        type="button"
+        aria-current={selected ? "true" : undefined}
+        onClick={onSelect}
+        className={cn(
+          "flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left outline-none hover:bg-accent/50 focus-visible:ring-[3px] focus-visible:ring-ring/50",
+          selected && "bg-secondary hover:bg-secondary",
+        )}
+      >
+        <ExtensionIcon icon={icon} className="mt-0.5" />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="flex items-baseline gap-2">
+            <span className="truncate text-sm font-medium">{name}</span>
+            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{version}</span>
+          </span>
+          <span className="truncate text-xs text-muted-foreground">
+            {label && <span className="text-foreground/70">{label} · </span>}
+            {line}
+          </span>
+        </span>
+        {glyph && (
+          <span role="img" aria-label={glyph.label} title={glyph.label} className="w-3 shrink-0 text-center text-xs leading-5 text-muted-foreground">
+            {glyph.char}
+          </span>
+        )}
+      </button>
+    </li>
+  );
+}

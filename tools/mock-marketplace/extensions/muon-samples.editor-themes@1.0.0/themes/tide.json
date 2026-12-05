@@ -1,0 +1,42 @@
+// Tide: a VS Code color theme, as you'd export it from VS Code. Muon reads the
+// editor colors and token colors and ignores the rest of the workbench.
+{
+  "name": "Tide",
+  "type": "dark",
+  "semanticHighlighting": true,
+  "colors": {
+    "editor.background": "#0f1720",
+    "editor.foreground": "#cdd6e0",
+    "editorLineNumber.foreground": "#34414f",
+    "editorLineNumber.activeForeground": "#8796a6",
+    "editorCursor.foreground": "#9fd3dc",
+    "editor.selectionBackground": "#25384c",
+    "editor.lineHighlightBackground": "#141e29",
+    "editorIndentGuide.background1": "#18232f",
+    "editorWidget.background": "#121b25",
+    "diffEditor.insertedTextBackground": "#8cc59a2e",
+    "diffEditor.removedTextBackground": "#e3848a2e",
+    // The workbench, which Muon has its own color themes for.
+    "activityBar.background": "#0b1219",
+    "sideBar.background": "#0b1219",
+    "statusBar.background": "#0b1219",
+  },
+  "tokenColors": [
+    { "name": "Comments", "scope": ["comment", "punctuation.definition.comment"], "settings": { "foreground": "#5a6b7c", "fontStyle": "italic" } },
+    { "name": "Strings", "scope": "string", "settings": { "foreground": "#a9cf98" } },
+    { "scope": "constant.character.escape", "settings": { "foreground": "#9fd3dc" } },
+    { "scope": ["constant.numeric", "constant.language"], "settings": { "foreground": "#e2b47c" } },
+    { "name": "Keywords", "scope": ["keyword", "storage.type", "storage.modifier"], "settings": { "foreground": "#8fb4e3" } },
+    { "scope": "keyword.operator", "settings": { "foreground": "#8796a6" } },
+    { "scope": ["entity.name.type", "entity.name.class", "support.type"], "settings": { "foreground": "#d9c590" } },
+    { "scope": ["entity.name.function", "support.function"], "settings": { "foreground": "#9fd3dc" } },
+    { "scope": "entity.name.tag", "settings": { "foreground": "#8fb4e3" } },
+    { "scope": "entity.other.attribute-name", "settings": { "foreground": "#d9c590" } },
+    { "scope": "punctuation", "settings": { "foreground": "#8796a6" } },
+    { "scope": "markup.heading", "settings": { "foreground": "#8fb4e3", "fontStyle": "bold" } },
+    { "scope": "invalid", "settings": { "foreground": "#e3848a" } },
+  ],
+  "semanticTokenColors": {
+    "parameter": "#e2b47c"
+  }
+}

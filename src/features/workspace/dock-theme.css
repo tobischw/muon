@@ -1,0 +1,71 @@
+/* Dockview themed with Muon's tokens: neutral tabs, hairline separators, a quiet drop overlay. */
+.muon-dock .dockview-theme-light {
+  color-scheme: inherit;
+  font-family: var(--font-sans);
+  --dv-group-view-background-color: var(--background);
+  --dv-tabs-and-actions-container-background-color: var(--background);
+  --dv-tabs-and-actions-container-height: 36px;
+  --dv-tabs-and-actions-container-font-size: 13px;
+  --dv-activegroup-visiblepanel-tab-background-color: var(--background);
+  --dv-activegroup-hiddenpanel-tab-background-color: var(--background);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--background);
+  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--background);
+  --dv-activegroup-visiblepanel-tab-color: var(--foreground);
+  --dv-activegroup-hiddenpanel-tab-color: var(--muted-foreground);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--foreground);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--muted-foreground);
+  --dv-tab-divider-color: transparent;
+  --dv-separator-border: var(--border);
+  --dv-paneview-header-border-color: var(--border);
+  --dv-icon-hover-background-color: var(--accent);
+  --dv-tabs-container-scrollbar-color: var(--border);
+  --dv-drag-over-background-color: color-mix(in oklch, var(--foreground) 7%, transparent);
+  --dv-drag-over-border-color: var(--ring);
+  --dv-drag-over-border: 1px dashed var(--ring);
+  --dv-edge-dock-indicator-color: var(--ring);
+  --dv-sash-color: transparent;
+  --dv-active-sash-color: var(--ring);
+  --dv-floating-border: 1px solid var(--border);
+  --dv-floating-group-border: 1px solid var(--border);
+  --dv-floating-box-shadow: 0 12px 32px rgb(0 0 0 / 0.16);
+  --dv-border-radius: 8px;
+}
+
+.muon-dock .dv-tabs-and-actions-container {
+  border-bottom: 1px solid var(--border);
+}
+
+/* dockview pads tabs 8px a side; PanelTab pads itself so its ✕ can sit near the tab's edge. */
+.muon-dock .dv-tab {
+  padding-inline: 0;
+}
+
+/* The visible tab of the focused group gets a hairline underline; others stay flat. */
+.muon-dock .dv-active-group .dv-tab.dv-active-tab {
+  box-shadow: inset 0 -1.5px 0 var(--foreground);
+}
+.muon-dock .dv-tab:not(.dv-active-tab):hover {
+  color: var(--foreground);
+}
+.muon-dock .dv-groupview:focus-visible,
+.muon-dock .dv-tab:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: -1px;
+}
+
+/* Tab strips scroll with the trackpad or wheel, without a visible scrollbar. */
+.muon-dock .dv-tabs-container {
+  scrollbar-width: none;
+}
+.muon-dock .dv-tabs-container::-webkit-scrollbar {
+  display: none;
+}
+.muon-dock .dv-tabs-and-actions-container .dv-scrollbar {
+  display: none;
+}
+
+/* A panel fades in as it's shown. dockview attaches a panel's content only while its tab is
+   visible, so this plays on tab switches, moves and layout loads, without remounting anything. */
+.muon-dock .dv-content-container > .dv-react-part {
+  animation: fade-in var(--motion-base) var(--motion-ease);
+}

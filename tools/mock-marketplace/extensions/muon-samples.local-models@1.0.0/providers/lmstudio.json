@@ -1,0 +1,14 @@
+{
+  "id": "lmstudio",
+  "name": "LM Studio",
+  "api": "openai-chat",
+  "baseUrl": "${setting:localModels.lmStudioUrl}/v1",
+  "auth": null,
+  "modelList": "openai",
+  "preferred": ["*qwen3-coder*", "*gpt-oss*", "*devstral*"],
+  "modelHints": [
+    { "match": "*qwen3-coder*", "contextWindow": 262144, "note": "Coding" },
+    { "match": "*gpt-oss*", "reasoning": true, "efforts": ["low", "medium", "high"], "contextWindow": 131072 },
+    { "match": "*-vl-*", "images": true }
+  ]
+}

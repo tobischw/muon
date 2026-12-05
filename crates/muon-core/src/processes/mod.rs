@@ -1,0 +1,579 @@
+//! Every shell command an agent runs, tracked from start to exit.
+//!
+//! Each command runs in its own process group with stdout and stderr on one
+//! pipe, read by a supervisor task. Output goes to an in-memory buffer (start
+//! and latest), the process's log file and, batched about every 50 ms, to the
+//! observer that streams it to the UI. Foreground commands belong to a tool
+//! call; background ones keep running until they exit, are stopped, their
+//! thread is deleted or archived, or Muon quits.
+//!
+//! A background process counts as running until the shell has exited and
+//! nothing it started still holds the output open, so `server &` inside a
+//! background command stays tracked. A foreground command whose leftovers
+//! hold the output after the shell exits has them stopped (see `bash`).
+
+mod buffer;
+mod log;
+mod ports;
+
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::os::fd::OwnedFd;
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::unix::pipe;
+use tokio::process::{Child, ChildStdin, Command};
+use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
+
+use self::buffer::OutputBuffer;
+pub use self::buffer::Retained;
+use self::log::LogWriter;
+pub use self::log::read as read_log;
+use self::ports::PortScanner;
+use crate::protocol::{AgentId, ProcessId, ProcessInfo, ProcessLog, ProcessStatus, now_ms};
+
+/// How long new output waits to be sent on with whatever follows it.
+const FLUSH_EVERY: Duration = Duration::from_millis(50);
+/// Output waiting to be sent that's flushed right away.
+const MAX_PENDING: usize = 64 * 1024;
+/// How long to keep reading after the shell exits, for output still in flight.
+const PIPE_GRACE: Duration = Duration::from_secs(1);
+/// How long a stopped process gets to exit after SIGTERM before SIGKILL.
+const STOP_GRACE: Duration = Duration::from_secs(2);
+/// How long quitting Muon waits for processes to exit after SIGTERM.
+const SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
+/// Finished processes whose output stays in memory; older ones read their log.
+const KEPT_FINISHED: usize = 64;
+
+/// Hears about processes as they change. Called from the supervisor tasks
+/// (and from `shutdown`); keep it quick.
+pub trait ProcessObserver: Send + Sync {
+    /// Started, found a port, or ended: the whole record.
+    fn changed(&self, _process: &ProcessInfo) {}
+    /// New output, `offset..end` in bytes.
+    fn output(&self, _process: &ProcessInfo, _offset: u64, _end: u64, _text: String) {}
+}
+
+/// No one listening, e.g. in tool tests.
+impl ProcessObserver for () {}
+
+/// Whose a command is.
+#[derive(Debug, Clone)]
+pub struct Owner {
+    pub agent: AgentId,
+    pub thread: AgentId,
+    /// The tool call that ran it, if any.
+    pub call: Option<String>,
+}
+
+/// How an agent's commands run and whose they are: everything a launch
+/// needs but the command itself.
+#[derive(Clone)]
+pub struct Scope {
+    pub processes: Processes,
+    pub owner: Owner,
+    pub cwd: PathBuf,
+    pub env: Vec<(String, OsString)>,
+    /// Where log files go (the thread's `processes` folder).
+    pub log_dir: PathBuf,
+}
+
+impl Scope {
+    /// Start `command` in a shell. Must be called inside a Tokio runtime.
+    pub fn start(&self, command: &str, background: bool) -> std::io::Result<ProcessHandle> {
+        self.processes.start(self, command, background)
+    }
+
+    /// One of this thread's processes, while its output is still in memory.
+    pub fn get(&self, id: &str) -> Option<ProcessHandle> {
+        self.processes
+            .get(id)
+            .filter(|p| p.entry.state().info.thread_id == self.owner.thread)
+    }
+
+    /// This thread's running processes, oldest first.
+    pub fn running(&self) -> Vec<ProcessInfo> {
+        self.processes.running(&self.owner.thread)
+    }
+}
+
+#[derive(Clone)]
+pub struct Processes {
+    shared: Arc<Shared>,
+}
+
+struct Shared {
+    entries: Mutex<HashMap<ProcessId, Arc<Entry>>>,
+    observer: Arc<dyn ProcessObserver>,
+}
+
+struct Entry {
+    id: ProcessId,
+    /// The shell's pid, which leads the process group.
+    pid: Option<u32>,
+    background: bool,
+    state: Mutex<State>,
+    /// Cancelled when someone asks it to stop.
+    stopping: CancellationToken,
+    /// Cancelled once it has ended and its output is all in.
+    done: CancellationToken,
+    /// Background processes take input; foreground ones read nothing.
+    stdin: tokio::sync::Mutex<Option<ChildStdin>>,
+}
+
+struct State {
+    info: ProcessInfo,
+    output: OutputBuffer,
+    /// Read but not yet flushed.
+    pending: Vec<u8>,
+    log: LogWriter,
+    ports: PortScanner,
+    /// Why it was stopped, which wins over its exit code.
+    stopped_as: Option<ProcessStatus>,
+    /// Where the agent's `process_output` left off.
+    read_cursor: u64,
+    /// The shell exited but something it started still held the output.
+    pipes_held: bool,
+}
+
+impl Processes {
+    pub fn new(observer: Arc<dyn ProcessObserver>) -> Self {
+        Self {
+            shared: Arc::new(Shared {
+                entries: Mutex::new(HashMap::new()),
+                observer,
+            }),
+        }
+    }
+
+    fn start(
+        &self,
+        scope: &Scope,
+        command_line: &str,
+        background: bool,
+    ) -> std::io::Result<ProcessHandle> {
+        let (reader, writer) = std::io::pipe()?;
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+        let mut command = Command::new(shell);
+        command
+            .arg("-c")
+            .arg(command_line)
+            .current_dir(&scope.cwd)
+            .envs(scope.env.iter().map(|(k, v)| (k, v)))
+            .stdin(if background {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(writer.try_clone()?)
+            .stderr(writer)
+            // Its own group, so stopping it reaches everything it started.
+            .process_group(0)
+            .kill_on_drop(true);
+        let mut child = command.spawn()?;
+        // The command keeps our copies of the pipe's write end; without
+        // dropping them the pipe would never report the end of output.
+        drop(command);
+        let pipe = pipe::Receiver::from_owned_fd(OwnedFd::from(reader))?;
+
+        let id = format!("pr_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+        let info = ProcessInfo {
+            id: id.clone(),
+            agent_id: scope.owner.agent.clone(),
+            thread_id: scope.owner.thread.clone(),
+            call_id: scope.owner.call.clone(),
+            command: command_line.to_owned(),
+            cwd: scope.cwd.to_string_lossy().into_owned(),
+            background,
+            pid: child.id(),
+            started_at: now_ms(),
+            ended_at: None,
+            status: ProcessStatus::Running,
+            ports: Vec::new(),
+        };
+        let entry = Arc::new(Entry {
+            id: id.clone(),
+            pid: child.id(),
+            background,
+            state: Mutex::new(State {
+                log: LogWriter::new(log_path(&scope.log_dir, &id)),
+                info: info.clone(),
+                output: OutputBuffer::default(),
+                pending: Vec::new(),
+                ports: PortScanner::default(),
+                stopped_as: None,
+                read_cursor: 0,
+                pipes_held: false,
+            }),
+            stopping: CancellationToken::new(),
+            done: CancellationToken::new(),
+            stdin: tokio::sync::Mutex::new(child.stdin.take()),
+        });
+        self.shared
+            .entries
+            .lock()
+            .expect("processes lock")
+            .insert(id, entry.clone());
+        self.shared.observer.changed(&info);
+        tokio::spawn(supervise(self.shared.clone(), entry.clone(), child, pipe));
+        Ok(ProcessHandle { entry })
+    }
+
+    /// A process started in this session, while its output is still in memory.
+    pub fn get(&self, id: &str) -> Option<ProcessHandle> {
+        self.shared.entry(id).map(|entry| ProcessHandle { entry })
+    }
+
+    /// A thread's running processes, oldest first.
+    pub fn running(&self, thread: &str) -> Vec<ProcessInfo> {
+        let mut running: Vec<ProcessInfo> = self
+            .shared
+            .entries()
+            .into_iter()
+            .map(|e| e.state().info.clone())
+            .filter(|i| i.thread_id == thread && i.status == ProcessStatus::Running)
+            .collect();
+        running.sort_by_key(|i| i.started_at);
+        running
+    }
+
+    /// Stop a running process: SIGTERM to its group, SIGKILL if it's still
+    /// there after a moment. Returns once it has ended.
+    pub async fn stop(&self, id: &str) -> Result<(), String> {
+        let entry = self
+            .shared
+            .entry(id)
+            .ok_or_else(|| format!("There's no running process {id}."))?;
+        if entry.done.is_cancelled() {
+            return Err(format!("Process {id} has already ended."));
+        }
+        entry.stop(ProcessStatus::Killed, libc::SIGTERM);
+        if tokio::time::timeout(STOP_GRACE, entry.done.cancelled())
+            .await
+            .is_err()
+        {
+            signal_group(entry.pid, libc::SIGKILL);
+            let _ = tokio::time::timeout(PIPE_GRACE * 2, entry.done.cancelled()).await;
+        }
+        Ok(())
+    }
+
+    /// Stop every running process of a thread; returns once they've ended.
+    pub async fn stop_thread(&self, thread: &str) {
+        let running = self.running(thread);
+        let stops = running.iter().map(|info| self.stop(&info.id));
+        futures::future::join_all(stops).await;
+    }
+
+    /// Write to a running background process's stdin.
+    pub async fn write_input(&self, id: &str, text: &str) -> Result<(), String> {
+        let entry = self
+            .shared
+            .entry(id)
+            .filter(|e| !e.done.is_cancelled())
+            .ok_or_else(|| format!("Process {id} isn't running."))?;
+        let mut stdin = entry.stdin.lock().await;
+        let pipe = stdin
+            .as_mut()
+            .ok_or("Only background processes take input.")?;
+        let written = async {
+            pipe.write_all(text.as_bytes()).await?;
+            pipe.flush().await
+        };
+        written
+            .await
+            .map_err(|e| format!("Couldn't write to the process: {e}"))
+    }
+
+    /// Stop everything, for quitting Muon: SIGTERM, a short wait, then
+    /// SIGKILL. Each process is reported as killed before this returns, so
+    /// the record reaches the log before it's flushed.
+    pub fn shutdown(&self) {
+        let running: Vec<Arc<Entry>> = self
+            .shared
+            .entries()
+            .into_iter()
+            .filter(|e| !e.done.is_cancelled())
+            .collect();
+        for entry in &running {
+            entry.stop(ProcessStatus::Killed, libc::SIGTERM);
+        }
+        let deadline = std::time::Instant::now() + SHUTDOWN_GRACE;
+        while running.iter().any(|e| group_alive(e.pid)) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        for entry in &running {
+            signal_group(entry.pid, libc::SIGKILL);
+            self.shared.finish(entry, None);
+        }
+    }
+}
+
+/// A process this session started.
+pub struct ProcessHandle {
+    entry: Arc<Entry>,
+}
+
+impl ProcessHandle {
+    pub fn id(&self) -> &str {
+        &self.entry.id
+    }
+
+    pub fn info(&self) -> ProcessInfo {
+        self.entry.state().info.clone()
+    }
+
+    /// Wait until it has ended, its output is all in and its end is reported.
+    pub async fn finished(&self) {
+        self.entry.done.cancelled().await;
+    }
+
+    /// Stop it right away (SIGKILL), recording why.
+    pub fn kill(&self, reason: ProcessStatus) {
+        self.entry.stop(reason, libc::SIGKILL);
+    }
+
+    /// Something a foreground command left running held its output open and was stopped.
+    pub fn pipes_held(&self) -> bool {
+        self.entry.state().pipes_held
+    }
+
+    /// Its output from `from` on.
+    pub fn output_from(&self, from: u64) -> Retained {
+        self.entry.state().output.retained_from(from)
+    }
+
+    /// For the agent: output since `since`, or since its last read, at most
+    /// `max` bytes (the latest). Returns the output and its end offset.
+    pub fn read_new(&self, since: Option<u64>, max: usize) -> (Retained, u64) {
+        let mut state = self.entry.state();
+        let from = since.unwrap_or(state.read_cursor);
+        let end = state.output.end();
+        state.read_cursor = end;
+        (state.output.retained_from(from).latest(max), end)
+    }
+
+    /// Everything kept, for opening its view.
+    pub fn log(&self) -> ProcessLog {
+        let state = self.entry.state();
+        let retained = state.output.retained_from(0);
+        ProcessLog {
+            head: String::from_utf8_lossy(&retained.head).into_owned(),
+            tail: String::from_utf8_lossy(&retained.tail).into_owned(),
+            omitted: retained.omitted,
+            end: state.output.end(),
+        }
+    }
+}
+
+impl Shared {
+    fn entry(&self, id: &str) -> Option<Arc<Entry>> {
+        self.entries
+            .lock()
+            .expect("processes lock")
+            .get(id)
+            .cloned()
+    }
+
+    fn entries(&self) -> Vec<Arc<Entry>> {
+        let entries = self.entries.lock().expect("processes lock");
+        entries.values().cloned().collect()
+    }
+
+    /// Move pending output into the buffer and log, and send it on. Unless
+    /// `all`, an unfinished UTF-8 character waits for the rest of it.
+    fn flush(&self, entry: &Entry, all: bool) {
+        let mut state = entry.state();
+        let complete = if all {
+            state.pending.len()
+        } else {
+            complete_utf8_len(&state.pending)
+        };
+        if complete == 0 {
+            return;
+        }
+        let bytes: Vec<u8> = state.pending.drain(..complete).collect();
+        let offset = state.output.end();
+        state.output.push(&bytes);
+        state.log.write(&bytes);
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let new_ports = state.ports.scan(&text);
+        state.info.ports.extend(&new_ports);
+        let (info, end) = (state.info.clone(), state.output.end());
+        drop(state);
+        self.observer.output(&info, offset, end, text);
+        if !new_ports.is_empty() {
+            self.observer.changed(&info);
+        }
+    }
+
+    /// Record how it ended, once, and drop the oldest finished processes
+    /// from memory.
+    fn finish(&self, entry: &Entry, code: Option<i32>) {
+        let info = {
+            let mut state = entry.state();
+            if state.info.status != ProcessStatus::Running {
+                return;
+            }
+            state.info.status = match (state.stopped_as, code) {
+                (Some(reason), _) => reason,
+                (None, Some(code)) => ProcessStatus::Exited { code },
+                (None, None) => ProcessStatus::Killed,
+            };
+            state.info.ended_at = Some(now_ms());
+            state.info.clone()
+        };
+        // Reported before anyone waiting hears it ended: deleting a thread
+        // waits for its processes, then removes the folder this writes to.
+        self.observer.changed(&info);
+        entry.done.cancel();
+        self.forget_old();
+    }
+
+    fn forget_old(&self) {
+        let mut entries = self.entries.lock().expect("processes lock");
+        let mut finished: Vec<(u64, ProcessId)> = entries
+            .values()
+            .filter_map(|e| e.state().info.ended_at.map(|at| (at, e.id.clone())))
+            .collect();
+        if finished.len() <= KEPT_FINISHED {
+            return;
+        }
+        finished.sort();
+        for (_, id) in &finished[..finished.len() - KEPT_FINISHED] {
+            entries.remove(id);
+        }
+    }
+}
+
+impl Entry {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().expect("process state lock")
+    }
+
+    fn stop(&self, reason: ProcessStatus, signal: libc::c_int) {
+        self.state().stopped_as.get_or_insert(reason);
+        self.stopping.cancel();
+        signal_group(self.pid, signal);
+    }
+}
+
+/// Read the output until the process has exited and its output is closed,
+/// sending it on in batches, then record how it ended.
+async fn supervise(
+    shared: Arc<Shared>,
+    entry: Arc<Entry>,
+    mut child: Child,
+    mut pipe: pipe::Receiver,
+) {
+    let mut chunk = vec![0u8; 16 * 1024];
+    let mut output_closed = false;
+    let mut exit: Option<Option<i32>> = None;
+    let mut flush_at: Option<Instant> = None;
+    // Once set, how long leftovers may keep the output open.
+    let mut give_up_at: Option<Instant> = None;
+    while !(output_closed && exit.is_some()) {
+        tokio::select! {
+            read = pipe.read(&mut chunk), if !output_closed => match read {
+                Ok(0) | Err(_) => output_closed = true,
+                Ok(n) => {
+                    let pending = {
+                        let mut state = entry.state();
+                        state.pending.extend_from_slice(&chunk[..n]);
+                        state.pending.len()
+                    };
+                    if pending >= MAX_PENDING {
+                        shared.flush(&entry, false);
+                        flush_at = None;
+                    } else {
+                        flush_at.get_or_insert(Instant::now() + FLUSH_EVERY);
+                    }
+                }
+            },
+            status = child.wait(), if exit.is_none() => {
+                exit = Some(status.ok().and_then(|s| s.code()));
+                if !entry.background || entry.stopping.is_cancelled() {
+                    give_up_at = Some(Instant::now() + PIPE_GRACE);
+                }
+            },
+            // A background shell already gone, with leftovers asked to stop.
+            () = entry.stopping.cancelled(), if exit.is_some() && give_up_at.is_none() => {
+                give_up_at = Some(Instant::now() + PIPE_GRACE);
+            },
+            () = sleep_until(flush_at), if flush_at.is_some() => {
+                flush_at = None;
+                shared.flush(&entry, false);
+            },
+            () = sleep_until(give_up_at), if give_up_at.is_some() => {
+                entry.state().pipes_held = true;
+                signal_group(entry.pid, libc::SIGKILL);
+                break;
+            },
+        }
+    }
+    shared.flush(&entry, true);
+    shared.finish(&entry, exit.flatten());
+}
+
+async fn sleep_until(at: Option<Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
+    }
+}
+
+/// The length of `bytes` without an unfinished UTF-8 character at the end.
+fn complete_utf8_len(bytes: &[u8]) -> usize {
+    for back in 1..=bytes.len().min(4) {
+        let start = bytes.len() - back;
+        let byte = bytes[start];
+        if byte & 0xC0 == 0x80 {
+            continue; // A continuation byte: keep looking for the character's start.
+        }
+        let width = match byte {
+            0xC0..=0xDF => 2,
+            0xE0..=0xEF => 3,
+            0xF0..=0xF7 => 4,
+            _ => 1,
+        };
+        return if back < width { start } else { bytes.len() };
+    }
+    bytes.len()
+}
+
+/// Where a process's log goes. Ids come from agents too, so anything but
+/// the characters of our own ids is refused.
+pub fn log_path(dir: &std::path::Path, id: &str) -> PathBuf {
+    let safe: String = id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    dir.join(format!("{safe}.log"))
+}
+
+/// Signal a process group. Never group 0 or 1: killpg(0) would signal Muon's own group.
+pub fn signal_group(pid: Option<u32>, signal: libc::c_int) {
+    let Some(group) = valid_group(pid) else {
+        return;
+    };
+    // SAFETY: killpg only sends a signal; it has no memory-safety preconditions.
+    unsafe { libc::killpg(group, signal) };
+}
+
+fn group_alive(pid: Option<u32>) -> bool {
+    // SAFETY: signal 0 only checks that the group still has members.
+    valid_group(pid).is_some_and(|group| unsafe { libc::killpg(group, 0) } == 0)
+}
+
+fn valid_group(pid: Option<u32>) -> Option<libc::pid_t> {
+    pid.and_then(|p| libc::pid_t::try_from(p).ok())
+        .filter(|p| *p > 1)
+}
+
+#[cfg(test)]
+mod tests;

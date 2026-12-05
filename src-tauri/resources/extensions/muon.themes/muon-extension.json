@@ -1,0 +1,111 @@
+{
+  "$schema": "../../../../docs/schemas/muon-extension.schema.json",
+  "manifestVersion": 1,
+  "id": "muon.themes",
+  "version": "1.0.0",
+  "engines": {
+    "muon": ">=0.1.0"
+  },
+  "displayName": "Themes",
+  "description": "Muon's default light and dark theme, and its editor themes.",
+  "icon": "lucide:palette",
+  "categories": [
+    "themes"
+  ],
+  "publisher": {
+    "displayName": "Muon"
+  },
+  "readme": "README.md",
+  "contributes": {
+    "themes": [
+      {
+        "id": "muon",
+        "title": "Muon",
+        "light": {
+          "colors": {
+            "background": "oklch(1 0 0)",
+            "foreground": "oklch(0.145 0 0)",
+            "card": "oklch(1 0 0)",
+            "card-foreground": "oklch(0.145 0 0)",
+            "popover": "oklch(1 0 0)",
+            "popover-foreground": "oklch(0.145 0 0)",
+            "primary": "oklch(0.205 0 0)",
+            "primary-foreground": "oklch(0.985 0 0)",
+            "secondary": "oklch(0.97 0 0)",
+            "secondary-foreground": "oklch(0.205 0 0)",
+            "muted": "oklch(0.97 0 0)",
+            "muted-foreground": "oklch(0.556 0 0)",
+            "accent": "oklch(0.97 0 0)",
+            "accent-foreground": "oklch(0.205 0 0)",
+            "destructive": "oklch(0.577 0.245 27.325)",
+            "border": "oklch(0.922 0 0)",
+            "input": "oklch(0.922 0 0)",
+            "ring": "oklch(0.708 0 0)",
+            "status-working": "oklch(0.58 0.17 255)",
+            "status-waiting": "oklch(0.72 0.16 70)",
+            "status-done": "oklch(0.6 0.14 150)",
+            "status-failed": "oklch(0.58 0.2 25)",
+            "status-idle": "oklch(0.556 0 0)",
+            "agent-0": "oklch(0.6 0.12 255)",
+            "agent-1": "oklch(0.6 0.12 300)",
+            "agent-2": "oklch(0.62 0.12 25)",
+            "agent-3": "oklch(0.7 0.12 75)",
+            "agent-4": "oklch(0.62 0.11 150)",
+            "agent-5": "oklch(0.64 0.09 200)",
+            "agent-6": "oklch(0.62 0.12 345)",
+            "agent-7": "oklch(0.66 0.1 110)"
+          }
+        },
+        "dark": {
+          "colors": {
+            "background": "oklch(0.18 0 0)",
+            "foreground": "oklch(0.985 0 0)",
+            "card": "oklch(0.215 0 0)",
+            "card-foreground": "oklch(0.985 0 0)",
+            "popover": "oklch(0.235 0 0)",
+            "popover-foreground": "oklch(0.985 0 0)",
+            "primary": "oklch(0.922 0 0)",
+            "primary-foreground": "oklch(0.205 0 0)",
+            "secondary": "oklch(0.29 0 0)",
+            "secondary-foreground": "oklch(0.985 0 0)",
+            "muted": "oklch(0.26 0 0)",
+            "muted-foreground": "oklch(0.708 0 0)",
+            "accent": "oklch(0.29 0 0)",
+            "accent-foreground": "oklch(0.985 0 0)",
+            "destructive": "oklch(0.704 0.191 22.216)",
+            "border": "oklch(1 0 0 / 10%)",
+            "input": "oklch(1 0 0 / 15%)",
+            "ring": "oklch(0.556 0 0)",
+            "status-working": "oklch(0.7 0.14 255)",
+            "status-waiting": "oklch(0.8 0.14 75)",
+            "status-done": "oklch(0.72 0.13 150)",
+            "status-failed": "oklch(0.7 0.17 25)",
+            "status-idle": "oklch(0.708 0 0)",
+            "agent-0": "oklch(0.72 0.11 255)",
+            "agent-1": "oklch(0.72 0.11 300)",
+            "agent-2": "oklch(0.72 0.11 25)",
+            "agent-3": "oklch(0.8 0.11 75)",
+            "agent-4": "oklch(0.74 0.1 150)",
+            "agent-5": "oklch(0.76 0.08 200)",
+            "agent-6": "oklch(0.72 0.11 345)",
+            "agent-7": "oklch(0.78 0.09 110)"
+          }
+        }
+      }
+    ],
+    "editorThemes": [
+      {
+        "id": "muon-light",
+        "title": "Muon Light",
+        "appearance": "light",
+        "path": "editor/muon-light.json"
+      },
+      {
+        "id": "muon-dark",
+        "title": "Muon Dark",
+        "appearance": "dark",
+        "path": "editor/muon-dark.json"
+      }
+    ]
+  }
+}

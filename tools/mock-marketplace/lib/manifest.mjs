@@ -1,0 +1,195 @@
+// Reading an extension source folder: its manifest checked against
+// docs/schemas/muon-extension.schema.json plus the rules a schema can't
+// express, the files it would pack, and the `permissions` and `contributes`
+// summaries an index lists (docs/marketplace-protocol.md, "Computed fields").
+
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative, sep } from "node:path";
+
+import { loadSchema, validate } from "./schema.mjs";
+import { isValidRange } from "./semver.mjs";
+import { LIMITS } from "./protocol.mjs";
+
+export const MANIFEST_FILE = "muon-extension.json";
+const CLAUDE_PLUGIN_FILE = join(".claude-plugin", "plugin.json");
+
+/** Never packed: editor and VCS litter. */
+const IGNORED_NAMES = new Set([".DS_Store", ".git", "node_modules", "Thumbs.db"]);
+
+const manifestSchema = loadSchema("muon-extension.schema.json");
+
+/** A folder that's a Claude Code plugin rather than a Muon extension. */
+export function isClaudeCodePlugin(folder) {
+  return !existsSync(join(folder, MANIFEST_FILE)) && existsSync(join(folder, CLAUDE_PLUGIN_FILE));
+}
+
+/**
+ * Load and check an extension folder.
+ * @returns {{manifest: object | null, files: {path: string, data: Buffer, executable: boolean}[], problems: string[]}}
+ */
+export function loadExtension(folder) {
+  const manifestPath = join(folder, MANIFEST_FILE);
+  if (!existsSync(manifestPath)) return { manifest: null, files: [], problems: [`${MANIFEST_FILE} is missing`] };
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  } catch (error) {
+    return { manifest: null, files: [], problems: [`${MANIFEST_FILE} isn't valid JSON: ${error.message}`] };
+  }
+  const files = listFiles(folder);
+  const problems = validate(manifestSchema, manifest).map((p) => p.replace(/^\$\.?/, "") || "manifest");
+  if (problems.length === 0) problems.push(...semanticProblems(manifest, folder, files));
+  return { manifest, files, problems };
+}
+
+/** Rules beyond the schema (docs/extensions-design.md §4–§6). */
+function semanticProblems(manifest, folder, files) {
+  const problems = [];
+  const [publisher, name] = manifest.id.split(".");
+  const settingPrefix = `${camelName(name)}.`;
+  const c = manifest.contributes;
+  const has = (path) => files.some((f) => f.path === path || f.path.startsWith(`${path}/`));
+  const requireFile = (where, path) => {
+    if (!has(path)) problems.push(`${where}: ${path} doesn't exist`);
+  };
+
+  if (publisher === "muon") problems.push(`id: the "muon." publisher is reserved for bundled extensions`);
+  if (!isValidRange(manifest.engines.muon)) problems.push(`engines.muon: can't read the range "${manifest.engines.muon}"`);
+  if (manifest.icon && !manifest.icon.startsWith("lucide:")) {
+    requireFile("icon", manifest.icon);
+    if (has(manifest.icon) && statSync(join(folder, manifest.icon)).size > LIMITS.iconBytes) {
+      problems.push(`icon: larger than ${LIMITS.iconBytes} bytes`);
+    }
+  }
+  for (const key of ["readme", "changelog", "main"]) if (manifest[key]) requireFile(key, manifest[key]);
+  if (Object.keys(c).length === 0 && !manifest.main) problems.push("contributes: empty, and there's no main page");
+
+  (c.skills ?? []).forEach((dir, i) => requireFile(`contributes.skills[${i}]`, `${dir}/SKILL.md`));
+  (c.providers ?? []).forEach((path, i) => requireFile(`contributes.providers[${i}]`, path));
+  (c.writingStyles ?? []).forEach((s, i) => requireFile(`contributes.writingStyles[${i}].file`, s.file));
+  (c.panels ?? []).forEach((p, i) => requireFile(`contributes.panels[${i}].entry`, p.entry));
+  (c.previews ?? []).forEach((p, i) => p.entry && requireFile(`contributes.previews[${i}].entry`, p.entry));
+  const settingKeys = new Set((c.settings ?? []).map((s) => s.key));
+  (c.settings ?? []).forEach((s, i) => {
+    if (!s.key.startsWith(settingPrefix)) problems.push(`contributes.settings[${i}].key: must start with "${settingPrefix}"`);
+  });
+  (c.instructions ?? []).forEach((instruction, i) => {
+    requireFile(`contributes.instructions[${i}].file`, instruction.file);
+    if (has(instruction.file) && statSync(join(folder, instruction.file)).size > LIMITS.instructionBytes) {
+      problems.push(`contributes.instructions[${i}].file: larger than ${LIMITS.instructionBytes} bytes`);
+    }
+    if (instruction.when && !settingKeys.has(instruction.when.setting)) {
+      problems.push(`contributes.instructions[${i}].when.setting: "${instruction.when.setting}" isn't one of this extension's settings`);
+    }
+  });
+  const commandIds = new Set((c.commands ?? []).map((command) => command.id));
+  const panelIds = new Set((c.panels ?? []).map((panel) => panel.id));
+  (c.commands ?? []).forEach((command, i) => {
+    if (command.panel && !panelIds.has(command.panel)) problems.push(`contributes.commands[${i}].panel: no panel "${command.panel}"`);
+    if (command.code && !manifest.main) problems.push(`contributes.commands[${i}].code: needs a main page`);
+  });
+  (c.composerActions ?? []).forEach((action, i) => {
+    if (!commandIds.has(action.command)) problems.push(`contributes.composerActions[${i}].command: no command "${action.command}"`);
+  });
+  for (const [event, groups] of Object.entries(c.hooks ?? {})) {
+    groups.forEach((group, i) => {
+      if (group.matcher === undefined) return;
+      try {
+        new RegExp(group.matcher);
+      } catch (error) {
+        problems.push(`contributes.hooks.${event}[${i}].matcher: ${error.message}`);
+      }
+    });
+  }
+  if ((c.statusItems ?? []).length > 0 && manifest.activation !== "startup") {
+    problems.push(`contributes.statusItems: needs "activation": "startup" and a main page`);
+  }
+  const agentIds = new Set();
+  (c.externalAgents ?? []).forEach((agent, i) => {
+    if (agentIds.has(agent.id)) problems.push(`contributes.externalAgents[${i}].id: "${agent.id}" is used twice`);
+    agentIds.add(agent.id);
+    if (agent.icon && !agent.icon.startsWith("lucide:")) {
+      requireFile(`contributes.externalAgents[${i}].icon`, agent.icon);
+      if (has(agent.icon) && statSync(join(folder, agent.icon)).size > LIMITS.agentIconBytes) {
+        problems.push(`contributes.externalAgents[${i}].icon: larger than ${LIMITS.agentIconBytes} bytes`);
+      }
+    }
+  });
+
+  const unpacked = files.reduce((sum, f) => sum + f.data.length, 0);
+  if (files.length > LIMITS.maxEntries) problems.push(`more than ${LIMITS.maxEntries} files`);
+  if (unpacked > LIMITS.maxUnpackedBytes) problems.push(`more than ${LIMITS.maxUnpackedBytes} bytes`);
+  return problems;
+}
+
+/**
+ * Permission ids the extension declares or implies, sorted (§18 "Permission
+ * ids and capability groups"). Muon computes the same ids from the manifest
+ * and provider files; the index lists them so a list renders before download.
+ */
+export function computePermissions(manifest, readFile) {
+  const c = manifest.contributes;
+  const ids = new Set(manifest.permissions ?? []);
+  for (const event of Object.keys(c.hooks ?? {})) {
+    ids.add(`hooks:${event}`);
+    ids.add(`shell:hooks.${event}`);
+  }
+  for (const server of Object.keys(c.mcpServers ?? {})) ids.add(`mcp:${server}`);
+  for (const command of c.commands ?? []) if (command.shell) ids.add(`shell:${command.id}`);
+  for (const path of c.providers ?? []) {
+    const provider = JSON.parse(readFile(path).toString("utf8"));
+    ids.add(`provider:${provider.id}`);
+  }
+  for (const agent of c.externalAgents ?? []) ids.add(`externalAgent:${agent.id}`);
+  const implied = {
+    skills: c.skills,
+    instructions: c.instructions,
+    writingStyles: c.writingStyles,
+    theme: c.themes,
+    editorThemes: c.editorThemes,
+    settings: c.settings,
+    previews: c.previews,
+    presets: c.permissionPresets,
+    panels: c.panels,
+  };
+  for (const [id, list] of Object.entries(implied)) if (list?.length) ids.add(id);
+  return [...ids].sort();
+}
+
+/** Contribution counts by kind, e.g. `{"themes": 1}`; zero counts are left out. */
+export function countContributions(manifest) {
+  const counts = {};
+  for (const [kind, value] of Object.entries(manifest.contributes)) {
+    const count =
+      kind === "hooks"
+        ? Object.values(value).reduce((sum, groups) => sum + groups.reduce((n, g) => n + g.hooks.length, 0), 0)
+        : Array.isArray(value)
+          ? value.length
+          : Object.keys(value).length;
+    if (count > 0) counts[kind] = count;
+  }
+  return counts;
+}
+
+/** `web-kit` → `webKit`: the prefix an extension's setting keys take. */
+export function camelName(name) {
+  return name.replace(/-([a-z0-9])/g, (_, c) => c.toUpperCase());
+}
+
+/** Every file to pack, with `/` separators, sorted. Refuses symlinks. */
+export function listFiles(folder) {
+  const files = [];
+  const walk = (dir) => {
+    for (const name of readdirSync(dir).sort()) {
+      if (IGNORED_NAMES.has(name)) continue;
+      const full = join(dir, name);
+      const stat = lstatSync(full);
+      const path = relative(folder, full).split(sep).join("/");
+      if (stat.isSymbolicLink()) throw new Error(`${path} is a symlink; extensions can't contain links`);
+      if (stat.isDirectory()) walk(full);
+      else if (stat.isFile()) files.push({ path, data: readFileSync(full), executable: (stat.mode & 0o111) !== 0 });
+    }
+  };
+  walk(folder);
+  return files;
+}

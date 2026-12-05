@@ -1,0 +1,202 @@
+# Model providers
+
+Muon talks to model providers through small JSON files. Anthropic, OpenAI, Google Gemini, OpenRouter and Amazon Bedrock come built in, as files in exactly this format, contributed by the bundled `muon.providers` extension (`src-tauri/resources/extensions/muon.providers/providers/`). Any extension can contribute providers the same way. To add a provider, drop `<id>.json` into `~/.muon/providers/` or paste it into Settings → Providers → Add provider. A file with the same `id` as a built-in provider replaces it, for example to point Anthropic at a proxy. Deleting the file brings the built-in back.
+
+A file that doesn't parse never breaks anything: Settings shows the error, naming the field, and the provider is skipped. A broken override leaves the built-in provider in use.
+
+## The format
+
+```json
+{
+  "id": "openai",
+  "name": "OpenAI",
+  "api": "openai-responses",
+  "baseUrl": "https://api.openai.com/v1",
+  "auth": { "env": "OPENAI_API_KEY", "header": "Authorization", "prefix": "Bearer " },
+  "headers": {},
+  "modelList": "openai",
+  "preferred": ["gpt-*-astra", "gpt-*-sol"],
+  "tiers": { "frontier": ["gpt-*-astra"], "standard": ["gpt-*-sol"], "fast": ["gpt-*-luna"] },
+  "modelHints": [
+    { "match": "gpt-6*", "reasoning": true, "contextWindow": 1050000 },
+    { "match": "gpt-*-astra", "note": "Best" },
+    { "match": "gpt-6.2-astra", "pricing": { "input": 8, "output": 40, "cacheRead": 0.4, "cacheWrite": 10 } }
+  ],
+  "models": []
+}
+```
+
+| Field | |
+|---|---|
+| `id` | Lowercase letters, digits, `-`, `_`, `.`. Models are addressed as `<id>:<model>`. |
+| `name` | Shown in the model picker. |
+| `api` | The wire protocol: `anthropic-messages`, `openai-responses` (OpenAI's Responses API), `openai-chat` (Chat Completions, which OpenRouter, Ollama, LM Studio, vLLM, Groq and Together speak), `gemini` (`streamGenerateContent`) or `bedrock` (Amazon Bedrock's runtime API, see [Amazon Bedrock](#amazon-bedrock)). |
+| `baseUrl` | Requests go to `baseUrl` + `/messages`, `/responses`, `/chat/completions`, `/models/<id>:streamGenerateContent` or `/model/<id>/…`. `{region}` in it is replaced by the region. |
+| `region` | AWS providers: the region requests go to. Defaults to `AWS_REGION`, then the AWS profile's region. |
+| `auth` | Where the key goes: `header`, an optional `prefix`, and an optional `env` variable to read it from when none is saved in Settings. With `aws` (`{"service": "bedrock", "profile": "work"}`), requests without a key are signed with AWS Signature V4 using the standard AWS credentials instead; `profile` is optional. `null` for servers that need no key. |
+| `headers` | Extra headers sent with every request. |
+| `modelList` | How to ask which models exist: `openai` (`GET /models`, the de facto standard that OpenAI-compatible servers share), `anthropic`, `gemini`, `bedrock`, or `none`. Defaults to the one that goes with `api`. |
+| `preferred` | Model id globs, best first. Models are listed in this order, and the provider's default model is the newest match of the first glob that matches. |
+| `modelHints` | Facts the model list doesn't give, for models whose id matches the `match` glob. Later hints override earlier ones. |
+| `tiers` | Model id globs for the provider's `frontier`, `standard` and `fast` models, best first within each, e.g. `{"fast": ["claude-haiku-*"]}`. Smart models run simpler subagent work on a smaller tier, never above the model the user chose; see [Model routing](model-routing.md). The `fast` tier also names threads: the newest listed match of its first glob that matches is used, else a model whose hint `note` is "Cheapest", then "Fast", else the thread's own model. `titleModel` is the older name for `tiers.fast` and still works. |
+| `models` | Model ids to offer when there's no model list (`"modelList": "none"`). |
+| `rateLimits` | Rate limits the API reports in the headers of each response. See [Limits and credit](#limits-and-credit). |
+| `balance` | Where to ask how much credit the key has left. See [Limits and credit](#limits-and-credit). |
+
+Every field of a hint is optional:
+
+| Hint field | |
+|---|---|
+| `label`, `note` | Display name, and a word for the picker such as "Best" or "Fast". |
+| `contextWindow`, `maxOutputTokens` | In tokens. |
+| `reasoning` | The model takes a reasoning effort, and its reasoning summaries are shown. |
+| `efforts` | The efforts it accepts (`low`, `medium`, `high`, `xhigh`, `max`). Other efforts are clamped to the nearest one. |
+| `images`, `pdfs` | It reads images and PDFs. Otherwise they're replaced by a short note. |
+| `fallbacks`, `compaction` | Claude only: server-side refusal fallbacks (not on Bedrock) and context compaction. |
+| `pricing` | USD per million tokens: `input`, `output`, `cacheRead`, `cacheWrite`. Each is optional. |
+
+## Where models come from
+
+The provider's API is the only source of the model list. Muon fetches it at startup, when a key is saved and on Reload, and keeps the last list in `~/.muon/models/<id>.json` for when the provider can't be reached. With no list and nothing cached, the provider shows no models, which is also the case without a key, since it couldn't be used anyway.
+
+What the list reports is used first, then the hints:
+
+- **Anthropic** reports display names, context and output limits, and capabilities (images, PDFs, adaptive thinking, effort levels, compaction). Thinking and effort are sent only to models that report them, so older models keep working.
+- **Gemini** reports display names and token limits. Which thinking settings a model takes isn't reported, so the built-in file hints `reasoning` for Gemini 3 and 4.
+- **OpenAI** reports only ids, so reasoning, context windows and prices come from hints.
+- **OpenRouter** reports names, context lengths, prices, reasoning, input types and tool support. Models without tool support are hidden, because Muon's agents need tools.
+- **Bedrock** reports names, image input, and how each model can be called. Context windows, thinking and PDF support come from the built-in file's hints.
+- Every list is filtered of models that aren't for chat (embeddings, speech, images, moderation) and of dated snapshots.
+
+A model nothing is known about gets conservative settings: no reasoning effort, and for `openai-chat` no images or PDFs.
+
+## Limits and credit
+
+Settings → Providers shows what a provider says about the room that is left. Muon spends nothing to find out: it reads headers of the replies that agents get anyway, and it asks the `balance` endpoint, which costs no tokens.
+
+`rateLimits` lists the rate limits to read from response headers. `headers` names the three headers of one limit, with `{field}` replaced by `limit`, `remaining` and `reset`:
+
+```json
+"rateLimits": [
+  { "name": "Requests", "headers": "x-ratelimit-{field}-requests" },
+  { "name": "Tokens", "headers": "x-ratelimit-{field}-tokens" }
+]
+```
+
+The reset header may hold a time (`2026-01-31T12:00:00Z`), a duration (`6m0s`, `20ms`) or a number of seconds. A missing header leaves that value unknown. The values describe the moment of the last reply, so they show with their age.
+
+`balance` names a JSON document that reports the key's credit in USD. `path` is fetched with GET, relative to `baseUrl`, with the provider's key. `remaining`, `limit` and `used` are JSON pointers into the reply, and each is optional:
+
+```json
+"balance": { "path": "key", "remaining": "/data/limit_remaining", "limit": "/data/limit", "used": "/data/usage" }
+```
+
+Muon asks when Settings → Providers opens and after each reply from the provider, at most every 30 seconds.
+
+The built-in files read the rate limits of Anthropic and OpenAI, and OpenRouter's credit. Gemini and Bedrock report neither; their quotas are in the Google Cloud and AWS consoles.
+
+## Keys
+
+Keys are saved per provider in `~/.muon/config.json` (readable only by you). A saved key comes first, then the `auth.env` variable, then, for providers with `auth.aws`, the AWS credentials.
+
+## Amazon Bedrock
+
+Bedrock is built in. Claude models go through InvokeModel with the same request Muon sends Anthropic, so adaptive thinking, effort, tools, images, PDFs, prompt caching (including the one-hour cache) and server-side compaction work as they do there. Other models (Llama, Mistral, Nova, DeepSeek, Qwen, gpt-oss and the rest) go through the Converse API, with tools, images, PDFs and reasoning; what each one supports is up to the model.
+
+### Signing in
+
+Either works; a Bedrock API key is used when there is one.
+
+- **AWS credentials.** Muon finds them the way the AWS CLI does: `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`/`AWS_SESSION_TOKEN`, then the profile in `AWS_PROFILE` (or `default`) from `~/.aws/config` and `~/.aws/credentials`, including IAM Identity Center (SSO), `aws login`, role chains and `credential_process`, then web identity and container credentials. With SSO, run `aws sso login --profile <name>` first; Muon refreshes the short-lived credentials itself until the SSO session ends. Settings shows where the credentials come from.
+- **A Bedrock API key.** Create one in the Bedrock console (API keys) and paste it into Settings → Providers → Amazon Bedrock, or set `AWS_BEARER_TOKEN_BEDROCK`. Short-term keys work only in the region they were made in.
+
+The region comes from `AWS_REGION`, then the profile's `region`. Apps opened from the Dock or Finder don't see variables set in your shell, so to use a profile other than `default` or to pick a region, override the built-in file with `~/.muon/providers/bedrock.json`:
+
+```json
+{
+  "id": "bedrock",
+  "name": "Amazon Bedrock",
+  "api": "bedrock",
+  "baseUrl": "https://bedrock-runtime.{region}.amazonaws.com",
+  "region": "eu-west-1",
+  "auth": {
+    "env": "AWS_BEARER_TOKEN_BEDROCK",
+    "header": "Authorization",
+    "prefix": "Bearer ",
+    "aws": { "service": "bedrock", "profile": "work" }
+  },
+  "preferred": ["*anthropic.claude-opus-*", "*anthropic.claude-sonnet-*"]
+}
+```
+
+An override replaces the whole built-in file, so copy its `modelHints` from `src-tauri/resources/extensions/muon.providers/providers/bedrock.json` to keep thinking, PDFs and context windows for Claude.
+
+### Permissions
+
+The IAM identity (or the one a Bedrock API key belongs to) needs:
+
+- `bedrock:InvokeModelWithResponseStream` (Converse streaming uses the same action), on the inference profile and on the foundation model in every region the profile routes to;
+- `bedrock:ListFoundationModels` and `bedrock:ListInferenceProfiles`, to list models;
+- `bedrock:CallWithBearerToken`, for API keys.
+
+The models must also be enabled for your account in the Bedrock console's model access page; Anthropic's models may first ask for a short use-case form.
+
+Without the list permissions Muon can't find models. List the ones to offer instead, with `"modelList": "none"` and `"models": ["us.anthropic.claude-opus-5-5"]` in an override.
+
+### Model ids
+
+Most current models can only be called through a cross-region inference profile, whose id is the model's with a geography in front: `us.anthropic.claude-opus-5-5`, `eu.…`, `apac.…`, `global.…`. Muon lists each model once, under the profile for your region's geography, else the global profile, else the model's own id where it takes on-demand calls. Models are addressed as `bedrock:us.anthropic.claude-opus-5-5`.
+
+### What's different on Bedrock
+
+- Claude gets no server-side refusal fallbacks; Bedrock doesn't offer them.
+- Prompt caching uses explicit breakpoints (the system prompt and the end of the conversation), since Bedrock has no automatic caching. Converse requests aren't cached.
+- Claude's tool calls arrive whole rather than streamed, since some Claude deployments on Bedrock reject eager tool input streaming.
+- Converse requests leave the output limit to the model unless a hint sets `maxOutputTokens`, because limits differ widely between models and asking for more fails.
+- Server tools (web search, code execution) and Message Batches aren't on Bedrock; Muon uses neither.
+
+## Example: Ollama
+
+A local server needs no key. Ollama lists its models at `/v1/models`.
+
+```json
+{
+  "id": "ollama",
+  "name": "Ollama",
+  "api": "openai-chat",
+  "baseUrl": "http://localhost:11434/v1",
+  "auth": null,
+  "preferred": ["qwen3-coder*"],
+  "modelHints": [
+    { "match": "qwen3-coder*", "contextWindow": 262144 },
+    { "match": "*vl*", "images": true }
+  ]
+}
+```
+
+Models are then available as `ollama:qwen3-coder:30b` and so on. Model ids may contain colons; the provider id ends at the first one.
+
+## Example: OpenRouter
+
+OpenRouter is built in. This copy shows the format, for example to route through your own key with a different name or attribution header.
+
+```json
+{
+  "id": "openrouter",
+  "name": "OpenRouter",
+  "api": "openai-chat",
+  "baseUrl": "https://openrouter.ai/api/v1",
+  "auth": { "env": "OPENROUTER_API_KEY", "header": "Authorization", "prefix": "Bearer " },
+  "headers": { "X-OpenRouter-Title": "Muon" },
+  "balance": { "path": "key", "remaining": "/data/limit_remaining", "limit": "/data/limit", "used": "/data/usage" },
+  "preferred": ["anthropic/claude-opus-*", "openai/gpt-*-sol"]
+}
+```
+
+## How a conversation moves between providers
+
+A thread can switch models at any point. The conversation is stored in one format (Anthropic Messages content blocks), and each `api` translates it to and from its own:
+
+- Tool calls and results become `function_call` / `function_call_output` items, `tool_calls` and `tool` messages, or `functionCall` / `functionResponse` parts. Images in tool results go along where the API takes them: in the output itself for Responses and Gemini, and in a following user message for Chat Completions.
+- State that only one provider understands is kept in a `muon_provider_state` block tagged with the provider's id, and only that provider ever sees it. This covers OpenAI's encrypted reasoning items, Gemini's thought signatures and OpenRouter's `reasoning_details`. Anthropic thinking is dropped for other providers in the same way.
+- Compaction: Claude compacts on the server. For other models (and Claude where the API doesn't offer it), Muon compacts before a request whose prompt would pass `context.compactAtTokens` or 80% of the model's context window: the provider's fast model (with smart models on, else the thread's model) summarizes everything before the last few turns, and a `compaction` block with the summary is appended to the history, followed by copies of the kept turns. Nothing is removed from storage. Every provider gets the history from the last compaction on, starting with its summary; for Claude, Muon's own summaries become a user message, since the API didn't write them. If summarizing fails twice, the oldest turns are dropped with a notice instead.

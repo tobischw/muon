@@ -1,0 +1,37 @@
+{
+  "$schema": "https://muon.dev/schemas/extension-v1.json",
+  "manifestVersion": 1,
+  "id": "muon-samples.plain-writing",
+  "version": "1.0.0",
+  "engines": { "muon": ">=0.1.0" },
+  "displayName": "Plain writing",
+  "description": "Two writing styles for agents, Plain and Terse, and optional notes for writing docs.",
+  "icon": "lucide:pen-line",
+  "categories": ["writing"],
+  "keywords": ["writing", "style", "docs"],
+  "publisher": { "displayName": "Muon Samples" },
+  "license": "MIT",
+  "contributes": {
+    "writingStyles": [
+      { "id": "plain", "title": "Plain", "description": "Clear, specific prose with no filler.", "file": "styles/plain.md" },
+      { "id": "terse", "title": "Terse", "description": "As short as possible: fragments are fine.", "file": "styles/terse.md" }
+    ],
+    "instructions": [
+      {
+        "id": "docsTone",
+        "file": "instructions/docs-tone.md",
+        "roles": ["thread", "subagent"],
+        "when": { "setting": "plainWriting.docsTone", "equals": true }
+      }
+    ],
+    "settings": [
+      {
+        "key": "plainWriting.docsTone",
+        "title": "Docs tone",
+        "description": "Tell agents how to write documentation: second person, task first, examples that run.",
+        "type": "boolean",
+        "default": false
+      }
+    ]
+  }
+}

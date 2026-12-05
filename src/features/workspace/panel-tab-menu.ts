@@ -1,0 +1,44 @@
+// Right-click menu of a dock tab.
+import type { IDockviewPanelHeaderProps } from "dockview-react";
+import { AppWindow, Columns2, Pin, PinOff, Rows2, Trash2 } from "lucide-react";
+import { requestDeleteArtifact } from "@/features/artifacts/delete";
+import { discardItem, fileChatItems } from "@/features/file-chat/menu";
+import type { MenuGroup } from "@/lib/menu";
+import { detachDockPanel } from "./open";
+import type { PanelParams } from "./panels";
+import { isPinnedPanel, setTabPinned } from "./pinned-tabs";
+
+export function panelTabMenu(panel: IDockviewPanelHeaderProps["api"], params: PanelParams): MenuGroup[] {
+  const others = panel.group.panels.filter((p) => p.id !== panel.id);
+  // A group's only panel can't be split off from it.
+  const alone = others.length === 0;
+  const unpinnedOthers = others.filter((p) => !isPinnedPanel(p));
+  return [
+    [
+      { label: "Close", onSelect: () => panel.close() },
+      // Like a browser's, it spares pinned tabs.
+      { label: "Close others", disabled: unpinnedOthers.length === 0, onSelect: () => unpinnedOthers.forEach((p) => p.api.close()) },
+    ],
+    [
+      params.preview && { label: "Keep open", onSelect: () => panel.updateParameters({ ...params, preview: false }) },
+      params.pinned
+        ? { label: "Unpin tab", icon: PinOff, onSelect: () => setTabPinned(panel, params, false) }
+        : { label: "Pin tab", icon: Pin, onSelect: () => setTabPinned(panel, params, true) },
+    ],
+    [
+      { label: "Split right", icon: Columns2, disabled: alone, onSelect: () => panel.moveTo({ group: panel.group, position: "right" }) },
+      { label: "Split down", icon: Rows2, disabled: alone, onSelect: () => panel.moveTo({ group: panel.group, position: "bottom" }) },
+      { label: "Move to new tab", icon: AppWindow, onSelect: () => detachDockPanel(panel.id) },
+    ],
+    params.kind === "file" ? fileChatItems(params.agentId, params.path) : [],
+    params.kind === "file" ? discardItem(params.agentId, params.path, false) : [],
+    [
+      params.kind === "artifact" && {
+        label: "Delete artifact…",
+        icon: Trash2,
+        destructive: true,
+        onSelect: () => requestDeleteArtifact(params.agentId, params.path),
+      },
+    ],
+  ];
+}

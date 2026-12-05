@@ -1,0 +1,50 @@
+import { Puzzle, Search, Settings } from "lucide-react";
+import type { ReactNode } from "react";
+import { StatusItems } from "@/features/extensions/host";
+import { openExtensions } from "@/features/extensions/view";
+import { openPreferences } from "@/features/preferences";
+import { TopTabs } from "@/features/workspace/TopTabs";
+import { useUi } from "@/store/ui";
+
+/** Window chrome: top-level tabs in the drag region, search, extensions and settings. */
+export function TitleBar() {
+  const setPaletteOpen = useUi((s) => s.setPaletteOpen);
+
+  return (
+    // Left padding clears the macOS traffic lights of the overlay title bar.
+    <header data-tauri-drag-region className="flex h-11 shrink-0 items-center gap-3 border-b pr-2 pl-20">
+      <TopTabs />
+      <div data-tauri-drag-region className="h-full min-w-6 flex-1" />
+      <StatusItems />
+      <button
+        type="button"
+        onClick={() => setPaletteOpen(true)}
+        className="flex h-7 w-56 shrink-0 items-center gap-2 rounded-md border px-2.5 text-sm text-muted-foreground hover:border-ring"
+      >
+        <Search className="size-3.5" />
+        Search
+        <kbd className="ml-auto font-mono text-[11px]">⌘K</kbd>
+      </button>
+      <IconButton label="Extensions" onClick={() => openExtensions()}>
+        <Puzzle className="size-4" />
+      </IconButton>
+      <IconButton label="Settings" onClick={openPreferences}>
+        <Settings className="size-4" />
+      </IconButton>
+    </header>
+  );
+}
+
+function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+    >
+      {children}
+    </button>
+  );
+}

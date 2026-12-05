@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Pull request</title>
+<script type="module" src="../../_sdk/ui.js"></script>
+<script type="module" src="panel.js"></script>
+<style>
+  body { padding: 16px; height: 100vh; overflow-y: auto; }
+  .check { display: flex; align-items: center; gap: 8px; }
+</style>
+<main class="m-stack m-gap-4">
+  <div class="m-row m-gap-2" style="justify-content: space-between; align-items: center">
+    <div id="heading" class="m-stack m-gap-1" style="min-width: 0"></div>
+    <muon-button id="refresh" variant="ghost" size="sm">Refresh</muon-button>
+  </div>
+  <div id="message" class="m-empty" hidden><div class="m-empty-title"></div><div class="m-muted m-text-sm"></div></div>
+  <muon-button id="open" variant="outline" size="sm" hidden>Open PR</muon-button>
+  <ul id="checks" class="m-list"></ul>
+</main>

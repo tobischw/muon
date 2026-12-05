@@ -1,0 +1,276 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://muon.dev/schemas/marketplace-index-v1.json",
+  "title": "Muon marketplace index (muon-marketplace/1.1)",
+  "description": "GET {sourceUrl}/index.json, at most 8 MB. docs/marketplace-protocol.md is the full spec; this schema covers §3. Clients ignore unknown fields. Relative paths resolve against the source URL and must stay under it; absolute https:// URLs are allowed too. 1.1 adds the optional `capabilities` and `yanked` fields; schemaVersion stays 1.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "name",
+    "displayName",
+    "generatedAt",
+    "extensions"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "schemaVersion": {
+      "description": "Clients refuse versions they don't know. Additive changes keep 1.",
+      "const": 1
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "displayName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60
+    },
+    "generatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "categories": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "displayName"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "featured": {
+      "description": "Ids listed first when browsing, in order; each must be in extensions.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/extensionId"
+      }
+    },
+    "capabilities": {
+      "description": "1.1: the server API this source offers (docs/marketplace-protocol.md §6.1). Static sources leave it out.",
+      "$ref": "#/$defs/capabilities"
+    },
+    "extensions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/entry"
+      }
+    }
+  },
+  "$defs": {
+    "extensionId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,38}\\.[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "resource": {
+      "description": "A path relative to the source URL (no leading /, no ..), or an absolute https:// URL (http only for loopback hosts). No credentials.",
+      "type": "string",
+      "minLength": 1,
+      "not": {
+        "pattern": "^[a-z]+://[^/]*@"
+      }
+    },
+    "entry": {
+      "type": "object",
+      "required": [
+        "id",
+        "displayName",
+        "description",
+        "publisher",
+        "categories",
+        "versions"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/extensionId"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "publisher": {
+          "type": "object",
+          "required": [
+            "id",
+            "displayName"
+          ],
+          "properties": {
+            "id": {
+              "description": "Must equal the part of `id` before the dot.",
+              "type": "string"
+            },
+            "displayName": {
+              "type": "string"
+            },
+            "verified": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "keywords": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "icon": {
+          "description": "`lucide:<name>`, or an .svg or .png resource of at most 256 KB.",
+          "$ref": "#/$defs/resource"
+        },
+        "downloads": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "versions": {
+          "description": "Newest first.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/version"
+          }
+        }
+      }
+    },
+    "version": {
+      "type": "object",
+      "required": [
+        "version",
+        "engines",
+        "publishedAt",
+        "size",
+        "sha256",
+        "download",
+        "manifest",
+        "permissions",
+        "contributes"
+      ],
+      "properties": {
+        "version": {
+          "description": "Semver, without build metadata.",
+          "type": "string",
+          "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"
+        },
+        "engines": {
+          "type": "object",
+          "required": [
+            "muon"
+          ],
+          "properties": {
+            "muon": {
+              "description": "An npm-style semver range (comparators separated by spaces, ^, ~, *, x-ranges, ||); must equal the manifest's engines.muon.",
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "publishedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "size": {
+          "description": "Bytes of the .tgz, at most 20 MB.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20971520
+        },
+        "sha256": {
+          "description": "Lowercase hex of the .tgz; checked before extraction.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "download": {
+          "description": "The .tgz: the extension folder's files at the archive root.",
+          "$ref": "#/$defs/resource"
+        },
+        "manifest": {
+          "description": "This version's muon-extension.json, served on its own. The client builds the consent list from it before downloading, then refuses an archive whose manifest differs.",
+          "$ref": "#/$defs/resource"
+        },
+        "readme": {
+          "description": "Markdown, at most 1 MB.",
+          "$ref": "#/$defs/resource"
+        },
+        "changelog": {
+          "description": "Markdown, at most 1 MB.",
+          "$ref": "#/$defs/resource"
+        },
+        "permissions": {
+          "description": "Declared and implied permission ids, sorted, computed from the manifest (docs/marketplace-protocol.md §3.4).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "contributes": {
+          "description": "Contribution counts by kind, computed from the manifest (docs/marketplace-protocol.md §3.4), e.g. {\"themes\": 1}. The keys are the manifest's contributes keys (externalAgents, themes, editorThemes, mcpServers, providers, skills, commands, hooks, panels, previews, settings, …); the search API's contributes filter (§6.2) matches on them.",
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z][A-Za-z0-9]*$"
+          },
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "yanked": {
+          "description": "1.1: the publisher withdrew this version (§3.6). Clients never pick it for an install or update. Sources leave yanked versions out of index.json and search, and list them only in the extension document.",
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "required": [
+        "search",
+        "extension"
+      ],
+      "properties": {
+        "search": {
+          "description": "The search endpoint (§6.2).",
+          "$ref": "#/$defs/resource"
+        },
+        "extension": {
+          "description": "The extension document (§6.3): a resource template where {id} is the extension id.",
+          "type": "string",
+          "pattern": "\\{id\\}",
+          "not": {
+            "pattern": "^[a-z]+://[^/]*@"
+          }
+        },
+        "categories": {
+          "description": "Category counts (§6.4).",
+          "$ref": "#/$defs/resource"
+        }
+      }
+    }
+  }
+}

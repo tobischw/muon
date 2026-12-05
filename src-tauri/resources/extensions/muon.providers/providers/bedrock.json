@@ -1,0 +1,33 @@
+{
+  "id": "bedrock",
+  "name": "Amazon Bedrock",
+  "api": "bedrock",
+  "baseUrl": "https://bedrock-runtime.{region}.amazonaws.com",
+  "auth": {
+    "env": "AWS_BEARER_TOKEN_BEDROCK",
+    "header": "Authorization",
+    "prefix": "Bearer ",
+    "aws": { "service": "bedrock" }
+  },
+  "preferred": [
+    "*anthropic.claude-opus-*",
+    "*anthropic.claude-sonnet-*",
+    "*anthropic.claude-fable-*",
+    "*anthropic.claude-haiku-*"
+  ],
+  "tiers": {
+    "frontier": ["*anthropic.claude-fable-*", "*anthropic.claude-opus-*"],
+    "standard": ["*anthropic.claude-sonnet-*"],
+    "fast": ["*anthropic.claude-haiku-*"]
+  },
+  "modelHints": [
+    { "match": "*anthropic.claude-*", "images": true, "pdfs": true, "contextWindow": 200000 },
+    { "match": "*anthropic.claude-{opus,sonnet}-4-[6-9]*", "reasoning": true, "compaction": true, "contextWindow": 1000000 },
+    { "match": "*anthropic.claude-{opus,sonnet}-4-6*", "efforts": ["low", "medium", "high", "max"] },
+    { "match": "*anthropic.claude-{opus,sonnet,haiku,fable,mythos}-[5-9]*", "reasoning": true, "compaction": true, "contextWindow": 1000000 },
+    { "match": "*anthropic.claude-opus-*", "note": "Best" },
+    { "match": "*anthropic.claude-sonnet-*", "note": "Fast" },
+    { "match": "*anthropic.claude-haiku-*", "note": "Cheapest" },
+    { "match": "*anthropic.claude-fable-*", "note": "Most capable" }
+  ]
+}

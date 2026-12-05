@@ -1,0 +1,24 @@
+{
+  "name": "Meadow Light",
+  "type": "light",
+  "colors": {
+    "editor.background": "#fbfaf6",
+    "editor.foreground": "#333",
+    "editorLineNumber.foreground": "#b5b0a3",
+    "editor.selectionBackground": "#d9e8c8",
+    "editorGutter.background": "#fbfaf6",
+    "diffEditor.insertedLineBackground": "#5a9a3e1a",
+    "panel.background": "#f3f1ea"
+  },
+  "tokenColors": [
+    { "scope": "comment", "settings": { "foreground": "#8f8a7c", "fontStyle": "italic" } },
+    { "scope": "comment.block.documentation", "settings": { "foreground": "#6f8a5c" } },
+    { "scope": "string", "settings": { "foreground": "#4e7a2f" } },
+    { "scope": "constant.numeric", "settings": { "foreground": "#a6562d" } },
+    { "scope": "storage.type", "settings": { "foreground": "#3a5f8f", "fontStyle": "bold" } },
+    { "scope": "entity.name.type", "settings": { "foreground": "#7a5a14" } },
+    { "scope": "entity.name.type", "settings": { "foreground": "#8c6a1c", "fontStyle": "" } },
+    { "scope": "punctuation.separator", "settings": { "foreground": "#999" } },
+    { "scope": "support.type.property-name", "settings": { "foreground": "#3a5f8f" } }
+  ]
+}

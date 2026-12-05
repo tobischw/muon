@@ -1,0 +1,8 @@
+{
+  "name": "commit-hygiene",
+  "version": "1.0.0",
+  "description": "Commit hygiene for agents: no skipped git hooks, a changelog-entry skill, commit and explain commands, and a time MCP server.",
+  "author": { "name": "Muon Samples" },
+  "license": "MIT",
+  "keywords": ["git", "commits", "changelog"]
+}

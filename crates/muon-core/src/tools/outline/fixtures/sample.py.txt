@@ -1,0 +1,44 @@
+"""Tabs: load, save and pin."""
+
+MAX_TABS = 12
+
+
+def load_tabs(path: str,
+              strict: bool = False) -> list:
+    """Read tabs.
+
+def not_a_function():
+    """
+    with open(path) as f:
+        data = f.read()
+    return data.split("\n")
+
+
+class TabStore:
+    """Keeps tabs."""
+
+    def __init__(self):
+        self.tabs = []
+
+    def save(self):
+        text = """
+class Fake:
+"""
+        # def commented(): pass
+        with open("x") as f:
+            f.write(text)
+
+    @property
+    def pinned(self):
+        return [t for t in self.tabs if t.pinned]
+
+    async def _write(self,
+                     data):
+        pass
+
+
+def main():
+    store = TabStore()
+    store.save()
+    if store.pinned:
+        print("ok")

@@ -1,0 +1,14 @@
+/* The Tailwind utilities that react.js's components use (Muon's shadcn components and the
+   few app components it re-exports), injected by react.js. Tokens, preflight, keyframes and
+   .markdown come from muon.css. */
+@layer theme, base, components, utilities;
+
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@reference "../../styles/tokens.css";
+@reference "../../styles/motion.css";
+
+@source "../../components/ui";
+@source "../../features/agents/StatusGlyph.tsx";
+@source "../../features/agents/status.ts";
+@source "../react";

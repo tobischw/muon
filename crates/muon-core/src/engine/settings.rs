@@ -1,0 +1,132 @@
+//! Agent defaults and preferences (settings.json).
+
+use anyhow::{Result, anyhow};
+use serde_json::Value;
+
+use super::Engine;
+use crate::preferences::{self, Prefs, keys};
+use crate::protocol::{
+    AgentOptions, Effort, EnumOption, ModelInfo, PermissionMode, Preferences, SettingKind, Settings,
+};
+
+impl Engine {
+    /// Every provider's models, qualified as `provider:model`.
+    pub fn models(&self) -> Vec<ModelInfo> {
+        self.inner.providers().models()
+    }
+
+    pub fn settings(&self) -> Settings {
+        let extensions = self.inner.extensions();
+        let loaded = preferences::load(
+            &self.inner.store.settings_text(),
+            extensions.global_additions(),
+        );
+        let defaults = self.inner.default_options();
+        Settings {
+            // The default model's provider can be used.
+            has_api_key: self.inner.providers().usable(&defaults.model),
+            defaults,
+            // Choosing a default mode is the one decision onboarding asks for.
+            onboarded: loaded.explicit.iter().any(|key| key == keys::DEFAULT_MODE),
+        }
+    }
+
+    /// The Anthropic key, as before there were other providers.
+    pub fn set_api_key(&self, key: &str) -> Result<()> {
+        self.set_provider_key("anthropic", key)
+    }
+
+    pub fn set_defaults(&self, options: AgentOptions) -> Result<()> {
+        let entries = [
+            (keys::DEFAULT_MODEL, Value::String(options.model)),
+            (keys::DEFAULT_EFFORT, serde_json::to_value(options.effort)?),
+            (keys::DEFAULT_MODE, serde_json::to_value(options.mode)?),
+        ];
+        let extensions = self.inner.extensions();
+        let mut text = self.inner.store.settings_text();
+        for (key, value) in entries {
+            text =
+                preferences::with_setting(&text, key, Some(value), extensions.global_additions())
+                    .map_err(|e| anyhow!(e))?;
+        }
+        self.inner.store.save_settings_text(&text)
+    }
+
+    pub fn preferences(&self) -> Preferences {
+        let text = self.inner.store.settings_text();
+        let extensions = self.inner.extensions();
+        let additions = extensions.global_additions();
+        let loaded = preferences::load(&text, additions);
+        Preferences {
+            path: self
+                .inner
+                .store
+                .settings_path()
+                .to_string_lossy()
+                .into_owned(),
+            values: loaded.prefs.values().clone(),
+            specs: self.with_model_suggestions(preferences::specs(additions)),
+            problems: loaded.problems,
+            text,
+        }
+    }
+
+    /// The model settings offer the models providers list now.
+    fn with_model_suggestions(
+        &self,
+        mut specs: Vec<crate::protocol::SettingSpec>,
+    ) -> Vec<crate::protocol::SettingSpec> {
+        let models: Vec<EnumOption> = self
+            .models()
+            .into_iter()
+            .map(|m| EnumOption {
+                label: format!("{} ({})", m.label, m.provider),
+                description: m.note,
+                value: m.id,
+            })
+            .collect();
+        for spec in specs
+            .iter_mut()
+            .filter(|s| s.key == keys::DEFAULT_MODEL || s.key == keys::TITLE_MODEL)
+        {
+            if let SettingKind::Enum { options, .. } = &mut spec.kind {
+                options.extend(models.iter().cloned());
+            }
+        }
+        specs
+    }
+
+    /// Set one setting, or remove it (back to its default) with `None`.
+    pub fn set_preference(&self, key: &str, value: Option<Value>) -> Result<Preferences> {
+        let extensions = self.inner.extensions();
+        let additions = extensions.global_additions();
+        let text =
+            preferences::with_setting(&self.inner.store.settings_text(), key, value, additions)
+                .map_err(|e| anyhow!(e))?;
+        let providers_before = super::extensions::provider_files(&extensions);
+        self.inner.store.save_settings_text(&text)?;
+        // Extension providers may use the value through `${setting:}`.
+        if super::extensions::provider_files(&extensions) != providers_before {
+            self.inner.reload_providers();
+        }
+        Ok(self.preferences())
+    }
+
+    /// Replace settings.json, keeping the user's formatting. Entries that don't
+    /// fit their setting are kept in the file and reported as problems.
+    pub fn write_preferences_file(&self, text: &str) -> Result<Preferences> {
+        preferences::parse_object(text).map_err(|e| anyhow!(e))?;
+        self.inner.store.save_settings_text(text)?;
+        Ok(self.preferences())
+    }
+}
+
+pub(super) fn defaults(prefs: &Prefs) -> AgentOptions {
+    AgentOptions {
+        model: prefs.str(keys::DEFAULT_MODEL).to_owned(),
+        effort: prefs.get(keys::DEFAULT_EFFORT).unwrap_or(Effort::High),
+        mode: prefs
+            .get(keys::DEFAULT_MODE)
+            .unwrap_or(PermissionMode::FullAuto),
+    }
+}

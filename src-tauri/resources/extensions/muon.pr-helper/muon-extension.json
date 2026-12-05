@@ -1,0 +1,82 @@
+{
+  "$schema": "../../../../docs/schemas/muon-extension.schema.json",
+  "manifestVersion": 1,
+  "id": "muon.pr-helper",
+  "version": "1.0.0",
+  "engines": {
+    "muon": ">=0.1.0"
+  },
+  "displayName": "PR helper",
+  "description": "Open a GitHub pull request from a thread, with a description the agent writes from the diff.",
+  "icon": "lucide:git-pull-request",
+  "categories": [
+    "commands",
+    "panels"
+  ],
+  "keywords": [
+    "github",
+    "pull-request",
+    "gh",
+    "git"
+  ],
+  "publisher": {
+    "displayName": "Muon"
+  },
+  "license": "MIT",
+  "readme": "README.md",
+  "supersedes": [
+    "muon-samples.pr-helper"
+  ],
+  "permissions": [
+    "shell"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "id": "openPr",
+        "title": "Open PR",
+        "category": "PR helper",
+        "icon": "lucide:git-pull-request-arrow",
+        "prompt": "Open a GitHub pull request for this branch.\n1. Check the GitHub CLI first. If `command -v gh` finds nothing, stop and tell the user to install it with `brew install gh` and sign in with `gh auth login`. If `gh auth status` fails, stop and tell them to run `gh auth login`. Don't try to install or sign in yourself.\n2. Find the base branch (the repository's default branch, from `gh repo view --json defaultBranchRef -q .defaultBranchRef.name`) and read the full diff with `git diff <base>...HEAD` and `git log --oneline <base>..HEAD`. Commit any uncommitted changes first, with a clear message.\n3. Write a title (imperative, under 70 characters) and a description in markdown: what changed and why, how it was tested, and anything a reviewer should look at closely. No filler.\n4. Save the description to a temporary file outside the worktree, run `git push -u origin HEAD`, then `gh pr create --base <base> --title \"<title>\" --body-file <file>`.\n5. If a pull request already exists for this branch, update its description with `gh pr edit --body-file <file>` instead.\n6. Reply with the pull request's URL."
+      },
+      {
+        "id": "prStatus",
+        "title": "Show PR status and checks",
+        "category": "PR helper",
+        "icon": "lucide:list-checks",
+        "shell": "command -v gh >/dev/null || { echo \"The GitHub CLI isn't installed. Install it with: brew install gh, then sign in with: gh auth login\"; exit 127; }; gh auth status >/dev/null 2>&1 || { echo \"The GitHub CLI isn't signed in. Run: gh auth login\"; exit 1; }; gh pr checks; gh pr view --json number,title,state,isDraft,url --template '#{{.number}} {{.title}} ({{.state}}{{if .isDraft}}, draft{{end}}) {{.url}}{{\"\\n\"}}'",
+        "cwd": "thread"
+      },
+      {
+        "id": "pushBranch",
+        "title": "Push this branch",
+        "category": "PR helper",
+        "icon": "lucide:upload",
+        "shell": "git push -u origin HEAD",
+        "cwd": "thread",
+        "confirm": true
+      },
+      {
+        "id": "showPr",
+        "title": "Show pull request",
+        "category": "PR helper",
+        "icon": "lucide:git-pull-request",
+        "panel": "pr"
+      }
+    ],
+    "composerActions": [
+      {
+        "command": "openPr"
+      }
+    ],
+    "panels": [
+      {
+        "id": "pr",
+        "title": "Pull request",
+        "icon": "lucide:git-pull-request",
+        "entry": "panel.html",
+        "scope": "thread"
+      }
+    ]
+  }
+}

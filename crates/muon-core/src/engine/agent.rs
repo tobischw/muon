@@ -1,0 +1,654 @@
+//! Runtime state of one agent (a thread, a fork, or a subagent).
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use anyhow::{Result, anyhow};
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+use super::emitter::Emitter;
+use crate::attachments::Attached;
+use crate::extensions::external_agents::ExternalAgentSpec;
+use crate::protocol::{AgentEvent, AgentInfo, AgentOptions, AgentStatus, Millis, Usage, now_ms};
+use crate::store::ThreadRecord;
+use crate::tools::ToolSet;
+
+/// The Messages API history plus what's needed to fork and diff.
+#[derive(Default)]
+pub(crate) struct Conversation {
+    pub messages: Vec<Value>,
+    pub turn_ends: Vec<usize>,
+    pub checkpoints: BTreeMap<u32, String>,
+    pub base_sha: Option<String>,
+    /// Moved to Done (threads only).
+    pub archived: bool,
+    /// Kept on top and never auto-archived (threads only).
+    pub pinned: bool,
+    /// Renamed by the user: never named automatically again (threads only).
+    pub title_locked: bool,
+    /// The sidebar folder it's in (threads only).
+    pub folder_id: Option<String>,
+    /// Moved by the user: never moved automatically again (threads only).
+    pub folder_locked: bool,
+}
+
+/// The result recorded for a tool call whose real result was never saved.
+const INTERRUPTED_RESULT: &str = "Interrupted: this call's result was lost (Muon was saving \
+     mid-step or closed). Check the current state before relying on it.";
+
+impl Conversation {
+    /// Restore a saved thread, repairing a history saved by an older version
+    /// mid-round (see [`close_unanswered_tool_calls`]).
+    pub fn restore(record: ThreadRecord) -> (AgentInfo, Self) {
+        let mut messages = record.messages;
+        close_unanswered_tool_calls(&mut messages);
+        let conversation = Self {
+            messages,
+            turn_ends: record.turn_ends,
+            checkpoints: record.checkpoints,
+            base_sha: record.base_sha,
+            archived: record.archived,
+            pinned: record.pinned,
+            title_locked: record.title_locked,
+            folder_id: record.folder_id,
+            folder_locked: record.folder_locked,
+        };
+        (record.info, conversation)
+    }
+
+    /// The text of the last assistant reply.
+    pub fn last_reply(&self) -> String {
+        let last = self
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m["role"] == "assistant");
+        let blocks = last.and_then(|m| m["content"].as_array());
+        let text: Vec<&str> = blocks
+            .map(|b| {
+                b.iter()
+                    .filter(|b| b["type"] == "text")
+                    .filter_map(|b| b["text"].as_str())
+                    .collect()
+            })
+            .unwrap_or_default();
+        text.join("\n\n")
+    }
+
+    pub fn next_turn(&self) -> u32 {
+        self.turn_ends.len() as u32 + 1
+    }
+
+    pub fn push_user_text(&mut self, text: &str) {
+        self.push_user_blocks(vec![json!({ "type": "text", "text": text })]);
+    }
+
+    /// Add what the user sent: their attachments, then their text.
+    pub fn push_user_message(&mut self, message: &UserMessage) {
+        let mut blocks = message.attached.blocks.clone();
+        // The API rejects empty text blocks; a message can be attachments alone.
+        if !message.text.is_empty() {
+            blocks.push(json!({ "type": "text", "text": message.text }));
+        }
+        self.push_user_blocks(blocks);
+    }
+
+    /// Add user content. If the history already ends with a user message (a turn
+    /// was stopped before the model answered), extend it to keep roles alternating.
+    fn push_user_blocks(&mut self, blocks: Vec<Value>) {
+        match self.messages.last_mut() {
+            Some(last) if last["role"] == "user" => {
+                if let Some(s) = last["content"].as_str().map(str::to_owned) {
+                    last["content"] = json!([{ "type": "text", "text": s }]);
+                }
+                if let Some(content) = last["content"].as_array_mut() {
+                    content.extend(blocks);
+                }
+            }
+            _ => self
+                .messages
+                .push(json!({ "role": "user", "content": blocks })),
+        }
+    }
+}
+
+/// A message from the user: their text and the files they attached.
+#[derive(Debug, Default)]
+pub(crate) struct UserMessage {
+    pub text: String,
+    pub attached: Attached,
+    /// External agents it also mentioned, who answer before the agent does.
+    pub ask_first: Vec<ExternalAgentSpec>,
+}
+
+impl From<String> for UserMessage {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            ..Self::default()
+        }
+    }
+}
+
+impl From<&str> for UserMessage {
+    fn from(text: &str) -> Self {
+        text.to_owned().into()
+    }
+}
+
+/// A message waiting in a thread's inbox. `message_id` is set when it was sent
+/// while the agent worked (so the UI showed it as pending until delivered).
+pub(crate) struct Inbound {
+    pub message: UserMessage,
+    pub message_id: Option<String>,
+}
+
+/// Messages the user sent while the agent was working, until delivered.
+#[derive(Default)]
+struct PendingMessages {
+    /// To deliver at the agent's next step, in order.
+    steering: Vec<(String, UserMessage)>,
+    /// Queued as new turns, not yet started.
+    queued: HashSet<String>,
+    /// Queued messages the user withdrew; skipped when their turn comes.
+    withdrawn: HashSet<String>,
+}
+
+/// Turn bookkeeping, so a stop requested while a message waits in the inbox
+/// (or is just starting) stops that turn instead of being lost.
+struct Turns {
+    /// Cancels the current turn. Replaced at the start of each thread turn;
+    /// a subagent's token is a child of its parent's, so stopping a thread stops its subagents.
+    token: CancellationToken,
+    /// Messages ever queued, and turns ever started (the inbox is FIFO, so
+    /// message n starts turn n).
+    queued: u64,
+    started: u64,
+    /// Turns up to this number were stopped before they started.
+    stopped_through: u64,
+}
+
+pub(crate) struct Agent {
+    pub info: AgentInfo,
+    /// The current title; `info.title` is the one it was created with.
+    title: Mutex<String>,
+    pub system_prompt: String,
+    pub tools: ToolSet,
+    pub options: Mutex<AgentOptions>,
+    pub conversation: tokio::sync::Mutex<Conversation>,
+    pub usage: Mutex<Usage>,
+    turns: Mutex<Turns>,
+    /// Queue of user messages (threads only).
+    inbox: Option<mpsc::UnboundedSender<Inbound>>,
+    /// In-flight tool calls, used to describe what the agent is doing.
+    running: Mutex<Vec<(String, String)>>,
+    status: Mutex<AgentStatus>,
+    /// When the agent last emitted anything; idle threads move to Done after a while.
+    last_activity: AtomicU64,
+    pending: Mutex<PendingMessages>,
+}
+
+impl Agent {
+    pub fn new(
+        info: AgentInfo,
+        system_prompt: String,
+        tools: ToolSet,
+        conversation: Conversation,
+        turn: CancellationToken,
+        inbox: Option<mpsc::UnboundedSender<Inbound>>,
+    ) -> Self {
+        Self {
+            options: Mutex::new(info.options.clone()),
+            title: Mutex::new(info.title.clone()),
+            info,
+            system_prompt,
+            tools,
+            conversation: tokio::sync::Mutex::new(conversation),
+            usage: Mutex::new(Usage::default()),
+            turns: Mutex::new(Turns {
+                token: turn,
+                queued: 0,
+                started: 0,
+                stopped_through: 0,
+            }),
+            inbox,
+            running: Mutex::new(Vec::new()),
+            status: Mutex::new(AgentStatus::Idle),
+            last_activity: AtomicU64::new(now_ms()),
+            pending: Mutex::new(PendingMessages::default()),
+        }
+    }
+
+    pub fn status(&self) -> AgentStatus {
+        *self.status.lock().expect("status lock")
+    }
+
+    pub fn last_activity(&self) -> Millis {
+        self.last_activity.load(Ordering::Relaxed)
+    }
+
+    /// Restores the time of the last recorded event after a restart.
+    pub fn set_last_activity(&self, at: Millis) {
+        self.last_activity.store(at, Ordering::Relaxed);
+    }
+
+    pub fn cwd(&self) -> PathBuf {
+        PathBuf::from(&self.info.cwd)
+    }
+
+    pub fn title(&self) -> String {
+        self.title.lock().expect("title lock").clone()
+    }
+
+    pub fn set_title(&self, title: &str) {
+        *self.title.lock().expect("title lock") = title.to_owned();
+    }
+
+    pub fn options(&self) -> AgentOptions {
+        self.options.lock().expect("options lock").clone()
+    }
+
+    pub fn inbox(&self) -> Option<&mpsc::UnboundedSender<Inbound>> {
+        self.inbox.as_ref()
+    }
+
+    /// Queue a user message; it starts a turn once the current one ends.
+    pub fn queue_message(
+        &self,
+        message: impl Into<UserMessage>,
+        message_id: Option<String>,
+    ) -> Result<()> {
+        let inbox = self
+            .inbox
+            .as_ref()
+            .ok_or_else(|| anyhow!("Subagents only take instructions from their parent"))?;
+        // Counted under the lock so a concurrent stop sees this message.
+        let mut turns = self.turns.lock().expect("turns lock");
+        if let Some(id) = &message_id {
+            self.pending
+                .lock()
+                .expect("pending lock")
+                .queued
+                .insert(id.clone());
+        }
+        inbox
+            .send(Inbound {
+                message: message.into(),
+                message_id,
+            })
+            .map_err(|_| anyhow!("This thread has stopped"))?;
+        turns.queued += 1;
+        Ok(())
+    }
+
+    /// Working, or with a turn waiting to start: a new message would have to wait.
+    pub fn is_busy(&self) -> bool {
+        let turns = self.turns.lock().expect("turns lock");
+        self.status().is_active() || turns.queued > turns.started
+    }
+
+    /// Deliver `message` at the agent's next step, without stopping it.
+    pub fn steer(&self, message_id: String, message: UserMessage) {
+        self.pending
+            .lock()
+            .expect("pending lock")
+            .steering
+            .push((message_id, message));
+    }
+
+    pub fn has_steering(&self) -> bool {
+        !self
+            .pending
+            .lock()
+            .expect("pending lock")
+            .steering
+            .is_empty()
+    }
+
+    pub fn take_steering(&self) -> Vec<(String, UserMessage)> {
+        std::mem::take(&mut self.pending.lock().expect("pending lock").steering)
+    }
+
+    /// Withdraw a message that hasn't been delivered. False if it already was.
+    pub fn withdraw(&self, message_id: &str) -> bool {
+        let mut pending = self.pending.lock().expect("pending lock");
+        if let Some(i) = pending.steering.iter().position(|(id, _)| id == message_id) {
+            pending.steering.remove(i);
+            return true;
+        }
+        if pending.queued.remove(message_id) {
+            pending.withdrawn.insert(message_id.to_owned());
+            return true;
+        }
+        false
+    }
+
+    /// Withdraw every undelivered message; returns their ids.
+    pub fn withdraw_all(&self) -> Vec<String> {
+        let mut pending = self.pending.lock().expect("pending lock");
+        let mut ids: Vec<String> = pending.steering.drain(..).map(|(id, _)| id).collect();
+        let queued: Vec<String> = pending.queued.drain().collect();
+        pending.withdrawn.extend(queued.iter().cloned());
+        ids.extend(queued);
+        ids
+    }
+
+    /// Called as a queued message's turn comes up: false if it was withdrawn
+    /// (its slot is skipped), true if it should be delivered.
+    pub fn deliver_queued(&self, message_id: &str) -> bool {
+        let mut pending = self.pending.lock().expect("pending lock");
+        pending.queued.remove(message_id);
+        if pending.withdrawn.remove(message_id) {
+            self.turns.lock().expect("turns lock").started += 1;
+            return false;
+        }
+        true
+    }
+
+    pub fn turn_token(&self) -> CancellationToken {
+        self.turns.lock().expect("turns lock").token.clone()
+    }
+
+    /// Begin the turn for the next queued message. Its token starts out
+    /// cancelled if a stop was requested after the message was queued.
+    pub fn start_turn(&self) -> CancellationToken {
+        let mut turns = self.turns.lock().expect("turns lock");
+        turns.started += 1;
+        turns.token = CancellationToken::new();
+        if turns.started <= turns.stopped_through {
+            turns.token.cancel();
+        }
+        turns.token.clone()
+    }
+
+    /// Stop the current turn and every turn already queued.
+    pub fn cancel(&self) {
+        let mut turns = self.turns.lock().expect("turns lock");
+        turns.token.cancel();
+        turns.stopped_through = turns.queued;
+    }
+
+    pub fn emit(&self, emitter: &Emitter, event: AgentEvent) {
+        self.last_activity.store(now_ms(), Ordering::Relaxed);
+        emitter.emit(&self.info.root_id, &self.info.id, event);
+    }
+
+    pub fn set_status(&self, emitter: &Emitter, status: AgentStatus, activity: Option<String>) {
+        *self.status.lock().expect("status lock") = status;
+        self.emit(emitter, AgentEvent::Status { status, activity });
+    }
+
+    pub fn add_usage(&self, emitter: &Emitter, delta: &Usage) {
+        // Published under the lock, so totals from concurrent calls (a title
+        // call beside a turn) go out in order.
+        let mut usage = self.usage.lock().expect("usage lock");
+        usage.add(delta);
+        self.emit(emitter, AgentEvent::Usage { usage: *usage });
+    }
+
+    pub fn tool_started(&self, emitter: &Emitter, call_id: &str, title: &str) {
+        self.running
+            .lock()
+            .expect("running lock")
+            .push((call_id.to_owned(), title.to_owned()));
+        self.report_running(emitter);
+    }
+
+    pub fn tool_finished(&self, emitter: &Emitter, call_id: &str) {
+        self.running
+            .lock()
+            .expect("running lock")
+            .retain(|(id, _)| id != call_id);
+        if !self.running.lock().expect("running lock").is_empty() {
+            self.report_running(emitter);
+        }
+    }
+
+    /// Re-announce `Working` with a description of the calls in flight.
+    pub fn report_running(&self, emitter: &Emitter) {
+        let activity = {
+            let running = self.running.lock().expect("running lock");
+            match running.as_slice() {
+                [] => return,
+                [(_, title)] => title.clone(),
+                [(_, title), rest @ ..] => format!("{title} +{} more", rest.len()),
+            }
+        };
+        self.set_status(emitter, AgentStatus::Working, Some(activity));
+    }
+
+    /// What to save. A save can happen mid-round (after the model asked for
+    /// tools, before their results), so the saved history gets "interrupted"
+    /// results for unanswered calls and is always a valid request on its own.
+    /// The live conversation is untouched; the round's real results replace
+    /// the placeholders at the next save.
+    pub fn to_record(&self, conversation: &Conversation) -> ThreadRecord {
+        let mut info = self.info.clone();
+        info.options = self.options();
+        info.title = self.title();
+        let mut messages = conversation.messages.clone();
+        close_unanswered_tool_calls(&mut messages);
+        ThreadRecord {
+            info,
+            base_sha: conversation.base_sha.clone(),
+            messages,
+            turn_ends: conversation.turn_ends.clone(),
+            checkpoints: conversation.checkpoints.clone(),
+            archived: conversation.archived,
+            pinned: conversation.pinned,
+            title_locked: conversation.title_locked,
+            folder_id: conversation.folder_id.clone(),
+            folder_locked: conversation.folder_locked,
+        }
+    }
+}
+
+/// Make every assistant `tool_use` answered by a `tool_result` in the next
+/// message, as the Messages API requires. Unanswered calls get an `is_error`
+/// result saying they were interrupted, rather than dropping the assistant
+/// message, so the model keeps what it said and knows what it attempted.
+/// Results go first in a following user message, or in a new trailing one.
+/// Never inserts a message mid-history, so `turn_ends` stay valid.
+pub(crate) fn close_unanswered_tool_calls(messages: &mut Vec<Value>) {
+    for i in 0..messages.len() {
+        let missing = unanswered_tool_ids(&messages[i], messages.get(i + 1));
+        if missing.is_empty() {
+            continue;
+        }
+        let results = missing.iter().map(|id| interrupted_result(id));
+        match messages.get_mut(i + 1) {
+            Some(next) if next["role"] == "user" => {
+                let mut content: Vec<Value> = results.collect();
+                content.extend(content_blocks(next));
+                next["content"] = Value::Array(content);
+            }
+            Some(_) => {}
+            None => {
+                messages.push(json!({ "role": "user", "content": results.collect::<Vec<_>>() }))
+            }
+        }
+    }
+}
+
+/// Ids of `message`'s tool calls that `next` doesn't answer.
+fn unanswered_tool_ids(message: &Value, next: Option<&Value>) -> Vec<String> {
+    if message["role"] != "assistant" {
+        return Vec::new();
+    }
+    let answered: Vec<&str> = next
+        .filter(|m| m["role"] == "user")
+        .and_then(|m| m["content"].as_array())
+        .into_iter()
+        .flatten()
+        .filter(|b| b["type"] == "tool_result")
+        .filter_map(|b| b["tool_use_id"].as_str())
+        .collect();
+    message["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|b| b["type"] == "tool_use")
+        .filter_map(|b| b["id"].as_str())
+        .filter(|id| !answered.contains(id))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn interrupted_result(tool_use_id: &str) -> Value {
+    json!({
+        "type": "tool_result",
+        "tool_use_id": tool_use_id,
+        "content": INTERRUPTED_RESULT,
+        "is_error": true,
+    })
+}
+
+/// A message's content as blocks (string content becomes one text block).
+fn content_blocks(message: &Value) -> Vec<Value> {
+    match &message["content"] {
+        Value::String(text) => vec![json!({ "type": "text", "text": text })],
+        Value::Array(blocks) => blocks.clone(),
+        _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::protocol::{AgentKind, Effort, PermissionMode};
+
+    pub(crate) fn thread_info(id: &str) -> AgentInfo {
+        AgentInfo {
+            id: id.into(),
+            parent_id: None,
+            root_id: id.into(),
+            project_id: "p".into(),
+            kind: AgentKind::Thread,
+            title: "Build".into(),
+            color: 0,
+            options: AgentOptions {
+                model: "m".into(),
+                effort: Effort::Low,
+                mode: PermissionMode::FullAuto,
+            },
+            cwd: ".".into(),
+            branch: None,
+            forked_from: None,
+            created_at: 0,
+            updates_context: false,
+        }
+    }
+
+    fn thread_agent() -> (Agent, mpsc::UnboundedReceiver<Inbound>) {
+        let (inbox, messages) = mpsc::unbounded_channel();
+        let agent = Agent::new(
+            thread_info("t"),
+            String::new(),
+            ToolSet::read_only(),
+            Conversation::default(),
+            CancellationToken::new(),
+            Some(inbox),
+        );
+        (agent, messages)
+    }
+
+    #[test]
+    fn a_stop_while_a_message_is_queued_stops_its_turn() {
+        let (agent, _messages) = thread_agent();
+        agent.queue_message("first", None).unwrap();
+        agent.cancel();
+        assert!(agent.start_turn().is_cancelled());
+
+        agent.queue_message("second", None).unwrap();
+        assert!(!agent.start_turn().is_cancelled(), "later messages run");
+    }
+
+    #[test]
+    fn a_stop_while_idle_does_not_stop_the_next_turn() {
+        let (agent, _messages) = thread_agent();
+        agent.cancel();
+        agent.queue_message("next", None).unwrap();
+        assert!(!agent.start_turn().is_cancelled());
+    }
+
+    #[test]
+    fn a_stop_mid_turn_stops_it_and_what_was_queued_behind_it() {
+        let (agent, _messages) = thread_agent();
+        agent.queue_message("one", None).unwrap();
+        let current = agent.start_turn();
+        agent.queue_message("two", None).unwrap();
+        agent.cancel();
+        assert!(current.is_cancelled());
+        assert!(agent.start_turn().is_cancelled());
+        agent.queue_message("three", None).unwrap();
+        assert!(!agent.start_turn().is_cancelled());
+    }
+
+    #[test]
+    fn push_user_text_keeps_roles_alternating() {
+        let mut conversation = Conversation::default();
+        conversation.push_user_text("one");
+        conversation.push_user_text("two");
+        assert_eq!(conversation.messages.len(), 1);
+        assert_eq!(conversation.messages[0]["content"][1]["text"], "two");
+
+        conversation
+            .messages
+            .push(json!({"role": "assistant", "content": [{"type": "text", "text": "hi"}]}));
+        conversation.push_user_text("three");
+        assert_eq!(conversation.messages.len(), 3);
+    }
+
+    fn assistant_calling(ids: &[&str]) -> Value {
+        let calls: Vec<Value> = ids
+            .iter()
+            .map(|id| json!({"type": "tool_use", "id": id, "name": "bash", "input": {}}))
+            .collect();
+        json!({"role": "assistant", "content": calls})
+    }
+
+    /// Every tool_use is answered, first thing, by the next (user) message.
+    fn assert_valid(messages: &[Value]) {
+        for (i, message) in messages.iter().enumerate() {
+            let ids = unanswered_tool_ids(message, messages.get(i + 1));
+            assert!(ids.is_empty(), "unanswered {ids:?} in {messages:#?}");
+        }
+        for pair in messages.windows(2) {
+            assert_ne!(pair[0]["role"], pair[1]["role"], "roles alternate");
+        }
+    }
+
+    #[test]
+    fn a_save_mid_round_is_a_valid_history() {
+        let mut conversation = Conversation::default();
+        conversation.push_user_text("Build it");
+        conversation.messages.push(assistant_calling(&["c1", "c2"]));
+
+        let mut messages = conversation.messages.clone();
+        close_unanswered_tool_calls(&mut messages);
+        assert_valid(&messages);
+        assert_eq!(messages.len(), 3);
+        assert_eq!(messages[2]["content"][1]["tool_use_id"], "c2");
+        assert_eq!(messages[2]["content"][1]["is_error"], true);
+        assert_eq!(conversation.messages.len(), 2, "live history untouched");
+    }
+
+    #[test]
+    fn repairs_a_history_already_broken_by_recovery() {
+        // Saved mid-round by an older version, then recovery appended text.
+        let mut conversation = Conversation::default();
+        conversation.push_user_text("Build it");
+        conversation.messages.push(assistant_calling(&["c1"]));
+        conversation.push_user_text("[Muon] The app closed…");
+        close_unanswered_tool_calls(&mut conversation.messages);
+        assert_valid(&conversation.messages);
+        let content = &conversation.messages[2]["content"];
+        assert_eq!(content[0]["type"], "tool_result");
+        assert_eq!(content[1]["type"], "text");
+        assert_eq!(conversation.messages.len(), 3);
+    }
+}

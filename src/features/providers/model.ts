@@ -1,0 +1,105 @@
+// Pure helpers for providers and their models: matching ids, grouping for pickers, labels.
+import type { KeyStatus, ModelInfo, ProviderSummary } from "@/lib/protocol";
+
+/** The Settings category that lists providers and their keys. */
+export const PROVIDERS = "Providers";
+
+/** The provider that bare model ids (from before providers existed) belong to. */
+export const DEFAULT_PROVIDER_ID = "anthropic";
+
+/** The engine setting that lets subagents run on smaller models of the thread's provider. */
+export const SMART_MODELS_SETTING = "agent.smartModels";
+
+/** Pickers show a filter field once there are more models than this. */
+export const FILTER_THRESHOLD = 10;
+
+function qualifiedId(model: ModelInfo): string {
+  const prefix = `${model.providerId}:`;
+  return model.id.startsWith(prefix) ? model.id : prefix + model.id;
+}
+
+/**
+ * Whether `id` names `model`. Stored ids may be qualified (`openai:gpt-5`) or bare, and a bare
+ * one from before providers existed (`claude-opus-5-5`) means the Anthropic model.
+ */
+export function isModel(model: ModelInfo, id: string): boolean {
+  const qualified = qualifiedId(model);
+  if (id === model.id || id === qualified) return true;
+  return model.providerId === DEFAULT_PROVIDER_ID && `${DEFAULT_PROVIDER_ID}:${id}` === qualified;
+}
+
+export function findModel(models: ModelInfo[], id: string): ModelInfo | undefined {
+  return models.find((m) => isModel(m, id));
+}
+
+export interface ModelGroup {
+  providerId: string;
+  provider: string;
+  models: ModelInfo[];
+}
+
+/**
+ * Models grouped by provider, in the order providers first appear. Within a group, curated
+ * models (those with a note) come before ones listed live from the provider's API.
+ */
+export function groupByProvider(models: ModelInfo[]): ModelGroup[] {
+  const groups = new Map<string, ModelGroup>();
+  for (const m of models) {
+    const group = groups.get(m.providerId) ?? { providerId: m.providerId, provider: m.provider, models: [] };
+    group.models.push(m);
+    groups.set(m.providerId, group);
+  }
+  return [...groups.values()].map((g) => ({ ...g, models: curatedFirst(g.models) }));
+}
+
+function curatedFirst(models: ModelInfo[]): ModelInfo[] {
+  return [...models.filter((m) => m.note), ...models.filter((m) => !m.note)];
+}
+
+/** The model to default to when a provider is chosen: its first curated one. */
+export function preferredModel(provider: ProviderSummary): ModelInfo | undefined {
+  return curatedFirst(provider.models)[0];
+}
+
+/** Short text for where a provider's key comes from. */
+export function keyStatusLabel(status: KeyStatus, keyEnv: string | null): string {
+  switch (status) {
+    case "saved":
+      return "Key saved";
+    case "env":
+      return keyEnv ? `From $${keyEnv}` : "From environment";
+    case "missing":
+      return "No key";
+    case "notNeeded":
+      return "Local";
+  }
+}
+
+/** The provider can be used: it has a key, or needs none. Broken files never can. */
+export function isUsable(provider: ProviderSummary): boolean {
+  return provider.error === null && provider.keyStatus !== "missing";
+}
+
+/** 200000 → "200K", 1048576 → "1M". */
+export function formatTokens(tokens: number): string {
+  if (tokens >= 1_000_000) return `${Number((tokens / 1_000_000).toFixed(1))}M`;
+  if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}K`;
+  return String(tokens);
+}
+
+/**
+ * A short name for the model an agent ran on, when it isn't its thread's model: the label without
+ * the leading words both share ("Claude Haiku 5.5" next to "Claude Opus 5.5" is "Haiku 5.5").
+ * Null when they're the same model.
+ */
+export function routedModelLabel(models: ModelInfo[], model: string, threadModel: string): string | null {
+  const own = findModel(models, model);
+  const thread = findModel(models, threadModel);
+  if (model === threadModel || (own && own === thread)) return null;
+  const label = own?.label ?? model.slice(model.indexOf(":") + 1);
+  const words = label.split(" ");
+  const threadWords = thread?.label.split(" ") ?? [];
+  let shared = 0;
+  while (shared < words.length - 1 && words[shared] === threadWords[shared]) shared++;
+  return words.slice(shared).join(" ");
+}

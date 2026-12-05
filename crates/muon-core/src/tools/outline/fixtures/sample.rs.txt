@@ -1,0 +1,81 @@
+//! A sample module for outline tests.
+use std::fmt;
+
+/// The most entries.
+pub const LIMIT: usize = 5;
+
+#[derive(Debug)]
+pub struct Config {
+    name: String,
+    // A brace in a comment: {
+    limit: usize,
+}
+
+impl Config {
+    pub fn new(name: &str) -> Self {
+        Self {
+            name: name.into(),
+            limit: LIMIT,
+        }
+    }
+
+    /// Loads it; the string has a brace: "}".
+    pub(crate) async fn load(
+        path: &str,
+    ) -> Result<Self, String> {
+        let text = format!("{{{path}");
+        Ok(Self::new(&text))
+    }
+}
+
+pub trait Store {
+    fn save(&self, key: &str) -> bool;
+    fn name(&self) -> &str { "store" }
+}
+
+impl<'a> fmt::Display for Wrapper<'a> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+#[inline]
+pub fn parse(input: &str) -> Option<u32> {
+    let c = '{';
+    let raw = r#"}"#;
+    /* nested /* } */ comment */
+    match input {
+        "" => None,
+        s => {
+            let n: u32 = s.parse().ok()?;
+            Some(n)
+        }
+    }
+    // done
+}
+
+macro_rules! rules_here {
+    ($x:expr) => {
+        $x
+    };
+}
+
+enum Mode {
+    Fast,
+    Slow,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses() {
+        assert_eq!(parse("1"), Some(1));
+    }
+
+    #[test]
+    fn rejects() {
+        assert_eq!(parse(""), None);
+    }
+}

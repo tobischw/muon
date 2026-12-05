@@ -1,0 +1,649 @@
+//! Reading and editing files inside the working directory.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
+
+use async_trait::async_trait;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::io::AsyncWriteExt;
+use tokio::sync::OwnedMutexGuard;
+
+use super::edits::{self, Replacement};
+use super::focused::{self, LARGE_FILE_LINES, Mode, Reading, Request};
+use super::reads::content_hash;
+use super::{
+    Access, CallView, ModelImage, Tool, ToolContext, ToolOutput, count, definition, parse_input,
+};
+use crate::assets;
+use crate::protocol::Patch;
+
+const DEFAULT_LINE_LIMIT: usize = 2000;
+pub(super) const MAX_LINE_CHARS: usize = 2000;
+/// Patches shown in the UI are clipped to keep the event log small.
+const MAX_PATCH_CHARS: usize = 100_000;
+
+fn patch(path: String, before: &str, after: &str) -> Patch {
+    let clip = |text: &str| text.chars().take(MAX_PATCH_CHARS).collect();
+    Patch {
+        path,
+        before: clip(before),
+        after: clip(after),
+    }
+}
+
+/// An image file, for the model to look at and the UI to preview.
+async fn read_image(path: &Path, media_type: &'static str, relative: String) -> ToolOutput {
+    match assets::read_for_model(path).await {
+        Some(base64) => ToolOutput::ok(format!("Image {relative}"), "image")
+            .with_images(vec![relative])
+            .with_image_for_model(ModelImage { media_type, base64 }),
+        None => ToolOutput::error(format!(
+            "{relative} is unreadable or larger than {:.1} MB. Save a smaller copy (e.g. \
+             `sips -Z 1568 {relative} --out smaller.png`) and read that.",
+            assets::MAX_MODEL_IMAGE_BYTES as f64 / 1e6
+        )),
+    }
+}
+
+/// Edits read, change and write a file. One lock per file keeps concurrent
+/// edits (parallel calls in one reply, subagents sharing a worktree) from
+/// losing each other's changes. Entries go away once no edit holds them.
+static FILE_LOCKS: LazyLock<Mutex<HashMap<PathBuf, Weak<tokio::sync::Mutex<()>>>>> =
+    LazyLock::new(Default::default);
+
+async fn lock_file(path: &Path) -> OwnedMutexGuard<()> {
+    let lock = {
+        let mut locks = FILE_LOCKS.lock().expect("file locks");
+        locks.retain(|_, lock| lock.strong_count() > 0);
+        match locks.get(path).and_then(Weak::upgrade) {
+            Some(lock) => lock,
+            None => {
+                let lock = Arc::new(tokio::sync::Mutex::new(()));
+                locks.insert(path.to_path_buf(), Arc::downgrade(&lock));
+                lock
+            }
+        }
+    };
+    lock.lock_owned().await
+}
+
+/// Write a file without following a symlink at its final component, in case
+/// one appeared after the path was resolved.
+async fn write_no_follow(path: &Path, content: &str) -> std::io::Result<()> {
+    let mut file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .await?;
+    file.write_all(content.as_bytes()).await?;
+    file.flush().await
+}
+
+fn path_view(verb: &str, input: &Value) -> CallView {
+    CallView {
+        title: format!("{verb} {}", input["path"].as_str().unwrap_or("file")),
+        detail: None,
+    }
+}
+
+/// "+3 −1" from a multiset comparison of lines. Cheap, and close enough for a UI hint.
+fn line_delta(old: &str, new: &str) -> String {
+    let mut counts: HashMap<&str, i64> = HashMap::new();
+    for line in old.lines() {
+        *counts.entry(line).or_default() -= 1;
+    }
+    for line in new.lines() {
+        *counts.entry(line).or_default() += 1;
+    }
+    let added: i64 = counts.values().filter(|n| **n > 0).sum();
+    let removed: i64 = -counts.values().filter(|n| **n < 0).sum::<i64>();
+    match (added, removed) {
+        (a, 0) => format!("+{a}"),
+        (0, r) => format!("−{r}"),
+        (a, r) => format!("+{a} −{r}"),
+    }
+}
+
+pub struct ReadFile;
+
+#[derive(Deserialize)]
+struct ReadInput {
+    path: String,
+    offset: Option<usize>,
+    limit: Option<usize>,
+    // Efficient reads only (see `focused`).
+    mode: Option<Mode>,
+    symbol: Option<String>,
+    #[serde(default)]
+    full: bool,
+    #[serde(default)]
+    force: bool,
+}
+
+impl ReadInput {
+    /// `src/lib.rs#parse` names a symbol, unless a file is really called that.
+    fn split_symbol(&mut self, ctx: &ToolContext) {
+        if self.symbol.is_some() || ctx.resolve(&self.path).is_ok_and(|p| p.exists()) {
+            return;
+        }
+        if let Some((path, symbol)) = self.path.rsplit_once('#')
+            && !symbol.is_empty()
+        {
+            self.symbol = Some(symbol.to_owned());
+            self.path = path.to_owned();
+        }
+    }
+}
+
+const READ_DESCRIPTION: &str = "Read a text file (numbered lines) or an image (png, jpg, gif, \
+     webp), e.g. a screenshot you took. Use offset (1-based line) and limit for large files. Read \
+     a file before editing it.";
+
+#[async_trait]
+impl Tool for ReadFile {
+    fn name(&self) -> &'static str {
+        "read_file"
+    }
+    fn description(&self) -> &'static str {
+        READ_DESCRIPTION
+    }
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Path relative to the working directory"},
+                "offset": {"type": "integer", "description": "First line to read, 1-based"},
+                "limit": {"type": "integer", "description": "Maximum number of lines (default 2000)"}
+            },
+            "required": ["path"]
+        })
+    }
+    fn efficient_definition(&self) -> Option<Value> {
+        let description = format!(
+            "Read a text file (numbered lines) or an image (png, jpg, gif, webp). Files over \
+             {LARGE_FILE_LINES} lines open as their outline (definitions with line ranges) plus \
+             their first lines; then read only what you need: `symbol` for one definition (e.g. \
+             `parse_config`, `Config::load`, or `path#symbol`), `offset` and `limit` for a range, \
+             `mode: \"outline\"` for structure alone, or `full: true` when you really need the \
+             whole file. Re-reading a range you already have from an unchanged file returns \
+             \"unchanged\" instead of the text; pass `force: true` to get it again."
+        );
+        Some(definition(
+            self.name(),
+            &description,
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Path relative to the working directory"},
+                    "offset": {"type": "integer", "description": "First line to read, 1-based"},
+                    "limit": {"type": "integer", "description": "Maximum number of lines (default 2000)"},
+                    "symbol": {"type": "string", "description": "A function, class, type, method or heading to read, with its doc comment"},
+                    "mode": {"type": "string", "enum": ["outline"], "description": "outline: the file's definitions and line ranges, no bodies"},
+                    "full": {"type": "boolean", "description": "Read the whole file, even a large one"},
+                    "force": {"type": "boolean", "description": "Send the text even if you already read it"}
+                },
+                "required": ["path"]
+            }),
+        ))
+    }
+    fn access(&self, _input: &Value) -> Access {
+        Access::Read
+    }
+    fn view(&self, input: &Value) -> CallView {
+        let path = input["path"].as_str().unwrap_or("file");
+        let title = match (input["symbol"].as_str(), input["mode"].as_str()) {
+            (Some(symbol), _) => format!("Read {symbol} in {path}"),
+            (None, Some("outline")) => format!("Outline {path}"),
+            _ => format!("Read {path}"),
+        };
+        CallView {
+            title,
+            detail: None,
+        }
+    }
+
+    async fn run(&self, input: Value, ctx: &ToolContext) -> ToolOutput {
+        let mut input: ReadInput = match parse_input(input) {
+            Ok(i) => i,
+            Err(e) => return e,
+        };
+        if ctx.reads.is_some() {
+            input.split_symbol(ctx);
+        }
+        let path = match ctx.resolve(&input.path) {
+            Ok(p) => p,
+            Err(e) => return e,
+        };
+        if path.is_dir() {
+            return ToolOutput::error(format!(
+                "{} is a directory. Use glob to list files.",
+                input.path
+            ));
+        }
+        if let Some(media_type) = assets::model_mime(&path) {
+            return read_image(&path, media_type, ctx.display(&path)).await;
+        }
+        let bytes = match tokio::fs::read(&path).await {
+            Ok(b) => b,
+            Err(e) => return ToolOutput::error(format!("Cannot read {}: {e}", input.path)),
+        };
+        if bytes.iter().take(8192).any(|b| *b == 0) {
+            return ToolOutput::error(format!("{} looks like a binary file.", input.path));
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        if let Some(ledger) = &ctx.reads {
+            let shown = ctx.display(&path);
+            let reading = Reading {
+                ledger,
+                path: &path,
+                shown: &shown,
+                text: &text,
+            };
+            let request = Request {
+                offset: input.offset,
+                limit: input.limit,
+                mode: input.mode,
+                symbol: input.symbol.as_deref(),
+                full: input.full,
+                force: input.force,
+            };
+            return focused::read(&reading, &request, DEFAULT_LINE_LIMIT);
+        }
+        let start = input.offset.unwrap_or(1).max(1);
+        let limit = input.limit.unwrap_or(DEFAULT_LINE_LIMIT);
+        let total = text.lines().count();
+        let mut out = String::new();
+        for (i, line) in text.lines().enumerate().skip(start - 1).take(limit) {
+            let line: String = line.chars().take(MAX_LINE_CHARS).collect();
+            out.push_str(&format!("{:>6}\t{line}\n", i + 1));
+        }
+        let shown = total.saturating_sub(start - 1).min(limit);
+        if start - 1 + shown < total {
+            out.push_str(&format!(
+                "… {} more lines. Use offset to continue.\n",
+                total - (start - 1 + shown)
+            ));
+        }
+        if total == 0 {
+            out.push_str("(empty file)");
+        }
+        ToolOutput::ok(out, count(shown, "line", "lines"))
+    }
+}
+
+pub struct WriteFile;
+
+#[derive(Deserialize)]
+struct WriteInput {
+    path: String,
+    content: String,
+}
+
+#[async_trait]
+impl Tool for WriteFile {
+    fn name(&self) -> &'static str {
+        "write_file"
+    }
+    fn description(&self) -> &'static str {
+        "Create a file, or replace a file's entire contents. Prefer edit_file for changes to existing files."
+    }
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Path relative to the working directory"},
+                "content": {"type": "string", "description": "The complete file contents"}
+            },
+            "required": ["path", "content"]
+        })
+    }
+    fn access(&self, _input: &Value) -> Access {
+        Access::Edit
+    }
+    fn view(&self, input: &Value) -> CallView {
+        path_view("Write", input)
+    }
+
+    async fn run(&self, input: Value, ctx: &ToolContext) -> ToolOutput {
+        let input: WriteInput = match parse_input(input) {
+            Ok(i) => i,
+            Err(e) => return e,
+        };
+        let path = match ctx.resolve_for_write(&input.path) {
+            Ok(p) => p,
+            Err(e) => return e,
+        };
+        let _lock = lock_file(&path).await;
+        let old = tokio::fs::read_to_string(&path).await.unwrap_or_default();
+        if let Some(parent) = path.parent()
+            && let Err(e) = tokio::fs::create_dir_all(parent).await
+        {
+            return ToolOutput::error(format!("Cannot create {}: {e}", parent.display()));
+        }
+        match write_no_follow(&path, &input.content).await {
+            Ok(()) => {
+                if let Some(ledger) = &ctx.reads {
+                    let lines = input.content.lines().count();
+                    ledger.record_write(&path, content_hash(&input.content), lines);
+                }
+                let relative = ctx.display(&path);
+                let images = assets::preview_mime(&path)
+                    .map(|_| vec![relative.clone()])
+                    .unwrap_or_default();
+                ToolOutput::ok(
+                    format!("Wrote {relative}"),
+                    line_delta(&old, &input.content),
+                )
+                .with_patch(patch(relative, &old, &input.content))
+                .with_images(images)
+            }
+            Err(e) => ToolOutput::error(format!("Cannot write {}: {e}", input.path)),
+        }
+    }
+}
+
+pub struct EditFile;
+
+#[derive(Deserialize)]
+struct EditInput {
+    path: String,
+    old_string: Option<String>,
+    new_string: Option<String>,
+    #[serde(default)]
+    replace_all: bool,
+    /// Several replacements in one call, applied in order, all or nothing.
+    edits: Option<Vec<Replacement>>,
+}
+
+impl EditInput {
+    fn replacements(self) -> Result<(String, Vec<Replacement>), ToolOutput> {
+        match (self.old_string, self.new_string, self.edits) {
+            (Some(old_string), Some(new_string), None) => Ok((
+                self.path,
+                vec![Replacement {
+                    old_string,
+                    new_string,
+                    replace_all: self.replace_all,
+                }],
+            )),
+            (None, None, Some(edits)) if !edits.is_empty() => Ok((self.path, edits)),
+            _ => Err(ToolOutput::error(
+                "Pass either old_string and new_string, or a non-empty edits list.",
+            )),
+        }
+    }
+}
+
+const EDIT_DESCRIPTION: &str = "Replace an exact string in a file. old_string must match the \
+     file exactly (including whitespace) and be unique unless replace_all is true. Include enough \
+     surrounding lines to make it unique.";
+
+#[async_trait]
+impl Tool for EditFile {
+    fn name(&self) -> &'static str {
+        "edit_file"
+    }
+    fn description(&self) -> &'static str {
+        EDIT_DESCRIPTION
+    }
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "old_string": {"type": "string", "description": "Exact text to replace"},
+                "new_string": {"type": "string", "description": "Replacement text"},
+                "replace_all": {"type": "boolean", "description": "Replace every occurrence"}
+            },
+            "required": ["path", "old_string", "new_string"]
+        })
+    }
+    fn efficient_definition(&self) -> Option<Value> {
+        let replacement = json!({
+            "old_string": {"type": "string", "description": "Exact text to replace"},
+            "new_string": {"type": "string", "description": "Replacement text"},
+            "replace_all": {"type": "boolean", "description": "Replace every occurrence"}
+        });
+        let mut properties = json!({ "path": {"type": "string"} });
+        for (key, value) in replacement.as_object().expect("an object") {
+            properties[key] = value.clone();
+        }
+        properties["edits"] = json!({
+            "type": "array",
+            "description": "Several replacements in this file, applied in order, all or nothing (instead of old_string and new_string)",
+            "items": {
+                "type": "object",
+                "properties": replacement,
+                "required": ["old_string", "new_string"]
+            }
+        });
+        Some(definition(
+            self.name(),
+            "Replace exact text in a file. Read the region you'll change first, not the whole \
+             file. old_string must match exactly, including whitespace. When it occurs more than \
+             once, the occurrence inside lines you've read is used; otherwise add surrounding \
+             lines to make it unique, or set replace_all. For several changes to one file, pass \
+             `edits` in one call.",
+            json!({ "type": "object", "properties": properties, "required": ["path"] }),
+        ))
+    }
+    fn access(&self, _input: &Value) -> Access {
+        Access::Edit
+    }
+    fn view(&self, input: &Value) -> CallView {
+        path_view("Edit", input)
+    }
+
+    async fn run(&self, input: Value, ctx: &ToolContext) -> ToolOutput {
+        let input: EditInput = match parse_input(input) {
+            Ok(i) => i,
+            Err(e) => return e,
+        };
+        let (raw_path, replacements) = match input.replacements() {
+            Ok(r) => r,
+            Err(e) => return e,
+        };
+        let path = match ctx.resolve_for_write(&raw_path) {
+            Ok(p) => p,
+            Err(e) => return e,
+        };
+        let _lock = lock_file(&path).await;
+        let text = match tokio::fs::read_to_string(&path).await {
+            Ok(t) => t,
+            Err(e) => return ToolOutput::error(format!("Cannot read {raw_path}: {e}")),
+        };
+        let hash = content_hash(&text);
+        let known = ctx
+            .reads
+            .as_ref()
+            .map(|ledger| ledger.known(&path, hash))
+            .unwrap_or_default();
+        let applied = match edits::apply(&text, &replacements, known, &raw_path) {
+            Ok(applied) => applied,
+            Err(message) => return ToolOutput::error(message),
+        };
+        match write_no_follow(&path, &applied.text).await {
+            Ok(()) => {
+                if let Some(ledger) = &ctx.reads {
+                    ledger.record_edit(&path, hash, content_hash(&applied.text), &applied.hunks);
+                }
+                let relative = ctx.display(&path);
+                let (before, after) = shown_change(&replacements);
+                ToolOutput::ok(format!("Edited {relative}"), line_delta(&text, &applied.text))
+                    .with_patch(patch(relative, &before, &after))
+            }
+            Err(e) => ToolOutput::error(format!("Cannot write {raw_path}: {e}")),
+        }
+    }
+}
+
+/// What the transcript shows of an edit: the replaced and new text, with
+/// several replacements' hunks one after another.
+fn shown_change(replacements: &[Replacement]) -> (String, String) {
+    const BETWEEN_HUNKS: &str = "\n⋯\n";
+    let join = |part: fn(&Replacement) -> &str| {
+        replacements
+            .iter()
+            .map(part)
+            .collect::<Vec<_>>()
+            .join(BETWEEN_HUNKS)
+    };
+    (join(|r| &r.old_string), join(|r| &r.new_string))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ctx(dir: &std::path::Path) -> ToolContext {
+        ToolContext::in_dir(dir)
+    }
+
+    #[tokio::test]
+    async fn write_then_edit_then_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx(dir.path());
+        let out = WriteFile
+            .run(json!({"path": "a/b.txt", "content": "one\ntwo\n"}), &ctx)
+            .await;
+        assert!(out.ok);
+        assert_eq!(out.summary, "+2");
+
+        let out = EditFile
+            .run(
+                json!({"path": "a/b.txt", "old_string": "two", "new_string": "three"}),
+                &ctx,
+            )
+            .await;
+        assert!(out.ok, "{}", out.content);
+        assert_eq!(out.summary, "+1 −1");
+        let patch = out.patch.unwrap();
+        assert_eq!(
+            (
+                patch.path.as_str(),
+                patch.before.as_str(),
+                patch.after.as_str()
+            ),
+            ("a/b.txt", "two", "three")
+        );
+
+        let out = ReadFile.run(json!({"path": "a/b.txt"}), &ctx).await;
+        assert!(out.content.contains("     2\tthree"));
+        assert_eq!(out.summary, "2 lines");
+    }
+
+    #[tokio::test]
+    async fn reading_an_image_shows_it_to_the_model() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("shot.png"), [0x89, b'P', b'N', b'G', 0]).unwrap();
+        let out = ReadFile
+            .run(json!({"path": "shot.png"}), &ctx(dir.path()))
+            .await;
+        assert!(out.ok);
+        assert_eq!(out.images, vec!["shot.png"]);
+        assert_eq!(out.image_for_model.unwrap().media_type, "image/png");
+    }
+
+    #[tokio::test]
+    async fn writes_never_follow_a_dangling_symlink_out_of_the_worktree() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("planted.txt");
+        std::os::unix::fs::symlink(&target, dir.path().join("link.txt")).unwrap();
+        let out = WriteFile
+            .run(
+                json!({"path": "link.txt", "content": "x"}),
+                &ctx(dir.path()),
+            )
+            .await;
+        assert!(!out.ok);
+        assert!(!target.exists());
+    }
+
+    #[tokio::test]
+    async fn edits_and_writes_refuse_git_internals() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".git")).unwrap();
+        std::fs::write(dir.path().join(".git/config"), "[core]\n").unwrap();
+        let ctx = ctx(dir.path());
+        for path in [
+            ".git/config",
+            ".GIT/config",
+            ".git",
+            "sub/.Git/hooks/pre-commit",
+        ] {
+            let out = WriteFile
+                .run(json!({"path": path, "content": "x"}), &ctx)
+                .await;
+            assert!(!out.ok, "{path}");
+            assert!(out.content.contains(".git"), "{}", out.content);
+        }
+        let out = EditFile
+            .run(
+                json!({"path": ".git/config", "old_string": "[core]", "new_string": "[core]\nfsmonitor = x"}),
+                &ctx,
+            )
+            .await;
+        assert!(!out.ok);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(".git/config")).unwrap(),
+            "[core]\n"
+        );
+        // Reading stays allowed, and look-alike names are ordinary files.
+        assert!(ReadFile.run(json!({"path": ".git/config"}), &ctx).await.ok);
+        assert!(
+            WriteFile
+                .run(json!({"path": ".gitignore", "content": "x"}), &ctx)
+                .await
+                .ok
+        );
+    }
+
+    #[tokio::test]
+    async fn concurrent_edits_to_one_file_keep_every_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let original: String = (0..30).map(|i| format!("<{i}>\n")).collect();
+        std::fs::write(dir.path().join("f.txt"), original).unwrap();
+        let ctx = ctx(dir.path());
+        let edits = (0..30).map(|i| {
+            EditFile.run(
+                json!({"path": "f.txt", "old_string": format!("<{i}>"), "new_string": format!("[{i}]")}),
+                &ctx,
+            )
+        });
+        for out in futures::future::join_all(edits).await {
+            assert!(out.ok, "{}", out.content);
+        }
+        let text = std::fs::read_to_string(dir.path().join("f.txt")).unwrap();
+        assert!(!text.contains('<'), "lost updates:\n{text}");
+    }
+
+    #[tokio::test]
+    async fn images_too_large_for_the_model_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("big.png"), vec![0u8; 4 * 1024 * 1024]).unwrap();
+        let out = ReadFile
+            .run(json!({"path": "big.png"}), &ctx(dir.path()))
+            .await;
+        assert!(!out.ok);
+        assert!(out.image_for_model.is_none());
+    }
+
+    #[tokio::test]
+    async fn edit_rejects_ambiguous_match() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("f.txt"), "x\nx\n").unwrap();
+        let out = EditFile
+            .run(
+                json!({"path": "f.txt", "old_string": "x", "new_string": "y"}),
+                &ctx(dir.path()),
+            )
+            .await;
+        assert!(!out.ok);
+        assert!(out.content.contains("matches 2 times"));
+    }
+}

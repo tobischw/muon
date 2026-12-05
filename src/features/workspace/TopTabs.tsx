@@ -1,0 +1,213 @@
+import { getPanelData } from "dockview-react";
+import { Pin, Plus, Puzzle, Settings, X } from "lucide-react";
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { ContextMenuFor } from "@/components/ContextMenuFor";
+import { selectBuildingLabel } from "@/features/project/context-agents";
+import { openFolder } from "@/features/projects/open-folder";
+import { selectNeedsYou, selectRunningCount } from "@/store/agents";
+import { useAgents } from "@/store/agents-store";
+import { useWorkspace } from "@/store/workspace";
+import { cn } from "@/lib/utils";
+import { hasPanelDrag, readPanelDrag } from "./drag";
+import { detachDockPanel, detachSpec } from "./open";
+import { PANEL_ICONS } from "./panel-icons";
+import { revealTab } from "./reveal-tab";
+import { projectOf, useTabs, type TopTab } from "./tabs-store";
+import { TabButton } from "./TabButton";
+import { topTabMenu } from "./top-tab-menu";
+
+const TAB_DRAG = "application/x-muon-top-tab";
+// The active tab is already bg-accent, so the button lightens instead.
+const BUTTON_HOVER = "hover:bg-background/60";
+
+/**
+ * One tab per project plus detached workspaces. Drag tabs to reorder; drop a dock
+ * tab or a tree item here to give it a top-level tab of its own.
+ */
+export function TopTabs() {
+  const tabs = useTabs((s) => s.tabs);
+  const move = useTabs((s) => s.move);
+  const [dropIndex, setDropIndex] = useState<number | null>(null);
+  const [panelOver, setPanelOver] = useState(false);
+
+  const acceptsPanel = (e: DragEvent) => Boolean(getPanelData()) || hasPanelDrag(e.dataTransfer);
+
+  const onStripDragOver = (e: DragEvent) => {
+    if (!acceptsPanel(e)) return;
+    e.preventDefault();
+    setPanelOver(true);
+  };
+
+  const onStripDrop = (e: DragEvent) => {
+    setPanelOver(false);
+    const dockPanel = getPanelData();
+    if (dockPanel?.panelId) detachDockPanel(dockPanel.panelId);
+    else {
+      const spec = readPanelDrag(e.dataTransfer);
+      if (spec) detachSpec(spec);
+    }
+  };
+
+  return (
+    <div
+      data-tauri-drag-region
+      onDragOver={onStripDragOver}
+      onDragLeave={() => setPanelOver(false)}
+      onDrop={onStripDrop}
+      className={cn("scrollbar-none flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-md", panelOver && "ring-1 ring-ring ring-dashed")}
+    >
+      {tabs.map((tab, index) => (
+        <TopTabItem
+          key={tab.id}
+          tab={tab}
+          dropTarget={dropIndex === index}
+          onDragOver={(e) => {
+            if (!e.dataTransfer.types.includes(TAB_DRAG)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            setDropIndex(index);
+          }}
+          onDrop={(e) => {
+            const id = e.dataTransfer.getData(TAB_DRAG);
+            if (!id) return;
+            e.stopPropagation();
+            move(id, index);
+            setDropIndex(null);
+          }}
+        />
+      ))}
+      <button
+        type="button"
+        aria-label="Open folder"
+        title="Open folder (⌘T)"
+        onClick={() => void openFolder()}
+        className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+      >
+        <Plus className="size-4" />
+      </button>
+    </div>
+  );
+}
+
+interface TopTabItemProps {
+  tab: TopTab;
+  dropTarget: boolean;
+  onDragOver: (e: DragEvent) => void;
+  onDrop: (e: DragEvent) => void;
+}
+
+function TopTabItem({ tab, dropTarget, onDragOver, onDrop }: TopTabItemProps) {
+  const active = useTabs((s) => s.activeTabId === tab.id);
+  const activate = useTabs((s) => s.activate);
+  const close = useTabs((s) => s.close);
+  const setPinned = useTabs((s) => s.setPinned);
+  const title = useTabTitle(tab);
+  const ref = useRef<HTMLDivElement>(null);
+
+  // A tab that becomes active, including one just opened at the end, scrolls into view.
+  useEffect(() => {
+    if (active && ref.current) revealTab(ref.current);
+  }, [active]);
+
+  return (
+    <ContextMenuFor items={() => topTabMenu(tab)}>
+      <div
+        ref={ref}
+        role="tab"
+        aria-selected={active}
+        draggable
+        onDragStart={(e) => e.dataTransfer.setData(TAB_DRAG, tab.id)}
+        onDragOver={onDragOver}
+        onDrop={onDrop}
+        onClick={() => activate(tab.id)}
+        onAuxClick={(e) => e.button === 1 && !tab.pinned && close(tab.id)}
+        className={cn(
+          "group flex h-7 max-w-56 shrink-0 cursor-default items-center gap-2 rounded-md pr-1 pl-2.5 text-sm",
+          active
+            ? "bg-accent text-foreground"
+            : "text-muted-foreground hover:bg-accent/50 hover:text-foreground data-[state=open]:bg-accent/50",
+          dropTarget && "ring-1 ring-ring",
+        )}
+      >
+        <TabIcon tab={tab} />
+        <span className="truncate font-medium">{title}</span>
+        {tab.kind === "project" && <RunningCount projectId={tab.projectId} />}
+        {tab.pinned ? (
+          <TabButton label={`Unpin ${title}`} title="Unpin" onClick={() => setPinned(tab.id, false)} className={cn(BUTTON_HOVER, "opacity-60")}>
+            <Pin className="size-3 fill-current" />
+          </TabButton>
+        ) : (
+          <TabButton label={`Close ${title}`} onClick={() => close(tab.id)} className={cn(BUTTON_HOVER, active ? "opacity-60" : "opacity-0 group-hover:opacity-60")}>
+            <X className="size-3" />
+          </TabButton>
+        )}
+      </div>
+    </ContextMenuFor>
+  );
+}
+
+function useTabTitle(tab: TopTab): string {
+  const projectName = useWorkspace((s) => s.projects.find((p) => p.id === projectOf(tab))?.name);
+  const agentTitle = useAgents((s) =>
+    tab.kind === "detached" && tab.panel.kind === "agent" ? s.agents[tab.panel.agentId]?.info.title : undefined,
+  );
+  switch (tab.kind) {
+    case "project":
+      return projectName ?? "Project";
+    case "settings":
+      return "Settings";
+    case "extensions":
+      return "Extensions";
+    case "detached":
+      return agentTitle ?? tab.title;
+  }
+}
+
+function TabIcon({ tab }: { tab: TopTab }) {
+  switch (tab.kind) {
+    case "project":
+      return <ProjectBadges projectId={tab.projectId} />;
+    case "settings":
+      return <Settings className="size-3.5 shrink-0" />;
+    case "extensions":
+      return <Puzzle className="size-3.5 shrink-0" />;
+    case "detached":
+      return <DetachedIcon tab={tab} />;
+  }
+}
+
+function ProjectBadges({ projectId }: { projectId: string }): ReactNode {
+  const waiting = useAgents((s) => selectNeedsYou(s, projectId).length > 0);
+  const buildingContext = useAgents((s) => selectBuildingLabel(s, projectId));
+  if (waiting) return <span aria-label="Needs you" className="size-1.5 shrink-0 rounded-full bg-status-waiting" />;
+  if (buildingContext) {
+    return (
+      <span
+        role="img"
+        aria-label={buildingContext}
+        title={buildingContext}
+        className="size-3 shrink-0 animate-[spin_1.6s_linear_infinite] rounded-full border-[1.5px] border-current border-t-transparent opacity-60 motion-reduce:animate-none"
+      />
+    );
+  }
+  return null;
+}
+
+function RunningCount({ projectId }: { projectId: string }) {
+  const running = useAgents((s) => selectRunningCount(s, projectId));
+  if (running === 0) return null;
+  return (
+    <span
+      title={`${running} running`}
+      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-status-working/15 px-1.5 text-[11px] text-status-working tabular-nums"
+    >
+      <span aria-hidden className="size-1.5 rounded-full bg-current animate-pulse-dot" />
+      {running}
+    </span>
+  );
+}
+
+function DetachedIcon({ tab }: { tab: Extract<TopTab, { kind: "detached" }> }) {
+  const Icon = PANEL_ICONS[tab.panel.kind];
+  return <Icon className="size-3.5 shrink-0" />;
+}

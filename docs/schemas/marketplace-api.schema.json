@@ -1,0 +1,212 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://muon.dev/schemas/marketplace-api-v1.json",
+  "title": "Muon marketplace server API (muon-marketplace/1.1)",
+  "description": "Responses of the optional server API (docs/marketplace-protocol.md §6). Each document is one of the $defs: rootDocument (GET {base}/), searchResponse (GET {search}), extensionDocument (GET {extension}), categoriesResponse (GET {categories}) and error (any error status); searchQuery describes the search endpoint's query parameters. Entries are index entries (marketplace-index.schema.json). Clients ignore unknown fields.",
+  "$defs": {
+    "rootDocument": {
+      "type": "object",
+      "required": [
+        "schemaVersion",
+        "name",
+        "displayName",
+        "capabilities"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "protocol": {
+          "description": "Informative, e.g. muon-marketplace/1.1.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "extensionCount": {
+          "description": "Extensions listed in index.json.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/category"
+          }
+        },
+        "featured": {
+          "type": "array",
+          "items": {
+            "$ref": "marketplace-index.schema.json#/$defs/extensionId"
+          }
+        },
+        "capabilities": {
+          "$ref": "marketplace-index.schema.json#/$defs/capabilities"
+        }
+      }
+    },
+    "searchQuery": {
+      "description": "The query parameters of GET {search} (§6.2), as an object of strings. Servers ignore parameters they don't know.",
+      "type": "object",
+      "properties": {
+        "q": {
+          "description": "Free text; every whitespace-separated term must match.",
+          "type": "string"
+        },
+        "category": {
+          "type": "string"
+        },
+        "publisher": {
+          "type": "string"
+        },
+        "contributes": {
+          "description": "Contribution kinds, comma-separated (e.g. externalAgents,themes): entries whose offered version counts at least one of them in its contributes. Unknown kinds match nothing; empty is no filter.",
+          "type": "string",
+          "pattern": "^([a-z][A-Za-z0-9]*)?(\\s*,\\s*[a-z][A-Za-z0-9]*)*$"
+        },
+        "muon": {
+          "description": "A Muon version; entries with a version that isn't yanked and runs on it.",
+          "type": "string"
+        },
+        "sort": {
+          "enum": [
+            "relevance",
+            "downloads",
+            "updated",
+            "name"
+          ]
+        },
+        "page": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "pageSize": {
+          "description": "Values above 50 are served as 50.",
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        }
+      }
+    },
+    "searchResponse": {
+      "type": "object",
+      "required": [
+        "items",
+        "total",
+        "page",
+        "pageSize"
+      ],
+      "properties": {
+        "items": {
+          "description": "Index entries, without yanked versions.",
+          "type": "array",
+          "items": {
+            "$ref": "marketplace-index.schema.json#/$defs/entry"
+          }
+        },
+        "total": {
+          "description": "Matches across all pages.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "page": {
+          "description": "1-based.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "pageSize": {
+          "description": "After the cap of 50.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "nextPage": {
+          "description": "Present only when there are more results.",
+          "type": "integer",
+          "minimum": 2
+        }
+      }
+    },
+    "extensionDocument": {
+      "description": "One index entry with every version, newest first, yanked ones marked \"yanked\": true.",
+      "$ref": "marketplace-index.schema.json#/$defs/entry"
+    },
+    "categoriesResponse": {
+      "type": "object",
+      "required": [
+        "categories"
+      ],
+      "properties": {
+        "categories": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "displayName",
+              "count"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "displayName": {
+                "type": "string"
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    "category": {
+      "type": "object",
+      "required": [
+        "id",
+        "displayName"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "displayName": {
+          "type": "string"
+        }
+      }
+    },
+    "error": {
+      "type": "object",
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "type": "object",
+          "required": [
+            "code",
+            "message"
+          ],
+          "properties": {
+            "code": {
+              "description": "snake_case: bad_request, not_found, method_not_allowed, rate_limited, internal, unavailable, or a server's own.",
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$"
+            },
+            "message": {
+              "description": "For people; clients show it but don't depend on it.",
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}

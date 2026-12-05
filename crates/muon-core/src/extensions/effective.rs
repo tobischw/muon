@@ -1,0 +1,374 @@
+//! The effective set: what the active extensions contribute in one project,
+//! merged by the precedence rules in §9 and with variables substituted.
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use super::contributions;
+use super::external_agents::{self, ExternalAgentSpec};
+use super::manifest::Manifest;
+use super::registry::Extension;
+use super::subst::Vars;
+use super::validate::Package;
+use crate::hooks::{self, HookAction, HookOrigin, HookSpec};
+use crate::mcp::{self, ServerOrigin, ServerSpec, ServerTransport};
+use crate::preferences::{Additions, Prefs, keys};
+use crate::prompt::Role;
+use crate::protocol::{InstructionRole, PresetContribution, SettingSpec, UiContributions};
+
+/// All enabled extensions' instructions together, at most (§5).
+pub const MAX_TOTAL_INSTRUCTION_BYTES: usize = 32 * 1024;
+
+/// What the active extensions contribute, already validated, merged and
+/// with `${setting:}`, `${env:}` and `${extensionPath}` substituted.
+#[derive(Debug, Default)]
+pub struct EffectiveSet {
+    skills_roots: Vec<ExtensionSkillRoot>,
+    instructions: Vec<ExtensionInstruction>,
+    writing_style: Option<String>,
+    additions: Additions,
+    providers: Vec<ExtensionProvider>,
+    mcp_servers: Vec<ServerSpec>,
+    hooks: Vec<HookSpec>,
+    presets: Vec<ExtensionPreset>,
+    external_agents: Vec<ExternalAgentSpec>,
+    ui: UiContributions,
+    problems: Vec<(String, String)>,
+}
+
+impl EffectiveSet {
+    /// Skill folders, lowest precedence first among themselves: installed
+    /// and dev extensions by id, then bundled ones by id.
+    pub fn skills_roots(&self) -> &[ExtensionSkillRoot] {
+        &self.skills_roots
+    }
+
+    /// Instruction blocks for an agent of `role`, sorted by extension id.
+    /// The context agent gets none.
+    pub fn instructions(&self, role: Role) -> impl Iterator<Item = &ExtensionInstruction> {
+        let role = match role {
+            Role::Thread => Some(InstructionRole::Thread),
+            Role::Subagent => Some(InstructionRole::Subagent),
+            Role::Context => None,
+        };
+        self.instructions
+            .iter()
+            .filter(move |i| role.is_some_and(|role| i.roles.contains(&role)))
+    }
+
+    /// The text of the style `building.writingStyle` picks; `None` for "none".
+    pub fn writing_style(&self) -> Option<&str> {
+        self.writing_style.as_deref()
+    }
+
+    /// Settings declared by active extensions, to extend the core registry.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "for the host API's settings calls (WP-E)")
+    )]
+    pub fn settings(&self) -> &[SettingSpec] {
+        &self.additions.settings
+    }
+
+    /// Provider definitions, by extension id. The user's own files override them.
+    pub fn providers(&self) -> &[ExtensionProvider] {
+        &self.providers
+    }
+
+    pub fn mcp_servers(&self) -> &[ServerSpec] {
+        &self.mcp_servers
+    }
+
+    /// Command hooks from manifests, in install order (bundled first). Code
+    /// hooks register at runtime and are added by the engine.
+    pub fn hooks(&self) -> &[HookSpec] {
+        &self.hooks
+    }
+
+    /// Agents outside Muon that can be @-mentioned into threads, by extension id.
+    pub fn external_agents(&self) -> &[ExternalAgentSpec] {
+        &self.external_agents
+    }
+
+    /// Permission presets, applied only when the user asks.
+    pub fn presets(&self) -> &[ExtensionPreset] {
+        &self.presets
+    }
+
+    pub fn ui(&self) -> &UiContributions {
+        &self.ui
+    }
+
+    /// Problems that depend on the set as a whole, as `(extension id,
+    /// message)`, e.g. instructions over the shared size budget.
+    pub fn problems(&self) -> &[(String, String)] {
+        &self.problems
+    }
+}
+
+/// A skill folder from one extension.
+#[derive(Debug, Clone)]
+pub struct ExtensionSkillRoot {
+    /// The part of the id after the dot; a skill that loses a name clash is
+    /// listed as `<extension_name>:<skill>`.
+    pub extension_name: String,
+    /// A bundled skill is a default: a user or project skill of the same
+    /// name replaces it instead of pushing it to `<extension_name>:<skill>`.
+    pub bundled: bool,
+    pub dir: PathBuf,
+}
+
+/// One `instructions` entry whose `when` condition holds.
+#[derive(Debug, Clone)]
+pub struct ExtensionInstruction {
+    pub extension_id: String,
+    pub roles: Vec<InstructionRole>,
+    pub text: String,
+}
+
+/// One provider definition file, in the format of docs/providers.md.
+#[derive(Debug, Clone)]
+pub struct ExtensionProvider {
+    pub extension_id: String,
+    /// From a bundled extension: listed as built in, and never removable.
+    pub bundled: bool,
+    /// For problems that name the file.
+    pub path: PathBuf,
+    /// The file's text with variables substituted.
+    pub json: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ExtensionPreset {
+    pub extension_id: String,
+    pub preset: PresetContribution,
+}
+
+/// The effective set of `active` extensions (in install order) under `prefs`.
+pub fn build(
+    active: &[&Extension],
+    prefs: &Prefs,
+    additions: Additions,
+    generation: u64,
+) -> EffectiveSet {
+    let mut by_id: Vec<(&Extension, &Package)> = active
+        .iter()
+        .filter_map(|e| Some((*e, e.usable()?)))
+        .collect();
+    let in_install_order = by_id.clone();
+    by_id.sort_by(|(a, _), (b, _)| a.id.cmp(&b.id));
+    let mut set = EffectiveSet {
+        writing_style: chosen_style(&by_id, prefs),
+        additions,
+        ..EffectiveSet::default()
+    };
+    set.ui.generation = generation;
+    set.skills_roots = skills_roots(&by_id);
+    set.instructions = instructions(&by_id, prefs, &mut set.problems);
+    for (ext, package) in &by_id {
+        let vars = Vars {
+            settings: prefs.values(),
+            extension_path: &package.dir,
+        };
+        set.providers.extend(providers(ext, package, &vars));
+        set.mcp_servers
+            .extend(mcp_servers(package, &vars, &set.mcp_servers));
+        set.presets.extend(
+            contributions::presets(&package.manifest)
+                .into_iter()
+                .map(|preset| ExtensionPreset {
+                    extension_id: ext.id.clone(),
+                    preset,
+                }),
+        );
+        set.external_agents.extend(external_agents::from_manifest(
+            &ext.id,
+            &package.manifest.contributes.external_agents,
+            &vars,
+            &package.dir,
+            &mut set.problems,
+        ));
+        add_ui(&mut set.ui, ext, package);
+    }
+    for (_, package) in &in_install_order {
+        let vars = Vars {
+            settings: prefs.values(),
+            extension_path: &package.dir,
+        };
+        set.hooks.extend(hook_specs(&package.manifest, &vars));
+    }
+    set
+}
+
+fn chosen_style(by_id: &[(&Extension, &Package)], prefs: &Prefs) -> Option<String> {
+    let (extension, style) = prefs.str(keys::WRITING_STYLE).split_once('/')?;
+    by_id
+        .iter()
+        .find(|(ext, _)| ext.id == extension)
+        .and_then(|(_, package)| package.writing_styles.get(style))
+        .map(|text| text.trim().to_owned())
+}
+
+fn skills_roots(by_id: &[(&Extension, &Package)]) -> Vec<ExtensionSkillRoot> {
+    let (bundled, others): (Vec<_>, Vec<_>) = by_id.iter().partition(|(ext, _)| ext.is_bundled());
+    others
+        .into_iter()
+        .chain(bundled)
+        .flat_map(|(ext, package)| {
+            package.skills.iter().map(|skill| ExtensionSkillRoot {
+                extension_name: package.manifest.name().to_owned(),
+                bundled: ext.is_bundled(),
+                dir: skill.dir.clone(),
+            })
+        })
+        .collect()
+}
+
+fn instructions(
+    by_id: &[(&Extension, &Package)],
+    prefs: &Prefs,
+    problems: &mut Vec<(String, String)>,
+) -> Vec<ExtensionInstruction> {
+    let mut all = Vec::new();
+    let mut total = 0;
+    for (ext, package) in by_id {
+        let own: Vec<ExtensionInstruction> = package
+            .manifest
+            .contributes
+            .instructions
+            .iter()
+            .filter(|decl| {
+                decl.when
+                    .as_ref()
+                    .is_none_or(|when| prefs.values().get(&when.setting) == Some(&when.expected()))
+            })
+            .filter_map(|decl| {
+                Some(ExtensionInstruction {
+                    extension_id: ext.id.clone(),
+                    roles: decl.roles(),
+                    text: package.instructions.get(&decl.id)?.trim().to_owned(),
+                })
+            })
+            .collect();
+        let size: usize = own.iter().map(|i| i.text.len()).sum();
+        if total + size > MAX_TOTAL_INSTRUCTION_BYTES {
+            problems.push((
+                ext.id.clone(),
+                format!(
+                    "contributes.instructions: skipped, because all extensions' instructions together would pass {} KB",
+                    MAX_TOTAL_INSTRUCTION_BYTES / 1024
+                ),
+            ));
+            continue;
+        }
+        total += size;
+        all.extend(own);
+    }
+    all
+}
+
+fn providers(ext: &Extension, package: &Package, vars: &Vars) -> Vec<ExtensionProvider> {
+    package
+        .providers
+        .iter()
+        .filter_map(|(path, text)| {
+            let mut def: serde_json::Value = serde_json::from_str(text).ok()?;
+            vars.apply_json(&mut def);
+            Some(ExtensionProvider {
+                extension_id: ext.id.clone(),
+                bundled: ext.is_bundled(),
+                path: path.clone(),
+                json: def.to_string(),
+            })
+        })
+        .collect()
+}
+
+/// A server key another extension already took becomes `<extName>_<server>`.
+fn mcp_servers(package: &Package, vars: &Vars, taken: &[ServerSpec]) -> Vec<ServerSpec> {
+    let m = &package.manifest;
+    let taken: HashSet<&str> = taken.iter().map(|s| s.name.as_str()).collect();
+    m.contributes
+        .mcp_servers
+        .iter()
+        .map(|(key, decl)| {
+            let name = if taken.contains(key.as_str()) {
+                format!("{}_{key}", m.name())
+            } else {
+                key.clone()
+            };
+            let transport = if decl.is_http() {
+                ServerTransport::Http {
+                    url: vars.apply(decl.url.as_deref().unwrap_or_default()),
+                    headers: decl
+                        .headers
+                        .iter()
+                        .map(|(k, v)| (k.clone(), vars.apply(v)))
+                        .collect(),
+                }
+            } else {
+                ServerTransport::Stdio {
+                    command: vars.apply(decl.command.as_deref().unwrap_or_default()),
+                    args: decl.args.iter().map(|a| vars.apply(a)).collect(),
+                    env: decl
+                        .env
+                        .iter()
+                        .map(|(k, v)| (k.clone(), vars.apply(v)))
+                        .collect(),
+                    requires: decl.requires.clone(),
+                }
+            };
+            ServerSpec {
+                name,
+                origin: ServerOrigin::Extension(m.id.clone()),
+                transport,
+                read_only_tools: decl.read_only_tools.clone(),
+                timeout: decl
+                    .timeout_seconds
+                    .map_or(mcp::DEFAULT_TIMEOUT, Duration::from_secs)
+                    .min(mcp::MAX_TIMEOUT),
+            }
+        })
+        .collect()
+}
+
+fn hook_specs(m: &Manifest, vars: &Vars) -> Vec<HookSpec> {
+    m.contributes
+        .hooks
+        .iter()
+        .flat_map(|(event, groups)| {
+            groups.iter().flat_map(move |group| {
+                group.hooks.iter().map(move |hook| HookSpec {
+                    event: *event,
+                    matcher: group.matcher.clone().filter(|m| !m.is_empty()),
+                    origin: HookOrigin::Extension(m.id.clone()),
+                    action: HookAction::Command {
+                        command: vars.apply(&hook.command),
+                    },
+                    extension_dir: Some(vars.extension_path.to_path_buf()),
+                    timeout: hook
+                        .timeout
+                        .map_or(hooks::DEFAULT_TIMEOUT, Duration::from_secs)
+                        .min(hooks::MAX_TIMEOUT),
+                })
+            })
+        })
+        .collect()
+}
+
+fn add_ui(ui: &mut UiContributions, ext: &Extension, package: &Package) {
+    let m = &package.manifest;
+    let commands = contributions::commands(m);
+    ui.composer_actions
+        .extend(contributions::composer_actions(m, &commands));
+    ui.commands.extend(commands);
+    ui.themes.extend(contributions::themes(m));
+    ui.editor_themes
+        .extend(contributions::editor_themes(package));
+    ui.status_items.extend(contributions::status_items(m));
+    ui.previews.extend(contributions::previews(m));
+    ui.panels.extend(contributions::panels(m));
+    ui.mains.extend(contributions::main(m));
+    ui.granted.insert(m.id.clone(), ext.granted.clone());
+}

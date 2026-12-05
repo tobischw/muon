@@ -1,0 +1,71 @@
+{
+  "$schema": "https://muon.dev/schemas/extension-v1.json",
+  "manifestVersion": 1,
+  "id": "muon-samples.local-models",
+  "version": "1.0.0",
+  "engines": {
+    "muon": ">=0.1.0"
+  },
+  "displayName": "Local models",
+  "description": "Ollama and LM Studio as model providers, so agents can run on models on your own machine.",
+  "icon": "lucide:cpu",
+  "categories": [
+    "providers",
+    "panels"
+  ],
+  "keywords": [
+    "ollama",
+    "lm-studio",
+    "local",
+    "offline",
+    "openai-chat"
+  ],
+  "publisher": {
+    "displayName": "Muon Samples"
+  },
+  "license": "MIT",
+  "permissions": [
+    "network:http://localhost:11434",
+    "shell"
+  ],
+  "contributes": {
+    "providers": [
+      "providers/ollama.json",
+      "providers/lmstudio.json"
+    ],
+    "settings": [
+      {
+        "key": "localModels.ollamaUrl",
+        "title": "Ollama URL",
+        "description": "Where Ollama listens, without /v1.",
+        "type": "string",
+        "default": "http://localhost:11434"
+      },
+      {
+        "key": "localModels.lmStudioUrl",
+        "title": "LM Studio URL",
+        "description": "Where LM Studio's server listens, without /v1.",
+        "type": "string",
+        "default": "http://localhost:1234"
+      }
+    ],
+    "commands": [
+      {
+        "id": "showModels",
+        "title": "Show local models",
+        "category": "Local models",
+        "icon": "lucide:cpu",
+        "panel": "models"
+      }
+    ],
+    "panels": [
+      {
+        "id": "models",
+        "title": "Local models",
+        "icon": "lucide:cpu",
+        "entry": "panel.html",
+        "scope": "thread"
+      }
+    ]
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "$schema": "https://muon.dev/schemas/extension-v1.json",
+  "manifestVersion": 1,
+  "id": "muon-samples.git-commands",
+  "version": "1.0.0",
+  "engines": { "muon": ">=0.1.0" },
+  "displayName": "Git commands",
+  "description": "Pull, prune merged branches and show the log graph from the command palette.",
+  "icon": "lucide:git-branch",
+  "categories": ["commands"],
+  "keywords": ["git", "branches"],
+  "publisher": { "displayName": "Muon Samples" },
+  "license": "MIT",
+  "contributes": {
+    "commands": [
+      {
+        "id": "pull",
+        "title": "Pull (fast-forward only)",
+        "category": "Git",
+        "icon": "lucide:arrow-down-to-line",
+        "shell": "git pull --ff-only",
+        "cwd": "thread"
+      },
+      {
+        "id": "pruneMerged",
+        "title": "Prune merged branches",
+        "category": "Git",
+        "icon": "lucide:scissors",
+        "shell": "git fetch --prune && git branch --merged | grep -vE '^\\*|^\\+|^[[:space:]]*(main|master|develop)$' | xargs -r git branch -d",
+        "cwd": "project",
+        "confirm": true
+      },
+      {
+        "id": "logGraph",
+        "title": "Show log graph",
+        "category": "Git",
+        "icon": "lucide:git-graph",
+        "shell": "git log --graph --oneline --decorate -n 40",
+        "cwd": "thread"
+      }
+    ]
+  }
+}

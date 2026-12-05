@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Spend</title>
+<script type="module" src="../../_sdk/ui.js"></script>
+<script type="module" src="panel.js"></script>
+<style>
+  body { padding: 16px; overflow-y: auto; height: 100vh; }
+  .totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .total { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
+  td.cost, th.cost { text-align: right; }
+  .thread { display: flex; align-items: center; gap: 8px; min-width: 0; }
+</style>
+<main class="m-stack m-gap-4">
+  <section class="totals">
+    <div class="m-card m-p-3"><div class="m-muted m-text-xs">Today</div><div id="today" class="total m-tabular">–</div></div>
+    <div class="m-card m-p-3"><div class="m-muted m-text-xs">Last 7 days</div><div id="week" class="total m-tabular">–</div></div>
+    <div class="m-card m-p-3"><div class="m-muted m-text-xs">All time</div><div id="all" class="total m-tabular">–</div></div>
+  </section>
+  <p id="budget" class="m-muted m-text-sm"></p>
+  <div id="empty" class="m-empty" hidden><div class="m-empty-title">No agents in this project yet</div></div>
+  <div class="m-table-frame" id="table-frame">
+    <table class="m-table">
+      <thead><tr><th>Thread</th><th>Models</th><th class="cost">Cost</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+</main>

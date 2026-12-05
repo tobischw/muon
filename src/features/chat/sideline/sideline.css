@@ -1,0 +1,7 @@
+/* While the rail shows, it is the transcript's scrollbar: hide the native one. */
+.sideline-frame[data-rail] > :first-child {
+  scrollbar-width: none;
+}
+.sideline-frame[data-rail] > :first-child::-webkit-scrollbar {
+  display: none;
+}

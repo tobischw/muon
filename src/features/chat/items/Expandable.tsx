@@ -1,0 +1,42 @@
+import { ChevronRight } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { Collapse } from "@/components/Collapse";
+import { cn } from "@/lib/utils";
+
+interface ExpandableProps {
+  /** The one-line summary. */
+  header: ReactNode;
+  /** Shown below when expanded; omit to render a static row. */
+  body?: ReactNode;
+  /** Set to control it from outside; otherwise the row keeps its own state. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}
+
+/** A single line that can open to show more, used for tool calls and thinking. */
+export function Expandable({ header, body, open: controlled, onOpenChange }: ExpandableProps) {
+  const [own, setOwn] = useState(false);
+  const open = controlled ?? own;
+  const setOpen = (next: boolean) => {
+    setOwn(next);
+    onOpenChange?.(next);
+  };
+  if (!body) return <div className="group flex min-h-7 items-center gap-2.5 text-muted-foreground">{header}</div>;
+
+  return (
+    <div>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="group flex min-h-7 w-full items-center gap-2.5 text-left text-muted-foreground hover:text-foreground"
+      >
+        {header}
+        <ChevronRight className={cn("size-3.5 shrink-0 opacity-0 transition group-hover:opacity-100", open && "rotate-90 opacity-100")} />
+      </button>
+      <Collapse open={open}>
+        <div className="mt-1 ml-[7px] border-l pl-4">{body}</div>
+      </Collapse>
+    </div>
+  );
+}

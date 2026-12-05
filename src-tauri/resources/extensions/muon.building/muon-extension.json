@@ -1,0 +1,32 @@
+{
+  "$schema": "https://muon.dev/schemas/extension-v1.json",
+  "manifestVersion": 1,
+  "id": "muon.building",
+  "version": "1.0.0",
+  "engines": {
+    "muon": ">=0.1.0"
+  },
+  "displayName": "Building",
+  "description": "Muon's defaults for how agents write and build web interfaces.",
+  "icon": "lucide:hammer",
+  "categories": [
+    "skills",
+    "writing"
+  ],
+  "publisher": {
+    "displayName": "Muon"
+  },
+  "contributes": {
+    "skills": [
+      "skills/web-ui"
+    ],
+    "writingStyles": [
+      {
+        "id": "plain",
+        "title": "Plain",
+        "description": "Simplified Technical English (ASD-STE100): short sentences, one meaning per word, active voice. No telltale signs of AI-written text.",
+        "file": "styles/plain.md"
+      }
+    ]
+  }
+}

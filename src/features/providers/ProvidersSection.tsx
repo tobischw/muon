@@ -1,0 +1,68 @@
+import { useEffect, useState } from "react";
+import { FolderOpen, Plus, RefreshCw } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { api } from "@/lib/api";
+import { revealInFinder } from "@/lib/os";
+import { AddProviderDialog } from "./AddProviderDialog";
+import { ProviderRow } from "./ProviderRow";
+import { useProviders } from "./store";
+import { useProviderLimits } from "./use-provider-limits";
+
+/** What the Providers page answers to in search. */
+export const PROVIDERS_TERMS = "providers api key keys account anthropic claude openai chatgpt gpt gemini google models credit balance usage rate limits";
+
+/** Model providers and their keys. Keys are secrets kept by the engine, deliberately not in settings.json. */
+export function ProvidersSection() {
+  const providers = useProviders((s) => s.providers);
+  const error = useProviders((s) => s.error);
+  const limits = useProviderLimits();
+  const [adding, setAdding] = useState(false);
+
+  useEffect(() => {
+    void useProviders.getState().load();
+  }, []);
+
+  return (
+    <div className="flex flex-col gap-1 py-2 pl-5">
+      <SectionActions onAdd={() => setAdding(true)} />
+      {error && <p className="selectable py-2 text-sm break-words text-destructive">{error}</p>}
+      <ul className="flex flex-col divide-y">
+        {providers.map((p) => (
+          <ProviderRow key={p.id} provider={p} limits={limits[p.id]} />
+        ))}
+      </ul>
+      {adding && <AddProviderDialog onClose={() => setAdding(false)} />}
+    </div>
+  );
+}
+
+function SectionActions({ onAdd }: { onAdd: () => void }) {
+  const [reloading, setReloading] = useState(false);
+
+  const reload = async () => {
+    setReloading(true);
+    await useProviders.getState().reload();
+    setReloading(false);
+  };
+
+  const openFolder = () =>
+    api.providersDir().then(revealInFinder, (err: unknown) => toast.error("Couldn't find the providers folder", { description: String(err) }));
+
+  return (
+    <div className="-ml-2.5 flex items-center gap-1 pb-1">
+      <Button variant="ghost" size="sm" onClick={onAdd}>
+        <Plus />
+        Add provider…
+      </Button>
+      <Button variant="ghost" size="sm" onClick={() => void openFolder()} className="text-muted-foreground">
+        <FolderOpen />
+        Open folder
+      </Button>
+      <Button variant="ghost" size="sm" onClick={() => void reload()} disabled={reloading} className="text-muted-foreground">
+        <RefreshCw className={reloading ? "animate-spin" : undefined} />
+        Reload
+      </Button>
+    </div>
+  );
+}

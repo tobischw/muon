@@ -1,0 +1,910 @@
+//! User preferences, stored in `~/.muon/settings.json` like VS Code's settings.
+//!
+//! Every setting is declared once, in [`specs`]. The UI renders its settings
+//! page from these declarations, and the engine reads effective values
+//! through [`Prefs`]. A wrong or unknown entry in the file is reported and
+//! ignored rather than breaking anything.
+
+use serde_json::{Map, Value, json};
+
+use crate::protocol::{AppliesTo, EnumOption, MarketplaceSource, SettingKind, SettingSpec};
+
+/// The bundled `muon.building` extension's plain style.
+pub const DEFAULT_WRITING_STYLE: &str = "muon.building/plain";
+
+/// The default marketplace sources. The first is the local marketplace
+/// server (tools/marketplace, `pnpm marketplace`) until the public host is
+/// decided. The second, off by default, is the static mock
+/// (tools/mock-marketplace), kept for testing a second source and faults.
+pub fn default_marketplaces() -> Vec<MarketplaceSource> {
+    let source = |id: &str, name: &str, url: &str, enabled| MarketplaceSource {
+        id: id.into(),
+        name: name.into(),
+        url: url.into(),
+        enabled,
+    };
+    vec![
+        source(
+            "muon",
+            "Muon Marketplace (local)",
+            "http://127.0.0.1:7338/v1",
+            true,
+        ),
+        source(
+            "muon-mock",
+            "Muon mock marketplace",
+            "http://127.0.0.1:7337/v1",
+            false,
+        ),
+    ]
+}
+
+/// Setting keys used in code. The UI reads its own keys from the specs.
+pub mod keys {
+    pub const DEFAULT_MODEL: &str = "agent.defaultModel";
+    pub const DEFAULT_EFFORT: &str = "agent.defaultEffort";
+    pub const DEFAULT_MODE: &str = "agent.defaultMode";
+    pub const VISUAL_PROGRESS: &str = "agent.visualProgress";
+    pub const SMART_MODELS: &str = "agent.smartModels";
+    pub const USE_WORKTREES: &str = "threads.useWorktrees";
+    pub const CHECKPOINTS: &str = "threads.checkpoints";
+    pub const AUTO_COMMIT: &str = "threads.autoCommit";
+    pub const AUTO_ARCHIVE_HOURS: &str = "threads.autoArchiveAfterHours";
+    pub const REMOVE_WORKTREE_ON_ARCHIVE: &str = "threads.removeWorktreeOnArchive";
+    pub const AUTO_TITLE: &str = "threads.autoTitle";
+    pub const TITLE_MODEL: &str = "threads.titleModel";
+    pub const AUTO_GROUP: &str = "threads.autoGroup";
+    pub const ALLOWED_COMMANDS: &str = "permissions.allowedCommands";
+    pub const COMMAND_TIMEOUT: &str = "tools.commandTimeoutSeconds";
+    pub const CUSTOM_INSTRUCTIONS: &str = "instructions.custom";
+    pub const PROJECT_CONTEXT: &str = "context.projectContext";
+    pub const BUILD_CONTEXT_AUTOMATICALLY: &str = "context.buildAutomatically";
+    pub const AUTO_REFRESH_CONTEXT: &str = "context.autoRefresh";
+    pub const COMPACT_AT_TOKENS: &str = "context.compactAtTokens";
+    pub const CACHE_DURATION: &str = "context.cacheDuration";
+    pub const PROJECTS_ROOT: &str = "projects.root";
+    pub const WRITING_STYLE: &str = "building.writingStyle";
+    pub const COLOR_THEME: &str = "appearance.colorTheme";
+    pub const EDITOR_THEME: &str = "editor.theme";
+    pub const MARKETPLACES: &str = "extensions.marketplaces";
+    pub const CHECK_FOR_UPDATES: &str = "extensions.checkForUpdates";
+    pub const AUTO_UPDATE: &str = "extensions.autoUpdate";
+    pub const AUTO_INSTALL_RUNTIMES: &str = "runtimes.autoInstall";
+    pub const PREVIEW_ASSOCIATIONS: &str = "preview.associations";
+    pub const DISABLED_EXTERNAL_AGENTS: &str = "externalAgents.disabled";
+}
+
+struct Spec {
+    key: &'static str,
+    category: &'static str,
+    title: &'static str,
+    description: &'static str,
+    kind: SettingKind,
+    default: Value,
+    applies_to: AppliesTo,
+}
+
+fn option(value: &str, label: &str, description: &str) -> EnumOption {
+    EnumOption {
+        value: value.into(),
+        label: label.into(),
+        description: description.into(),
+    }
+}
+
+/// The default model setting's empty value: the best model available.
+pub fn automatic_model() -> EnumOption {
+    option(
+        "",
+        "Automatic",
+        "The preferred model of the first provider with a key",
+    )
+}
+
+fn integer(min: i64, max: i64) -> SettingKind {
+    SettingKind::Integer {
+        min: Some(min),
+        max: Some(max),
+    }
+}
+
+fn declarations() -> Vec<Spec> {
+    use AppliesTo::{Engine, Ui};
+    vec![
+        Spec {
+            key: keys::DEFAULT_MODEL,
+            category: "Agents",
+            title: "Default model",
+            description: "Model for new threads, as provider:model. Each thread can change it.",
+            // Models come from the providers' APIs, so any id is accepted;
+            // the engine fills in the current ones as suggestions.
+            kind: SettingKind::Enum {
+                options: vec![automatic_model()],
+                open: true,
+            },
+            default: json!(""),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::DEFAULT_EFFORT,
+            category: "Agents",
+            title: "Default effort",
+            description: "How hard the model thinks. Higher is slower and costs more.",
+            kind: SettingKind::Enum {
+                options: vec![
+                    option("low", "Low", "Quick, for simple tasks"),
+                    option("medium", "Medium", "Balanced"),
+                    option("high", "High", "Thorough; good for most coding"),
+                    option("xhigh", "Extra high", "For hard problems"),
+                    option("max", "Max", "When correctness matters more than cost"),
+                ],
+                open: false,
+            },
+            default: json!("high"),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::DEFAULT_MODE,
+            category: "Agents",
+            title: "Default permissions",
+            description: "What new threads may do without asking.",
+            kind: SettingKind::Enum {
+                options: vec![
+                    option(
+                        "fullAuto",
+                        "Auto-allow",
+                        "Edit files and run commands without asking",
+                    ),
+                    option(
+                        "autoEdit",
+                        "Auto-edit",
+                        "Edit freely; ask before commands that aren't read-only",
+                    ),
+                    option("ask", "Ask", "Ask before edits and commands"),
+                ],
+                open: false,
+            },
+            default: json!("fullAuto"),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::SMART_MODELS,
+            category: "Agents",
+            title: "Smart models",
+            description: "Use faster, cheaper models for simple subagent work, never above the model you chose and always from the same provider. Off runs everything on the thread's model.",
+            kind: SettingKind::Boolean,
+            default: json!(true),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::VISUAL_PROGRESS,
+            category: "Agents",
+            title: "Visual progress",
+            description: "Agents screenshot what they build at milestones and when they finish, and look at the screenshots to check their work. Saved as artifacts. Uses Chrome, Chromium, Brave or Edge in the background.",
+            kind: SettingKind::Boolean,
+            default: json!(true),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::USE_WORKTREES,
+            category: "Threads",
+            title: "Separate worktrees",
+            description: "Give each thread its own git branch and worktree, so threads never touch your checkout or each other.",
+            kind: SettingKind::Boolean,
+            default: json!(true),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::CHECKPOINTS,
+            category: "Threads",
+            title: "Checkpoints",
+            description: "Save the worktree as a commit at the end of every turn. Forking needs these.",
+            kind: SettingKind::Boolean,
+            default: json!(true),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::AUTO_COMMIT,
+            category: "Threads",
+            title: "Commit as they go",
+            description: "Agents commit their work on the thread's branch after each working step, and anything left over is committed when a turn ends. Never pushes, and never applies to your own checkout.",
+            kind: SettingKind::Boolean,
+            default: json!(true),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::AUTO_ARCHIVE_HOURS,
+            category: "Threads",
+            title: "Move idle threads to Done",
+            description: "Hours without activity before a finished thread moves to Done on its own. 0 turns this off.",
+            kind: integer(0, 720),
+            default: json!(24),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::REMOVE_WORKTREE_ON_ARCHIVE,
+            category: "Threads",
+            title: "Clean up worktrees of done threads",
+            description: "Remove a done thread's worktree folder once everything in it is committed. Its branch and history stay, and reopening the thread brings the folder back.",
+            kind: SettingKind::Boolean,
+            default: json!(true),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::AUTO_TITLE,
+            category: "Threads",
+            title: "Name threads automatically",
+            description: "Name threads automatically with a short model call (uses a few tokens per thread). The name is checked again now and then, and changes only when the subject does. Renaming a thread yourself keeps your name.",
+            kind: SettingKind::Boolean,
+            default: json!(true),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::TITLE_MODEL,
+            category: "Threads",
+            title: "Model for thread names",
+            description: "As provider:model. Automatic uses a cheap model from the thread's own provider.",
+            kind: SettingKind::Enum {
+                options: vec![option(
+                    "",
+                    "Automatic",
+                    "A cheap model from the thread's provider",
+                )],
+                open: true,
+            },
+            default: json!(""),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::AUTO_GROUP,
+            category: "Threads",
+            title: "Group threads automatically",
+            description: "Place new threads into folders with a short model call (uses a few tokens per thread). Reuses existing folders and creates new ones when needed. Threads you move yourself stay where you put them.",
+            kind: SettingKind::Boolean,
+            default: json!(false),
+            applies_to: Engine,
+        },
+        Spec {
+            key: "chat.collapseRevisions",
+            category: "Threads",
+            title: "Fold superseded attempts",
+            description: "When an agent rewrites the same file several times in a turn, show its earlier attempts as one line you can expand. Steps an agent folds itself are folded either way.",
+            kind: SettingKind::Boolean,
+            default: json!(true),
+            applies_to: Ui,
+        },
+        Spec {
+            key: keys::ALLOWED_COMMANDS,
+            category: "Permissions",
+            title: "Always-allowed commands",
+            description: "Commands any project may run without asking. Exact (`make lint`) or prefix (`pnpm test *`). Never matches commands that chain or redirect.",
+            kind: SettingKind::StringList,
+            default: json!([]),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::COMMAND_TIMEOUT,
+            category: "Tools",
+            title: "Command time limit",
+            description: "Seconds a shell command may run unless the agent asks for longer (up to 600).",
+            kind: integer(5, 600),
+            default: json!(120),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::CUSTOM_INSTRUCTIONS,
+            category: "Instructions",
+            title: "Custom instructions",
+            description: "Added to every agent's instructions, for all projects. Applies to new threads.",
+            kind: SettingKind::String { multiline: true },
+            default: json!(""),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::PROJECT_CONTEXT,
+            category: "Context",
+            title: "Project context",
+            description: "When a project is added, an agent explores it and writes a context document that every thread starts with. Edit or rebuild it from the project overview.",
+            kind: SettingKind::Boolean,
+            default: json!(true),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::BUILD_CONTEXT_AUTOMATICALLY,
+            category: "Context",
+            title: "Build automatically",
+            description: "Start a context agent when you open a project, and after a new project's first turn. When off, build or rebuild it yourself from the project overview; an existing document is still given to agents.",
+            kind: SettingKind::Boolean,
+            default: json!(true),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::AUTO_REFRESH_CONTEXT,
+            category: "Context",
+            title: "Update automatically",
+            description: "Update project context automatically after merges and big changes (uses tokens). Running threads get a short note about what changed. Off whenever Build automatically is off.",
+            kind: SettingKind::Boolean,
+            default: json!(true),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::COMPACT_AT_TOKENS,
+            category: "Context",
+            title: "Compact at",
+            description: "Summarize a thread's earlier context once its prompt reaches this many tokens, or 80% of the model's context window if that's smaller. Applies to every provider: Claude summarizes on the server, other models with their provider's fast model. The summary keeps plans, decisions, failed approaches and file state.",
+            kind: integer(50_000, 900_000),
+            default: json!(150_000),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::CACHE_DURATION,
+            category: "Context",
+            title: "Prompt cache",
+            description: "How long a conversation stays cached between requests. Cached input costs about a tenth as much. One hour survives longer pauses, but writing to it costs more (2× instead of 1.25× of normal input).",
+            kind: SettingKind::Enum {
+                options: vec![
+                    option("5m", "5 minutes", "Cheapest while you work steadily"),
+                    option("1h", "1 hour", "For threads you come back to after a break"),
+                ],
+                open: false,
+            },
+            default: json!("5m"),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::WRITING_STYLE,
+            category: "Building",
+            title: "Writing style",
+            description: "Given to every agent: how replies, comments, commits, docs and product copy should read. Extensions add styles.",
+            // Extensions contribute the other options (see `Additions`).
+            kind: SettingKind::Enum {
+                options: vec![option("none", "None", "No writing style")],
+                open: false,
+            },
+            default: json!(DEFAULT_WRITING_STYLE),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::PROJECTS_ROOT,
+            category: "Projects",
+            title: "Projects folder",
+            description: "Where projects started from a prompt are created. `~` means your home folder.",
+            kind: SettingKind::String { multiline: false },
+            default: json!("~/Projects"),
+            applies_to: Engine,
+        },
+        Spec {
+            key: "appearance.theme",
+            category: "Appearance",
+            title: "Theme",
+            description: "Light, dark, or follow the system.",
+            kind: SettingKind::Enum {
+                options: vec![
+                    option("system", "System", "Follow macOS"),
+                    option("light", "Light", ""),
+                    option("dark", "Dark", ""),
+                ],
+                open: false,
+            },
+            default: json!("system"),
+            applies_to: Ui,
+        },
+        Spec {
+            key: keys::COLOR_THEME,
+            category: "Appearance",
+            title: "Color theme",
+            description: "Colors of the interface and the code editor. Extensions add themes.",
+            // The options are the contributed themes (see `Additions`). Open,
+            // so a theme whose extension is off stays chosen for when it's back.
+            kind: SettingKind::Enum {
+                options: Vec::new(),
+                open: true,
+            },
+            default: json!("muon.themes/muon"),
+            applies_to: Ui,
+        },
+        Spec {
+            key: "appearance.fontSize",
+            category: "Appearance",
+            title: "Text size",
+            description: "Base size of interface text, in pixels.",
+            kind: integer(12, 20),
+            default: json!(15),
+            applies_to: Ui,
+        },
+        Spec {
+            key: "appearance.codeFontSize",
+            category: "Appearance",
+            title: "Code size",
+            description: "Size of code in editors and diffs, in pixels.",
+            kind: SettingKind::Number {
+                min: Some(10.0),
+                max: Some(20.0),
+            },
+            default: json!(13.5),
+            applies_to: Ui,
+        },
+        Spec {
+            key: keys::EDITOR_THEME,
+            category: "Editor",
+            title: "Editor theme",
+            description: "Colors of code in editors and diffs. Auto follows the color theme. Extensions add themes.",
+            // The other options are the contributed editor themes (see
+            // `Additions`); open for the same reason as the color theme.
+            kind: SettingKind::Enum {
+                options: vec![option("auto", "Auto", "Follows the color theme")],
+                open: true,
+            },
+            default: json!("auto"),
+            applies_to: Ui,
+        },
+        Spec {
+            key: "editor.wordWrap",
+            category: "Editor",
+            title: "Word wrap",
+            description: "Wrap long lines in the code editor.",
+            kind: SettingKind::Boolean,
+            default: json!(false),
+            applies_to: Ui,
+        },
+        Spec {
+            key: "editor.diffSideBySide",
+            category: "Editor",
+            title: "Side-by-side diffs",
+            description: "Show diffs in two columns instead of one. Narrow panels use one. Remembered from the diff toggle.",
+            kind: SettingKind::Boolean,
+            default: json!(true),
+            applies_to: Ui,
+        },
+        Spec {
+            key: keys::PREVIEW_ASSOCIATIONS,
+            category: "Editor",
+            title: "Open with",
+            description: "The viewer each file type opens with, by extension, e.g. { \"csv\": \"acme.csv/table\" }. Remembered from a file's Open with choice.",
+            kind: SettingKind::Json,
+            default: json!({}),
+            applies_to: Ui,
+        },
+        Spec {
+            key: keys::MARKETPLACES,
+            category: "Extensions",
+            title: "Marketplaces",
+            description: "Where extensions come from: a list of { id, name, url, enabled }. Manage them from Extensions.",
+            kind: SettingKind::Json,
+            default: serde_json::to_value(default_marketplaces()).expect("sources serialize"),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::CHECK_FOR_UPDATES,
+            category: "Extensions",
+            title: "Check for updates",
+            description: "Look for extension updates at startup and once a day.",
+            kind: SettingKind::Boolean,
+            default: json!(true),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::AUTO_UPDATE,
+            category: "Extensions",
+            title: "Update automatically",
+            description: "Install updates that ask for nothing new. Updates that add permissions always ask first.",
+            kind: SettingKind::Boolean,
+            default: json!(false),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::AUTO_INSTALL_RUNTIMES,
+            category: "Extensions",
+            title: "Install runtimes automatically",
+            description: "When an extension needs uv and it isn't installed, download Astral's official release into ~/.muon/runtimes. Off: the extension reports what's missing.",
+            kind: SettingKind::Boolean,
+            default: json!(true),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::DISABLED_EXTERNAL_AGENTS,
+            category: "External agents",
+            title: "Turned off",
+            description: "External agents that can't be mentioned, by id (`acme.river/river`, or the file's id). Threads they're in keep their history.",
+            kind: SettingKind::StringList,
+            default: json!([]),
+            applies_to: Engine,
+        },
+        Spec {
+            key: "notifications.native",
+            category: "Notifications",
+            title: "System notifications",
+            description: "Notify when an agent finishes or needs you while Muon isn't focused.",
+            kind: SettingKind::Boolean,
+            default: json!(true),
+            applies_to: Ui,
+        },
+    ]
+}
+
+/// What active extensions add to the settings registry.
+#[derive(Debug, Clone, Default)]
+pub struct Additions {
+    /// Their own settings, each with its `extension_id`.
+    pub settings: Vec<SettingSpec>,
+    /// Options for `building.writingStyle`: `<extensionId>/<styleId>`.
+    pub writing_styles: Vec<EnumOption>,
+    /// Options for `appearance.colorTheme`: `<extensionId>/<themeId>`.
+    pub color_themes: Vec<EnumOption>,
+    /// Options for `editor.theme`: `<extensionId>/<themeId>`.
+    pub editor_themes: Vec<EnumOption>,
+    /// Keys of extensions that are installed but not active, with the
+    /// extension's name, so their values are kept rather than called unknown.
+    pub inactive_keys: Vec<(String, String)>,
+}
+
+/// Every setting: the core declarations, completed with what extensions add.
+pub fn specs(additions: &Additions) -> Vec<SettingSpec> {
+    let mut specs: Vec<SettingSpec> = declarations()
+        .into_iter()
+        .map(|s| SettingSpec {
+            key: s.key.into(),
+            category: s.category.into(),
+            title: s.title.into(),
+            description: s.description.into(),
+            kind: s.kind,
+            default: s.default,
+            applies_to: s.applies_to,
+            extension_id: None,
+        })
+        .collect();
+    for spec in &mut specs {
+        let added = match spec.key.as_str() {
+            keys::WRITING_STYLE => &additions.writing_styles,
+            keys::COLOR_THEME => &additions.color_themes,
+            keys::EDITOR_THEME => &additions.editor_themes,
+            _ => continue,
+        };
+        if let SettingKind::Enum { options, .. } = &mut spec.kind {
+            options.extend(added.iter().cloned());
+        }
+    }
+    specs.extend(additions.settings.iter().cloned());
+    specs
+}
+
+/// Whether `key` is one of Muon's own settings, which extensions can't declare.
+pub fn is_core_key(key: &str) -> bool {
+    declarations().iter().any(|s| s.key == key)
+}
+
+/// Why `value` isn't acceptable for `spec`, if it isn't.
+fn check_setting(spec: &SettingSpec, value: &Value) -> Result<(), String> {
+    if spec.key == keys::MARKETPLACES {
+        return serde_json::from_value::<Vec<MarketplaceSource>>(value.clone())
+            .map(drop)
+            .map_err(|e| format!("expected a list of {{ id, name, url, enabled }}: {e}"));
+    }
+    if spec.key == keys::PREVIEW_ASSOCIATIONS {
+        let viewers = value
+            .as_object()
+            .map(|map| map.values().all(Value::is_string));
+        return match viewers {
+            Some(true) => Ok(()),
+            _ => Err("expected an object of file extensions and viewer ids".into()),
+        };
+    }
+    check(&spec.kind, value)
+}
+
+/// Why `value` isn't acceptable for `kind`, if it isn't.
+pub fn check(kind: &SettingKind, value: &Value) -> Result<(), String> {
+    let in_range = |n: f64, min: Option<f64>, max: Option<f64>| {
+        min.is_none_or(|m| n >= m) && max.is_none_or(|m| n <= m)
+    };
+    let ok = match kind {
+        SettingKind::Boolean => value.is_boolean(),
+        SettingKind::Integer { min, max } => value
+            .as_i64()
+            .is_some_and(|n| in_range(n as f64, min.map(|m| m as f64), max.map(|m| m as f64))),
+        SettingKind::Number { min, max } => value.as_f64().is_some_and(|n| in_range(n, *min, *max)),
+        SettingKind::String { .. } => value.is_string(),
+        SettingKind::Enum { options, open } => value
+            .as_str()
+            .is_some_and(|v| *open || options.iter().any(|o| o.value == v)),
+        SettingKind::StringList => value
+            .as_array()
+            .is_some_and(|items| items.iter().all(Value::is_string)),
+        // Shapes are checked per key, in `check_setting`.
+        SettingKind::Json => true,
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("expected {}", describe(kind)))
+    }
+}
+
+fn describe(kind: &SettingKind) -> String {
+    let range = |min: Option<String>, max: Option<String>| match (min, max) {
+        (Some(min), Some(max)) => format!(" from {min} to {max}"),
+        _ => String::new(),
+    };
+    match kind {
+        SettingKind::Boolean => "true or false".into(),
+        SettingKind::Integer { min, max } => {
+            format!(
+                "a whole number{}",
+                range(min.map(|n| n.to_string()), max.map(|n| n.to_string()))
+            )
+        }
+        SettingKind::Number { min, max } => {
+            format!(
+                "a number{}",
+                range(min.map(|n| n.to_string()), max.map(|n| n.to_string()))
+            )
+        }
+        SettingKind::String { .. } => "text".into(),
+        SettingKind::Enum { open: true, .. } => "text".into(),
+        SettingKind::Enum { options, .. } => {
+            let values: Vec<String> = options.iter().map(|o| format!("\"{}\"", o.value)).collect();
+            format!("one of {}", values.join(", "))
+        }
+        SettingKind::StringList => "a list of strings".into(),
+        SettingKind::Json => "JSON".into(),
+    }
+}
+
+/// Effective setting values: the file's valid entries over the defaults.
+pub struct Prefs {
+    values: Map<String, Value>,
+}
+
+/// What reading settings.json found.
+pub struct Loaded {
+    pub prefs: Prefs,
+    /// Keys explicitly set (and valid) in the file.
+    pub explicit: Vec<String>,
+    pub problems: Vec<String>,
+}
+
+pub fn load(text: &str, additions: &Additions) -> Loaded {
+    let specs = specs(additions);
+    let mut values: Map<String, Value> = specs
+        .iter()
+        .map(|s| (s.key.clone(), s.default.clone()))
+        .collect();
+    let mut explicit = Vec::new();
+    let mut problems = Vec::new();
+    let file = match parse_object(text) {
+        Ok(file) => file,
+        Err(error) => {
+            problems.push(error);
+            Map::new()
+        }
+    };
+    for (key, value) in file {
+        let owner = additions.inactive_keys.iter().find(|(k, _)| *k == key);
+        match (specs.iter().find(|s| s.key == key), owner) {
+            (None, Some((_, name))) => {
+                problems.push(format!("\"{key}\" belongs to {name}, which is disabled"))
+            }
+            (None, None) => problems.push(format!("Unknown setting \"{key}\" (ignored)")),
+            (Some(spec), _) => match check_setting(spec, &value) {
+                Ok(()) => {
+                    explicit.push(key.clone());
+                    values.insert(key, value);
+                }
+                Err(why) => problems.push(format!("\"{key}\": {why} (using the default)")),
+            },
+        }
+    }
+    Loaded {
+        prefs: Prefs { values },
+        explicit,
+        problems,
+    }
+}
+
+/// The file's top-level object. An empty file counts as `{}`.
+pub fn parse_object(text: &str) -> Result<Map<String, Value>, String> {
+    if text.trim().is_empty() {
+        return Ok(Map::new());
+    }
+    match serde_json::from_str::<Value>(text) {
+        Ok(Value::Object(map)) => Ok(map),
+        Ok(_) => Err("settings.json must contain a JSON object".into()),
+        Err(e) => Err(format!("settings.json isn't valid JSON: {e}")),
+    }
+}
+
+/// The file text after setting `key` to `value` (or removing it, for `None`).
+pub fn with_setting(
+    text: &str,
+    key: &str,
+    value: Option<Value>,
+    additions: &Additions,
+) -> Result<String, String> {
+    let specs = specs(additions);
+    let spec = specs
+        .iter()
+        .find(|s| s.key == key)
+        .ok_or_else(|| format!("Unknown setting \"{key}\""))?;
+    let mut file = parse_object(text)?;
+    match value {
+        Some(value) => {
+            check_setting(spec, &value).map_err(|why| format!("\"{key}\": {why}"))?;
+            file.insert(key.to_owned(), value);
+        }
+        None => {
+            file.shift_remove(key);
+        }
+    }
+    let mut text =
+        serde_json::to_string_pretty(&Value::Object(file)).expect("a JSON object serializes");
+    text.push('\n');
+    Ok(text)
+}
+
+impl Prefs {
+    pub fn values(&self) -> &Map<String, Value> {
+        &self.values
+    }
+
+    pub fn bool(&self, key: &str) -> bool {
+        self.values
+            .get(key)
+            .and_then(Value::as_bool)
+            .unwrap_or_default()
+    }
+
+    pub fn u64(&self, key: &str) -> u64 {
+        self.values
+            .get(key)
+            .and_then(Value::as_u64)
+            .unwrap_or_default()
+    }
+
+    pub fn str(&self, key: &str) -> &str {
+        self.values
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+    }
+
+    pub fn strings(&self, key: &str) -> Vec<String> {
+        self.values
+            .get(key)
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Deserialize a setting into a typed value (enums map onto protocol types).
+    pub fn get<T: serde::de::DeserializeOwned>(&self, key: &str) -> Option<T> {
+        serde_json::from_value(self.values.get(key)?.clone()).ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::PermissionMode;
+
+    #[test]
+    fn defaults_apply_and_bad_entries_are_reported() {
+        let loaded = load(
+            r#"{ "threads.checkpoints": false, "tools.commandTimeoutSeconds": 9999, "nope": 1 }"#,
+            &Additions::default(),
+        );
+        assert!(!loaded.prefs.bool(keys::CHECKPOINTS));
+        assert_eq!(
+            loaded.prefs.u64(keys::COMMAND_TIMEOUT),
+            120,
+            "out of range falls back to the default"
+        );
+        assert_eq!(
+            loaded.prefs.get::<PermissionMode>(keys::DEFAULT_MODE),
+            Some(PermissionMode::FullAuto)
+        );
+        assert_eq!(loaded.explicit, vec![keys::CHECKPOINTS]);
+        assert_eq!(loaded.problems.len(), 2);
+    }
+
+    #[test]
+    fn with_setting_validates_and_preserves_other_entries() {
+        let none = Additions::default();
+        let text = with_setting(
+            "{\n  \"editor.wordWrap\": true\n}",
+            keys::DEFAULT_MODE,
+            Some(json!("ask")),
+            &none,
+        )
+        .unwrap();
+        assert!(text.find("editor.wordWrap").unwrap() < text.find(keys::DEFAULT_MODE).unwrap());
+        assert!(with_setting(&text, keys::DEFAULT_MODE, Some(json!("sometimes")), &none).is_err());
+        let removed = with_setting(&text, keys::DEFAULT_MODE, None, &none).unwrap();
+        assert!(!removed.contains(keys::DEFAULT_MODE));
+        assert!(with_setting("{}", "unknown.key", Some(json!(1)), &none).is_err());
+    }
+
+    #[test]
+    fn invalid_json_is_a_problem_not_a_crash() {
+        let loaded = load("{ not json", &Additions::default());
+        assert_eq!(loaded.problems.len(), 1);
+        assert!(loaded.prefs.bool(keys::USE_WORKTREES));
+    }
+
+    fn web_kit() -> Additions {
+        Additions {
+            settings: vec![SettingSpec {
+                key: "webKit.notes".into(),
+                category: "Web kit".into(),
+                title: "Notes".into(),
+                description: String::new(),
+                kind: SettingKind::Boolean,
+                default: json!(true),
+                applies_to: AppliesTo::Engine,
+                extension_id: Some("acme.web-kit".into()),
+            }],
+            writing_styles: vec![option("acme.web-kit/terse", "Terse", "")],
+            color_themes: Vec::new(),
+            editor_themes: Vec::new(),
+            inactive_keys: vec![("other.key".into(), "Other".into())],
+        }
+    }
+
+    #[test]
+    fn extensions_add_settings_and_writing_styles() {
+        let additions = web_kit();
+        let loaded = load(
+            r#"{ "webKit.notes": false, "building.writingStyle": "acme.web-kit/terse", "other.key": 1 }"#,
+            &additions,
+        );
+        assert!(!loaded.prefs.bool("webKit.notes"));
+        assert_eq!(loaded.prefs.str(keys::WRITING_STYLE), "acme.web-kit/terse");
+        assert_eq!(
+            loaded.problems,
+            ["\"other.key\" belongs to Other, which is disabled"]
+        );
+        let core_only = load(
+            r#"{ "building.writingStyle": "acme.web-kit/terse" }"#,
+            &Additions::default(),
+        );
+        assert_eq!(
+            core_only.prefs.str(keys::WRITING_STYLE),
+            DEFAULT_WRITING_STYLE
+        );
+        assert!(is_core_key(keys::WRITING_STYLE) && !is_core_key("webKit.notes"));
+    }
+
+    #[test]
+    fn preview_associations_map_extensions_to_viewers() {
+        let none = Additions::default();
+        let good = json!({ "csv": "acme.csv/table" });
+        assert!(with_setting("{}", keys::PREVIEW_ASSOCIATIONS, Some(good), &none).is_ok());
+        let bad = json!({ "csv": 1 });
+        assert!(with_setting("{}", keys::PREVIEW_ASSOCIATIONS, Some(bad), &none).is_err());
+        assert!(with_setting("{}", keys::PREVIEW_ASSOCIATIONS, Some(json!([])), &none).is_err());
+    }
+
+    #[test]
+    fn marketplaces_must_be_a_list_of_sources() {
+        let none = Additions::default();
+        let good =
+            json!([{ "id": "acme", "name": "Acme", "url": "https://x.dev/v1", "enabled": false }]);
+        assert!(with_setting("{}", keys::MARKETPLACES, Some(good), &none).is_ok());
+        assert!(
+            with_setting("{}", keys::MARKETPLACES, Some(json!([{ "url": 1 }])), &none).is_err()
+        );
+        let defaults = load("", &none);
+        assert_eq!(
+            defaults
+                .prefs
+                .get::<Vec<MarketplaceSource>>(keys::MARKETPLACES)
+                .unwrap()[0]
+                .id,
+            "muon"
+        );
+    }
+}

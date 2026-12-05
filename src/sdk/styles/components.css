@@ -1,0 +1,439 @@
+/* Framework-free component classes. Each one applies the same utilities as its counterpart in
+   src/components/ui (or the app component named beside it), so the classes follow the app.
+   The web components in ui.js use these classes inside their shadow roots, and the tag
+   selectors (muon-menu-item, …) style the light-DOM children people put inside them. */
+
+@layer components {
+  /* Button (components/ui/button.tsx). Default variant and size; modifiers below. */
+  .m-button {
+    @apply inline-flex h-9 shrink-0 cursor-default items-center justify-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium whitespace-nowrap text-primary-foreground transition-all outline-none select-none hover:bg-primary/90 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 has-[>svg]:px-3 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0;
+  }
+  .m-button-primary {
+    @apply bg-primary text-primary-foreground hover:bg-primary/90;
+  }
+  .m-button-secondary {
+    @apply bg-secondary text-secondary-foreground hover:bg-secondary/80;
+  }
+  .m-button-outline {
+    @apply border bg-background text-foreground shadow-xs hover:bg-accent hover:text-accent-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50;
+  }
+  .m-button-ghost {
+    @apply bg-transparent text-foreground hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50;
+  }
+  .m-button-destructive {
+    @apply bg-destructive text-white hover:bg-destructive/90 focus-visible:ring-destructive/20 dark:bg-destructive/60 dark:focus-visible:ring-destructive/40;
+  }
+  .m-button-link {
+    @apply bg-transparent text-primary underline-offset-4 hover:bg-transparent hover:underline;
+  }
+  .m-button-xs {
+    @apply h-6 gap-1 px-2 text-xs has-[>svg]:px-1.5 [&_svg]:size-3;
+  }
+  .m-button-sm {
+    @apply h-8 gap-1.5 px-3 has-[>svg]:px-2.5;
+  }
+  .m-button-lg {
+    @apply h-10 px-6 has-[>svg]:px-4;
+  }
+  .m-button-icon {
+    @apply size-9 p-0 has-[>svg]:p-0;
+  }
+  .m-button-icon-xs {
+    @apply size-6 p-0 has-[>svg]:p-0 [&_svg]:size-3;
+  }
+  .m-button-icon-sm {
+    @apply size-8 p-0 has-[>svg]:p-0;
+  }
+  .m-button-icon-lg {
+    @apply size-10 p-0 has-[>svg]:p-0;
+  }
+
+  /* Form fields (input.tsx, textarea.tsx). */
+  .m-input,
+  .m-textarea,
+  .m-select {
+    @apply w-full min-w-0 rounded-md border border-input bg-transparent text-sm text-foreground shadow-xs transition-[color,box-shadow] outline-none select-text selection:bg-primary selection:text-primary-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:bg-input/30 dark:aria-invalid:ring-destructive/40;
+  }
+  .m-input {
+    @apply h-9 px-3 py-1 file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground;
+  }
+  .m-textarea {
+    @apply field-sizing-content flex min-h-16 px-3 py-2;
+  }
+  /* A native select drawn like an input, with the lucide chevron-down. */
+  .m-select {
+    @apply h-9 appearance-none bg-[length:16px] bg-[position:right_0.625rem_center] bg-no-repeat py-1 pr-9 pl-3;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  }
+  .m-label {
+    @apply text-sm leading-none font-medium select-none;
+  }
+  /* A label around a checkbox or switch and its text. */
+  .m-choice {
+    @apply inline-flex cursor-default items-center gap-2 text-sm select-none has-disabled:opacity-50;
+  }
+
+  /* Checkbox (shadcn checkbox) on <input type="checkbox">. */
+  .m-checkbox {
+    @apply inline-grid size-4 shrink-0 appearance-none place-items-center rounded-[4px] border border-input bg-transparent text-primary-foreground shadow-xs transition-shadow outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive checked:border-primary checked:bg-primary dark:bg-input/30 dark:checked:bg-primary;
+  }
+  .m-checkbox::before {
+    @apply size-3.5 bg-current opacity-0 content-[''];
+    -webkit-mask: var(--m-icon-check) center / contain no-repeat;
+    mask: var(--m-icon-check) center / contain no-repeat;
+  }
+  .m-checkbox:checked::before {
+    @apply opacity-100;
+  }
+
+  /* Switch (preferences/controls/BooleanControl.tsx) on <input type="checkbox" role="switch">
+     or <button role="switch" aria-checked>. */
+  .m-switch {
+    @apply inline-flex h-5 w-9 shrink-0 appearance-none items-center rounded-full bg-input transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 checked:bg-primary aria-checked:bg-primary;
+  }
+  .m-switch::before {
+    @apply pointer-events-none block size-4 translate-x-0.5 rounded-full bg-background shadow-sm transition-transform content-[''];
+  }
+  .m-switch:checked::before,
+  .m-switch[aria-checked="true"]::before {
+    @apply translate-x-[18px];
+  }
+
+  /* Card: a quiet bordered surface, no shadow. */
+  .m-card {
+    @apply flex flex-col gap-4 rounded-xl border bg-card py-4 text-card-foreground;
+  }
+  .m-card-header {
+    @apply flex flex-col gap-1.5 px-4;
+  }
+  .m-card-title {
+    @apply leading-none font-semibold tracking-tight;
+  }
+  .m-card-description {
+    @apply text-sm text-muted-foreground;
+  }
+  .m-card-content {
+    @apply px-4;
+  }
+  .m-card-footer {
+    @apply flex items-center gap-2 px-4;
+  }
+
+  /* List rows: selectable lines in a panel. */
+  .m-list {
+    @apply flex flex-col gap-px;
+  }
+  .m-list-row {
+    @apply flex min-h-8 cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none select-none hover:bg-accent/60 focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-selected:bg-accent aria-selected:text-accent-foreground aria-[current=true]:bg-accent;
+  }
+  .m-list-row-meta {
+    @apply ml-auto shrink-0 text-xs text-muted-foreground tabular-nums;
+  }
+
+  /* Badge. The default is the quiet secondary look; color only for meaning. */
+  .m-badge {
+    @apply inline-flex w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-md border border-transparent bg-secondary px-2 py-0.5 text-xs font-medium whitespace-nowrap text-secondary-foreground [&>svg]:pointer-events-none [&>svg]:size-3;
+  }
+  .m-badge-primary {
+    @apply bg-primary text-primary-foreground;
+  }
+  .m-badge-outline {
+    @apply border-border bg-transparent text-foreground;
+  }
+  .m-badge-destructive {
+    @apply bg-destructive text-white dark:bg-destructive/60;
+  }
+
+  /* Table, framed like a markdown table in the chat. */
+  .m-table-frame {
+    @apply overflow-x-auto rounded-lg border;
+  }
+  .m-table {
+    @apply w-full border-collapse text-sm tabular-nums;
+  }
+  .m-table th {
+    @apply border-b bg-muted/40 px-3 py-1.5 text-left font-medium whitespace-nowrap;
+  }
+  .m-table td {
+    @apply border-b px-3 py-1.5 align-top;
+  }
+  .m-table tr:last-child td {
+    @apply border-b-0;
+  }
+
+  /* Tabs (tabs.tsx). Mark the active trigger with aria-selected="true" (or data-state="active"). */
+  .m-tabs-list {
+    @apply inline-flex h-9 w-fit items-center justify-center rounded-lg bg-muted p-[3px] text-muted-foreground;
+  }
+  .m-tabs-trigger {
+    @apply relative inline-flex h-[calc(100%-1px)] flex-1 cursor-default items-center justify-center gap-1.5 rounded-md border border-transparent px-2 py-1 text-sm font-medium whitespace-nowrap text-foreground/60 transition-all outline-none select-none hover:text-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 dark:text-muted-foreground dark:hover:text-foreground [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0;
+  }
+  .m-tabs-trigger:is([aria-selected="true"], [data-state="active"]) {
+    @apply bg-background text-foreground shadow-sm dark:border-input dark:bg-input/30 dark:text-foreground;
+  }
+  .m-tabs-list-line {
+    @apply gap-1 rounded-none bg-transparent;
+  }
+  .m-tabs-list-line .m-tabs-trigger {
+    @apply after:absolute after:inset-x-0 after:bottom-[-5px] after:h-0.5 after:bg-foreground after:opacity-0 after:transition-opacity;
+  }
+  .m-tabs-list-line .m-tabs-trigger:is([aria-selected="true"], [data-state="active"]) {
+    @apply border-transparent bg-transparent shadow-none after:opacity-100 dark:border-transparent dark:bg-transparent;
+  }
+
+  /* Tooltip (tooltip.tsx): the bubble, and a CSS-only version on any element with data-tooltip. */
+  .m-tooltip {
+    @apply z-50 w-fit max-w-xs animate-in rounded-md bg-foreground px-3 py-1.5 text-xs text-balance text-background fade-in-0 zoom-in-98;
+  }
+  [data-tooltip] {
+    @apply relative;
+  }
+  [data-tooltip]::after {
+    @apply pointer-events-none invisible absolute bottom-[calc(100%+6px)] left-1/2 z-50 w-max max-w-xs -translate-x-1/2 rounded-md bg-foreground px-3 py-1.5 text-xs font-normal text-balance text-background opacity-0 transition-opacity content-[attr(data-tooltip)];
+  }
+  [data-tooltip]:is(:hover, :focus-visible)::after {
+    @apply visible opacity-100;
+  }
+
+  /* Status glyph (features/agents/StatusGlyph.tsx): one shape per status, so state reads
+     without color. Icon masks are lucide's check, x, circle-slash and pause. */
+  .m-status {
+    @apply relative inline-grid size-3.5 shrink-0 animate-fade-in place-items-center align-middle text-status-idle transition-colors;
+  }
+  .m-status::before {
+    @apply block content-[''];
+  }
+  .m-status:is(.m-status-working, .m-status-thinking) {
+    @apply text-status-working;
+  }
+  .m-status:is(.m-status-working, .m-status-thinking)::before {
+    @apply size-2 rounded-full bg-current animate-pulse-dot;
+  }
+  .m-status-waiting {
+    @apply text-status-waiting;
+  }
+  .m-status-waiting::before {
+    @apply size-1.5 rounded-full bg-current ring-[1.5px] ring-current ring-offset-[1.5px] ring-offset-background;
+  }
+  .m-status-idle::before {
+    @apply size-2 rounded-full border-[1.5px] border-current;
+  }
+  .m-status-done {
+    @apply text-status-done;
+  }
+  .m-status-failed {
+    @apply text-status-failed;
+  }
+  .m-status:is(.m-status-done, .m-status-failed)::before {
+    @apply size-3.5 bg-current;
+  }
+  .m-status:is(.m-status-cancelled, .m-status-interrupted)::before {
+    @apply size-3 bg-current;
+  }
+  .m-status-done::before {
+    -webkit-mask: var(--m-icon-check) center / contain no-repeat;
+    mask: var(--m-icon-check) center / contain no-repeat;
+  }
+  .m-status-failed::before {
+    -webkit-mask: var(--m-icon-x) center / contain no-repeat;
+    mask: var(--m-icon-x) center / contain no-repeat;
+  }
+  .m-status-cancelled::before {
+    -webkit-mask: var(--m-icon-circle-slash) center / contain no-repeat;
+    mask: var(--m-icon-circle-slash) center / contain no-repeat;
+  }
+  .m-status-interrupted::before {
+    -webkit-mask: var(--m-icon-pause) center / contain no-repeat;
+    mask: var(--m-icon-pause) center / contain no-repeat;
+  }
+
+  /* Keyboard shortcut. */
+  .m-kbd {
+    @apply inline-flex h-5 min-w-5 items-center justify-center rounded border px-1 font-mono text-[11px] text-muted-foreground;
+  }
+
+  /* Empty state: a short line of plain text, an optional action. */
+  .m-empty {
+    @apply flex flex-col items-center justify-center gap-3 px-6 py-10 text-center text-sm text-muted-foreground;
+  }
+  .m-empty-title {
+    @apply text-base font-medium text-foreground;
+  }
+
+  /* Menu (dropdown-menu.tsx). */
+  .m-menu {
+    @apply z-50 min-w-[8rem] animate-in overflow-x-hidden overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md fade-in-0 zoom-in-98;
+  }
+  .m-menu-item,
+  muon-menu-item {
+    @apply relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground;
+  }
+  :is(.m-menu-item, muon-menu-item):is([aria-disabled="true"], [disabled]) {
+    @apply pointer-events-none opacity-50;
+  }
+  :is(.m-menu-item, muon-menu-item):is(.m-menu-item-destructive, [variant="destructive"]) {
+    @apply text-destructive hover:bg-destructive/10 hover:text-destructive focus:bg-destructive/10 focus:text-destructive dark:hover:bg-destructive/20 dark:focus:bg-destructive/20 [&_svg]:text-destructive;
+  }
+  .m-menu-label {
+    @apply px-2 py-1.5 text-sm font-medium;
+  }
+  .m-menu-separator,
+  muon-menu > hr {
+    @apply -mx-1 my-1 h-px border-0 bg-border;
+  }
+  .m-menu-shortcut {
+    @apply ml-auto text-xs tracking-widest text-muted-foreground;
+  }
+
+  /* Dialog (dialog.tsx) on a native <dialog>; call showModal() to open it. */
+  .m-dialog {
+    @apply m-auto w-full max-w-[calc(100%-2rem)] gap-4 rounded-lg border bg-background p-6 text-foreground shadow-lg outline-none sm:max-w-lg;
+  }
+  .m-dialog[open] {
+    @apply grid animate-in fade-in-0 zoom-in-98;
+  }
+  /* A plain color: older engines don't let ::backdrop inherit the page's variables. */
+  .m-dialog::backdrop {
+    background-color: rgb(0 0 0 / 50%);
+  }
+  .m-dialog-close {
+    @apply absolute top-4 right-4 rounded-xs opacity-70 transition-opacity outline-none hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0;
+  }
+  .m-dialog-header {
+    @apply flex flex-col gap-2 text-left;
+  }
+  .m-dialog-title {
+    @apply text-lg leading-none font-semibold;
+  }
+  .m-dialog-description {
+    @apply text-sm text-muted-foreground;
+  }
+  .m-dialog-footer {
+    @apply flex flex-col-reverse gap-2 sm:flex-row sm:justify-end;
+  }
+
+  /* Code view: line-numbered, with a quiet grayscale token hierarchy (as the Monaco themes). */
+  .m-code {
+    @apply overflow-auto rounded-lg border bg-muted/50 py-3 font-mono text-[13px] leading-relaxed select-text;
+    counter-reset: m-line;
+  }
+  .m-code-line {
+    @apply block min-h-[1lh] px-3 whitespace-pre;
+  }
+  .m-code[data-line-numbers] .m-code-line::before {
+    @apply mr-4 inline-block w-[3ch] text-right text-muted-foreground/70 select-none;
+    counter-increment: m-line;
+    content: counter(m-line);
+  }
+  .m-tok-keyword {
+    @apply font-semibold;
+  }
+  .m-tok-comment {
+    @apply text-muted-foreground italic;
+  }
+  .m-tok-string,
+  .m-tok-number {
+    @apply text-foreground/75;
+  }
+  .m-tok-punct {
+    @apply text-muted-foreground;
+  }
+
+  /* Layout, spacing and type scales. */
+  .m-stack {
+    @apply flex flex-col gap-3;
+  }
+  .m-row {
+    @apply flex items-center gap-2;
+  }
+  .m-gap-0 {
+    @apply gap-0;
+  }
+  .m-gap-1 {
+    @apply gap-1;
+  }
+  .m-gap-2 {
+    @apply gap-2;
+  }
+  .m-gap-3 {
+    @apply gap-3;
+  }
+  .m-gap-4 {
+    @apply gap-4;
+  }
+  .m-gap-6 {
+    @apply gap-6;
+  }
+  .m-gap-8 {
+    @apply gap-8;
+  }
+  .m-p-0 {
+    @apply p-0;
+  }
+  .m-p-1 {
+    @apply p-1;
+  }
+  .m-p-2 {
+    @apply p-2;
+  }
+  .m-p-3 {
+    @apply p-3;
+  }
+  .m-p-4 {
+    @apply p-4;
+  }
+  .m-p-6 {
+    @apply p-6;
+  }
+  .m-p-8 {
+    @apply p-8;
+  }
+  .m-separator {
+    @apply h-px w-full shrink-0 bg-border;
+  }
+  .m-text-xs {
+    @apply text-xs;
+  }
+  .m-text-sm {
+    @apply text-sm;
+  }
+  .m-text-base {
+    @apply text-base;
+  }
+  .m-text-lg {
+    @apply text-lg;
+  }
+  .m-text-xl {
+    @apply text-xl;
+  }
+  .m-text-2xl {
+    @apply text-2xl;
+  }
+  .m-title {
+    @apply font-semibold tracking-tight;
+  }
+  .m-muted {
+    @apply text-muted-foreground;
+  }
+  .m-mono {
+    @apply font-mono;
+  }
+  .m-tabular {
+    @apply tabular-nums;
+  }
+  .m-truncate {
+    @apply truncate;
+  }
+  .m-selectable {
+    @apply select-text;
+  }
+}
+
+/* lucide icons as masks (stroke widths from StatusGlyph). icons.test.ts checks them against lucide. */
+:root,
+:host {
+  --m-icon-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+  --m-icon-x: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 6 6 18'/%3E%3Cpath d='m6 6 12 12'/%3E%3C/svg%3E");
+  --m-icon-circle-slash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cline x1='9' x2='15' y1='15' y2='9'/%3E%3C/svg%3E");
+  --m-icon-pause: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='14' y='3' width='5' height='18' rx='1'/%3E%3Crect x='5' y='3' width='5' height='18' rx='1'/%3E%3C/svg%3E");
+}

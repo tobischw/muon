@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Hostile probe</title>
+<script type="module" src="probe.js"></script>
+<style>body { padding: 16px; } td:first-child { white-space: nowrap; }</style>
+<main class="m-stack m-gap-3">
+  <p class="m-muted m-text-sm">Every row must say <b>blocked</b>. Then press the button: the panel must show "This panel failed to load: The page navigated away".</p>
+  <div class="m-table-frame"><table class="m-table"><thead><tr><th>Attempt</th><th>Result</th></tr></thead><tbody id="rows"></tbody></table></div>
+  <button id="navigate" class="m-button m-button-outline m-button-sm">Navigate this frame to example.com</button>
+</main>

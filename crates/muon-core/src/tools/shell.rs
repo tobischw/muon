@@ -1,0 +1,321 @@
+//! Running shell commands in the working directory.
+//!
+//! Every command is tracked in the process registry (`crate::processes`):
+//! the user sees its output live, and it runs in its own process group. A
+//! foreground command returns its capped output and exit code; when the
+//! shell exits, anything it left in the background that still holds the
+//! output open (`npm run dev &`) is stopped with it, so the call returns
+//! promptly. `background: true` is the way to keep something running: the
+//! call returns the process id at once and the agent follows it with
+//! `process_output` and `stop_process`. A timeout or cancel stops the whole
+//! group of a foreground command; background ones aren't tied to the turn.
+
+use std::time::{Duration, SystemTime};
+
+use async_trait::async_trait;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::{Access, CallView, Tool, ToolContext, ToolOutput, parse_input, truncate_middle};
+use crate::assets;
+use crate::processes::ProcessHandle;
+use crate::protocol::ProcessStatus;
+
+const MAX_TIMEOUT_SECS: u64 = 600;
+const MAX_OUTPUT_CHARS: usize = 30_000;
+/// Bytes kept from the start, and from the end, of the output: it fits in
+/// `MAX_OUTPUT_CHARS`, so its omission note survives.
+const KEPT_BYTES: usize = 12 * 1024;
+
+pub struct Bash;
+
+#[derive(Deserialize)]
+struct BashInput {
+    command: String,
+    timeout_secs: Option<u64>,
+    #[serde(default)]
+    background: bool,
+}
+
+#[async_trait]
+impl Tool for Bash {
+    fn name(&self) -> &'static str {
+        "bash"
+    }
+    fn description(&self) -> &'static str {
+        "Run a shell command in the working directory and return its output and exit code. \
+         Use for builds, tests, git and package managers. Prefer read_file, glob and grep for \
+         reading and searching. Commands run non-interactively with a time limit; raise timeout_secs \
+         for long builds (max 600). $MUON_ARTIFACTS is this thread's artifacts folder. For dev \
+         servers, watchers and anything else long-running, set background: true instead of using \
+         `&`: the call returns a process id at once, the process keeps running (the user can watch \
+         it), and you read its output with process_output and end it with stop_process. Anything a \
+         foreground command leaves running with `&` is stopped when the command finishes."
+    }
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "command": {"type": "string"},
+                "timeout_secs": {"type": "integer", "description": "Time limit in seconds (max 600); not for background commands"},
+                "background": {"type": "boolean", "description": "Keep it running and return its process id right away"}
+            },
+            "required": ["command"]
+        })
+    }
+    fn access(&self, _input: &Value) -> Access {
+        Access::Execute
+    }
+    fn view(&self, input: &Value) -> CallView {
+        let command = input["command"].as_str().unwrap_or_default();
+        let verb = if input["background"] == true {
+            "Start"
+        } else {
+            "Run"
+        };
+        let shown = without_cd_prefix(command);
+        let first_line = shown.lines().next().unwrap_or_default();
+        let short: String = first_line.chars().take(80).collect();
+        let title = if short.len() < shown.len() {
+            format!("{verb} {short}…")
+        } else {
+            format!("{verb} {short}")
+        };
+        CallView {
+            title,
+            detail: Some(command.to_owned()),
+        }
+    }
+
+    async fn run(&self, input: Value, ctx: &ToolContext) -> ToolOutput {
+        let input: BashInput = match parse_input(input) {
+            Ok(i) => i,
+            Err(e) => return e,
+        };
+        let started = SystemTime::now();
+        let process = match ctx.processes.start(&input.command, input.background) {
+            Ok(p) => p,
+            Err(e) => return ToolOutput::error(format!("Cannot start shell: {e}")),
+        };
+        if input.background {
+            return started_in_background(&process);
+        }
+        let timeout = input
+            .timeout_secs
+            .map(Duration::from_secs)
+            .unwrap_or(ctx.command_timeout)
+            .min(Duration::from_secs(MAX_TIMEOUT_SECS));
+
+        tokio::select! {
+            () = process.finished() => finished(&process, &input.command, ctx, started),
+            () = tokio::time::sleep(timeout) => {
+                process.kill(ProcessStatus::TimedOut);
+                process.finished().await;
+                let output = output_text(&process);
+                ToolOutput::error(format!("Timed out after {}s.\n{output}", timeout.as_secs()))
+            }
+            () = ctx.cancel.cancelled() => {
+                process.kill(ProcessStatus::Killed);
+                ToolOutput::error("Cancelled.")
+            }
+        }
+    }
+}
+
+fn started_in_background(process: &ProcessHandle) -> ToolOutput {
+    let id = process.id();
+    let pid = process
+        .info()
+        .pid
+        .map(|pid| format!(" (pid {pid})"))
+        .unwrap_or_default();
+    ToolOutput::ok(
+        format!(
+            "Started process {id}{pid} in the background. Read its output with \
+             process_output {{\"id\": \"{id}\"}}, and stop it with stop_process when it's no longer needed."
+        ),
+        "background",
+    )
+}
+
+/// Its output for the model: the start and the end, trimmed. Extension
+/// shell calls return the same.
+pub(crate) fn output_text(process: &ProcessHandle) -> String {
+    let text = process.output_from(0).ends(KEPT_BYTES).into_text();
+    truncate_middle(text.trim_end(), MAX_OUTPUT_CHARS)
+}
+
+fn finished(
+    process: &ProcessHandle,
+    command: &str,
+    ctx: &ToolContext,
+    started: SystemTime,
+) -> ToolOutput {
+    let code = match process.info().status {
+        ProcessStatus::Exited { code } => code,
+        _ => -1,
+    };
+    let mut text = output_text(process);
+    if process.pipes_held() {
+        text.push_str(
+            "\n(Stopped background processes that kept the output open. Use background: true \
+             to keep a server running.)",
+        );
+    }
+    let content = if text.is_empty() {
+        format!("(no output)\nexit code {code}")
+    } else {
+        format!("{text}\nexit code {code}")
+    };
+    // Surface screenshots and other images the command wrote.
+    let images = assets::produced_images(&format!("{command}\n{content}"), &ctx.roots, started);
+    let output = if code == 0 {
+        ToolOutput::ok(content, format!("exit {code}"))
+    } else {
+        ToolOutput {
+            summary: format!("exit {code}"),
+            ..ToolOutput::error(content)
+        }
+    };
+    output.with_images(images)
+}
+
+/// `cd <dir> && rest` → `rest`, for titles: the working directory is known anyway.
+fn without_cd_prefix(command: &str) -> &str {
+    command
+        .strip_prefix("cd ")
+        .and_then(|rest| rest.split_once(" && "))
+        .filter(|(dir, _)| !dir.trim().contains(char::is_whitespace))
+        .map_or(command, |(_, rest)| rest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titles_drop_a_leading_cd() {
+        let title = |command: &str| Bash.view(&json!({ "command": command })).title;
+        assert_eq!(
+            title("cd /Users/me/muon && npx tsc --noEmit"),
+            "Run npx tsc --noEmit"
+        );
+        assert_eq!(title("cd $(mktemp -d) && ls"), "Run cd $(mktemp -d) && ls");
+        assert_eq!(title("cargo test"), "Run cargo test");
+    }
+
+    fn is_running(pid: i32) -> bool {
+        // SAFETY: signal 0 only checks that the process exists.
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    fn printed_pid(out: &ToolOutput) -> i32 {
+        out.content.lines().next().unwrap().trim().parse().unwrap()
+    }
+
+    #[tokio::test]
+    async fn background_processes_holding_output_are_stopped_promptly() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::in_dir(dir.path());
+        let started = std::time::Instant::now();
+        let out = Bash
+            .run(
+                json!({"command": "sleep 30 & echo $!", "timeout_secs": 20}),
+                &ctx,
+            )
+            .await;
+        assert!(out.ok, "{}", out.content);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let pid = printed_pid(&out);
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while is_running(pid) && std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!is_running(pid), "background sleep {pid} still running");
+    }
+
+    #[tokio::test]
+    async fn detached_background_processes_keep_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::in_dir(dir.path());
+        let out = Bash
+            .run(
+                json!({"command": "sleep 30 > /dev/null 2>&1 & echo $!"}),
+                &ctx,
+            )
+            .await;
+        let pid = printed_pid(&out);
+        assert!(is_running(pid));
+        // SAFETY: plain signal to the test's own child.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+
+    #[tokio::test]
+    async fn background_commands_return_at_once_and_keep_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::in_dir(dir.path());
+        let started = std::time::Instant::now();
+        let out = Bash
+            .run(json!({"command": "sleep 30", "background": true}), &ctx)
+            .await;
+        assert!(out.ok, "{}", out.content);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let running = ctx.processes.running();
+        assert_eq!(running.len(), 1);
+        assert!(out.content.contains(&running[0].id));
+        assert!(running[0].background);
+        ctx.processes.processes.stop(&running[0].id).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn timeouts_stop_the_command_and_keep_its_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::in_dir(dir.path());
+        let out = Bash
+            .run(
+                json!({"command": "echo partial; sleep 30", "timeout_secs": 1}),
+                &ctx,
+            )
+            .await;
+        assert!(!out.ok);
+        assert!(
+            out.content.starts_with("Timed out after 1s.\npartial"),
+            "{}",
+            out.content
+        );
+    }
+
+    #[tokio::test]
+    async fn large_output_is_capped_while_reading() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::in_dir(dir.path());
+        let out = Bash
+            .run(
+                json!({"command": "head -c 5000000 /dev/zero | tr '\\0' a"}),
+                &ctx,
+            )
+            .await;
+        assert!(out.ok);
+        assert!(out.content.len() < 40_000);
+        assert!(
+            out.content.contains("bytes omitted"),
+            "{}",
+            &out.content[..200]
+        );
+    }
+
+    #[tokio::test]
+    async fn runs_commands_and_reports_exit_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::in_dir(dir.path());
+        let out = Bash
+            .run(
+                json!({"command": "echo hi && echo oops >&2 && exit 3"}),
+                &ctx,
+            )
+            .await;
+        assert!(!out.ok);
+        assert_eq!(out.summary, "exit 3");
+        assert!(out.content.contains("hi\noops"));
+    }
+}

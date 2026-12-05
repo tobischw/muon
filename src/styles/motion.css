@@ -1,0 +1,153 @@
+/* Muon's motion vocabulary, shared by the app (index.css) and the extension SDK. */
+
+@keyframes pulse-dot {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+@utility animate-pulse-dot {
+  animation: pulse-dot 1.4s ease-in-out infinite;
+}
+
+/* Quiet monochrome light sweep across live activity labels while an agent runs. */
+@keyframes shimmer-text {
+  0% {
+    background-position: 100% 0;
+  }
+  70%,
+  100% {
+    background-position: 0% 0;
+  }
+}
+
+@utility shimmer-text {
+  color: var(--muted-foreground);
+  background-image: linear-gradient(
+    100deg,
+    var(--muted-foreground) 0%,
+    var(--muted-foreground) 38%,
+    var(--foreground) 50%,
+    var(--muted-foreground) 62%,
+    var(--muted-foreground) 100%
+  );
+  background-size: 250% 100%;
+  background-repeat: no-repeat;
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: shimmer-text 2.4s ease-in-out infinite;
+  @media (prefers-reduced-motion: reduce) {
+    background-image: none;
+    -webkit-text-fill-color: currentColor;
+  }
+}
+
+/* Thin gliding hairline under running tabs. Slow and faint, so several running tabs stay calm. */
+@keyframes activity-glide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(400%);
+  }
+}
+
+@utility activity-bar {
+  overflow: hidden;
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 25%;
+    opacity: 0.55;
+    background: linear-gradient(90deg, transparent 0%, var(--status-working) 50%, transparent 100%);
+    animation: activity-glide 3.2s ease-in-out infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    &::after {
+      animation: none;
+      width: 100%;
+      background: var(--status-working);
+      opacity: 0.35;
+    }
+  }
+}
+
+/* Entrances (`animate-fade-in`, `animate-fade-up`). Elements inside dock panels that must
+   animate only once use the script versions in lib/motion.ts: dockview re-attaches a panel's
+   DOM when its tab is shown again, which restarts CSS animations. */
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-rise));
+  }
+}
+
+/* Enter animations for menus, popovers, tooltips and dialogs, in the shadcn (tw-animate-css)
+   vocabulary: `animate-in fade-in-0 zoom-in-98 slide-in-from-top-1`. Closing is instant, so
+   focus returns and the next click lands without waiting for an exit. */
+@property --tw-enter-opacity {
+  syntax: "*";
+  inherits: false;
+  initial-value: 1;
+}
+@property --tw-enter-scale {
+  syntax: "*";
+  inherits: false;
+  initial-value: 1;
+}
+@property --tw-enter-translate-x {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0;
+}
+@property --tw-enter-translate-y {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0;
+}
+@keyframes enter {
+  from {
+    opacity: var(--tw-enter-opacity);
+    transform: translate3d(var(--tw-enter-translate-x), var(--tw-enter-translate-y), 0) scale(var(--tw-enter-scale));
+  }
+}
+@utility animate-in {
+  animation: enter var(--tw-duration, var(--motion-base)) var(--tw-ease, var(--motion-ease));
+}
+@utility fade-in-* {
+  --tw-enter-opacity: calc(--value(number) / 100);
+}
+@utility zoom-in-* {
+  --tw-enter-scale: calc(--value(number) / 100);
+}
+@utility slide-in-from-top-* {
+  --tw-enter-translate-y: calc(--value(number) * var(--spacing) * -1);
+}
+@utility slide-in-from-bottom-* {
+  --tw-enter-translate-y: calc(--value(number) * var(--spacing));
+}
+@utility slide-in-from-left-* {
+  --tw-enter-translate-x: calc(--value(number) * var(--spacing) * -1);
+}
+@utility slide-in-from-right-* {
+  --tw-enter-translate-x: calc(--value(number) * var(--spacing));
+}
+
+/* Reduced motion: nothing moves or fades. Infinite animations stop on their resting frame. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

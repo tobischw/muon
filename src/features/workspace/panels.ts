@@ -1,0 +1,150 @@
+// The kinds of dockable panels, their parameters, identity and titles.
+import { artifactLabel } from "@/features/artifacts/kind";
+import { diffSourceKey, diffSourceLabel, type DiffSource } from "@/features/diffs/source";
+import type { AgentId, JsonValue, ProcessId, ProjectId } from "@/lib/protocol";
+
+/** Where to put the cursor when a file opens: a line, optionally a column range to highlight. */
+export interface FileTarget {
+  line: number;
+  startColumn?: number;
+  endColumn?: number;
+}
+
+/**
+ * What a panel shows. Panels whose thread id is optional follow the workspace's
+ * active thread; with an id they stay on that thread. Likewise for project ids
+ * and the tab's project.
+ */
+export type PanelSpec =
+  | { kind: "threads" }
+  | { kind: "fileTree"; threadId?: AgentId }
+  /** With `newProject`, its composer starts a new project instead of a thread here. */
+  | { kind: "newThread"; newProject?: boolean }
+  | { kind: "agent"; agentId: AgentId }
+  | { kind: "project"; projectId?: ProjectId }
+  /** With `turn`, only what that turn changed (between checkpoints). */
+  | { kind: "changes"; rootId?: AgentId; turn?: number }
+  /** `view: "changes"` shows the file's diff instead, for a file a conversation is about. */
+  | { kind: "file"; agentId: AgentId; path: string; target?: FileTarget; view?: "changes" }
+  | { kind: "diff"; agentId: AgentId; path: string; source?: DiffSource }
+  | { kind: "search"; threadId?: AgentId }
+  | { kind: "artifact"; agentId: AgentId; path: string }
+  | { kind: "artifacts"; rootId?: AgentId }
+  /** Without a thread (none active either), the processes of the tab's project. */
+  | { kind: "processes"; threadId?: AgentId }
+  /** One process's output, as a terminal. */
+  | { kind: "process"; processId: ProcessId }
+  /**
+   * A panel an extension contributes, in a sandboxed frame. Its scope decides whether it follows
+   * the active thread or the tab's project; `title` is the contributed title, for the tab.
+   */
+  | { kind: "extension"; extensionId: string; panelId: string; threadId?: AgentId; projectId?: ProjectId; params?: JsonValue; title?: string };
+
+export type PanelKind = PanelSpec["kind"];
+export type SpecOf<K extends PanelKind> = Extract<PanelSpec, { kind: K }>;
+
+/** How a panel's tab behaves, stored beside its spec in dockview's panel params. */
+export interface TabFlags {
+  /**
+   * Preview tabs (italic) are reused by the next open of their kind until kept by a
+   * double-click or use. Always written, which is how migrated layouts are told apart.
+   */
+  preview: boolean;
+  /** Pinned tabs sit at the start of their group, with no close button. */
+  pinned?: boolean;
+}
+
+export type PanelParams = PanelSpec & TabFlags;
+
+export const PANEL_KINDS: readonly PanelKind[] = [
+  "threads",
+  "fileTree",
+  "newThread",
+  "agent",
+  "project",
+  "changes",
+  "file",
+  "diff",
+  "search",
+  "artifact",
+  "artifacts",
+  "processes",
+  "process",
+  "extension",
+];
+
+/** Kinds that need nothing to show: closed, they can be shown again from ⌘K, a group's + menu or the empty dock. */
+export const STANDALONE_KINDS = ["threads", "fileTree", "changes", "artifacts", "processes", "search", "project"] as const satisfies readonly PanelKind[];
+export type StandaloneKind = (typeof STANDALONE_KINDS)[number];
+
+/** Kinds that open as a reusable preview until kept. */
+export const PREVIEW_KINDS: ReadonlySet<PanelKind> = new Set(["agent", "file", "diff", "process"]);
+
+/** Two specs with the same key show the same thing; opening one focuses the other. */
+export function panelKey(spec: PanelSpec): string {
+  switch (spec.kind) {
+    case "agent":
+      return `agent:${spec.agentId}`;
+    case "file":
+    case "artifact":
+      return `${spec.kind}:${spec.agentId}:${spec.path}`;
+    case "diff":
+      return `diff:${spec.agentId}:${spec.path}${diffSourceKey(spec.source)}`;
+    case "fileTree":
+    case "search":
+    case "processes":
+      return `${spec.kind}:${spec.threadId ?? "active"}`;
+    case "process":
+      return `process:${spec.processId}`;
+    case "extension":
+      return `extension:${spec.extensionId}/${spec.panelId}:${spec.threadId ?? spec.projectId ?? "active"}`;
+    case "changes":
+      return `changes:${spec.rootId ?? "active"}${spec.turn ? `:turn${spec.turn}` : ""}`;
+    case "artifacts":
+      return `${spec.kind}:${spec.rootId ?? "active"}`;
+    case "project":
+      return `project:${spec.projectId ?? "active"}`;
+    default:
+      return spec.kind;
+  }
+}
+
+const STATIC_TITLES: Partial<Record<PanelKind, string>> = {
+  threads: "Threads",
+  fileTree: "Files",
+  newThread: "New thread",
+  project: "Project",
+  changes: "Changes",
+  search: "Search",
+  artifacts: "Artifacts",
+  processes: "Processes",
+  process: "Process",
+};
+
+/** A title for places that can't render live state (agent tabs render their own). */
+export function panelTitle(spec: PanelSpec, agentTitle?: string): string {
+  switch (spec.kind) {
+    case "agent":
+      return agentTitle ?? "Agent";
+    case "file":
+      return basename(spec.path);
+    case "diff":
+      return `${basename(spec.path)} (${diffSourceLabel(spec.source)})`;
+    case "changes":
+      return spec.turn ? `Turn ${spec.turn} changes` : "Changes";
+    case "artifact":
+      return artifactLabel(spec.path);
+    case "extension":
+      return spec.title ?? spec.panelId;
+    default:
+      return STATIC_TITLES[spec.kind] ?? spec.kind;
+  }
+}
+
+export function isPanelParams(value: unknown): value is PanelParams {
+  return typeof value === "object" && value !== null && PANEL_KINDS.includes((value as { kind?: PanelKind }).kind as PanelKind);
+}
+
+function basename(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1);
+}

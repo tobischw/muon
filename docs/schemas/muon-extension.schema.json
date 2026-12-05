@@ -1,0 +1,471 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://muon.dev/schemas/extension-v1.json",
+  "title": "Muon extension manifest (muon-extension.json)",
+  "description": "See docs/extensions-design.md §4, §6 and §19. Rules a schema can't express (files exist, setting keys start with the extension's name, `when.setting` is the extension's own key, regexes compile) are checked by the engine.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["manifestVersion", "id", "version", "engines", "displayName", "description", "categories", "contributes"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "manifestVersion": { "const": 1 },
+    "id": {
+      "description": "publisher.name, lowercase. The `muon.` publisher is reserved for bundled extensions.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,38}\\.[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "version": {
+      "description": "Semver; prereleases allowed, build metadata not.",
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"
+    },
+    "engines": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["muon"],
+      "properties": { "muon": { "description": "An npm-style semver range checked against the app version (docs/marketplace-protocol.md §3.3).", "type": "string", "minLength": 1 } }
+    },
+    "displayName": { "type": "string", "minLength": 1, "maxLength": 40 },
+    "description": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "icon": {
+      "description": "`lucide:<name>`, or an .svg or .png file of at most 256 KB. Always shown in grayscale.",
+      "anyOf": [{ "$ref": "#/$defs/lucideIcon" }, { "$ref": "#/$defs/path", "pattern": "\\.(svg|png)$" }]
+    },
+    "categories": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
+      "uniqueItems": true,
+      "items": { "enum": ["themes", "skills", "writing", "providers", "tools", "commands", "previews", "permissions", "panels", "hooks", "other"] }
+    },
+    "keywords": {
+      "type": "array",
+      "maxItems": 10,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z0-9-]{1,32}$" }
+    },
+    "publisher": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["displayName"],
+      "properties": { "displayName": { "type": "string", "minLength": 1 }, "url": { "$ref": "#/$defs/httpsUrl" } }
+    },
+    "license": { "type": "string" },
+    "repository": { "$ref": "#/$defs/httpsUrl" },
+    "homepage": { "$ref": "#/$defs/httpsUrl" },
+    "readme": { "$ref": "#/$defs/path" },
+    "changelog": { "$ref": "#/$defs/path" },
+    "main": { "description": "An HTML background page; makes this a code extension.", "$ref": "#/$defs/htmlPath" },
+    "activation": { "enum": ["lazy", "startup"], "default": "lazy" },
+    "styles": {
+      "description": "\"muon\" links the SDK's muon.css into every page, so it looks like Muon; \"none\" leaves styling to you.",
+      "enum": ["muon", "none"],
+      "default": "muon"
+    },
+    "permissions": {
+      "description": "What the extension's code calls need (§8, §19). Declarative contributions imply their own.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/codePermission" }
+    },
+    "supersedes": {
+      "description": "Built-in extensions only: ids of extensions this one replaces. An installed copy of one is turned off, with a hint to uninstall it.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}\\.[a-z0-9][a-z0-9-]{0,63}$" }
+    },
+    "contributes": { "$ref": "#/$defs/contributes" }
+  },
+  "$defs": {
+    "path": {
+      "description": "Relative to the extension root; may not escape it.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?![A-Za-z]:)(?!.*(^|/)\\.\\.(/|$))[^\\\\]+$"
+    },
+    "htmlPath": { "$ref": "#/$defs/path", "pattern": "\\.html?$" },
+    "httpsUrl": { "type": "string", "pattern": "^https://" },
+    "lucideIcon": { "type": "string", "pattern": "^lucide:[a-z0-9-]+$" },
+    "localId": { "type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9-]{0,63}$" },
+    "hookEvent": {
+      "enum": ["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop", "SubagentStop", "Notification"]
+    },
+    "codePermission": {
+      "anyOf": [
+        { "enum": ["agents:read", "transcripts:read", "agents:write", "agents:control", "files:read", "files:write", "shell", "settings:write", "clipboard:write"] },
+        { "type": "string", "pattern": "^network:(\\*|https?://[^/\\s?#]+)$" },
+        { "type": "string", "pattern": "^hooks:(\\*|SessionStart|UserPromptSubmit|PreToolUse|PermissionRequest|PostToolUse|Stop|SubagentStop|Notification)$" }
+      ]
+    },
+    "cssColor": {
+      "description": "hex, rgb(), hsl() or oklch() only, so no CSS can be injected.",
+      "type": "string",
+      "pattern": "^(#[0-9a-fA-F]{3,8}|(rgb|rgba|hsl|hsla|oklch)\\([0-9.%,\\s/+-]+\\))$"
+    },
+    "themeVariant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["colors"],
+      "properties": {
+        "colors": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^(background|foreground|card|card-foreground|popover|popover-foreground|primary|primary-foreground|secondary|secondary-foreground|muted|muted-foreground|accent|accent-foreground|destructive|border|input|ring|status-(working|waiting|done|failed|idle)|agent-[0-7])$"
+          },
+          "additionalProperties": { "$ref": "#/$defs/cssColor" }
+        },
+        "editor": {
+          "description": "Monaco palette keys (src/features/inspector/monaco/themes.ts), hex only.",
+          "type": "object",
+          "additionalProperties": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$" }
+        }
+      }
+    },
+    "mcpServer": {
+      "description": "Claude Code's .mcp.json shape. String values may use ${setting:<own key>}, ${env:NAME} and ${extensionPath}.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["command"],
+          "properties": {
+            "type": { "const": "stdio" },
+            "command": { "type": "string", "minLength": 1 },
+            "args": { "type": "array", "items": { "type": "string" } },
+            "env": { "type": "object", "additionalProperties": { "type": "string" } },
+            "requires": { "description": "Binaries that must be on PATH.", "type": "array", "items": { "type": "string" } },
+            "readOnlyTools": { "type": "array", "items": { "type": "string" } },
+            "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 600, "default": 120 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "url"],
+          "properties": {
+            "type": { "const": "http" },
+            "url": { "type": "string", "pattern": "^https?://" },
+            "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+            "readOnlyTools": { "type": "array", "items": { "type": "string" } },
+            "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 600, "default": 120 }
+          }
+        }
+      ]
+    },
+    "externalAgent": {
+      "description": "An agent outside Muon that users can mention in a thread (docs/external-agents.md §5). String values may use ${setting:<own key>}, ${env:NAME} and ${extensionPath}.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "protocol"],
+      "anyOf": [{ "required": ["url"] }, { "required": ["agentCardUrl"] }],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9-]{1,64}$" },
+        "name": { "description": "What @ completes to.", "type": "string", "minLength": 1, "maxLength": 64 },
+        "icon": {
+          "description": "`lucide:<name>`, or an .svg or .png file in the extension of at most 64 KB.",
+          "anyOf": [{ "$ref": "#/$defs/lucideIcon" }, { "$ref": "#/$defs/path", "pattern": "\\.(svg|png)$" }]
+        },
+        "color": { "description": "How its mentions are marked in the composer and transcript.", "type": "string", "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$" },
+        "description": { "type": "string" },
+        "protocol": { "const": "a2a" },
+        "url": { "description": "The A2A JSON-RPC endpoint.", "$ref": "#/$defs/agentUrl" },
+        "agentCardUrl": { "description": "Defaults to <origin of url>/.well-known/agent-card.json.", "$ref": "#/$defs/agentUrl" },
+        "auth": { "$ref": "#/$defs/externalAgentAuth" },
+        "share": { "enum": ["full", "sinceLastMention"], "default": "full" },
+        "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 1800, "default": 300 },
+        "files": {
+          "description": "The default file access (docs/external-agents.md §8). The user's own choices in a project win.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["ask", "allowReads", "never"], "default": "ask" },
+            "allow": { "description": "With allowReads: worktree globs sent without asking, e.g. src/**.", "type": "array", "items": { "type": "string" } }
+          }
+        }
+      }
+    },
+    "agentUrl": { "type": "string", "pattern": "^(https?://|\\$\\{(setting|env):)" },
+    "externalAgentAuth": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type"],
+          "properties": { "type": { "const": "none" } }
+        },
+        {
+          "description": "Authorization: Bearer <token>. Without token, the one saved in Settings → External agents.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type"],
+          "properties": { "type": { "const": "bearer" }, "token": { "type": "string", "minLength": 1 } }
+        },
+        {
+          "description": "Authorization: Bearer $<var>.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "var"],
+          "properties": { "type": { "const": "env" }, "var": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "name", "value"],
+          "properties": {
+            "type": { "const": "header" },
+            "name": { "type": "string", "pattern": "^[A-Za-z0-9-]+$" },
+            "value": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "command": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9]*$" },
+        "title": { "type": "string", "minLength": 1 },
+        "category": { "type": "string" },
+        "icon": { "$ref": "#/$defs/lucideIcon" },
+        "shell": { "type": "string", "minLength": 1 },
+        "prompt": { "type": "string", "minLength": 1 },
+        "panel": { "type": "string" },
+        "code": { "type": "string", "minLength": 1 },
+        "cwd": { "enum": ["thread", "project"], "default": "thread" },
+        "confirm": { "type": "boolean", "default": false },
+        "send": { "type": "boolean", "default": true }
+      },
+      "oneOf": [
+        { "required": ["shell"] },
+        { "required": ["prompt"] },
+        { "required": ["panel"] },
+        { "required": ["code"] }
+      ]
+    },
+    "setting": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "title", "description", "type", "default"],
+      "properties": {
+        "key": { "description": "Must start with \"<name>.\" and may not be a core key.", "type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9-]*\\.[a-zA-Z0-9.]+$" },
+        "title": { "type": "string", "minLength": 1 },
+        "description": { "type": "string" },
+        "type": { "enum": ["boolean", "integer", "number", "string", "enum", "stringList"] },
+        "default": {},
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "multiline": { "type": "boolean" },
+        "options": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["value", "label"],
+            "properties": { "value": { "type": "string" }, "label": { "type": "string" }, "description": { "type": "string" } }
+          }
+        }
+      },
+      "if": { "properties": { "type": { "const": "enum" } } },
+      "then": { "required": ["options"] }
+    },
+    "hookGroup": {
+      "description": "Claude Code's hooks.json shape.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hooks"],
+      "properties": {
+        "matcher": { "description": "A regex over Muon tool names (bash, edit_file|write_file, mcp__.*). Empty or absent matches all.", "type": "string" },
+        "hooks": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "command"],
+            "properties": {
+              "type": { "const": "command" },
+              "command": { "type": "string", "minLength": 1 },
+              "timeout": { "description": "Seconds.", "type": "integer", "minimum": 1, "maximum": 600, "default": 60 }
+            }
+          }
+        }
+      }
+    },
+    "contributes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "skills": { "description": "Skill folders, each with a SKILL.md.", "type": "array", "items": { "$ref": "#/$defs/path" } },
+        "instructions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "file"],
+            "properties": {
+              "id": { "$ref": "#/$defs/localId" },
+              "file": { "$ref": "#/$defs/path" },
+              "roles": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["thread", "subagent"] } },
+              "when": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["setting"],
+                "properties": { "setting": { "type": "string" }, "equals": { "default": true } }
+              }
+            }
+          }
+        },
+        "writingStyles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "title", "description", "file"],
+            "properties": {
+              "id": { "$ref": "#/$defs/localId" },
+              "title": { "type": "string" },
+              "description": { "type": "string" },
+              "file": { "$ref": "#/$defs/path" }
+            }
+          }
+        },
+        "providers": { "description": "Provider definition files (docs/providers.md format).", "type": "array", "items": { "$ref": "#/$defs/path" } },
+        "mcpServers": {
+          "type": "object",
+          "propertyNames": { "pattern": "^[a-zA-Z0-9_-]{1,32}$" },
+          "additionalProperties": { "$ref": "#/$defs/mcpServer" }
+        },
+        "commands": { "type": "array", "items": { "$ref": "#/$defs/command" } },
+        "settings": { "type": "array", "items": { "$ref": "#/$defs/setting" } },
+        "themes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "title"],
+            "anyOf": [{ "required": ["light"] }, { "required": ["dark"] }],
+            "properties": {
+              "id": { "$ref": "#/$defs/localId" },
+              "title": { "type": "string" },
+              "light": { "$ref": "#/$defs/themeVariant" },
+              "dark": { "$ref": "#/$defs/themeVariant" }
+            }
+          }
+        },
+        "editorThemes": {
+          "description": "Code editor themes. Each file is Monaco's theme format (base, inherit, rules, colors) or a VS Code color theme JSON (colors, tokenColors); JSONC is fine.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "title", "appearance", "path"],
+            "properties": {
+              "id": { "$ref": "#/$defs/localId" },
+              "title": { "type": "string", "minLength": 1 },
+              "appearance": { "enum": ["light", "dark"] },
+              "path": { "$ref": "#/$defs/path" }
+            }
+          }
+        },
+        "previews": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "description": "Mapping: more file types for a built-in renderer.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["extensions", "as"],
+                "properties": {
+                  "extensions": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^[a-zA-Z0-9._-]+$" } },
+                  "as": { "enum": ["markdown", "html", "svg", "mermaid", "image", "code"] },
+                  "language": { "type": "string" }
+                }
+              },
+              {
+                "description": "Code: renders in a sandboxed frame.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "title", "extensions", "entry"],
+                "properties": {
+                  "id": { "$ref": "#/$defs/localId" },
+                  "title": { "type": "string" },
+                  "extensions": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^[a-zA-Z0-9._-]+$" } },
+                  "entry": { "$ref": "#/$defs/htmlPath" },
+                  "priority": { "enum": ["default", "option"], "default": "option" }
+                }
+              }
+            ]
+          }
+        },
+        "permissionPresets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "title", "description", "commands"],
+            "properties": {
+              "id": { "$ref": "#/$defs/localId" },
+              "title": { "type": "string" },
+              "description": { "type": "string" },
+              "commands": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+              "allowEdits": { "type": "boolean", "default": false },
+              "detect": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["fileExists"],
+                "properties": { "fileExists": { "$ref": "#/$defs/path" } }
+              }
+            }
+          }
+        },
+        "hooks": {
+          "description": "Command hooks (§19), keyed by event.",
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/hookEvent" },
+          "additionalProperties": { "type": "array", "items": { "$ref": "#/$defs/hookGroup" } }
+        },
+        "composerActions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["command"],
+            "properties": { "command": { "type": "string" }, "icon": { "$ref": "#/$defs/lucideIcon" } }
+          }
+        },
+        "statusItems": {
+          "description": "Muon shows at most one per extension.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "tooltip"],
+            "properties": { "id": { "$ref": "#/$defs/localId" }, "tooltip": { "type": "string" }, "command": { "type": "string" } }
+          }
+        },
+        "panels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "title", "entry", "scope"],
+            "properties": {
+              "id": { "$ref": "#/$defs/localId" },
+              "title": { "type": "string" },
+              "icon": { "$ref": "#/$defs/lucideIcon" },
+              "entry": { "$ref": "#/$defs/htmlPath" },
+              "scope": { "enum": ["global", "project", "thread"] }
+            }
+          }
+        },
+        "externalAgents": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/externalAgent" }
+        }
+      }
+    }
+  }
+}

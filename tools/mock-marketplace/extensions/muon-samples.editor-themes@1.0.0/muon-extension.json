@@ -1,0 +1,21 @@
+{
+  "$schema": "https://muon.dev/schemas/extension-v1.json",
+  "manifestVersion": 1,
+  "id": "muon-samples.editor-themes",
+  "version": "1.0.0",
+  "engines": { "muon": ">=0.1.0" },
+  "displayName": "Editor themes",
+  "description": "Three editor themes: Linen and Ember in Monaco's format, Tide as a VS Code color theme.",
+  "icon": "lucide:palette",
+  "categories": ["themes"],
+  "keywords": ["editor", "monaco", "vscode", "theme"],
+  "publisher": { "displayName": "Muon Samples" },
+  "license": "MIT",
+  "contributes": {
+    "editorThemes": [
+      { "id": "linen", "title": "Linen", "appearance": "light", "path": "themes/linen.json" },
+      { "id": "ember", "title": "Ember", "appearance": "dark", "path": "themes/ember.json" },
+      { "id": "tide", "title": "Tide", "appearance": "dark", "path": "themes/tide.json" }
+    ]
+  }
+}

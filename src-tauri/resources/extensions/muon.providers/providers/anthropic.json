@@ -1,0 +1,31 @@
+{
+  "id": "anthropic",
+  "name": "Anthropic",
+  "api": "anthropic-messages",
+  "baseUrl": "https://api.anthropic.com/v1",
+  "auth": { "env": "ANTHROPIC_API_KEY", "header": "x-api-key" },
+  "rateLimits": [
+    { "name": "Requests", "headers": "anthropic-ratelimit-requests-{field}" },
+    { "name": "Input tokens", "headers": "anthropic-ratelimit-input-tokens-{field}" },
+    { "name": "Output tokens", "headers": "anthropic-ratelimit-output-tokens-{field}" }
+  ],
+  "preferred": ["claude-opus-*", "claude-sonnet-*", "claude-fable-*", "claude-haiku-*"],
+  "tiers": {
+    "frontier": ["claude-fable-*", "claude-opus-*"],
+    "standard": ["claude-sonnet-*"],
+    "fast": ["claude-haiku-*"]
+  },
+  "modelHints": [
+    { "match": "claude-opus-*", "note": "Best" },
+    { "match": "claude-sonnet-*", "note": "Fast" },
+    { "match": "claude-haiku-*", "note": "Cheapest" },
+    { "match": "claude-fable-*", "note": "Most capable" },
+    { "match": "claude-opus-5*", "fallbacks": true },
+    { "match": "claude-sonnet-5-5*", "fallbacks": true },
+    { "match": "claude-fable-5-[12]*", "fallbacks": true },
+    { "match": "claude-opus-5-5*", "pricing": { "input": 4, "output": 20, "cacheRead": 0.2, "cacheWrite": 5 } },
+    { "match": "claude-sonnet-5-5*", "pricing": { "input": 2, "output": 10, "cacheRead": 0.1, "cacheWrite": 2.5 } },
+    { "match": "claude-haiku-5-5*", "pricing": { "input": 0.1, "output": 0.5 } },
+    { "match": "claude-fable-5-2*", "pricing": { "input": 8, "output": 40, "cacheRead": 0.2, "cacheWrite": 10 } }
+  ]
+}

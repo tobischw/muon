@@ -1,0 +1,54 @@
+{
+  "$schema": "https://muon.dev/schemas/extension-v1.json",
+  "manifestVersion": 1,
+  "id": "muon-samples.session-notes",
+  "version": "1.0.0",
+  "engines": { "muon": ">=0.1.0" },
+  "displayName": "Session notes",
+  "description": "Keeps short notes of what each thread did in .muon/notes, and gives new threads the latest ones.",
+  "icon": "lucide:notebook-pen",
+  "categories": ["hooks", "commands"],
+  "keywords": ["notes", "memory", "context", "history"],
+  "publisher": { "displayName": "Muon Samples" },
+  "license": "MIT",
+  "contributes": {
+    "settings": [
+      {
+        "key": "sessionNotes.inject",
+        "title": "Notes for new threads",
+        "description": "How many of the latest notes a new thread starts with. 0 turns it off.",
+        "type": "integer",
+        "default": 3,
+        "min": 0,
+        "max": 10
+      }
+    ],
+    "hooks": {
+      "Stop": [
+        {
+          "hooks": [{ "type": "command", "command": "node \"${extensionPath}/hooks/notes.mjs\"", "timeout": 20 }]
+        }
+      ],
+      "SessionStart": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "node \"${extensionPath}/hooks/notes.mjs\" --inject '${setting:sessionNotes.inject}'",
+              "timeout": 10
+            }
+          ]
+        }
+      ]
+    },
+    "commands": [
+      {
+        "id": "writeNotes",
+        "title": "Write session notes",
+        "category": "Session notes",
+        "icon": "lucide:notebook-pen",
+        "prompt": "Write session notes for this thread. Find this thread's note in .muon/notes/ (the newest file, ending in an auto-generated block between <!-- session-notes:auto --> markers; create .muon/notes/<YYYY-MM-DD>-notes.md if there is none). Above the auto-generated block, and without changing it, write three short sections: \"What changed\" (the behavior, not a file list), \"Decisions\" (what you chose and why, including what you ruled out) and \"Follow-ups\" (open questions and next steps). Be brief and specific; these notes are read by the next thread."
+      }
+    ]
+  }
+}

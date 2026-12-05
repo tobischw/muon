@@ -1,0 +1,16 @@
+{
+  "name": "mika",
+  "private": true,
+  "version": "1.0.0",
+  "description": "A demo A2A agent for Muon: a colleague at the fictional Muon company, answering through Claude.",
+  "type": "module",
+  "engines": { "node": ">=23.6" },
+  "scripts": {
+    "start": "node server.ts",
+    "avatar": "node avatar.ts",
+    "test": "node --test test/"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.12.0"
+  }
+}

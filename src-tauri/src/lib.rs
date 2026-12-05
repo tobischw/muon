@@ -1,0 +1,101 @@
+//! Tauri shell around `muon-core`: wires engine events to the window and
+//! exposes the engine's methods as commands. No product logic lives here.
+
+mod commands;
+mod extension_scheme;
+mod menu;
+mod shell_env;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use muon_core::protocol::EngineEvent;
+use muon_core::{Engine, Envelope, EventSink, Store};
+use tauri::{AppHandle, Emitter, Manager};
+
+/// Must match `EVENT_CHANNEL` in src/lib/api.ts.
+const EVENT_CHANNEL: &str = "muon://event";
+/// Engine-wide events (`EngineEvent`), such as `modelsChanged`.
+const ENGINE_EVENT_CHANNEL: &str = "muon://engine-event";
+
+struct WindowSink(AppHandle);
+
+impl EventSink for WindowSink {
+    fn emit(&self, envelope: &Envelope) {
+        if let Err(e) = self.0.emit(EVENT_CHANNEL, envelope) {
+            tracing::warn!("failed to deliver event: {e}");
+        }
+    }
+
+    fn engine_event(&self, event: &EngineEvent) {
+        if let Err(e) = self.0.emit(ENGINE_EVENT_CHANNEL, event) {
+            tracing::warn!("failed to deliver engine event: {e}");
+        }
+    }
+}
+
+/// The extensions bundled with the app (`bundle.resources`), the built-in
+/// providers among them. Without a resource folder, none load.
+fn bundled_extensions(app: &tauri::App) -> PathBuf {
+    match app.path().resource_dir() {
+        Ok(dir) => dir.join("extensions"),
+        Err(e) => {
+            tracing::error!("no resource folder: {e}");
+            PathBuf::from("resources/extensions")
+        }
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
+        .init();
+    // Apps launched from Finder get a minimal PATH; agents need the user's.
+    shell_env::adopt_login_path();
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_opener::init())
+        .register_asynchronous_uri_scheme_protocol(
+            extension_scheme::SCHEME,
+            extension_scheme::handle,
+        )
+        .menu(menu::build)
+        .on_menu_event(menu::on_event)
+        .setup(|app| {
+            let sink = Arc::new(WindowSink(app.handle().clone()));
+            let extensions = bundled_extensions(app);
+            let engine = tauri::async_runtime::block_on(async {
+                Engine::open(Store::default_root(), extensions, sink)
+            })?;
+            app.manage(engine);
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // On macOS, closing the window only hides it: agents keep working
+            // and notifications still arrive. ⌘Q quits; the Dock icon reopens.
+            #[cfg(target_os = "macos")]
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .invoke_handler(commands::handler())
+        .build(tauri::generate_context!())
+        .expect("error while building Muon")
+        .run(|app, event| match event {
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }
+            tauri::RunEvent::Exit => app.state::<Engine>().shutdown(),
+            _ => {}
+        });
+}

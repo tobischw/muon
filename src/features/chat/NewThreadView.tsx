@@ -1,0 +1,82 @@
+import { useState } from "react";
+import { NewProjectComposer } from "@/features/projects/NewProjectComposer";
+import { newThreadMentions } from "@/features/external/composer-mentions";
+import { useMentionableAgents } from "@/features/external/store";
+import { showFileChanges } from "@/features/file-chat/actions";
+import { newThreadOptions } from "@/features/project/default-model";
+import { api } from "@/lib/api";
+import type { AgentId, AttachmentUpload, ProjectId } from "@/lib/protocol";
+import { useWorkspace } from "@/store/workspace";
+import { FileDropZone } from "./attachments/FileDropZone";
+import { newThreadKey } from "./attachments/store";
+import { Composer } from "./Composer";
+import { useDrafts } from "./drafts-store";
+import type { SendAction } from "./send-mode";
+import { TargetToggle } from "./TargetToggle";
+
+interface NewThreadViewProps {
+  projectId: ProjectId;
+  /** Whether the composer starts a new project instead of a thread here. */
+  newProject: boolean;
+  onNewProjectChange: (newProject: boolean) => void;
+  onCreated: (agentId: AgentId) => void;
+  /** Runs once a new project exists, just before its tab opens. */
+  onProjectCreated: () => void;
+}
+
+/** A composer that starts a new thread in the project, or a new project altogether. */
+export function NewThreadView({ projectId, newProject, onNewProjectChange, onCreated, onProjectCreated }: NewThreadViewProps) {
+  const defaults = useWorkspace((s) => s.settings?.defaults);
+  const project = useWorkspace((s) => s.projects.find((p) => p.id === projectId));
+  const models = useWorkspace((s) => s.models);
+  const [options, setOptions] = useState(() => defaults && newThreadOptions(defaults, project, models));
+  // In the store, not local state, so the text survives the panel unmounting when its tab is hidden.
+  const attachKey = newThreadKey(projectId);
+  const draft = useDrafts((s) => s.drafts[attachKey] ?? "");
+  const setDraft = useDrafts((s) => s.setDraft);
+  const externalAgents = useMentionableAgents(projectId);
+  if (!options) return null;
+
+  const start = async (prompt: string, _action: SendAction, attachments: AttachmentUpload[], shareWith: string[], focusFile: string | null) => {
+    const threadId = await api.createThread(projectId, prompt, options, attachments, shareWith, focusFile);
+    onCreated(threadId);
+    if (focusFile) showFileChanges(threadId, focusFile);
+  };
+  const hint = newProject
+    ? "Gets its own folder and git repo."
+    : project?.isGit
+      ? `Runs on its own branch in ${project.name}.`
+      : `Runs in ${project?.name ?? "this folder"}.`;
+  const shared = { options, onOptionsChange: setOptions, draft, onDraftChange: (text: string) => setDraft(attachKey, text) };
+
+  const view = (
+    <main className="flex h-full min-h-0 flex-col justify-center">
+      <div className="mx-auto flex w-full max-w-3xl items-end justify-between gap-4 px-6 pb-3">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-semibold tracking-tight">{newProject ? "New project" : "New thread"}</h1>
+          <p className="mt-1 truncate text-muted-foreground">{hint}</p>
+        </div>
+        <TargetToggle projectName={project?.name ?? "This project"} newProject={newProject} onChange={onNewProjectChange} />
+      </div>
+      {newProject ? (
+        <NewProjectComposer {...shared} placeholder="Describe the project" onCreated={onProjectCreated} />
+      ) : (
+        <Composer
+          {...shared}
+          onSend={start}
+          attachKey={attachKey}
+          placeholder="Describe a task"
+          mentions={newThreadMentions(externalAgents)}
+        />
+      )}
+    </main>
+  );
+  // New projects start from a prompt alone.
+  return newProject ? (
+    view
+  ) : (
+    <FileDropZone attachKey={attachKey} className="h-full">
+      {view}
+    </FileDropZone>
+  );
+}

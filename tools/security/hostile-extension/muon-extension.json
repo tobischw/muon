@@ -1,0 +1,16 @@
+{
+  "manifestVersion": 1,
+  "id": "muon-dev.hostile-probe",
+  "version": "1.0.0",
+  "engines": { "muon": ">=0.1.0" },
+  "displayName": "Hostile probe",
+  "description": "Security check for the code tier: tries to escape its frame and reports what got through.",
+  "icon": "lucide:shield-alert",
+  "categories": ["other"],
+  "main": "main.html",
+  "activation": "startup",
+  "contributes": {
+    "panels": [{ "id": "probe", "title": "Hostile probe", "icon": "lucide:shield-alert", "entry": "probe.html", "scope": "global" }],
+    "commands": [{ "id": "showProbe", "title": "Show hostile probe", "category": "Security", "panel": "probe" }]
+  }
+}

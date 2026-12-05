@@ -1,0 +1,42 @@
+[package]
+name = "muon-core"
+description = "Muon's agent engine: the agent loop, tools, subagents, permissions and git worktrees. No UI code."
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+bytes = "1"
+async-trait = "0.1"
+aws-config = { version = "1.13", default-features = false, features = ["default-https-client", "rt-tokio", "credentials-process", "credentials-login", "sso"] }
+aws-credential-types = "1.3"
+aws-sigv4 = "1.6"
+aws-smithy-eventstream = "0.61"
+aws-smithy-types = "1.9"
+dirs = "6"
+flate2 = "1.1"
+futures = "0.3"
+globset = "0.4"
+ignore = "0.4"
+libc = "0.2"
+notify = { version = "8.2", default-features = false, features = ["macos_fsevent"] }
+regex = "1"
+reqwest = { version = "0.13", features = ["json", "stream"] }
+rmcp = { version = "3.11", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest"] }
+semver = "1.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+serde_path_to_error = "0.1"
+sha2 = "0.10"
+tar = { version = "0.4.44", default-features = false }
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
+tracing = "0.1"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+# The server side, for the stdio MCP server the tests run.
+rmcp = { version = "3.11", default-features = false, features = ["server", "transport-io"] }
+tempfile = "3"

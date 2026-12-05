@@ -1,0 +1,69 @@
+// User actions on agents that can fail; failures surface as toasts.
+import { toast } from "sonner";
+import { api } from "@/lib/api";
+import type { AgentId, AttachmentUpload } from "@/lib/protocol";
+import { openAgent } from "@/features/workspace/open";
+import type { SendAction } from "./send-mode";
+
+export async function forkAt(agentId: AgentId, turn: number): Promise<void> {
+  try {
+    const id = await api.forkThread(agentId, turn);
+    openAgent(id, { keep: true });
+  } catch (err) {
+    toast.error("Couldn't fork", { description: String(err) });
+  }
+}
+
+export async function stopAgent(agentId: AgentId): Promise<void> {
+  try {
+    await api.cancelAgent(agentId);
+  } catch (err) {
+    toast.error("Couldn't stop the agent", { description: String(err) });
+  }
+}
+
+/**
+ * Sends a message from an agent's composer. Stop & send stops the agent, then queues the
+ * message so it starts right after. Throws instead of toasting, so the composer keeps the draft.
+ */
+export async function sendFromComposer(
+  agentId: AgentId,
+  text: string,
+  action: SendAction,
+  attachments: AttachmentUpload[],
+  shareWith: string[] = [],
+  focusFile: string | null = null,
+): Promise<void> {
+  if (action !== "stopAndSend") return api.sendMessage(agentId, text, action, attachments, shareWith, focusFile);
+  await stopAgent(agentId);
+  await api.sendMessage(agentId, text, "queue", attachments, shareWith, focusFile);
+}
+
+/** Withdraws a message the agent hasn't received yet; resolves to whether it was withdrawn. */
+export async function cancelQueued(agentId: AgentId, messageId: string): Promise<boolean> {
+  try {
+    await api.cancelQueuedMessage(agentId, messageId);
+    return true;
+  } catch (err) {
+    toast.error("Couldn't withdraw the message", { description: String(err) });
+    return false;
+  }
+}
+
+/** Moves a thread to Done or reopens it. The engine stops it first if it's running. */
+export async function archiveThread(agentId: AgentId, archived: boolean): Promise<void> {
+  try {
+    await api.archiveThread(agentId, archived);
+  } catch (err) {
+    toast.error(archived ? "Couldn't move the thread to Done" : "Couldn't reopen the thread", { description: String(err) });
+  }
+}
+
+/** Pins a thread to the top of the tree (never auto-archived) or unpins it. */
+export async function pinThread(agentId: AgentId, pinned: boolean): Promise<void> {
+  try {
+    await api.pinThread(agentId, pinned);
+  } catch (err) {
+    toast.error(pinned ? "Couldn't pin the thread" : "Couldn't unpin the thread", { description: String(err) });
+  }
+}

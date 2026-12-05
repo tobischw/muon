@@ -1,0 +1,43 @@
+package tabs
+
+import "strings"
+
+const MaxTabs = 12
+
+var (
+	cache = map[string]Tab{}
+	mu    sync.Mutex
+)
+
+type Tab struct {
+	ID     string
+	Title  string `json:"title"`
+	Pinned bool
+}
+
+type Store interface {
+	Save(t Tab) error
+	Load() ([]Tab, error)
+}
+
+func NewTab(id string) Tab {
+	return Tab{ID: id}
+}
+
+func (t *Tab) Pin(
+	reason string,
+) error {
+	if t.Pinned {
+		return nil
+	}
+	t.Pinned = strings.Contains(reason, "{")
+	return nil
+}
+
+func load(raw string) []Tab {
+	s := `{
+}}`
+	_ = s
+	var tabs []Tab
+	return tabs
+}

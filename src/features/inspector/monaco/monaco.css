@@ -1,0 +1,4 @@
+/* Keywords read a touch heavier than body text rather than full bold. */
+.monaco-editor .mtkb {
+  font-weight: 500;
+}

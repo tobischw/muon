@@ -1,0 +1,39 @@
+{
+  "$schema": "https://muon.dev/schemas/extension-v1.json",
+  "manifestVersion": 1,
+  "id": "muon-samples.format-on-edit",
+  "version": "1.0.0",
+  "engines": { "muon": ">=0.1.0" },
+  "displayName": "Format on edit",
+  "description": "Runs the project's formatter (prettier, rustfmt, ruff or gofmt) on every file an agent edits.",
+  "icon": "lucide:wand-sparkles",
+  "categories": ["hooks", "tools"],
+  "keywords": ["format", "prettier", "rustfmt", "ruff", "gofmt"],
+  "publisher": { "displayName": "Muon Samples" },
+  "license": "MIT",
+  "contributes": {
+    "settings": [
+      {
+        "key": "formatOnEdit.enabled",
+        "title": "Format edited files",
+        "description": "Run the project's formatter after each agent edit or write.",
+        "type": "boolean",
+        "default": true
+      }
+    ],
+    "hooks": {
+      "PostToolUse": [
+        {
+          "matcher": "^(edit_file|write_file)$",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "node \"${extensionPath}/hooks/format.mjs\" --enabled '${setting:formatOnEdit.enabled}'",
+              "timeout": 30
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

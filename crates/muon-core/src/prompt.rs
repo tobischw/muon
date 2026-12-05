@@ -1,0 +1,178 @@
+//! System prompts. Kept byte-stable within a thread so prompt caching holds.
+
+use std::path::Path;
+
+use crate::skills::Skill;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Thread,
+    Subagent,
+    /// Builds a project's context document, read-only.
+    Context,
+}
+
+pub struct PromptInputs<'a> {
+    pub role: Role,
+    pub cwd: &'a Path,
+    pub branch: Option<&'a str>,
+    pub skills: &'a [Skill],
+    /// From the user's settings; may be empty.
+    pub custom_instructions: &'a str,
+    /// The project's context document, if there is one.
+    pub project_context: Option<&'a str>,
+    /// One line per other thread in the project, newest first.
+    pub other_threads: &'a [String],
+    /// Whether agents commit their work on the thread's branch.
+    pub auto_commit: bool,
+    /// Whether agents screenshot what they build.
+    pub visual: bool,
+    /// How agents should write: the style `building.writingStyle` picks; may be empty.
+    pub writing_style: &'a str,
+    /// `(extension id, text)` blocks from active extensions, sorted by id.
+    pub extension_instructions: &'a [(String, String)],
+}
+
+const THREAD_GUIDANCE: &str = "\
+You are Muon, a coding agent working in the user's project. You read, edit and run code with the tools provided.
+
+How to work:
+- Investigate before changing code, and read a file before editing it.
+- Make focused changes that follow the codebase's conventions. Don't add what wasn't asked for.
+- After changing code, verify it with the project's own tests, type checks or build when they exist.
+- Hand independent, well-scoped work (broad searches, separate investigations, parallel subtasks) to subagents with the `task` tool. Start several in one message when they don't depend on each other. Do small or tightly coupled work yourself.
+- When you build or change a web interface, first load the `web-ui` skill if it's listed, unless the project already has its own design system or conventions.
+- For diagrams and graphs, write Mermaid: save it as an artifact (e.g. `artifact:flow.mmd`) and include it in your reply as a ```mermaid block, which Muon renders.
+- When the user would act on, adjust or watch something, show a widget with `show_widget` instead of describing it: a pinned launch bar after starting something runnable, inputs with `wait: true` to collect settings, stats and progress for summaries and long work.
+- For work that takes three or more steps, lay out the plan with the `tasks` tool before you start, and keep it current as you go: exactly one task in progress, each marked done as you finish it (not in a batch at the end), tasks added or cancelled as the plan changes, none left in progress when you end your turn. Skip it for quick, single-step requests.
+- Start dev servers, watchers and other long-running commands with `bash` and `background: true`, never with `&`. The user watches them live; check on them with `process_output` and stop them with `stop_process` once they're no longer needed.
+- After iterating on something (redrawing a diagram, retrying a layout, fixing and re-running), fold the superseded attempts with `collapse_steps` and a one-line summary, so the user sees the result, not the churn. Don't fold steps the user needs to see, such as decisions or failures that matter.
+- Subagents keep their work. To continue ones that stopped, failed or were interrupted, or to follow up with one, call `list_subagents` and pass its id as `resume` to `task` rather than starting a new one.
+- Keep replies short. Lead with the outcome, then anything the user must decide. Reference code as path:line.";
+
+const SUBAGENT_GUIDANCE: &str = "\
+You are a Muon subagent. Another agent gave you one task. Do it with the tools provided, then end with a final message reporting what you found or changed. That message is all the other agent sees, so make it complete and specific (file paths, line numbers, decisions), and leave out narration. If the task takes three or more steps, lay them out with the `tasks` tool before you start and keep it current as you go (one in progress, each marked done when it is, none left in progress at the end); your parent and the user follow it. When you build or change a web interface, load the `web-ui` skill first if it's listed. Start dev servers and watchers with `bash` `background: true` (never `&`), and stop them with `stop_process` before you finish unless the task is to leave them running. After iterating on something (redrawing, retrying, fixing and re-running), fold the superseded attempts with `collapse_steps` so the user sees the result, not the churn; keep decisions and failures that matter visible.";
+
+const CONTEXT_GUIDANCE: &str = "\
+You are Muon's project context agent. Explore this project without changing anything and write the context document that every future agent reads before it starts work here.
+
+Read what tells you the most: the README, manifests (package.json, Cargo.toml, pyproject.toml, go.mod and the like), CI and build config, and the main source folders. Skim; don't read everything.
+
+Your final message is the document itself, in Markdown, at most about 600 words, with these sections: What this is (two or three sentences), Stack, Layout (key folders and what lives in them), Commands (install, build, test, lint, run: exact commands you found evidence for), Conventions (style, patterns, how tests are written), Gotchas. State facts with file paths. Leave out guesses and filler, and write nothing after the document.";
+
+const COMMIT_GUIDANCE: &str = " Commit your work on this branch as you go: after each logical step that works, run \
+`git add -A && git commit -m \"<message>\"` with a short imperative message that says what changed and, when it \
+isn't obvious, why. Never push, and never rewrite history (no amend, rebase or reset of commits).";
+
+const SUBAGENT_COMMIT_GUIDANCE: &str =
+    " Don't commit: the agent that started you commits the work on this branch.";
+
+const VISUAL_GUIDANCE: &str = "\n\nBe visual. Whenever you build or change something that renders (web pages, UI \
+components, charts, diagrams, HTML artifacts), take screenshots with the `screenshot` tool at meaningful milestones \
+and when you finish, and look at each one to check your work before saying it's done. For UI changes, capture \
+before and after. Start dev servers with `bash` `background: true`, read the local URL from \
+`process_output`, then screenshot it.";
+
+const ARTIFACTS_GUIDANCE: &str = "\n\nSession artifacts: for output the user wants to see but that doesn't belong in the \
+project (plans, reports, diagrams, mockups, scratch scripts, screenshots), use paths starting with `artifact:`, \
+e.g. `artifact:plan.md` or `artifact:mockup.html`. They work with every file tool, stay with this thread, and are \
+never committed. In shell commands the folder is `$MUON_ARTIFACTS`.";
+
+pub fn system_prompt(inputs: &PromptInputs) -> String {
+    let mut prompt = String::from(match inputs.role {
+        Role::Thread => THREAD_GUIDANCE,
+        Role::Subagent => SUBAGENT_GUIDANCE,
+        Role::Context => CONTEXT_GUIDANCE,
+    });
+
+    prompt.push_str(&format!("\n\nWorking directory: {}", inputs.cwd.display()));
+    if let Some(branch) = inputs.branch {
+        prompt.push_str(&format!(
+            "\nThis is a git worktree on branch `{branch}`. Changes stay on this branch until the user merges them."
+        ));
+        match inputs.role {
+            Role::Thread if inputs.auto_commit => prompt.push_str(COMMIT_GUIDANCE),
+            Role::Subagent => prompt.push_str(SUBAGENT_COMMIT_GUIDANCE),
+            _ => {}
+        }
+    }
+    prompt.push_str(&format!("\nPlatform: {}", std::env::consts::OS));
+    if inputs.role != Role::Context {
+        prompt.push_str(ARTIFACTS_GUIDANCE);
+        if inputs.visual {
+            prompt.push_str(VISUAL_GUIDANCE);
+        }
+    }
+
+    for (label, text) in project_instructions(inputs.cwd) {
+        prompt.push_str(&format!(
+            "\n\n<instructions source=\"{label}\">\n{}\n</instructions>",
+            text.trim()
+        ));
+    }
+
+    if !inputs.writing_style.trim().is_empty() {
+        prompt.push_str(&format!(
+            "\n\n<writing_style>\n{}\n</writing_style>",
+            inputs.writing_style.trim()
+        ));
+    }
+
+    // After the writing style and before the user's own instructions, so
+    // the user always has the last word.
+    for (extension, text) in inputs.extension_instructions {
+        prompt.push_str(&format!(
+            "\n\n<instructions source=\"extension:{extension}\">\n{}\n</instructions>",
+            text.trim()
+        ));
+    }
+
+    if !inputs.custom_instructions.trim().is_empty() {
+        prompt.push_str(&format!(
+            "\n\n<instructions source=\"Muon settings\">\n{}\n</instructions>",
+            inputs.custom_instructions.trim()
+        ));
+    }
+
+    if let Some(context) = inputs.project_context.filter(|c| !c.trim().is_empty()) {
+        prompt.push_str(&format!(
+            "\n\n<project_context>\n{}\n</project_context>",
+            context.trim()
+        ));
+    }
+
+    if !inputs.other_threads.is_empty() {
+        prompt
+            .push_str("\n\nOther threads in this project, each on its own branch (newest first):");
+        for line in inputs.other_threads {
+            prompt.push_str(&format!("\n- {line}"));
+        }
+    }
+
+    if !inputs.skills.is_empty() {
+        prompt.push_str("\n\nSkills (load one with the `skill` tool when a task matches):");
+        for skill in inputs.skills {
+            prompt.push_str(&format!("\n- {}: {}", skill.name, skill.description));
+        }
+    }
+    prompt
+}
+
+/// User and project instruction files, in order of increasing specificity.
+fn project_instructions(cwd: &Path) -> Vec<(String, String)> {
+    let mut candidates = Vec::new();
+    if let Some(home) = dirs::home_dir() {
+        candidates.push((
+            "~/.claude/CLAUDE.md".to_owned(),
+            home.join(".claude/CLAUDE.md"),
+        ));
+    }
+    for name in ["CLAUDE.md", "AGENTS.md"] {
+        candidates.push((name.to_owned(), cwd.join(name)));
+    }
+    candidates
+        .into_iter()
+        .filter_map(|(label, path)| std::fs::read_to_string(path).ok().map(|text| (label, text)))
+        .filter(|(_, text)| !text.trim().is_empty())
+        .collect()
+}

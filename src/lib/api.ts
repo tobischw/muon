@@ -1,0 +1,326 @@
+// Typed wrappers around the Tauri commands in src-tauri/src/commands.rs.
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type {
+  AgentId,
+  AgentOptions,
+  ArtifactFile,
+  AttachmentUpload,
+  AutoGroupResult,
+  ChangedFile,
+  CodeHookRegistration,
+  Envelope,
+  ExtensionAgentCall,
+  ExternalAgentSummary,
+  ExtensionCommandOutput,
+  ExtensionDetail,
+  ExtensionList,
+  ExtensionSummary,
+  FetchRequest,
+  FetchResponse,
+  FileAccess,
+  FileShareDecision,
+  FileVersions,
+  HookOutput,
+  InstallPlan,
+  InstallRequest,
+  JsonValue,
+  MarketplaceDetail,
+  MarketplaceQuery,
+  MarketplaceResults,
+  MarketplaceSourceSummary,
+  McpServerStatus,
+  MessageMode,
+  ModelInfo,
+  NewProject,
+  ProjectContext,
+  ProjectHookFileStatus,
+  QuestionAnswer,
+  PermissionDecision,
+  Preferences,
+  ProcessId,
+  ProcessInfo,
+  ProcessLog,
+  Project,
+  ProjectId,
+  ProviderLimits,
+  ProviderSummary,
+  SearchHit,
+  SearchOptions,
+  Settings,
+  StorageOp,
+  TaskOp,
+  ThreadFolder,
+  EngineEvent,
+  UiContributions,
+} from "./protocol";
+
+export const EVENT_CHANNEL = "muon://event";
+
+export function onAgentEvent(handler: (env: Envelope) => void): Promise<UnlistenFn> {
+  return listen<Envelope>(EVENT_CHANNEL, (e) => handler(e.payload));
+}
+
+export const ENGINE_EVENT_CHANNEL = "muon://engine-event";
+
+export function onEngineEvent(handler: (event: EngineEvent) => void): Promise<UnlistenFn> {
+  return listen<EngineEvent>(ENGINE_EVENT_CHANNEL, (e) => handler(e.payload));
+}
+
+export const api = {
+  // Projects
+  listProjects: () => invoke<Project[]>("list_projects"),
+  addProject: (path: string) => invoke<Project>("add_project", { path }),
+  /** Sets the model for new threads in the project; `null` goes back to the global default. */
+  setProjectModel: (projectId: ProjectId, model: string | null) => invoke<Project>("set_project_model", { projectId, model }),
+  /**
+   * Creates a project folder (under the `projects.root` setting) from a prompt: git init, seeds its
+   * context from the prompt, and starts the first thread in it. `name` overrides the folder name.
+   * `shareWith`: external agents the prompt mentions that the user agreed to share the thread with.
+   */
+  createProject: (prompt: string, options: AgentOptions, name: string | null = null, shareWith: string[] = []) =>
+    invoke<NewProject>("create_project", { prompt, options, name, shareWith }),
+  /** The project's context document, or null until one is built. */
+  projectContext: (projectId: ProjectId) => invoke<ProjectContext | null>("project_context", { projectId }),
+  setProjectContext: (projectId: ProjectId, text: string) =>
+    invoke<ProjectContext>("set_project_context", { projectId, text }),
+  /** Starts a `context` agent that rebuilds the document; returns its id. */
+  rebuildProjectContext: (projectId: ProjectId) => invoke<AgentId>("rebuild_project_context", { projectId }),
+  /** Null when the document already describes the project's current commit. */
+  updateProjectContext: (projectId: ProjectId) => invoke<AgentId | null>("update_project_context", { projectId }),
+
+  // Agents
+  /** Every event recorded so far, in order. Fold these before subscribing to live events. */
+  snapshot: () => invoke<Envelope[]>("snapshot"),
+  /**
+   * `shareWith`: external agents the first message mentions that the user agreed to share the thread with.
+   * `focusFile`: a worktree path the thread is about; it's named after the file and the model is told.
+   */
+  createThread: (
+    projectId: ProjectId,
+    prompt: string,
+    options: AgentOptions,
+    attachments: AttachmentUpload[] = [],
+    shareWith: string[] = [],
+    focusFile: string | null = null,
+  ) => invoke<AgentId>("create_thread", { projectId, prompt, options, attachments, shareWith, focusFile }),
+  /**
+   * Sends a message. While the agent works, `steer` (default) delivers it at its next step and
+   * `queue` delivers it as a new turn after the current one; both emit `messageQueued` first.
+   * A message that @-mentions external agents goes to them; `shareWith` names those the user just
+   * agreed to share the thread with (docs/external-agents.md).
+   */
+  sendMessage: (
+    agentId: AgentId,
+    text: string,
+    mode: MessageMode = "steer",
+    attachments: AttachmentUpload[] = [],
+    shareWith: string[] = [],
+    /** Makes this worktree path the subject of the thread's conversation (emits `fileFocused`). */
+    focusFile: string | null = null,
+  ) => invoke<void>("send_message", { agentId, text, mode, attachments, shareWith, focusFile }),
+  /** Withdraws a queued message that hasn't been delivered yet. */
+  cancelQueuedMessage: (agentId: AgentId, messageId: string) =>
+    invoke<void>("cancel_queued_message", { agentId, messageId }),
+  /** Submits a widget's input values to the agent that showed it. */
+  submitWidget: (agentId: AgentId, widgetId: string, values: Record<string, JsonValue>) =>
+    invoke<void>("submit_widget", { agentId, widgetId, values }),
+  /** Runs a widget button's `run` command (permission rules apply); emits `widgetCommandRan`. */
+  runWidgetCommand: (agentId: AgentId, widgetId: string, command: string) =>
+    invoke<void>("run_widget_command", { agentId, widgetId, command }),
+  /** Edits an agent's task list (emits `tasksChanged`); the agent hears about it at its next step. */
+  editTasks: (agentId: AgentId, ops: TaskOp[]) => invoke<void>("edit_tasks", { agentId, ops }),
+  configureAgent: (agentId: AgentId, options: AgentOptions) =>
+    invoke<void>("configure_agent", { agentId, options }),
+  cancelAgent: (agentId: AgentId) => invoke<void>("cancel_agent", { agentId }),
+  /** Deletes a thread for good: its history, artifacts, subagents, worktree and branch. */
+  deleteThread: (agentId: AgentId) => invoke<void>("delete_thread", { agentId }),
+  /** Pins a thread (kept on top, never auto-archived) or unpins it. */
+  pinThread: (agentId: AgentId, pinned: boolean) => invoke<void>("pin_thread", { agentId, pinned }),
+  /** Renames a thread. It's never named automatically again. */
+  renameThread: (agentId: AgentId, title: string) => invoke<void>("rename_thread", { agentId, title }),
+  /** Moves a thread to Done (`true`) or reopens it. Sending a message also reopens it. */
+  archiveThread: (agentId: AgentId, archived: boolean) => invoke<void>("archive_thread", { agentId, archived }),
+  // Sidebar folders, per project. Changes arrive as `foldersChanged` engine events and `movedToFolder` agent events.
+  folders: (projectId: ProjectId) => invoke<ThreadFolder[]>("folders", { projectId }),
+  createFolder: (projectId: ProjectId, name: string, parentId: string | null = null) =>
+    invoke<ThreadFolder>("create_folder", { projectId, name, parentId }),
+  renameFolder: (projectId: ProjectId, folderId: string, name: string) =>
+    invoke<void>("rename_folder", { projectId, folderId, name }),
+  /** Moves a folder into `parentId` (null: top level) at `index` among its new siblings; also reorders. */
+  moveFolder: (projectId: ProjectId, folderId: string, parentId: string | null, index: number) =>
+    invoke<void>("move_folder", { projectId, folderId, parentId, index }),
+  /** Its threads and subfolders move up to its parent; no thread is deleted. */
+  deleteFolder: (projectId: ProjectId, folderId: string) => invoke<void>("delete_folder", { projectId, folderId }),
+  /** `null` moves the thread back to the top level. */
+  moveThreadToFolder: (agentId: AgentId, folderId: string | null) =>
+    invoke<void>("move_thread_to_folder", { agentId, folderId }),
+  /** Groups a project's active unlocked threads into folders using a cheap model. */
+  autoGroupThreads: (projectId: ProjectId) => invoke<AutoGroupResult>("auto_group_threads", { projectId }),
+  forkThread: (agentId: AgentId, turn: number) => invoke<AgentId>("fork_thread", { agentId, turn }),
+  /** Answers an agent's questions; `null` skips them. */
+  answerQuestion: (requestId: string, answers: QuestionAnswer[] | null) =>
+    invoke<void>("answer_question", { requestId, answers }),
+  resolvePermission: (requestId: string, decision: PermissionDecision) =>
+    invoke<void>("resolve_permission", { requestId, decision }),
+
+  // Processes: shell commands agents ran. Changes arrive as `processUpdated` events, output as `processOutput`.
+  /** Tracked processes, of one thread or all, running first. */
+  listProcesses: (threadId: AgentId | null = null) => invoke<ProcessInfo[]>("list_processes", { threadId }),
+  /** Everything it printed so far (start and latest part), also after a restart. */
+  processOutput: (processId: ProcessId) => invoke<ProcessLog>("process_output", { processId }),
+  /** Stops a running process and everything it started (its process group). */
+  stopProcess: (processId: ProcessId) => invoke<void>("stop_process", { processId }),
+  /** Writes `text` to a running background process's stdin. */
+  writeProcessInput: (processId: ProcessId, text: string) => invoke<void>("write_process_input", { processId, text }),
+
+  // Code
+  listChanges: (agentId: AgentId) => invoke<ChangedFile[]>("list_changes", { agentId }),
+  fileVersions: (agentId: AgentId, path: string) =>
+    invoke<FileVersions>("file_versions", { agentId, path }),
+  /** The files one turn changed, between its checkpoint and the one before (or the base commit). */
+  turnChanges: (agentId: AgentId, turn: number) => invoke<ChangedFile[]>("turn_changes", { agentId, turn }),
+  turnFileVersions: (agentId: AgentId, turn: number, path: string) =>
+    invoke<FileVersions>("turn_file_versions", { agentId, turn, path }),
+  /** Restores a file to where its thread started; emits `fileDiscarded`. */
+  discardFileChanges: (agentId: AgentId, path: string) => invoke<void>("discard_file_changes", { agentId, path }),
+  listFiles: (agentId: AgentId) => invoke<string[]>("list_files", { agentId }),
+  readFile: (agentId: AgentId, path: string) => invoke<string>("read_file", { agentId, path }),
+  /** An image in the agent's worktree as a data: URL, for previews. */
+  readAsset: (agentId: AgentId, path: string) => invoke<string>("read_asset", { agentId, path }),
+  searchCode: (agentId: AgentId, query: string, options: SearchOptions) =>
+    invoke<SearchHit[]>("search_code", { agentId, query, options }),
+  commitThread: (agentId: AgentId, message: string) =>
+    invoke<string>("commit_thread", { agentId, message }),
+  mergeThread: (agentId: AgentId) => invoke<string>("merge_thread", { agentId }),
+
+  // Session artifacts. readFile, readAsset and fileVersions also accept "artifact:" paths.
+  listArtifacts: (agentId: AgentId) => invoke<ArtifactFile[]>("list_artifacts", { agentId }),
+  deleteArtifact: (agentId: AgentId, path: string) => invoke<void>("delete_artifact", { agentId, path }),
+
+  // Preferences: settings.json. Every mutation returns the new state.
+  preferences: () => invoke<Preferences>("preferences"),
+  /** Set one setting; `null` removes it from the file (back to its default). */
+  setPreference: (key: string, value: JsonValue | null) => invoke<Preferences>("set_preference", { key, value }),
+  /** Replace the whole file (from the JSON editor). Rejects with a message if it isn't valid JSON. */
+  writePreferencesFile: (text: string) => invoke<Preferences>("write_preferences_file", { text }),
+
+  // Settings
+  models: () => invoke<ModelInfo[]>("models"),
+  settings: () => invoke<Settings>("settings"),
+  setDefaults: (defaults: AgentOptions) => invoke<void>("set_defaults", { defaults }),
+
+  // Model providers: built-ins plus ~/.muon/providers/*.json. Broken user files are listed with `error` set.
+  providers: () => invoke<ProviderSummary[]>("providers"),
+  /** An empty key clears it. */
+  setProviderKey: (providerId: string, key: string) => invoke<void>("set_provider_key", { providerId, key }),
+  /** Validates and saves a provider file; rejects with a message naming the bad field. */
+  installProvider: (json: string) => invoke<ProviderSummary>("install_provider", { json }),
+  /** Deletes a user file. Removing a user override of a built-in restores the built-in. */
+  removeProvider: (id: string) => invoke<void>("remove_provider", { id }),
+  /** Re-reads the provider files from disk. */
+  reloadProviders: () => invoke<ProviderSummary[]>("reload_providers"),
+  providersDir: () => invoke<string>("providers_dir"),
+  /** An example provider file, for the "Add provider" editor. */
+  providerTemplate: () => invoke<string>("provider_template"),
+  /** What providers last said about rate limits and credit. Fresh credit arrives as `providerLimitsChanged`. */
+  providerLimits: () => invoke<ProviderLimits[]>("provider_limits"),
+
+  // Extensions (docs/extensions-design.md §18). Changes arrive as `extensionsChanged` engine events.
+  /** Installed, dev and bundled extensions, with `projectId`'s overrides and recommendations. */
+  extensions: (projectId: ProjectId | null = null) => invoke<ExtensionList>("extensions", { projectId }),
+  extensionDetail: (id: string, projectId: ProjectId | null = null) =>
+    invoke<ExtensionDetail>("extension_detail", { id, projectId }),
+  /** What the active extensions add to the UI, for `projectId` or globally. */
+  extensionContributions: (projectId: ProjectId | null = null) =>
+    invoke<UiContributions>("extension_contributions", { projectId }),
+  /** With `projectId`, sets that project's override instead of the global flag. Applies to new threads. */
+  extensionSetEnabled: (id: string, enabled: boolean, projectId: ProjectId | null = null) =>
+    invoke<void>("extension_set_enabled", { id, enabled, projectId }),
+  /** Refused for bundled extensions. */
+  extensionUninstall: (id: string) => invoke<void>("extension_uninstall", { id }),
+  /** Links a folder as a development extension, reloaded when it changes. */
+  extensionAddDev: (path: string) => invoke<ExtensionSummary>("extension_add_dev", { path }),
+  /** Reloads one dev extension, or all with `null`. */
+  extensionReload: (id: string | null = null) => invoke<void>("extension_reload", { id }),
+  extensionSetSafeMode: (on: boolean) => invoke<void>("extension_set_safe_mode", { on }),
+  /** What an install would do, for the consent dialog. */
+  extensionPlanInstall: (request: InstallRequest) => invoke<InstallPlan>("extension_plan_install", { request }),
+  /** Carries out a plan; progress arrives as `extensionInstallProgress` engine events. */
+  extensionInstall: (planId: string) => invoke<ExtensionSummary>("extension_install", { planId }),
+  /** Refetches the indexes; resolves to the extensions that have an update. */
+  extensionCheckUpdates: () => invoke<ExtensionSummary[]>("extension_check_updates"),
+  /** Runs a `shell` command; `commandId` is the command's own id, not qualified. */
+  extensionRunCommand: (id: string, commandId: string, agentId: AgentId | null, projectId: ProjectId | null) =>
+    invoke<ExtensionCommandOutput>("extension_run_command", { id, commandId, agentId, projectId }),
+  /** Sends a `prompt` command to the active thread, or starts a thread with it; resolves to that thread. */
+  extensionRunPrompt: (id: string, commandId: string, agentId: AgentId | null, projectId: ProjectId | null) =>
+    invoke<AgentId>("extension_run_prompt", { id, commandId, agentId, projectId }),
+  /** Sets up a managed runtime (uv) now, e.g. Retry after a failed download; progress arrives as `runtimeSetup` events. */
+  setupRuntime: (runtime: string, extensionId: string | null) => invoke<void>("setup_runtime", { runtime, extensionId }),
+  extensionApplyPreset: (id: string, presetId: string, projectId: ProjectId) =>
+    invoke<void>("extension_apply_preset", { id, presetId, projectId }),
+  /** Every MCP server the project's threads get or could get; changes arrive as `mcpServersChanged`. */
+  mcpServers: (projectId: ProjectId) => invoke<McpServerStatus[]>("mcp_servers", { projectId }),
+  /** Approves or denies a server from the project's `.mcp.json`; new threads get an approved server's tools. */
+  setMcpServerApproval: (projectId: ProjectId, name: string, approved: boolean) =>
+    invoke<void>("set_mcp_server_approval", { projectId, name, approved }),
+  /** The project's own hook files and whether each may run. */
+  projectHooks: (projectId: ProjectId) => invoke<ProjectHookFileStatus[]>("project_hooks", { projectId }),
+  /** Approves or denies the hooks in one project file, as written now; applies from each agent's next step. */
+  setProjectHooksApproval: (projectId: ProjectId, file: string, approved: boolean) =>
+    invoke<void>("set_project_hooks_approval", { projectId, file, approved }),
+
+  // Engine calls behind the frame host API; the engine re-checks the extension's permissions.
+  extensionStorage: (id: string, op: StorageOp) => invoke<JsonValue>("extension_storage", { id, op }),
+  extensionFetch: (id: string, request: FetchRequest) => invoke<FetchResponse>("extension_fetch", { id, request }),
+  extensionShell: (id: string, agentId: AgentId, command: string) =>
+    invoke<ExtensionCommandOutput>("extension_shell", { id, agentId, command }),
+  extensionWriteFile: (id: string, agentId: AgentId, path: string, text: string) =>
+    invoke<void>("extension_write_file", { id, agentId, path, text }),
+  extensionListFiles: (id: string, agentId: AgentId) => invoke<string[]>("extension_list_files", { id, agentId }),
+  extensionReadFile: (id: string, agentId: AgentId, path: string) =>
+    invoke<string>("extension_read_file", { id, agentId, path }),
+  /** The extension's own settings, or any with settings:write. */
+  extensionSetting: (id: string, key: string) => invoke<JsonValue>("extension_setting", { id, key }),
+  /** `null` puts the setting back to its default. */
+  extensionSetSetting: (id: string, key: string, value: JsonValue) =>
+    invoke<void>("extension_set_setting", { id, key, value }),
+  /** Agent calls that act through the engine; resolves to the call's result (an id, tasks or null). */
+  extensionAgents: (id: string, call: ExtensionAgentCall) => invoke<JsonValue>("extension_agents", { id, call }),
+  /** Replaces the code hooks an extension's `main` page registered. */
+  extensionSetCodeHooks: (id: string, hooks: CodeHookRegistration[]) =>
+    invoke<void>("extension_set_code_hooks", { id, hooks }),
+  /** Answers an `extensionHookCall` engine event; `null` when the handler failed or timed out. */
+  extensionHookResult: (callId: string, output: HookOutput | null) =>
+    invoke<void>("extension_hook_result", { callId, output }),
+
+  // Marketplace sources (the `extensions.marketplaces` setting) and search.
+  marketplaces: () => invoke<MarketplaceSourceSummary[]>("extensions_marketplaces"),
+  /**
+   * Fetches and validates the source's index and saves it disabled; show the trust prompt from the
+   * summary, then `setMarketplaceEnabled(id, true)` to trust it or `removeMarketplace(id)` to cancel.
+   */
+  addMarketplace: (url: string) => invoke<MarketplaceSourceSummary>("add_marketplace", { url }),
+  removeMarketplace: (id: string) => invoke<void>("remove_marketplace", { id }),
+  setMarketplaceEnabled: (id: string, enabled: boolean) => invoke<void>("set_marketplace_enabled", { id, enabled }),
+  marketplaceSearch: (query: MarketplaceQuery) => invoke<MarketplaceResults>("marketplace_search", { query }),
+  /** `source` null: the first enabled source that lists `id`. */
+  marketplaceDetail: (id: string, source: string | null = null) =>
+    invoke<MarketplaceDetail>("marketplace_detail", { id, source }),
+
+  // External agents (docs/external-agents.md)
+  /** Agents that can be @-mentioned in `projectId`'s threads (or anywhere, with null). */
+  externalAgents: (projectId: ProjectId | null = null) => invoke<ExternalAgentSummary[]>("external_agents", { projectId }),
+  /** Stops sharing the thread with a participant; mentioning it again asks again. */
+  removeParticipant: (agentId: AgentId, participantId: string) =>
+    invoke<void>("remove_participant", { agentId, participantId }),
+  /** Saves an external agent's bearer token in config.json; null forgets it. */
+  setExternalAgentToken: (id: string, token: string | null) => invoke<void>("set_external_agent_token", { id, token }),
+  /** Answers a file request; `glob` replaces the suggested one for `allowAlways`. */
+  resolveExternalFiles: (requestId: string, decision: FileShareDecision, glob: string | null = null) =>
+    invoke<void>("resolve_external_files", { requestId, decision, glob }),
+  /** Sets an agent's file access in a project and its "Always allow" globs; null and none follow its declaration. */
+  setExternalFileAccess: (projectId: ProjectId, agentId: string, access: FileAccess | null, allow: string[]) =>
+    invoke<void>("set_external_file_access", { projectId, agentId, access, allow }),
+};

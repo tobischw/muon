@@ -1,0 +1,161 @@
+{
+  "name": "muon-mock",
+  "displayName": "Muon mock marketplace",
+  "generatedAt": "2026-12-05T00:00:00Z",
+  "categories": [
+    {
+      "id": "hooks",
+      "displayName": "Hooks"
+    },
+    {
+      "id": "tools",
+      "displayName": "Tools"
+    },
+    {
+      "id": "commands",
+      "displayName": "Commands"
+    },
+    {
+      "id": "skills",
+      "displayName": "Skills"
+    },
+    {
+      "id": "providers",
+      "displayName": "Providers"
+    },
+    {
+      "id": "themes",
+      "displayName": "Themes"
+    },
+    {
+      "id": "writing",
+      "displayName": "Writing"
+    },
+    {
+      "id": "previews",
+      "displayName": "Previews"
+    },
+    {
+      "id": "permissions",
+      "displayName": "Permissions"
+    },
+    {
+      "id": "panels",
+      "displayName": "Panels"
+    },
+    {
+      "id": "other",
+      "displayName": "Other"
+    }
+  ],
+  "featured": [
+    "muon-samples.guardrails",
+    "muon-samples.format-on-edit",
+    "muon-samples.test-gate",
+    "muon-samples.session-notes",
+    "muon-samples.local-models",
+    "muon-samples.ticket-board"
+  ],
+  "verifiedPublishers": [
+    "muon-samples"
+  ],
+  "extensions": {
+    "muon-samples.guardrails": {
+      "downloads": 4810,
+      "published": {
+        "1.0.0": "2026-12-04T09:00:00Z"
+      }
+    },
+    "muon-samples.format-on-edit": {
+      "downloads": 3920,
+      "published": {
+        "1.0.0": "2026-12-04T09:00:00Z"
+      }
+    },
+    "muon-samples.test-gate": {
+      "downloads": 2650,
+      "published": {
+        "1.0.0": "2026-12-04T09:00:00Z"
+      }
+    },
+    "muon-samples.session-notes": {
+      "downloads": 1730,
+      "published": {
+        "1.0.0": "2026-12-04T09:00:00Z"
+      }
+    },
+    "muon-samples.local-models": {
+      "downloads": 3310,
+      "published": {
+        "1.0.0": "2026-12-03T12:00:00Z"
+      }
+    },
+    "muon-samples.paper-theme": {
+      "downloads": 1240,
+      "published": {
+        "1.0.0": "2026-11-20T12:00:00Z",
+        "1.1.0": "2026-12-01T12:00:00Z"
+      }
+    },
+    "muon-samples.review-skills": {
+      "downloads": 2890,
+      "published": {
+        "1.0.0": "2026-11-28T12:00:00Z"
+      }
+    },
+    "muon-samples.openrouter": {
+      "downloads": 870,
+      "published": {
+        "1.0.0": "2026-11-25T12:00:00Z"
+      }
+    },
+    "muon-samples.fetch": {
+      "downloads": 1450,
+      "published": {
+        "1.0.0": "2026-11-25T12:00:00Z"
+      }
+    },
+    "muon-samples.git-commands": {
+      "downloads": 990,
+      "published": {
+        "1.0.0": "2026-11-26T12:00:00Z"
+      }
+    },
+    "muon-samples.prompt-macros": {
+      "downloads": 1120,
+      "published": {
+        "1.0.0": "2026-11-26T12:00:00Z"
+      }
+    },
+    "muon-samples.plain-writing": {
+      "downloads": 640,
+      "published": {
+        "1.0.0": "2026-11-27T12:00:00Z"
+      }
+    },
+    "muon-samples.stack-presets": {
+      "downloads": 760,
+      "published": {
+        "1.0.0": "2026-11-27T12:00:00Z"
+      }
+    },
+    "muon-samples.extra-previews": {
+      "downloads": 410,
+      "published": {
+        "1.0.0": "2026-11-27T12:00:00Z"
+      }
+    },
+    "muon-samples.mika": {
+      "downloads": 120,
+      "published": {
+        "1.0.0": "2026-12-05T09:00:00Z"
+      }
+    },
+    "muon-samples.ticket-board": {
+      "downloads": 1120,
+      "published": {
+        "1.0.0": "2026-12-05T09:00:00Z"
+      }
+    }
+  }
+}

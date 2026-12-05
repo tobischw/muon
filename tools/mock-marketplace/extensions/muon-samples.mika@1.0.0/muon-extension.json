@@ -1,0 +1,29 @@
+{
+  "$schema": "https://muon.dev/schemas/extension-v1.json",
+  "manifestVersion": 1,
+  "id": "muon-samples.mika",
+  "version": "1.0.0",
+  "engines": { "muon": ">=0.1.0" },
+  "displayName": "Mika",
+  "description": "A demo external agent: a colleague at the fictional Muon company. Mention @Mika in a thread to ask about its people, projects and process.",
+  "icon": "mika.png",
+  "categories": ["other"],
+  "keywords": ["a2a", "external-agent", "demo", "colleague"],
+  "publisher": { "displayName": "Muon Samples" },
+  "license": "MIT",
+  "contributes": {
+    "externalAgents": [
+      {
+        "id": "mika",
+        "name": "Mika",
+        "icon": "mika.png",
+        "description": "Knows the fictional Muon company: who owns what, where projects stand, how releases and on-call work.",
+        "protocol": "a2a",
+        "url": "http://localhost:4747/a2a",
+        "agentCardUrl": "http://localhost:4747/.well-known/agent-card.json",
+        "auth": { "type": "none" },
+        "share": "full"
+      }
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "id": "openrouter",
+  "name": "OpenRouter",
+  "api": "openai-chat",
+  "baseUrl": "https://openrouter.ai/api/v1",
+  "auth": { "env": "OPENROUTER_API_KEY", "header": "Authorization", "prefix": "Bearer " },
+  "headers": { "X-OpenRouter-Title": "Muon" },
+  "balance": { "path": "key", "remaining": "/data/limit_remaining", "limit": "/data/limit", "used": "/data/usage" },
+  "preferred": ["anthropic/claude-opus-*", "openai/gpt-*-sol", "google/gemini-*-neon*"],
+  "tiers": {
+    "frontier": ["anthropic/claude-fable-*", "anthropic/claude-opus-*", "openai/gpt-*-astra", "google/gemini-*-carbon*"],
+    "standard": ["anthropic/claude-sonnet-*", "openai/gpt-*-sol", "google/gemini-*-neon*"],
+    "fast": ["anthropic/claude-haiku-*", "openai/gpt-*-luna", "google/gemini-*-flash-lite*"]
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://muon.dev/schemas/extension-v1.json",
+  "manifestVersion": 1,
+  "id": "muon-samples.ticket-board",
+  "version": "1.0.0",
+  "engines": { "muon": ">=0.1.0" },
+  "displayName": "Ticket board",
+  "description": "A thread's task list as a small kanban board. Drag cards between columns; the agent sees your changes.",
+  "icon": "lucide:square-kanban",
+  "categories": ["panels"],
+  "keywords": ["kanban", "tasks", "board", "planning"],
+  "publisher": { "displayName": "Muon Samples" },
+  "license": "MIT",
+  "permissions": ["agents:read", "agents:control"],
+  "contributes": {
+    "panels": [{ "id": "board", "title": "Board", "icon": "lucide:square-kanban", "entry": "board.html", "scope": "thread" }],
+    "commands": [{ "id": "showBoard", "title": "Show board", "category": "Ticket board", "icon": "lucide:square-kanban", "panel": "board" }]
+  }
+}

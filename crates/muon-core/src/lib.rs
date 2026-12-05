@@ -1,0 +1,30 @@
+//! Muon's agent engine.
+//!
+//! [`Engine`] is the whole public surface: the UI layer calls its methods and
+//! receives every change as an [`Envelope`] through an [`EventSink`].
+
+mod assets;
+mod attachments;
+mod engine;
+mod extensions;
+mod git;
+mod history;
+mod hooks;
+mod mcp;
+mod net;
+mod pending;
+mod permissions;
+mod preferences;
+mod processes;
+mod prompt;
+pub mod protocol;
+mod provider;
+mod runtimes;
+mod skills;
+mod store;
+mod tools;
+
+pub use engine::{Engine, EventSink};
+pub use extensions::ExtensionAsset;
+pub use protocol::Envelope;
+pub use store::Store;

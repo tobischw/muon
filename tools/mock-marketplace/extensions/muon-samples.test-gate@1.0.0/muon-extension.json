@@ -1,0 +1,63 @@
+{
+  "$schema": "https://muon.dev/schemas/extension-v1.json",
+  "manifestVersion": 1,
+  "id": "muon-samples.test-gate",
+  "version": "1.0.0",
+  "engines": { "muon": ">=0.1.0" },
+  "displayName": "Test gate",
+  "description": "Runs the project's tests when an agent tries to finish, and keeps it working until they pass.",
+  "icon": "lucide:flask-conical",
+  "categories": ["hooks", "tools"],
+  "keywords": ["tests", "ci", "quality", "hooks"],
+  "publisher": { "displayName": "Muon Samples" },
+  "license": "MIT",
+  "contributes": {
+    "settings": [
+      {
+        "key": "testGate.command",
+        "title": "Test command",
+        "description": "Leave empty to detect it: the package.json test script (pnpm, yarn or npm), cargo test, pytest or go test.",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "testGate.maxAttempts",
+        "title": "Attempts",
+        "description": "How many times a failing run sends the agent back to work before it may finish anyway.",
+        "type": "integer",
+        "default": 3,
+        "min": 1,
+        "max": 10
+      },
+      {
+        "key": "testGate.onlyWhenChanged",
+        "title": "Only when files changed",
+        "description": "Skip the tests when the worktree has no uncommitted changes, such as after a question.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "testGate.timeoutSeconds",
+        "title": "Test timeout (seconds)",
+        "description": "A run that takes longer counts as a failure.",
+        "type": "integer",
+        "default": 300,
+        "min": 10,
+        "max": 590
+      }
+    ],
+    "hooks": {
+      "Stop": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "node \"${extensionPath}/hooks/gate.mjs\" --command '${setting:testGate.command}' --max-attempts '${setting:testGate.maxAttempts}' --only-when-changed '${setting:testGate.onlyWhenChanged}' --timeout-seconds '${setting:testGate.timeoutSeconds}'",
+              "timeout": 600
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

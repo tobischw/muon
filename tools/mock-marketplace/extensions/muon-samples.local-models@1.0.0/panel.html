@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Local models</title>
+<script type="module" src="../../_sdk/ui.js"></script>
+<script type="module" src="panel.js"></script>
+<style>
+  body { padding: 16px; height: 100vh; overflow-y: auto; }
+  form { display: flex; gap: 8px; }
+  form muon-input { flex: 1; }
+  td.size, th.size { text-align: right; }
+</style>
+<main class="m-stack m-gap-4">
+  <div class="m-row m-gap-2" style="justify-content: space-between; align-items: center">
+    <span class="m-title">Ollama</span>
+    <muon-button id="refresh" variant="ghost" size="sm">Refresh</muon-button>
+  </div>
+  <div id="message" class="m-empty" hidden><div class="m-empty-title"></div><div class="m-muted m-text-sm"></div></div>
+  <div class="m-table-frame" id="table">
+    <table class="m-table">
+      <thead><tr><th>Model</th><th class="size">Size</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+  <form id="pull">
+    <muon-input id="name" placeholder="Model to pull, e.g. qwen3-coder:30b"></muon-input>
+    <muon-button type="submit" variant="outline" size="sm">Pull model</muon-button>
+  </form>
+  <p id="pull-hint" class="m-muted m-text-sm"></p>
+</main>

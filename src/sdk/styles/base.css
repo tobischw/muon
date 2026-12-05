@@ -1,0 +1,18 @@
+/* Page defaults for extension frames: the app's body type and colors (index.css), except that
+   frames scroll and their text stays selectable. */
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    font-size: 15px;
+    letter-spacing: -0.005em;
+  }
+  /* Hover and press feedback eases instead of snapping, as in the app. */
+  :where(button, a, [role="button"], [role="tab"], [role="menuitem"], [role="switch"]) {
+    transition-property: color, background-color, border-color, text-decoration-color, fill, stroke, opacity;
+    transition-duration: var(--motion-fast);
+    transition-timing-function: var(--motion-ease);
+  }
+}

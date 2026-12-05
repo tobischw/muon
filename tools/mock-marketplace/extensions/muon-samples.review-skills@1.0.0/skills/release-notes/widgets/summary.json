@@ -1,0 +1,23 @@
+{
+  "id": "release-notes-summary",
+  "title": "Release notes",
+  "body": [
+    {
+      "type": "row",
+      "children": [
+        { "type": "stat", "label": "New", "value": "0" },
+        { "type": "stat", "label": "Changed", "value": "0" },
+        { "type": "stat", "label": "Fixed", "value": "0" },
+        { "type": "stat", "label": "Breaking", "value": "0" }
+      ]
+    },
+    { "type": "text", "text": "v0.0.0 since v0.0.0", "tone": "muted", "size": "sm" },
+    {
+      "type": "row",
+      "children": [
+        { "type": "button", "label": "Open CHANGELOG.md", "style": "primary", "action": { "kind": "open_file", "path": "CHANGELOG.md" } },
+        { "type": "button", "label": "Shorten", "style": "ghost", "action": { "kind": "send", "message": "Make the release notes shorter: one line per item, drop minor fixes." } }
+      ]
+    }
+  ]
+}

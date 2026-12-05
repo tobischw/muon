@@ -1,0 +1,73 @@
+{
+  "$schema": "https://muon.dev/schemas/extension-v1.json",
+  "manifestVersion": 1,
+  "id": "muon-samples.stack-presets",
+  "version": "1.0.0",
+  "engines": {
+    "muon": ">=0.1.0"
+  },
+  "displayName": "Stack presets",
+  "description": "Permission presets that let tests, lint and builds run without asking, for Node, Rust and Python.",
+  "icon": "lucide:shield-check",
+  "categories": [
+    "permissions"
+  ],
+  "keywords": [
+    "permissions",
+    "node",
+    "rust",
+    "python"
+  ],
+  "publisher": {
+    "displayName": "Muon Samples"
+  },
+  "license": "MIT",
+  "contributes": {
+    "permissionPresets": [
+      {
+        "id": "node",
+        "title": "Node (pnpm and npm)",
+        "description": "pnpm test, lint, typecheck and build, and npm test, run without asking.",
+        "commands": [
+          "pnpm test *",
+          "pnpm lint *",
+          "pnpm build *",
+          "pnpm typecheck *",
+          "npm test *"
+        ],
+        "detect": {
+          "fileExists": "pnpm-lock.yaml"
+        }
+      },
+      {
+        "id": "rust",
+        "title": "Rust (cargo)",
+        "description": "cargo test, check, clippy, fmt and build run without asking.",
+        "commands": [
+          "cargo test *",
+          "cargo check *",
+          "cargo clippy *",
+          "cargo fmt *",
+          "cargo build *"
+        ],
+        "detect": {
+          "fileExists": "Cargo.toml"
+        }
+      },
+      {
+        "id": "python",
+        "title": "Python (uv and pytest)",
+        "description": "pytest, ruff, uv sync and uv run pytest run without asking.",
+        "commands": [
+          "pytest *",
+          "ruff *",
+          "uv sync *",
+          "uv run pytest"
+        ],
+        "detect": {
+          "fileExists": "pyproject.toml"
+        }
+      }
+    ]
+  }
+}

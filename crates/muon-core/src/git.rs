@@ -1,0 +1,575 @@
+//! Git operations via the `git` CLI.
+//!
+//! Each thread works in its own worktree on its own branch. Checkpoints are
+//! commits built from a throwaway index, so they capture the full working tree
+//! (untracked files included) without touching the branch or the user's index.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use tokio::process::Command;
+
+use crate::protocol::ChangedFile;
+
+async fn git(dir: &Path, args: &[&str]) -> Result<String> {
+    git_with_index(dir, args, None).await
+}
+
+async fn git_with_index(dir: &Path, args: &[&str], index: Option<&Path>) -> Result<String> {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(dir).args(args);
+    if let Some(index) = index {
+        command.env("GIT_INDEX_FILE", index);
+    }
+    let output = command.output().await.context("failed to run git")?;
+    if !output.status.success() {
+        bail!(
+            "git {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+pub async fn is_repo(dir: &Path) -> bool {
+    git(dir, &["rev-parse", "--is-inside-work-tree"])
+        .await
+        .is_ok()
+}
+
+pub async fn head(dir: &Path) -> Result<String> {
+    Ok(git(dir, &["rev-parse", "HEAD"]).await?.trim().to_owned())
+}
+
+/// The branch checked out at `dir`; `None` on a detached HEAD.
+pub async fn current_branch(dir: &Path) -> Option<String> {
+    let name = git(dir, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .await
+        .ok()?;
+    let name = name.trim();
+    (name != "HEAD" && !name.is_empty()).then(|| name.to_owned())
+}
+
+/// The newest commit on HEAD made at or before `at_ms` (milliseconds since the epoch).
+pub async fn commit_at(dir: &Path, at_ms: u64) -> Option<String> {
+    let before = format!("--before=@{}", at_ms / 1000);
+    let sha = git(dir, &["rev-list", "-1", &before, "HEAD"]).await.ok()?;
+    let sha = sha.trim();
+    (!sha.is_empty()).then(|| sha.to_owned())
+}
+
+/// How many commits `to` has that `from` doesn't. Fails if either is unknown.
+pub async fn commit_count(dir: &Path, from: &str, to: &str) -> Result<usize> {
+    let range = format!("{from}..{to}");
+    let out = git(dir, &["rev-list", "--count", &range]).await?;
+    out.trim().parse().context("unexpected rev-list output")
+}
+
+/// Paths that differ between two commits.
+pub async fn changed_paths(dir: &Path, from: &str, to: &str) -> Result<Vec<String>> {
+    let out = git(dir, &["diff", "--name-only", "-z", from, to]).await?;
+    Ok(nul_separated(&out))
+}
+
+/// The folders at the top of a commit's tree.
+pub async fn top_level_dirs(dir: &Path, rev: &str) -> Result<Vec<String>> {
+    let out = git(dir, &["ls-tree", "-d", "--name-only", "-z", rev]).await?;
+    Ok(nul_separated(&out))
+}
+
+/// `git log --stat` from `from` (exclusive) to `to`, newest first, at most `max` commits.
+pub async fn log_stat(dir: &Path, from: &str, to: &str, max: usize) -> Result<String> {
+    let range = format!("{from}..{to}");
+    let max = format!("--max-count={max}");
+    git(
+        dir,
+        &[
+            "log",
+            "--no-color",
+            "--stat=100",
+            "--format=%h %s (%an, %ar)",
+            &max,
+            &range,
+        ],
+    )
+    .await
+}
+
+/// One line per changed file, marking new and deleted ones, then the totals.
+pub async fn diff_summary(dir: &Path, from: &str, to: &str) -> Result<String> {
+    git(
+        dir,
+        &[
+            "diff",
+            "--no-color",
+            "--stat=100",
+            "--compact-summary",
+            from,
+            to,
+        ],
+    )
+    .await
+}
+
+/// `git init` on `main` with an empty first commit, so worktrees and checkpoints have a base.
+pub async fn init_with_commit(dir: &Path) -> Result<String> {
+    git(dir, &["init", "-q", "-b", "main"]).await?;
+    git(
+        dir,
+        &["commit", "-q", "--allow-empty", "-m", "Initial commit"],
+    )
+    .await?;
+    head(dir).await
+}
+
+/// Remove a worktree folder; its branch stays. Fails if it has uncommitted changes.
+pub async fn remove_worktree(repo: &Path, path: &Path) -> Result<()> {
+    git(repo, &["worktree", "remove", &path.to_string_lossy()]).await?;
+    Ok(())
+}
+
+/// Remove a worktree folder even if it has uncommitted changes (they're lost).
+pub async fn force_remove_worktree(repo: &Path, path: &Path) -> Result<()> {
+    git(
+        repo,
+        &["worktree", "remove", "--force", &path.to_string_lossy()],
+    )
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_branch(repo: &Path, branch: &str) -> Result<()> {
+    git(repo, &["branch", "-D", branch]).await?;
+    Ok(())
+}
+
+/// Delete every ref under `prefix` (e.g. a thread's checkpoints).
+pub async fn delete_refs(repo: &Path, prefix: &str) -> Result<()> {
+    let refs = git(repo, &["for-each-ref", "--format=%(refname)", prefix]).await?;
+    for name in refs.lines().filter(|l| !l.is_empty()) {
+        git(repo, &["update-ref", "-d", name]).await?;
+    }
+    Ok(())
+}
+
+/// Check an existing branch out into a (new) worktree folder.
+pub async fn restore_worktree(repo: &Path, path: &Path, branch: &str) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent).await?;
+    }
+    // A folder deleted by hand leaves a stale registration behind; clear it first.
+    git(repo, &["worktree", "prune"]).await?;
+    git(repo, &["worktree", "add", &path.to_string_lossy(), branch]).await?;
+    Ok(())
+}
+
+pub async fn add_worktree(repo: &Path, path: &Path, branch: &str, base: &str) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent).await?;
+    }
+    let path = path.to_string_lossy();
+    git(repo, &["worktree", "add", "-b", branch, &path, base]).await?;
+    Ok(())
+}
+
+/// A scratch index file that is deleted when dropped.
+struct TempIndex(PathBuf);
+
+impl TempIndex {
+    fn new() -> Self {
+        Self(std::env::temp_dir().join(format!("muon-index-{}", uuid::Uuid::new_v4().simple())))
+    }
+}
+
+impl Drop for TempIndex {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Stage the whole working tree into a scratch index and return its tree id.
+async fn snapshot_tree(dir: &Path, index: &TempIndex) -> Result<String> {
+    git_with_index(dir, &["read-tree", "HEAD"], Some(&index.0)).await?;
+    git_with_index(dir, &["add", "-A"], Some(&index.0)).await?;
+    Ok(git_with_index(dir, &["write-tree"], Some(&index.0))
+        .await?
+        .trim()
+        .to_owned())
+}
+
+/// Save the working tree as a commit on top of HEAD, kept alive by `ref_name`.
+pub async fn checkpoint(dir: &Path, ref_name: &str, message: &str) -> Result<String> {
+    let index = TempIndex::new();
+    let tree = snapshot_tree(dir, &index).await?;
+    let sha = git(dir, &["commit-tree", &tree, "-p", "HEAD", "-m", message])
+        .await?
+        .trim()
+        .to_owned();
+    git(dir, &["update-ref", ref_name, &sha]).await?;
+    Ok(sha)
+}
+
+/// Files that differ between `base` and the working tree, untracked included.
+pub async fn changes(dir: &Path, base: &str) -> Result<Vec<ChangedFile>> {
+    let index = TempIndex::new();
+    snapshot_tree(dir, &index).await?;
+    let idx = Some(index.0.as_path());
+    // `-z`: paths verbatim (no quoting of spaces or non-ASCII), NUL-separated.
+    let diff = |format: &'static str| ["diff", "--cached", "-M", "-z", format, base];
+    let statuses = git_with_index(dir, &diff("--name-status"), idx).await?;
+    let numstat = git_with_index(dir, &diff("--numstat"), idx).await?;
+    Ok(changed_files(&statuses, &numstat))
+}
+
+/// Files that differ between two commits, e.g. the checkpoints around a turn.
+pub async fn changes_between(dir: &Path, from: &str, to: &str) -> Result<Vec<ChangedFile>> {
+    let diff = |format: &'static str| ["diff", "-M", "-z", format, from, to];
+    let statuses = git(dir, &diff("--name-status")).await?;
+    let numstat = git(dir, &diff("--numstat")).await?;
+    Ok(changed_files(&statuses, &numstat))
+}
+
+fn changed_files(statuses: &str, numstat: &str) -> Vec<ChangedFile> {
+    let mut files = parse_name_status(statuses);
+    for (path, additions, deletions) in parse_numstat(numstat) {
+        if let Some(file) = files.iter_mut().find(|f| f.path == path) {
+            file.additions = additions;
+            file.deletions = deletions;
+        }
+    }
+    files
+}
+
+/// Puts `path` in the working tree back as it was at `rev`, or deletes it if
+/// it didn't exist there. The index is left alone.
+pub async fn restore_path(dir: &Path, rev: &str, path: &str) -> Result<()> {
+    if git(dir, &["cat-file", "-e", &format!("{rev}:{path}")])
+        .await
+        .is_ok()
+    {
+        git(
+            dir,
+            &[
+                "--literal-pathspecs",
+                "restore",
+                "--source",
+                rev,
+                "--worktree",
+                "--",
+                path,
+            ],
+        )
+        .await?;
+        return Ok(());
+    }
+    match tokio::fs::remove_file(dir.join(path)).await {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e).with_context(|| format!("Couldn't delete {path}"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// `--name-status -z`: `code\0path\0`, or `Rnnn\0old\0new\0` for renames and copies.
+fn parse_name_status(out: &str) -> Vec<ChangedFile> {
+    let mut fields = out.split('\0');
+    let mut files = Vec::new();
+    while let Some(code) = fields.next().filter(|c| !c.is_empty()) {
+        if code.starts_with(['R', 'C']) {
+            fields.next(); // the old path
+        }
+        let Some(path) = fields.next() else { break };
+        let status = match code.as_bytes()[0] {
+            b'A' => "added",
+            b'D' => "deleted",
+            b'R' => "renamed",
+            _ => "modified",
+        };
+        files.push(ChangedFile {
+            path: path.to_owned(),
+            status: status.into(),
+            additions: 0,
+            deletions: 0,
+        });
+    }
+    files
+}
+
+/// `--numstat -z`: `add\tdel\tpath\0`, or `add\tdel\t\0old\0new\0` for renames.
+/// Binary files count `-`, read as 0.
+fn parse_numstat(out: &str) -> Vec<(String, u32, u32)> {
+    let mut fields = out.split('\0');
+    let mut stats = Vec::new();
+    while let Some(entry) = fields.next().filter(|e| !e.is_empty()) {
+        let mut parts = entry.splitn(3, '\t');
+        let (Some(add), Some(del), Some(path)) = (parts.next(), parts.next(), parts.next()) else {
+            break;
+        };
+        let path = if path.is_empty() {
+            fields.next(); // the old path
+            fields.next()
+        } else {
+            Some(path)
+        };
+        let Some(path) = path else { break };
+        stats.push((
+            path.to_owned(),
+            add.parse().unwrap_or(0),
+            del.parse().unwrap_or(0),
+        ));
+    }
+    stats
+}
+
+/// File contents at a revision, or empty if it doesn't exist there.
+pub async fn show(dir: &Path, rev: &str, path: &str) -> String {
+    git(dir, &["show", &format!("{rev}:{path}")])
+        .await
+        .unwrap_or_default()
+}
+
+pub async fn is_clean(dir: &Path) -> Result<bool> {
+    Ok(git(dir, &["status", "--porcelain"])
+        .await?
+        .trim()
+        .is_empty())
+}
+
+pub async fn list_files(dir: &Path) -> Result<Vec<String>> {
+    let out = git(
+        dir,
+        &[
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ],
+    )
+    .await?;
+    Ok(nul_separated(&out))
+}
+
+fn nul_separated(out: &str) -> Vec<String> {
+    out.split('\0')
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+pub async fn commit_all(dir: &Path, message: &str) -> Result<String> {
+    git(dir, &["add", "-A"]).await?;
+    git(dir, &["commit", "-m", message]).await?;
+    head(dir).await
+}
+
+/// Merge `branch` into whatever is checked out at `repo` (the user's checkout).
+/// Refuses to start if tracked files have uncommitted changes, and aborts a
+/// conflicting merge, so a failed merge never leaves the checkout half-merged.
+/// Untracked files don't block it: git itself refuses, before changing
+/// anything, if the merge would overwrite one.
+pub async fn merge(repo: &Path, branch: &str) -> Result<String> {
+    if has_uncommitted_changes(repo).await? {
+        bail!(
+            "{} has uncommitted changes. Commit or stash them, then merge again.",
+            repo.display()
+        );
+    }
+    let message = format!("Merge {branch}");
+    if let Err(error) = git(repo, &["merge", "--no-ff", branch, "-m", &message]).await {
+        let conflicts = conflicted_files(repo).await;
+        if conflicts.is_empty() {
+            return Err(error);
+        }
+        git(repo, &["merge", "--abort"]).await?;
+        bail!(
+            "Merging {branch} conflicts in {}. The merge was undone, leaving {} as it was.",
+            conflicts.join(", "),
+            repo.display()
+        );
+    }
+    head(repo).await
+}
+
+async fn has_uncommitted_changes(dir: &Path) -> Result<bool> {
+    let status = git(dir, &["status", "--porcelain", "--untracked-files=no"]).await?;
+    Ok(!status.trim().is_empty())
+}
+
+/// Files with unresolved conflicts in a merge in progress.
+async fn conflicted_files(dir: &Path) -> Vec<String> {
+    git(dir, &["diff", "--name-only", "--diff-filter=U", "-z"])
+        .await
+        .map(|out| nul_separated(&out))
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn init_repo() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        git(p, &["init", "-q", "-b", "main"]).await.unwrap();
+        git(p, &["config", "user.email", "t@example.com"])
+            .await
+            .unwrap();
+        git(p, &["config", "user.name", "t"]).await.unwrap();
+        std::fs::write(p.join("a.txt"), "one\n").unwrap();
+        git(p, &["add", "-A"]).await.unwrap();
+        git(p, &["commit", "-qm", "init"]).await.unwrap();
+        dir
+    }
+
+    #[tokio::test]
+    async fn changes_between_commits_and_restoring_a_path() {
+        let repo = init_repo().await;
+        let p = repo.path();
+        let base = head(p).await.unwrap();
+        std::fs::write(p.join("a.txt"), "one\ntwo\n").unwrap();
+        std::fs::write(p.join("new.txt"), "hi\n").unwrap();
+        let turn = checkpoint(p, "refs/muon/t/1", "turn 1").await.unwrap();
+
+        let changed = changes_between(p, &base, &turn).await.unwrap();
+        let summary: Vec<_> = changed
+            .iter()
+            .map(|f| (f.path.as_str(), f.status.as_str(), f.additions))
+            .collect();
+        assert_eq!(summary, [("a.txt", "modified", 1), ("new.txt", "added", 1)]);
+
+        restore_path(p, &base, "a.txt").await.unwrap();
+        restore_path(p, &base, "new.txt").await.unwrap();
+        assert_eq!(std::fs::read_to_string(p.join("a.txt")).unwrap(), "one\n");
+        assert!(!p.join("new.txt").exists());
+        assert!(is_clean(p).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn checkpoints_and_changes_include_untracked_files() {
+        let repo = init_repo().await;
+        let p = repo.path();
+        let base = head(p).await.unwrap();
+        std::fs::write(p.join("a.txt"), "one\ntwo\n").unwrap();
+        std::fs::write(p.join("new.txt"), "hi\n").unwrap();
+
+        let changed = changes(p, &base).await.unwrap();
+        assert_eq!(changed.len(), 2);
+        let a = changed.iter().find(|f| f.path == "a.txt").unwrap();
+        assert_eq!(
+            (a.status.as_str(), a.additions, a.deletions),
+            ("modified", 1, 0)
+        );
+        assert!(
+            changed
+                .iter()
+                .any(|f| f.path == "new.txt" && f.status == "added")
+        );
+
+        let sha = checkpoint(p, "refs/muon/test/1", "checkpoint")
+            .await
+            .unwrap();
+        assert_eq!(show(p, &sha, "new.txt").await, "hi\n");
+        assert_eq!(
+            head(p).await.unwrap(),
+            base,
+            "checkpoint must not move the branch"
+        );
+        assert!(
+            git(p, &["diff", "--cached", "--quiet"]).await.is_ok(),
+            "user index untouched"
+        );
+    }
+
+    #[tokio::test]
+    async fn changes_report_unusual_paths_and_renames_verbatim() {
+        let repo = init_repo().await;
+        let p = repo.path();
+        std::fs::write(p.join("old name.txt"), "a\nb\nc\nd\n").unwrap();
+        git(p, &["add", "-A"]).await.unwrap();
+        git(p, &["commit", "-qm", "more"]).await.unwrap();
+        let base = head(p).await.unwrap();
+        std::fs::write(p.join("ünïcode \"quoted\".txt"), "x\n").unwrap();
+        std::fs::rename(p.join("old name.txt"), p.join("new name.txt")).unwrap();
+        std::fs::write(p.join("new name.txt"), "a\nb\nc\nd\ne\n").unwrap();
+
+        let mut changed: Vec<(String, String, u32)> = changes(p, &base)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|f| (f.path, f.status, f.additions))
+            .collect();
+        changed.sort();
+        assert_eq!(
+            changed,
+            vec![
+                ("new name.txt".into(), "renamed".into(), 1),
+                ("ünïcode \"quoted\".txt".into(), "added".into(), 1),
+            ]
+        );
+        assert!(
+            list_files(p)
+                .await
+                .unwrap()
+                .contains(&"ünïcode \"quoted\".txt".to_owned())
+        );
+    }
+
+    /// A repo whose `feature` branch and `main` both change a.txt.
+    async fn diverged_repo() -> tempfile::TempDir {
+        let repo = init_repo().await;
+        let p = repo.path();
+        git(p, &["checkout", "-qb", "feature"]).await.unwrap();
+        std::fs::write(p.join("a.txt"), "feature\n").unwrap();
+        git(p, &["commit", "-qam", "feature"]).await.unwrap();
+        git(p, &["checkout", "-q", "main"]).await.unwrap();
+        std::fs::write(p.join("a.txt"), "main\n").unwrap();
+        git(p, &["commit", "-qam", "main"]).await.unwrap();
+        repo
+    }
+
+    #[tokio::test]
+    async fn a_conflicting_merge_is_undone() {
+        let repo = diverged_repo().await;
+        let p = repo.path();
+        let before = head(p).await.unwrap();
+
+        let error = merge(p, "feature").await.unwrap_err().to_string();
+        assert!(error.contains("conflicts in a.txt"), "{error}");
+        assert_eq!(head(p).await.unwrap(), before);
+        assert!(is_clean(p).await.unwrap(), "no half-merged files left");
+        assert!(
+            git(p, &["rev-parse", "-q", "--verify", "MERGE_HEAD"])
+                .await
+                .is_err(),
+            "no merge in progress"
+        );
+    }
+
+    #[tokio::test]
+    async fn merging_into_a_dirty_checkout_is_refused() {
+        let repo = init_repo().await;
+        let p = repo.path();
+        git(p, &["checkout", "-qb", "feature"]).await.unwrap();
+        std::fs::write(p.join("b.txt"), "b\n").unwrap();
+        git(p, &["add", "-A"]).await.unwrap();
+        git(p, &["commit", "-qm", "feature"]).await.unwrap();
+        git(p, &["checkout", "-q", "main"]).await.unwrap();
+        std::fs::write(p.join("a.txt"), "edited\n").unwrap();
+        let before = head(p).await.unwrap();
+
+        let error = merge(p, "feature").await.unwrap_err().to_string();
+        assert!(error.contains("uncommitted changes"), "{error}");
+        assert_eq!(head(p).await.unwrap(), before);
+        assert_eq!(
+            std::fs::read_to_string(p.join("a.txt")).unwrap(),
+            "edited\n"
+        );
+
+        git(p, &["checkout", "--", "a.txt"]).await.unwrap();
+        std::fs::write(p.join("untracked.txt"), "u\n").unwrap();
+        merge(p, "feature").await.unwrap();
+        assert!(p.join("b.txt").exists());
+    }
+}

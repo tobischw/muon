@@ -1,0 +1,77 @@
+{
+  "$schema": "../../../../docs/schemas/muon-extension.schema.json",
+  "manifestVersion": 1,
+  "id": "muon.guardrails",
+  "version": "1.0.0",
+  "engines": {
+    "muon": ">=0.1.0"
+  },
+  "displayName": "Guardrails",
+  "description": "Blocks destructive shell commands and writes to secrets files, with a reason the agent sees.",
+  "icon": "lucide:shield",
+  "categories": [
+    "hooks"
+  ],
+  "publisher": {
+    "displayName": "Muon"
+  },
+  "readme": "README.md",
+  "contributes": {
+    "settings": [
+      {
+        "key": "guardrails.strict",
+        "title": "Also block risky commands",
+        "description": "Block piping a download into a shell and dropping databases, schemas or tables.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "guardrails.extraBlockedCommands",
+        "title": "Extra blocked commands",
+        "description": "One regular expression per line. A bash command that matches any of them is blocked.",
+        "type": "string",
+        "multiline": true,
+        "default": ""
+      },
+      {
+        "key": "guardrails.extraProtectedPaths",
+        "title": "Extra protected paths",
+        "description": "One glob per line (for example config/prod/**). Agents can't edit or write files that match.",
+        "type": "string",
+        "multiline": true,
+        "default": ""
+      },
+      {
+        "key": "guardrails.allowForcePush",
+        "title": "Allow force-pushing to main",
+        "description": "Let agents force-push to main and master.",
+        "type": "boolean",
+        "default": false
+      }
+    ],
+    "hooks": {
+      "PreToolUse": [
+        {
+          "matcher": "bash",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "node \"${extensionPath}/hooks/guard.mjs\" --strict '${setting:guardrails.strict}' --extra-commands '${setting:guardrails.extraBlockedCommands}' --allow-force-push '${setting:guardrails.allowForcePush}'",
+              "timeout": 10
+            }
+          ]
+        },
+        {
+          "matcher": "edit_file|write_file",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "node \"${extensionPath}/hooks/guard.mjs\" --extra-paths '${setting:guardrails.extraProtectedPaths}'",
+              "timeout": 10
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

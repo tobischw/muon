@@ -1,0 +1,22 @@
+---
+title: Muon
+---
+
+# Muon
+
+A harness.
+
+## Install
+
+```sh
+# not a heading
+pnpm install
+```
+
+## Usage
+
+Run it.
+
+### Tabs
+
+Pin them.

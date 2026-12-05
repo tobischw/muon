@@ -1,0 +1,49 @@
+import type { AgentId } from "@/lib/protocol";
+import { useAgents } from "@/store/agents-store";
+import { TaskDock } from "@/features/tasks/TaskDock";
+import { PinnedWidgets } from "@/features/widgets/PinnedWidgets";
+import { DoneBanner } from "./DoneBanner";
+import { FileDropZone } from "./attachments/FileDropZone";
+import { DonePrompt } from "./DonePrompt";
+import { SubagentComposer } from "./SubagentComposer";
+import { ThreadComposer } from "./ThreadComposer";
+import { TranscriptAgentContext } from "./transcript-agent";
+import { Transcript } from "./Transcript";
+
+interface AgentViewProps {
+  agentId: AgentId;
+  /** Called after the user sends a message, e.g. to keep a preview panel open. */
+  onSent?: () => void;
+}
+
+export function AgentView({ agentId, onSent }: AgentViewProps) {
+  const agent = useAgents((s) => s.agents[agentId]);
+  if (!agent) return null;
+
+  const view = (
+    <main className="relative flex h-full min-h-0 flex-col">
+      <DoneBanner rootId={agent.info.rootId} />
+      <PinnedWidgets agent={agent} />
+      <TranscriptAgentContext value={agentId}>
+        <Transcript agent={agent} />
+      </TranscriptAgentContext>
+      <TaskDock agent={agent} />
+      {agent.info.kind === "subagent" ? (
+        <SubagentComposer agent={agent} />
+      ) : (
+        <>
+          <DonePrompt agent={agent} />
+          <ThreadComposer agent={agent} onSent={onSent} />
+        </>
+      )}
+    </main>
+  );
+  // Files can be attached to messages to threads, not subagents.
+  return agent.info.kind === "subagent" ? (
+    view
+  ) : (
+    <FileDropZone attachKey={agentId} className="h-full">
+      {view}
+    </FileDropZone>
+  );
+}

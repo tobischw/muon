@@ -1,0 +1,595 @@
+// Folds the engine's event stream into per-agent state. Pure: no I/O, no clock.
+import {
+  ACTIVE_STATUSES,
+  type AgentId,
+  type AgentInfo,
+  type AgentStatus,
+  type Attachment,
+  type AgentEvent,
+  type Envelope,
+  type Outcome,
+  type PermissionDecision,
+  type PermissionRequest,
+  type ProjectId,
+  type QuestionAnswer,
+  type QuestionRequest,
+  type ToolCall,
+  type ToolResult,
+  type Usage,
+  type JsonValue,
+  type MessageMode,
+  type ProcessId,
+  type ProcessInfo,
+  type Widget,
+  type ExternalReplyStatus,
+  type FileShareDecision,
+  type FileShareRequest,
+  type Participant,
+  type ReceivedFile,
+  type SharedFile,
+  type SkippedFile,
+} from "@/lib/protocol";
+import { trackTasks, type TrackedTask } from "./tasks";
+
+type ItemBody =
+  | { kind: "user"; turn: number; text: string; attachments: Attachment[] }
+  /** A user message that went only to external participants (`to`), not to the agent. */
+  | { kind: "mention"; text: string; to: string[]; attachments: Attachment[] }
+  /** An external participant's reply; `replying` while it streams (the live text is in the external live store). */
+  | {
+      kind: "external";
+      messageId: string;
+      participantId: string;
+      text: string;
+      status: ExternalReplyStatus | "replying";
+      error: string | null;
+      /** Files sent to it with the message or its file requests, and those held back. */
+      sent: SharedFile[];
+      skipped: SkippedFile[];
+      /** Files it sent, saved as thread artifacts. */
+      received: ReceivedFile[];
+      /** Times Muon asked before sending it files, in order. */
+      fileRequests: ExternalFileRequest[];
+    }
+  | { kind: "text"; text: string }
+  | { kind: "thinking"; text: string }
+  /** `finishedAt` is when the result arrived; null while running. */
+  | { kind: "tool"; call: ToolCall; result: ToolResult | null; finishedAt: number | null }
+  | { kind: "permission"; request: PermissionRequest; decision: PermissionDecision | null }
+  /** `answers` is null while pending and when skipped. */
+  | { kind: "question"; request: QuestionRequest; answers: QuestionAnswer[] | null; state: QuestionState }
+  /**
+   * A widget the agent showed; updated in place when it re-sends the same id. `submitted` holds the
+   * values the user sent; `runs` the result of each button `run` command, by command.
+   */
+  | { kind: "widget"; widget: Widget; submitted: Record<string, JsonValue> | null; runs: Record<string, WidgetRun> }
+  | { kind: "checkpoint"; turn: number; sha: string }
+  /** A conversation about this worktree file started here; its tab shows the file's changes. */
+  | { kind: "focus"; path: string }
+  /** The user discarded this file's changes. */
+  | { kind: "discarded"; path: string }
+  /** `approvals`: about project MCP servers or hooks waiting for approval; links to where they're approved. */
+  | { kind: "notice"; message: string; approvals?: boolean }
+  /** An extension or project hook changed something: blocked, approved, rewrote, added context, or failed. */
+  | ({ kind: "hook" } & Omit<Extract<AgentEvent, { type: "hookRan" }>, "type">)
+  /** Earlier context was summarized server-side; `summary` is what the model kept. */
+  | { kind: "compacted"; summary: string | null }
+  /** A thread finished a turn and is ready for the next message. */
+  | { kind: "turnEnd"; turn: number; ms: number }
+  | { kind: "outcome"; outcome: Outcome };
+
+export type QuestionState = "pending" | "answered" | "skipped";
+
+export interface WidgetRun {
+  ok: boolean;
+  summary: string;
+}
+
+/** A message the user sent while the agent was working, not yet delivered. */
+export interface QueuedMessage {
+  id: string;
+  text: string;
+  mode: MessageMode;
+  attachments: Attachment[];
+  at: number;
+}
+
+/** `key` is the seq of the event that created the item (unique, chronological); `at` its time. */
+export type TranscriptItem = ItemBody & { key: string; at: number };
+export type TranscriptItemKind = TranscriptItem["kind"];
+
+export interface AgentState {
+  info: AgentInfo;
+  status: AgentStatus;
+  activity: string | null;
+  turn: number;
+  usage: Usage;
+  outcome: Outcome | null;
+  pendingPermission: PermissionRequest | null;
+  pendingQuestion: QuestionRequest | null;
+  /** Messages sent while it was working, in the order sent, until delivered or withdrawn. */
+  queued: QueuedMessage[];
+  children: AgentId[];
+  transcript: TranscriptItem[];
+  /** Seq of the spawn event; orders agents against transcript items. */
+  spawnSeq: number;
+  /** When the agent was spawned. */
+  startedAt: number;
+  /** Start of the current active stretch, or null while inactive. */
+  activeSince: number | null;
+  /** Active time accumulated over finished stretches. */
+  activeMs: number;
+  /** When the agent last stopped being active. */
+  endedAt: number | null;
+  /** Moved to Done. Only threads (thread/fork/context) are archived; subagents follow their root. */
+  archived: boolean;
+  /** When it was last archived; null while not archived. */
+  archivedAt: number | null;
+  /** Archived by the engine after inactivity rather than by the user. */
+  archivedAutomatically: boolean;
+  /** Kept on top of the tree and never auto-archived. Only threads are pinned. */
+  pinned: boolean;
+  /** The sidebar folder a thread is in; null at the top level (and for subagents). */
+  folderId: string | null;
+  /** Artifacts the user deleted, by path, with the seq of the deletion. */
+  deletedArtifacts: Record<string, number>;
+  /** Its task list, in order (the `tasks` tool, edited by it or the user). */
+  tasks: TrackedTask[];
+  /** Runs of its own steps it folded with `collapse_steps`, in the order it did. */
+  collapses: StepsCollapse[];
+  /** Who the thread is shared with (external agents so far), in the order they joined. */
+  participants: Participant[];
+  /** Everyone who ever joined, by id, so replies from someone who left still show who wrote them. */
+  everJoined: Record<string, Participant>;
+}
+
+/** Muon asking before sending files to an external agent; `decision` is null while unanswered. */
+export interface ExternalFileRequest {
+  request: FileShareRequest;
+  decision: FileShareDecision | null;
+  /** The glob "Always allow" saved. */
+  rule: string | null;
+}
+
+/** Tool calls `fromCallId` through `toCallId` show as one line labeled `summary`. `key`: the event's seq. */
+export interface StepsCollapse {
+  key: string;
+  fromCallId: string;
+  toCallId: string;
+  summary: string;
+}
+
+export interface AgentsState {
+  agents: Record<AgentId, AgentState>;
+  /** Shell commands agents ran, by id; kept beside agents since a process outlives the call (and agent) that started it. */
+  processes: Record<ProcessId, ProcessInfo>;
+  lastSeq: number;
+}
+
+export const initialAgentsState: AgentsState = { agents: {}, processes: {}, lastSeq: 0 };
+
+const EMPTY_USAGE: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+
+export function isActive(status: AgentStatus): boolean {
+  return ACTIVE_STATUSES.has(status);
+}
+
+/** Total active time, including the running stretch if any. */
+export function activeDuration(agent: AgentState, now: number): number {
+  return agent.activeMs + (agent.activeSince === null ? 0 : now - agent.activeSince);
+}
+
+export function applyEvent(state: AgentsState, env: Envelope): AgentsState {
+  if (env.seq <= state.lastSeq) return state;
+  const next = { ...state, lastSeq: env.seq };
+  const { event, agentId, at } = env;
+
+  if (event.type === "spawned") {
+    const agents = { ...state.agents, [agentId]: spawn(event.agent, env.seq, at) };
+    const parentId = event.agent.parentId;
+    const parent = parentId ? agents[parentId] : undefined;
+    if (parentId && parent && !parent.children.includes(agentId)) {
+      agents[parentId] = { ...parent, children: [...parent.children, agentId] };
+    }
+    return { ...next, agents };
+  }
+
+  if (event.type === "deleted") {
+    return { ...next, agents: withoutThread(state.agents, agentId), processes: withoutThreadProcesses(state.processes, agentId) };
+  }
+
+  if (event.type === "processUpdated") return { ...next, processes: { ...state.processes, [event.process.id]: event.process } };
+
+  const agent = state.agents[agentId];
+  if (!agent) return next;
+  return { ...next, agents: { ...state.agents, [agentId]: reduceAgent(agent, env) } };
+}
+
+/** Everything but `thread` and the agents under it. Forks of it stay, as top-level threads. */
+function withoutThread(agents: Record<AgentId, AgentState>, thread: AgentId): Record<AgentId, AgentState> {
+  return Object.fromEntries(Object.entries(agents).filter(([, a]) => a.info.id !== thread && a.info.rootId !== thread));
+}
+
+function withoutThreadProcesses(processes: Record<ProcessId, ProcessInfo>, thread: AgentId): Record<ProcessId, ProcessInfo> {
+  return Object.fromEntries(Object.entries(processes).filter(([, p]) => p.threadId !== thread));
+}
+
+export function applyEvents(state: AgentsState, envs: readonly Envelope[]): AgentsState {
+  return envs.reduce(applyEvent, state);
+}
+
+function spawn(info: AgentInfo, seq: number, at: number): AgentState {
+  return {
+    info,
+    status: "idle",
+    activity: null,
+    turn: 0,
+    usage: EMPTY_USAGE,
+    outcome: null,
+    pendingPermission: null,
+    pendingQuestion: null,
+    queued: [],
+    children: [],
+    transcript: [],
+    spawnSeq: seq,
+    startedAt: at,
+    activeSince: null,
+    activeMs: 0,
+    endedAt: null,
+    archived: false,
+    archivedAt: null,
+    archivedAutomatically: false,
+    pinned: false,
+    folderId: null,
+    deletedArtifacts: {},
+    tasks: [],
+    collapses: [],
+    participants: [],
+    everJoined: {},
+  };
+}
+
+function reduceAgent(agent: AgentState, { event, seq, at }: Envelope): AgentState {
+  const meta = { key: String(seq), at };
+  switch (event.type) {
+    case "spawned":
+    case "deleted": // Handled in applyEvent: they add and remove agents.
+    case "processUpdated": // Handled in applyEvent: processes are kept beside agents.
+      return agent;
+    case "hookRan": {
+      // A hook that let things pass unchanged isn't news; one that decided, rewrote, added context or failed is.
+      const { type: _type, ...run } = event;
+      const notable = !run.ok || run.decision !== null || run.rewrote || run.addedContext;
+      return notable ? push(agent, { kind: "hook", ...run, ...meta }) : agent;
+    }
+    case "status": {
+      const next = { ...transition(agent, event.status, at), activity: event.activity };
+      const turnEnded = agent.info.kind !== "subagent" && agent.activeSince !== null && event.status === "idle";
+      return turnEnded ? push(next, { kind: "turnEnd", turn: agent.turn, ms: at - agent.activeSince!, ...meta }) : next;
+    }
+    case "configured":
+      return { ...agent, info: { ...agent.info, options: event.options } };
+    case "userMessage":
+      // A new message after an outcome means the agent was resumed: it's running again.
+      return push({ ...agent, turn: event.turn, outcome: null }, { kind: "user", turn: event.turn, text: event.text, attachments: event.attachments ?? [], ...meta });
+    case "textDelta":
+      return appendDelta(agent, "text", meta, event.text);
+    case "thinkingDelta":
+      return appendDelta(agent, "thinking", meta, event.text);
+    case "toolStarted":
+      return push(agent, { kind: "tool", call: event.call, result: null, finishedAt: null, ...meta });
+    case "toolFinished":
+      return updateItem(agent, (item) =>
+        item.kind === "tool" && item.call.id === event.result.callId ? { ...item, result: event.result, finishedAt: at } : null,
+      );
+    case "permissionRequested":
+      return push(
+        { ...agent, pendingPermission: event.request },
+        { kind: "permission", request: event.request, decision: null, ...meta },
+      );
+    case "permissionResolved": {
+      const pendingPermission = agent.pendingPermission?.id === event.requestId ? null : agent.pendingPermission;
+      return updateItem({ ...agent, pendingPermission }, (item) =>
+        item.kind === "permission" && item.request.id === event.requestId ? { ...item, decision: event.decision } : null,
+      );
+    }
+    case "questionAsked":
+      return push(
+        { ...agent, pendingQuestion: event.request },
+        { kind: "question", request: event.request, answers: null, state: "pending", ...meta },
+      );
+    case "questionAnswered": {
+      const pendingQuestion = agent.pendingQuestion?.id === event.requestId ? null : agent.pendingQuestion;
+      const state: QuestionState = event.answers ? "answered" : "skipped";
+      return updateItem({ ...agent, pendingQuestion }, (item) =>
+        item.kind === "question" && item.request.id === event.requestId ? { ...item, answers: event.answers, state } : null,
+      );
+    }
+    case "usage":
+      return { ...agent, usage: event.usage };
+    case "checkpoint":
+      return push(agent, { kind: "checkpoint", turn: event.turn, sha: event.sha, ...meta });
+    case "notice":
+      return push(agent, { kind: "notice", message: event.message, ...meta });
+    case "approvalsPending":
+      return push(agent, { kind: "notice", message: event.message, approvals: true, ...meta });
+    case "compacted":
+      return push(agent, { kind: "compacted", summary: event.summary, ...meta });
+    case "tasksChanged":
+      return { ...agent, tasks: trackTasks(agent.tasks, event.tasks, agent.transcript.at(-1)?.key ?? null) };
+    case "stepsCollapsed":
+      return { ...agent, collapses: [...agent.collapses, { key: meta.key, fromCallId: event.fromCallId, toCallId: event.toCallId, summary: event.summary }] };
+    case "pinned":
+      return { ...agent, pinned: event.pinned };
+    case "movedToFolder":
+      return { ...agent, folderId: event.folderId };
+    case "retitled":
+      return { ...agent, info: { ...agent.info, title: event.title } };
+    case "artifactDeleted":
+      return { ...agent, deletedArtifacts: { ...agent.deletedArtifacts, [event.path]: seq } };
+    case "fileFocused":
+      return push(agent, { kind: "focus", path: event.path, ...meta });
+    case "fileDiscarded":
+      return push(agent, { kind: "discarded", path: event.path, ...meta });
+    case "widgetShown": {
+      const updated = updateItem(agent, (item) =>
+        item.kind === "widget" && item.widget.id === event.widget.id ? { ...item, widget: event.widget } : null,
+      );
+      return updated !== agent ? updated : push(agent, { kind: "widget", widget: event.widget, submitted: null, runs: {}, ...meta });
+    }
+    case "widgetSubmitted":
+      return updateItem(agent, (item) =>
+        item.kind === "widget" && item.widget.id === event.widgetId
+          ? { ...item, submitted: event.values, widget: { ...item.widget, waiting: false } }
+          : null,
+      );
+    case "widgetCommandRan":
+      return updateItem(agent, (item) =>
+        item.kind === "widget" && item.widget.id === event.widgetId
+          ? { ...item, runs: { ...item.runs, [event.command]: { ok: event.ok, summary: event.summary } } }
+          : null,
+      );
+    case "messageQueued":
+      return {
+        ...agent,
+        queued: [
+          ...agent.queued,
+          { id: event.messageId, text: event.text, mode: event.mode, attachments: event.attachments ?? [], at },
+        ],
+      };
+    case "messageDelivered":
+    case "messageCancelled":
+      return { ...agent, queued: agent.queued.filter((m) => m.id !== event.messageId) };
+    case "archived":
+      return event.archived
+        ? { ...agent, archived: true, archivedAt: at, archivedAutomatically: event.automatic }
+        : { ...agent, archived: false, archivedAt: null, archivedAutomatically: false };
+    case "participantJoined":
+      return {
+        ...agent,
+        participants: [...agent.participants.filter((p) => p.id !== event.participant.id), event.participant],
+        everJoined: { ...agent.everJoined, [event.participant.id]: event.participant },
+      };
+    case "participantLeft":
+      return { ...agent, participants: agent.participants.filter((p) => p.id !== event.participantId) };
+    case "mentionSent":
+      return push(agent, { kind: "mention", text: event.text, to: event.to, attachments: event.attachments ?? [], ...meta });
+    case "externalReplyStarted":
+      return push(agent, { ...newReply(event.messageId, event.participantId), ...meta });
+    case "externalMessage": {
+      const ended = { text: event.text, status: event.status, error: event.error, received: event.files ?? [] };
+      const updated = updateReply(agent, event.messageId, (item) => ({ ...item, ...ended }));
+      return updated !== agent
+        ? updated
+        : push(agent, { ...newReply(event.messageId, event.participantId), ...ended, ...meta });
+    }
+    case "externalFilesRequested":
+      return updateReply(agent, event.messageId, (item) => ({
+        ...item,
+        fileRequests: [...item.fileRequests, { request: event.request, decision: null, rule: null }],
+      }));
+    case "externalFilesResolved":
+      return updateReply(agent, event.messageId, (item) => ({
+        ...item,
+        fileRequests: item.fileRequests.map((r) =>
+          r.request.id === event.requestId ? { ...r, decision: event.decision, rule: event.rule ?? null } : r,
+        ),
+      }));
+    case "externalFilesSent":
+      return updateReply(agent, event.messageId, (item) => ({
+        ...item,
+        sent: [...item.sent, ...event.files],
+        skipped: [...item.skipped, ...(event.skipped ?? [])],
+      }));
+    case "finished":
+      return push(
+        { ...transition(agent, statusForOutcome(event.outcome), at), outcome: event.outcome, activity: null },
+        { kind: "outcome", outcome: event.outcome, ...meta },
+      );
+  }
+}
+
+export function statusForOutcome(outcome: Outcome): AgentStatus {
+  switch (outcome.kind) {
+    case "done":
+      return "done";
+    case "failed":
+      return "failed";
+    case "cancelled":
+      return "cancelled";
+  }
+}
+
+/** Changes status and keeps the active-time bookkeeping consistent. */
+function transition(agent: AgentState, status: AgentStatus, at: number): AgentState {
+  const wasActive = agent.activeSince !== null;
+  const nowActive = isActive(status);
+  if (nowActive && !wasActive) return { ...agent, status, activeSince: at };
+  if (!nowActive && wasActive) {
+    return { ...agent, status, activeSince: null, activeMs: agent.activeMs + (at - agent.activeSince!), endedAt: at };
+  }
+  return { ...agent, status };
+}
+
+function push(agent: AgentState, item: TranscriptItem): AgentState {
+  return { ...agent, transcript: [...agent.transcript, item] };
+}
+
+/** Streamed text continues the last item of the same kind; anything in between starts a new one. */
+function appendDelta(agent: AgentState, kind: "text" | "thinking", meta: { key: string; at: number }, text: string): AgentState {
+  const last = agent.transcript.at(-1);
+  if (last?.kind === kind) {
+    return { ...agent, transcript: [...agent.transcript.slice(0, -1), { ...last, text: last.text + text }] };
+  }
+  return push(agent, { kind, text, ...meta });
+}
+
+/** Replaces the most recent item for which `update` returns a value. */
+type ExternalReply = Extract<ItemBody, { kind: "external" }>;
+
+function newReply(messageId: string, participantId: string): ExternalReply {
+  return {
+    kind: "external",
+    messageId,
+    participantId,
+    text: "",
+    status: "replying",
+    error: null,
+    sent: [],
+    skipped: [],
+    received: [],
+    fileRequests: [],
+  };
+}
+
+/** Update the external reply `messageId`; unchanged when it isn't there. */
+function updateReply(agent: AgentState, messageId: string, update: (item: ExternalReply) => ExternalReply): AgentState {
+  return updateItem(agent, (item) => (item.kind === "external" && item.messageId === messageId ? { ...item, ...update(item) } : null));
+}
+
+function updateItem(agent: AgentState, update: (item: TranscriptItem) => TranscriptItem | null): AgentState {
+  for (let i = agent.transcript.length - 1; i >= 0; i--) {
+    const replaced = update(agent.transcript[i]);
+    if (replaced) {
+      const transcript = agent.transcript.slice();
+      transcript[i] = replaced;
+      return { ...agent, transcript };
+    }
+  }
+  return agent;
+}
+
+// ---- Selectors -------------------------------------------------------------
+
+export interface AgentNode {
+  agent: AgentState;
+  depth: number;
+}
+
+/** Top-level threads of a project, newest first. */
+export function selectThreads(state: AgentsState, projectId: ProjectId | null): AgentState[] {
+  return Object.values(state.agents)
+    // Forks of a deleted thread have no parent left: they show at the top level.
+    .filter((a) => (a.info.parentId === null || !state.agents[a.info.parentId]) && a.info.projectId === projectId)
+    .sort((a, b) => b.info.createdAt - a.info.createdAt);
+}
+
+/** Threads not moved to Done: pinned ones first, each group newest first. */
+export function selectActiveThreads(state: AgentsState, projectId: ProjectId | null): AgentState[] {
+  return selectThreads(state, projectId)
+    .filter((a) => !a.archived)
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned));
+}
+
+/** Threads moved to Done, most recently archived first. */
+export function selectDoneThreads(state: AgentsState, projectId: ProjectId | null): AgentState[] {
+  return selectThreads(state, projectId)
+    .filter((a) => a.archived)
+    .sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0));
+}
+
+/** True when the agent's thread is in Done; subagents follow their root. */
+export function isDone(state: AgentsState, agent: AgentState): boolean {
+  return state.agents[agent.info.rootId]?.archived ?? false;
+}
+
+/**
+ * An agent and all its descendants, depth-first in spawn order. Returns new
+ * node objects, so derive it with useMemo from `s.agents` rather than inside
+ * a store selector (a fresh array every read makes React re-render forever).
+ */
+export function selectTree(agents: Record<AgentId, AgentState>, rootId: AgentId): AgentNode[] {
+  const out: AgentNode[] = [];
+  const visit = (id: AgentId, depth: number) => {
+    const agent = agents[id];
+    if (!agent) return;
+    out.push({ agent, depth });
+    agent.children.forEach((child) => visit(child, depth + 1));
+  };
+  visit(rootId, 0);
+  return out;
+}
+
+/** Agents waiting on the user, outside Done. */
+export function selectNeedsYou(state: AgentsState, projectId: ProjectId | null): AgentState[] {
+  return Object.values(state.agents).filter(
+    (a) => a.status === "waiting" && a.info.projectId === projectId && !isDone(state, a),
+  );
+}
+
+/** Agents running outside Done. */
+export function selectRunningCount(state: AgentsState, projectId: ProjectId | null): number {
+  return Object.values(state.agents).filter(
+    (a) => isActive(a.status) && a.info.projectId === projectId && !isDone(state, a),
+  ).length;
+}
+
+/**
+ * The turn a thread just finished, while it sits idle outside Done: the moment to ask
+ * whether it's done. Null for subagents and context agents (those are archived automatically).
+ */
+export function finishedTurn(agent: AgentState): number | null {
+  const { kind } = agent.info;
+  if ((kind !== "thread" && kind !== "fork") || agent.archived || agent.status !== "idle") return null;
+  for (let i = agent.transcript.length - 1; i >= 0; i--) {
+    const item = agent.transcript[i];
+    if (item.kind === "turnEnd") return item.turn === agent.turn ? item.turn : null;
+  }
+  return null;
+}
+
+/** The latest checkpoint turn of an agent, used as the default fork point. */
+export function latestCheckpointTurn(agent: AgentState): number | null {
+  for (let i = agent.transcript.length - 1; i >= 0; i--) {
+    const item = agent.transcript[i];
+    if (item.kind === "checkpoint") return item.turn;
+  }
+  return null;
+}
+
+/** True when `id` is `ancestorId` or one of its descendants. */
+export function isWithin(state: AgentsState, ancestorId: AgentId, id: AgentId): boolean {
+  for (let cur: AgentId | null = id; cur; cur = state.agents[cur]?.info.parentId ?? null) {
+    if (cur === ancestorId) return true;
+  }
+  return false;
+}
+
+/**
+ * Changes whenever an agent in the thread may have touched files: a finished
+ * tool call, a checkpoint or a discard. Used to refresh views of the worktree.
+ */
+export function selectWorktreeVersion(state: AgentsState, rootId: AgentId): number {
+  let version = 0;
+  for (const { agent } of selectTree(state.agents, rootId)) {
+    for (const item of agent.transcript) {
+      if ((item.kind === "tool" && item.result) || item.kind === "checkpoint" || item.kind === "discarded") version++;
+    }
+  }
+  return version;
+}
+
+/** Whether a conversation in the thread is about this file. */
+export function selectIsFocusFile(state: AgentsState, rootId: AgentId, path: string): boolean {
+  return state.agents[rootId]?.transcript.some((item) => item.kind === "focus" && item.path === path) ?? false;
+}

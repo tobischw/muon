@@ -1,0 +1,52 @@
+/*! Muon extension SDK: muon.css
+ *
+ * Muon's design tokens and component classes, compiled from the app's own Tailwind sources
+ * (src/styles/tokens.css and the shadcn components), so extension UI looks native.
+ * It is injected into extension frames automatically unless the manifest sets
+ * "styles": "none"; to load it yourself:
+ *   <link rel="stylesheet" href="muon-ext://localhost/_sdk/muon.css">
+ * muon.js keeps the token values and the `dark` class on <html> in step with Muon's theme.
+ * Opened outside Muon, add class="dark" to <html> for the dark values.
+ *
+ * Tokens (CSS variables): --background --foreground --card --popover --primary --secondary
+ *   --muted --accent (each with a -foreground pair) --destructive --border --input --ring
+ *   --status-{working,waiting,done,failed,idle} --agent-0 … --agent-7 --radius --motion-*
+ *
+ * Classes (all prefixed m-; combine a base class with its modifiers):
+ *   Button     .m-button + .m-button-{primary,secondary,outline,ghost,destructive,link}
+ *                        + .m-button-{xs,sm,lg,icon,icon-xs,icon-sm,icon-lg}
+ *   Fields     .m-input .m-textarea .m-select (on a native <select>) .m-label
+ *              .m-checkbox (<input type="checkbox">), label.m-choice around a checkbox or switch and its text
+ *              .m-switch (<input type="checkbox" role="switch"> or <button role="switch" aria-checked>)
+ *   Card       .m-card .m-card-header .m-card-title .m-card-description .m-card-content .m-card-footer
+ *   List       .m-list .m-list-row (aria-selected="true" marks the selection) .m-list-row-meta
+ *   Badge      .m-badge + .m-badge-{primary,outline,destructive}
+ *   Table      .m-table-frame > table.m-table
+ *   Tabs       .m-tabs-list (+ .m-tabs-list-line) > .m-tabs-trigger[aria-selected="true"]
+ *   Tooltip    .m-tooltip (the bubble), or data-tooltip="Text" on any element for a CSS-only one
+ *   Status     .m-status + .m-status-{thinking,working,waiting,idle,done,failed,cancelled,interrupted};
+ *              neutral states (idle, done, cancelled, interrupted) may take an agent's color:
+ *              style="color: var(--agent-3)"
+ *   Menu       .m-menu .m-menu-item (+ .m-menu-item-destructive) .m-menu-label .m-menu-separator .m-menu-shortcut
+ *   Dialog     dialog.m-dialog .m-dialog-header .m-dialog-title .m-dialog-description .m-dialog-footer .m-dialog-close
+ *   Code       pre.m-code[data-line-numbers] > .m-code-line, tokens .m-tok-{keyword,comment,string,number,punct}
+ *   Prose      .markdown (rendered markdown, as in the chat)
+ *   Other      .m-kbd .m-empty .m-empty-title .m-separator
+ *   Layout     .m-stack .m-row .m-gap-{0,1,2,3,4,6,8} .m-p-{0,1,2,3,4,6,8}
+ *   Type       .m-text-{xs,sm,base,lg,xl,2xl} .m-title .m-muted .m-mono .m-tabular .m-truncate .m-selectable
+ *
+ * The page gets Tailwind's preflight reset, Inter at 15px and the app's letter-spacing.
+ * Everything sits in cascade layers, so your own unlayered CSS wins. gallery.html shows it all.
+ */
+@layer theme, base, components, utilities;
+
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+@import "@fontsource-variable/inter";
+@import "@fontsource/geist-mono/400.css";
+@import "@fontsource/geist-mono/500.css";
+@import "../../styles/tokens.css";
+@import "../../styles/motion.css";
+@import "../../styles/markdown.css";
+@import "./base.css";
+@import "./components.css";

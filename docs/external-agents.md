@@ -1,0 +1,332 @@
+# External agents
+
+Tag an agent that lives outside Muon into a thread: "@River, what do you think of this?". The thread's visible conversation goes to that agent's API, its reply shows in the thread under its own name and icon, and from then on it's a participant: mention it again to keep talking. Extensions declare these agents. The participant model is general enough for other Muon users to join a thread the same way later (multiplayer); only external agents are built now.
+
+## 1. Protocol: A2A 1.0, JSON-RPC binding
+
+**Choice:** the [Agent2Agent protocol](https://a2a-protocol.org/latest/specification/) (Linux Foundation; originally Google), version **1.0**, over its JSON-RPC binding with SSE streaming. Muon is an A2A *client*.
+
+**Why:**
+- It's the open standard for exactly this: one agent asking another, opaque to each other's internals. Company agents like River either speak it already (Google ADK, the `a2a-sdk` packages and most agent platforms ship servers), or a thin wrapper makes them speak it.
+- The subset Muon needs is small: fetch a card, send one message, read a stream, cancel.
+- Alternatives considered:
+  - **MCP** connects a model to tools and data, not two peers. An agent exposed as an MCP tool loses streaming replies and conversation identity (`contextId`).
+  - **ACP (Zed's Agent Client Protocol)** connects an editor to a local coding agent over stdio, not a remote colleague.
+  - **IBM's ACP** merged into A2A in 2025.
+  - **A plain webhook** would be simpler, but it's another custom format for every company to implement.
+
+**Versions:**
+- Muon sends 1.0, with the `A2A-Version: 1.0` header, member-tagged parts and `ROLE_USER`.
+- It also reads 0.3 agents, since many deployments still run 0.3 SDKs. It picks 0.3 when the card's `protocolVersion` says so, or when a 1.0 method name gets JSON-RPC `-32601`, and it then retries once with the 0.3 dialect (`message/stream`, `kind` tags, `"user"`).
+- Responses from either version are normalized when parsed.
+
+### The subset Muon implements
+
+| Piece | What Muon does |
+|---|---|
+| Agent Card | `GET agentCardUrl` (default `<origin of url>/.well-known/agent-card.json`), once per session. It picks the `JSONRPC` entry of `supportedInterfaces` (1.0) or the top-level `url` (0.3), and reads `capabilities.streaming` and `name`. A missing card isn't fatal when `url` is given: Muon assumes 1.0 with streaming. |
+| `SendStreamingMessage` | The normal path. The stream's `result` is a `StreamResponse`: exactly one of `task`, `message`, `statusUpdate`, `artifactUpdate`. |
+| `SendMessage` | When the card says `streaming: false`. |
+| `CancelTask` | Best effort, when the user stops a reply that already has a task id. |
+| Conversation identity | Muon reuses the agent's `contextId` per thread and participant. It sends `taskId` only to continue a task that ended in `TASK_STATE_INPUT_REQUIRED`, including right away when that task asked for files (§8). |
+| Files | File parts both ways, and the `muonFileRequest` convention (§8). |
+| Auth | Static credentials only: none, bearer, an env var, or a custom header (§5). |
+
+**Left out:**
+- push notifications;
+- `GetTask`, `ListTasks` and `SubscribeToTask` (a reply in flight when Muon quits is marked interrupted rather than resumed);
+- the extended card;
+- the gRPC and HTTP+JSON bindings;
+- OAuth 2, OIDC and mTLS flows;
+- card signatures;
+- A2A extensions;
+- fetching file parts given by `url`: they're shown as links. Data parts other than `muonFileRequest` are ignored, with a note in the row.
+
+### What Muon sends
+
+```jsonc
+POST <interface url>
+A2A-Version: 1.0
+Accept: text/event-stream
+Authorization: Bearer …           // per auth config
+
+{
+  "jsonrpc": "2.0", "id": "r_1", "method": "SendStreamingMessage",
+  "params": {
+    "message": {
+      "messageId": "x_5f2c…", "role": "ROLE_USER",
+      "contextId": "ctx-from-last-reply",          // omitted the first time
+      "parts": [
+        { "text": "<the shared conversation, see §3>", "mediaType": "text/plain",
+          "metadata": { "muon": { "part": "context" } } },
+        { "text": "@River what do you think of this?" }
+      ],
+      "metadata": { "muon": {
+        "thread": { "id": "t_…", "title": "Fix the flaky cart test" },
+        "participants": [ { "id": "…", "kind": "external", "name": "River" } ],
+        "share": "full"
+      } }
+    },
+    "configuration": { "acceptedOutputModes": ["text/plain", "text/markdown"] }
+  }
+}
+```
+
+The context part is plain text, so any LLM-backed agent can use it with no Muon-specific code. An agent that wants to tell the two parts apart reads `metadata.muon.part`.
+
+### What Muon reads
+
+```text
+data: {"jsonrpc":"2.0","id":"r_1","result":{"task":{"id":"task-1","contextId":"ctx-9","status":{"state":"TASK_STATE_WORKING"}}}}
+data: {"jsonrpc":"2.0","id":"r_1","result":{"artifactUpdate":{"taskId":"task-1","contextId":"ctx-9","artifact":{"artifactId":"a1","parts":[{"text":"Looks "}]}}}}
+data: {"jsonrpc":"2.0","id":"r_1","result":{"artifactUpdate":{"taskId":"task-1","contextId":"ctx-9","append":true,"artifact":{"artifactId":"a1","parts":[{"text":"good to me."}]},"lastChunk":true}}}
+data: {"jsonrpc":"2.0","id":"r_1","result":{"statusUpdate":{"taskId":"task-1","contextId":"ctx-9","status":{"state":"TASK_STATE_COMPLETED"}}}}
+```
+
+- **The reply text** is the text of the task's artifacts, in order; `append` extends an artifact and otherwise replaces it.
+- **When there's no artifact text,** the reply is the agent's `message`, or the last status message.
+- **Terminal states:**
+
+  | State | Shown as |
+  |---|---|
+  | completed | the reply |
+  | input-required | the reply (the agent asked something; mention it again to answer) |
+  | failed, rejected | an error, with the status message |
+  | canceled | stopped |
+  | auth-required | "needs you to sign in" |
+
+  A stream that closes without a terminal state counts as done if text arrived.
+- **Errors:** a JSON-RPC error, an HTTP error, a timeout or an unreachable host each end the reply with a short error line in the row.
+- **Timeouts:** 10 s to connect, 120 s between stream events, and `timeoutSeconds` overall (default 300 s, at most 1800 s).
+
+## 2. Participants
+
+Every thread has participants. Today they are the thread's main agent (implicit, never stored) and the external agents that joined. Later, other Muon users join the same way.
+
+```ts
+interface Participant {
+  id: string;               // external: "<extensionId>/<agentId>", or "<agentId>" for ~/.muon/agents files
+  kind: "agent" | "external" | "user";
+  name: string;             // "River"
+  icon: string | null;      // lucide:<name> or a small data: URL
+  color?: string;           // #rgb or #rrggbb, as declared; without one the UI picks from the agent colors
+  source: string;           // where its messages come from: "river.shopify.io", "localhost:4747"
+  extensionId: string | null;
+}
+```
+
+Events (on the thread, persisted, replayed after a restart):
+
+| Event | Fields | When |
+|---|---|---|
+| `participantJoined` | `participant` | The user agreed to share the thread with an external agent (the first mention). |
+| `participantLeft` | `participantId` | The user chose "Stop sharing". A later mention asks again. |
+| `mentionSent` | `messageId, text, to[]` | A user message that went only to external participants (§4). It renders like a user message, addressed to them. |
+| `externalReplyStarted` | `messageId, participantId` | A reply began. The row shows "River is replying…". |
+| `externalMessage` | `messageId, participantId, text, status, error?, contextId?, taskId?` | The reply ended: `done`, `inputRequired`, `failed`, `cancelled` or `interrupted`. It carries the A2A ids for the next mention. |
+
+**Streaming text** isn't persisted. It goes on the engine channel as `EngineEvent::ExternalDelta { threadId, messageId, text, replace }`, the same way process output streams (`ProcessOutput`), and the final `externalMessage` carries the whole text. On launch, a reply started without an end gets `externalMessage { status: "interrupted" }`.
+
+**Authorship:** each transcript item says who wrote it. User items are the local user, and `mentionSent` adds who they were addressed to. Agent items are the thread's agent and its subagents. `externalMessage` items are `participantId`. A future `user` participant reuses `participantJoined`, and adds a `participantId` on user messages.
+
+## 3. What's shared, and consent
+
+**What gets sent:** the conversation as the user saw it, never the raw machinery.
+
+| Included | Never included |
+|---|---|
+| user messages | raw tool output |
+| the main agent's replies | file contents, except the files §8 allows |
+| one line per tool call (`title — summary`) | thinking |
+| other participants' replies | subagents' internal steps |
+| the message that mentioned them | anything that looks like a secret |
+
+- **Secrets:** they're redacted before sending (`sk-…`, `ghp_…`, `xox…-`, AWS keys, `-----BEGIN … PRIVATE KEY-----`, `Bearer …`, and `password=`/`token=` values) and replaced with `[redacted]`.
+- **Size:** capped at 60 000 characters. The oldest items go first, with a note saying so.
+
+**Share modes:** per external agent, as `share` in its declaration.
+- `full` (default): the whole visible conversation, every time.
+- `sinceLastMention`: only what happened since that agent's last reply in this thread, or the whole thread the first time. This suits agents that keep their own history per `contextId`.
+
+**Consent:**
+1. **The first mention in a thread** shows a notice above the composer before anything is sent: "This sends the conversation to River (river.shopify.io)." with **Share and send** and **Cancel**. The engine enforces it too: a message mentioning an agent that isn't a participant and isn't in the call's `shareWith` is refused.
+2. **After that,** the thread's tab actions show a quiet "Shared with River" indicator, with each participant's icon. Its menu lists who it's shared with and what (full or since last mention), plus "Stop sharing".
+3. **Files** follow §8. A message with attachments that goes only to agents whose file access is Never is refused with an explanation.
+
+## 4. How replies join the thread
+
+**Display:** an external reply is its own transcript row: the agent's icon and name, then the text (markdown). No box, no tint, no accent bar, like another person in a chat. While streaming, the text grows; a failure shows a muted line with the error.
+
+**What the main agent sees:** the main agent's model history stays append-only. Each finished exchange is added as one attributed user-role note:
+
+```text
+[User, to River (external agent)]: what do you think of this?
+
+[River, external agent, via river.shopify.io]: Looks good, but the retry should be idempotent…
+```
+
+The note goes at the end of the history when the agent is idle. While it's working, it waits for the agent's next step (as notes from subagent chats do), so tool calls and results stay paired. When the main agent also answers the message, its user message is already in the history, and only the reply lines are added.
+
+**Who answers what:**
+1. **No mention of an external agent:** the main agent, as before.
+2. **Only external agents mentioned:** each answers in the order first mentioned, one after another, each seeing the replies before it. The main agent doesn't run; the exchange joins its history. This runs right away, even while the main agent is working.
+3. **External agents and `@agent` mentioned:** a normal main-agent turn starts with the user's message. The external agents answer first, in mention order, and then the main agent runs with their replies in context, so it can act on them. While the main agent is busy, the message is queued as the next turn (never steered).
+4. **Messages to subagents** never route to external agents.
+
+**Mentions:** `@` plus the agent's name or id, case-insensitive, at a word boundary (`@River`, `@river`). `@agent` addresses the thread's own agent. The composer inserts the name.
+
+**Stopping:** the thread's stop button also stops its external replies. Muon then calls `CancelTask` when it knows the task id.
+
+**v2, not built:** the main agent mentioning external agents through a tool (`ask_participant`), which needs its own consent story. Also resuming interrupted replies with `SubscribeToTask`, OAuth flows, and push notifications for long tasks.
+
+## 5. Declaring external agents
+
+**In an extension manifest**, `contributes.externalAgents`:
+
+```jsonc
+"contributes": {
+  "externalAgents": [
+    {
+      "id": "river",                                   // [a-z0-9-], unique within the extension
+      "name": "River",                                 // what @ completes to
+      "icon": "river.png",                             // lucide:<name>, or an .svg/.png in the extension (≤ 64 KB)
+      "color": "#0e7490",                              // optional, #rgb or #rrggbb: marks its @mentions
+      "description": "Shopify's internal agent.",
+      "protocol": "a2a",                               // the only protocol today
+      "url": "https://river.shopify.io/a2a",           // JSON-RPC endpoint, and/or…
+      "agentCardUrl": "https://river.shopify.io/.well-known/agent-card.json",
+      "auth": { "type": "env", "var": "RIVER_TOKEN" },
+      "share": "full",                                 // or "sinceLastMention"
+      "timeoutSeconds": 300,
+      "files": { "access": "ask" }                     // or { "access": "allowReads", "allow": ["src/**"] }, or "never" (§8)
+    }
+  ]
+}
+```
+
+**Auth types:**
+
+| `auth` | Sends |
+|---|---|
+| `{ "type": "none" }` (default) | nothing |
+| `{ "type": "bearer", "token": "${env:RIVER_TOKEN}" }` | `Authorization: Bearer <token>`. Without `token`, it reads the token saved in Settings → External agents (`~/.muon/config.json`, `apiKeys["agent:<id>"]`). |
+| `{ "type": "env", "var": "RIVER_TOKEN" }` | `Authorization: Bearer $RIVER_TOKEN` |
+| `{ "type": "header", "name": "X-Api-Key", "value": "${env:RIVER_KEY}" }` | that header |
+
+`${env:}`, `${setting:}` and `${extensionPath}` are substituted as elsewhere in manifests. A secret never goes in `settings.json`.
+
+**The engine side:**
+- `EffectiveSet::external_agents()` returns the active extensions' agents, with variables substituted and icons resolved.
+- Bad entries (no URL, unknown protocol or auth type) are skipped and reported as extension problems.
+- Installing such an extension shows a data capability (`externalAgent:<id>`): "Sends conversations you share with River to river.shopify.io, in full each time".
+
+**Without an extension:** one JSON file per agent in `~/.muon/agents/<id>.json`, with the same fields as a manifest entry. `icon` may be `lucide:` only, and the participant id is the bare `id`. This is the quickest way to add a company agent for yourself. A file wins over an extension agent with the same name.
+
+**Turning one off:** the `externalAgents.disabled` setting lists participant ids (switches in Settings → External agents and on the extension's page). A turned-off agent stays listed but isn't offered after `@`; a message that mentions it is refused ("River is turned off…"). Threads it's in keep it as a participant, shown as off, with their history; turning it back on restores everything.
+
+**Commands:**
+
+| Command (`api.ts`) | Arguments | Returns |
+|---|---|---|
+| `external_agents` (`externalAgents`) | `project_id?` | `ExternalAgentSummary[]`: `{id, name, icon, color, description, source, url, share, extensionId, auth: "none" \| "ready" \| "missing", takesToken, files, enabled, file}`; `files` is the file policy in that project (§8), `file` the `~/.muon/agents` path (null for an extension's) |
+| `send_message` (`sendMessage`) | adds `share_with?: string[]` | |
+| `create_thread` (`createThread`) | adds `share_with?: string[]` | |
+| `create_project` (`createProject`) | adds `share_with?: string[]`; the first thread's message routes like `create_thread`'s, with the agents available everywhere (a new project has no settings of its own) | |
+| `remove_participant` (`removeParticipant`) | `agent_id, participant_id` | `()` |
+| `set_external_agent_token` (`setExternalAgentToken`) | `id, token?` | `()` |
+| `resolve_external_files` (`resolveExternalFiles`) | `request_id, decision, glob?` | `()` |
+| `set_external_file_access` (`setExternalFileAccess`) | `project_id, agent_id, access?, allow[]` | `()` |
+
+## 6. Mika, the demo agent
+
+`tools/mika/` is a small, real A2A 1.0 server (Node and TypeScript). It's a colleague at the fictional Muon company: it knows the org's people, teams, projects and a few internal docs (`tools/mika/org/`), and answers through Claude with the user's own Anthropic key. Run it with `pnpm mika`; it listens on `http://localhost:4747`. The sample extension `tools/mock-marketplace/extensions/muon-samples.mika@1.0.0/` declares it. It's a sample rather than a bundled extension because it needs a local server and a key, and it's a demo, not a first-party feature. Install it from the mock marketplace, or link the folder as a dev extension. See `tools/mika/README.md`.
+
+## 7. As built (2026-12-05)
+
+| Piece | Where |
+|---|---|
+| **Declarations:** `ExternalAgentDecl`, `ExternalAuth`, `ExternalAgentSpec` and the `~/.muon/agents` loader | `crates/muon-core/src/extensions/external_agents.rs` |
+| **The contribution point:** `contributes.externalAgents`, `EffectiveSet::external_agents()` and the capability line | `extensions/manifest.rs`, `effective.rs`, `capabilities.rs` |
+| **Mentions, consent, routing,** history notes, `Engine::external_agents`, `remove_participant` and `set_external_agent_token` | `crates/muon-core/src/engine/external/mod.rs` |
+| **The A2A client** (1.0 and 0.3) | `engine/external/a2a.rs` |
+| **Mention parsing** | `engine/external/mentions.rs` |
+| **What's shared,** and redaction | `engine/external/share.rs` |
+| **Hooks into the engine** | `engine/mod.rs`: `send_message_sharing`, `create_thread_sharing`, `deliver`, the stop hook and interrupted replies at launch. `runner.rs`: the externals answer first when `@agent` is mentioned too (`UserMessage::ask_first`). |
+| **Files** (§8): finding, limits and secrets; the policy, the card and inbound artifacts; the rules | `engine/external/paths.rs`, `engine/external/files.rs`, `permissions/external_files.rs` |
+| **End-to-end tests** with a mock A2A server | `engine/e2e/external.rs` |
+| **UI** | `src/features/external/`: the mention menu, consent notice, transcript row, "Shared with" menu and the Settings section; for files, `FileRequestCard`, `SentFiles`, `files.ts` and `file-policy.ts`. `src/store/agents.ts` adds the `mention` and `external` items (with `sent`, `skipped`, `received` and `fileRequests`), plus `participants` and `everJoined`. |
+| **Mika** | `tools/mika/`, and the sample `tools/mock-marketplace/extensions/muon-samples.mika@1.0.0/` |
+
+**Extension pages:** `ContributionSummary.externalAgents` lists each agent with its URL as written, host and share mode for the Contributions tab, and the capability line says what's shared ("…, in full each time" or "…, only what's new since its last reply").
+
+## 8. Files and permissions
+
+External agents can be sent files from the thread, and send files back. Sending files to another service is its own trust decision: **the thread's permission mode (Ask, Auto-edit, Auto-allow) never applies to it.** Only the agent's file policy and the user's rules do, so even an Auto-allow thread asks.
+
+### What can go out
+
+- **Explicit files:** files attached to a message that mentions the agent, and paths written in it: worktree paths (`@River look at src/app.ts`), `artifact:` paths, and globs with a folder (`src/**/*.test.ts`). Words that aren't existing files are ignored.
+- **Files the agent asks for:** see the convention below. Paths and globs resolve in the thread's worktree (or its artifacts for `artifact:`), skipping `.gitignore`d files and `.git`. Nothing outside the worktree is reachable, symlinks included.
+- **Limits:** 2 MB per file, 8 MB and 40 files per message, 20 paths per request, 3 requests per reply. Text files, images (PNG, JPEG, GIF, WebP) and PDFs go as file parts; other binaries don't go, with a note.
+- **Secrets never go without their own confirmation:** the guardrails list (`.env*` except `.env.example`/`.sample`/`.template`, `*.pem`, `id_rsa*` and other SSH keys, `credentials.json`, `.aws/credentials`, `secrets.*`) and its `guardrails.extraProtectedPaths` setting; also `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `.npmrc`, `.netrc`, `.pypirc`, `.git-credentials`, anything under `.ssh/` or `.gnupg/`, and text files containing a private key or a known token format (§3's patterns). No rule or policy sends them.
+
+### The policy
+
+Each agent has a file access per project:
+
+| Access | Files go without asking when… |
+|---|---|
+| `ask` (default) | they match one of the user's "Always allow" globs |
+| `allowReads` | they match the declared `allow` globs or the user's |
+| `never` | never; no card either |
+
+- **Attachments** go without a card (attaching them was the choice), unless they look like secrets or the access is `never`.
+- **Declared defaults:** `"files": { "access": "allowReads", "allow": ["src/**"] }` in the extension's `externalAgents` entry or the `~/.muon/agents/*.json` file. The extension's capability line says so ("…, and files matching src/** without asking").
+- **The user's rules win:** stored per project in `ProjectRules.externalFiles` (`~/.muon/rules/<project>.json`) as `{ agent, access?, allow[] }`. A chosen `access` replaces the declared one; `ask` turns the declared globs off; the user's own globs count unless the access is `never`.
+- Globs are worktree-relative: `*` stays in one folder, `**` crosses folders. No leading `/` or `..`.
+
+### The card
+
+When files aren't covered, a card on the agent's reply row lists them with sizes, secrets apart, plus what won't be sent and why:
+
+- **Allow once:** the files that aren't secrets.
+- **Always allow for River** with a glob (prefilled with the folder they share, editable): saves the glob for that agent in this project, and sends them.
+- **Send secrets too:** everything listed, this time only. Never saved.
+- **Deny.**
+
+Stopping the thread denies a waiting card. Without an answer the reply waits; in a turn the thread shows "Needs approval: files for River".
+
+### The convention (A2A)
+
+**Muon → agent.** `metadata.muon.fileRequests: true` says Muon answers file requests (false when the access is `never`). Files are parts:
+
+```jsonc
+// 1.0
+{ "raw": "<base64>", "filename": "src/app.ts", "mediaType": "text/plain",
+  "metadata": { "muon": { "part": "file", "path": "src/app.ts" } } }
+// 0.3
+{ "kind": "file", "file": { "name": "src/app.ts", "mimeType": "text/plain", "bytes": "<base64>" } }
+```
+
+Text goes as `text/plain`, `text/markdown` or `application/json`. With a first message, a text part tagged `metadata.muon.part: "files"` lists what was attached and what wasn't, for agents that ignore file parts.
+
+**Agent → Muon: asking.** End the task `TASK_STATE_INPUT_REQUIRED` with a data part in `status.message`:
+
+```json
+{ "data": { "muonFileRequest": { "paths": ["src/app.ts", "src/**/*.test.ts"], "reason": "To review the store" } },
+  "mediaType": "application/json" }
+```
+
+The plain-text fallback is a line `muon-file-request: src/app.ts, src/**/*.test.ts` in the input-required reply; Muon removes it from the shown text. Muon resolves the paths, applies the policy and continues **the same task** (same `taskId` and `contextId`) with a text part tagged `fileResponse` ("Sent 2 files: … Not sent: .env (looks like a secret)."), a data part `{ "muonFileResponse": { "sent": [paths], "notSent": [{ "path", "reason" }] } }`, and the file parts. The reply row keeps the text from before the request and adds what follows.
+
+**Agent → Muon: files back.** File parts with bytes, in artifacts or messages, are saved as `artifact:external/<agent>/<name>` (25 MB per reply) and shown as artifact cards on the reply row. Parts given by `url` show as links and aren't fetched.
+
+### What the user sees, and what's kept
+
+- The reply row: "Sent 3 files to River · 1 not sent", expanding to the paths and reasons; the card while it waits, then one line ("Always allowed src/**"); artifact cards for files it sent.
+- The "Shared with" menu, per agent: what it gets, its file access in this project (Ask each time, Send matching files, Never) and each "Always allow" glob, with "Stop always allowing". Settings → External agents has the same for the project in front.
+- The thread's agent sees, in the attributed note: "(Muon sent River these files: …)" and "(River sent files, saved as artifacts: artifact:external/river/review.md)".
+- Persisted events (paths, sizes and reasons only, never contents): `externalFilesRequested { messageId, request }`, `externalFilesResolved { messageId, requestId, decision, rule? }`, `externalFilesSent { messageId, participantId, files, skipped }`, `externalMessage.files`, and `mentionSent.attachments`. A card still waiting when Muon quits ends with its interrupted reply.
+
+**Mika** asks through the convention when a question needs code she hasn't seen ("can you review the tabs store?"), and passes the files to Claude as document and image blocks (`tools/mika/README.md`).
+

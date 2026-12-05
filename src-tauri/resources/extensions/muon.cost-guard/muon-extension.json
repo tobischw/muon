@@ -1,0 +1,79 @@
+{
+  "$schema": "../../../../docs/schemas/muon-extension.schema.json",
+  "manifestVersion": 1,
+  "id": "muon.cost-guard",
+  "version": "1.0.0",
+  "engines": {
+    "muon": ">=0.1.0"
+  },
+  "displayName": "Cost guard",
+  "description": "What your agents spend, per thread and model, with today's total in the title bar and an optional daily budget.",
+  "icon": "lucide:circle-dollar-sign",
+  "categories": [
+    "panels"
+  ],
+  "keywords": [
+    "cost",
+    "budget",
+    "spend",
+    "usage"
+  ],
+  "publisher": {
+    "displayName": "Muon"
+  },
+  "license": "MIT",
+  "readme": "README.md",
+  "supersedes": [
+    "muon-samples.cost-guard"
+  ],
+  "main": "main.html",
+  "activation": "startup",
+  "permissions": [
+    "agents:read",
+    "agents:control"
+  ],
+  "contributes": {
+    "panels": [
+      {
+        "id": "spend",
+        "title": "Spend",
+        "icon": "lucide:circle-dollar-sign",
+        "entry": "panel.html",
+        "scope": "project"
+      }
+    ],
+    "statusItems": [
+      {
+        "id": "today",
+        "tooltip": "Spent today (Cost guard)",
+        "command": "showSpend"
+      }
+    ],
+    "commands": [
+      {
+        "id": "showSpend",
+        "title": "Show spend",
+        "category": "Cost guard",
+        "icon": "lucide:circle-dollar-sign",
+        "panel": "spend"
+      }
+    ],
+    "settings": [
+      {
+        "key": "costGuard.dailyBudgetUsd",
+        "title": "Daily budget (USD)",
+        "description": "Warn once today's spend across all projects reaches this. 0, the default, means no budget.",
+        "type": "number",
+        "default": 0,
+        "min": 0
+      },
+      {
+        "key": "costGuard.stopOverBudget",
+        "title": "Stop agents over budget",
+        "description": "Also stop every running agent when the budget is reached.",
+        "type": "boolean",
+        "default": false
+      }
+    ]
+  }
+}

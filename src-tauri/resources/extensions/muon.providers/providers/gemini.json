@@ -1,0 +1,26 @@
+{
+  "id": "gemini",
+  "name": "Google Gemini",
+  "api": "gemini",
+  "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
+  "auth": { "env": "GEMINI_API_KEY", "header": "x-goog-api-key" },
+  "preferred": ["gemini-*-carbon*", "gemini-*-neon*", "gemini-*-hydrogen*", "gemini-*-flash-lite*"],
+  "tiers": {
+    "frontier": ["gemini-*-carbon*"],
+    "standard": ["gemini-*-neon*"],
+    "fast": ["gemini-*-flash-lite*", "gemini-*-hydrogen*"]
+  },
+  "modelHints": [
+    { "match": "gemini-[34]*", "reasoning": true },
+    { "match": "gemini-4-neon*", "efforts": ["low", "medium", "high", "xhigh"] },
+    { "match": "gemini-4-hydrogen*", "efforts": ["low", "medium", "high", "xhigh"] },
+    { "match": "gemini-*-carbon*", "note": "Best" },
+    { "match": "gemini-*-neon*", "note": "Balanced" },
+    { "match": "gemini-*-hydrogen*", "note": "Fast" },
+    { "match": "gemini-*-flash-lite*", "note": "Cheapest" },
+    { "match": "gemini-4-carbon", "pricing": { "input": 4, "output": 20, "cacheRead": 0.2 } },
+    { "match": "gemini-4-neon", "pricing": { "input": 3, "output": 15, "cacheRead": 0.15 } },
+    { "match": "gemini-4-hydrogen", "pricing": { "input": 1.5, "output": 7.5, "cacheRead": 0.075 } },
+    { "match": "gemini-3.5-flash-lite", "pricing": { "input": 0.3, "output": 2.5, "cacheRead": 0.03 } }
+  ]
+}

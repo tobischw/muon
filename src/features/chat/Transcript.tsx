@@ -1,0 +1,416 @@
+import { CircleCheck, Clock } from "lucide-react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { Collapse } from "@/components/Collapse";
+import { ContextMenuFor } from "@/components/ContextMenuFor";
+import { useSeenKeys } from "@/hooks/use-seen-keys";
+import { useStickToBottom } from "@/hooks/use-stick-to-bottom";
+import { isActive, type AgentState, type TranscriptItem } from "@/store/agents";
+import { useFocus } from "@/store/focus";
+import { arrive, fadeIn, sendIn } from "@/lib/motion";
+import { copyText } from "@/lib/os";
+import { cn, scrollBehavior } from "@/lib/utils";
+import { formatDuration } from "@/features/agents/format";
+import { subagentRun } from "@/features/agents/steps";
+import { isPinnedWidget, isShownAsWidget } from "@/features/widgets/item";
+import { WidgetView } from "@/features/widgets/WidgetView";
+import { ExternalMessageRow } from "@/features/external/ExternalMessageRow";
+import { listNames } from "@/features/external/mentions";
+import { participantOf } from "@/features/external/reply";
+import { useLiveReply } from "@/features/external/store";
+import { DiffOriginContext } from "@/features/diffs/origin";
+import { FocusRow } from "@/features/file-chat/FocusRow";
+import { forkAt, stopAgent } from "./actions";
+import { timeLabel } from "./sent-at";
+import { arrivalOf, type Arrival } from "./arrival";
+import { finalAnswers } from "./final-answer";
+import { CheckpointDivider } from "./items/CheckpointDivider";
+import { CompactedDivider } from "./items/CompactedDivider";
+import { HookRow } from "./items/HookRow";
+import { Markdown } from "./items/Markdown";
+import { NoticeRow } from "./items/NoticeRow";
+import { OutcomeRow } from "./items/OutcomeRow";
+import { PermissionCard } from "./items/PermissionCard";
+import { QuestionCard } from "./items/QuestionCard";
+import { isAskUserCall } from "./items/questions";
+import { SubagentCard } from "./items/SubagentCard";
+import { ThinkingRow } from "./items/ThinkingRow";
+import { ToolRow } from "./items/ToolRow";
+import { UserMessage } from "./items/UserMessage";
+import { LiveLine } from "./LiveLine";
+import { PendingMessages } from "./PendingMessages";
+import { SidelineFrame } from "./sideline/SidelineFrame";
+import { entryRuns, runKey } from "./step-runs";
+import { CollapsedSteps } from "./tidy/CollapsedSteps";
+import { groupContaining, isCollapseCall, type TranscriptEntry } from "./tidy/groups";
+import { openKey, useTidy } from "./tidy/store";
+import { useTidyTranscript } from "./tidy/use-tidy-transcript";
+
+/** How long a folded group takes to open, before scrolling to a step inside it. */
+const GROUP_OPEN_MS = 200;
+
+export function Transcript({ agent }: { agent: AgentState }) {
+  const last = agent.transcript.at(-1);
+  // A streaming external reply grows outside the transcript.
+  const liveReply = useLiveReply(last?.kind === "external" && last.status === "replying" ? last.messageId : "");
+  const scrollRef = useStickToBottom<HTMLDivElement>(
+    `${agent.transcript.length}:${lengthOf(last)}:${liveReply.length}:${agent.status}:${agent.queued.length}`,
+    agent.info.id,
+  );
+  const checkpointTurns = new Set(agent.transcript.flatMap((i) => (i.kind === "checkpoint" ? [i.turn] : [])));
+  const answers = useMemo(() => finalAnswers(agent.transcript), [agent.transcript]);
+  const entries = useTidyTranscript(agent);
+  const shown = entries.filter((e) => e.kind === "group" || isShown(e.item));
+  useScrollToFocusedItem(scrollRef, agent.info.id, entries);
+  const arrivalFor = useArrivals(agent, entries);
+  const renderItem = (item: TranscriptItem, isFirst: boolean) => (
+    <Item item={item} agent={agent} isFirst={isFirst} checkpointTurns={checkpointTurns} answers={answers} />
+  );
+  const renderEntry = (entry: TranscriptEntry, i: number) =>
+    entry.kind === "item" ? (
+      <Row key={entry.item.key} itemKey={entry.item.key} arrival={arrivalFor(entry.item.key, entry.item)} spaced={entry.item.kind === "user" && i > 0}>
+        {renderItem(entry.item, i === 0)}
+      </Row>
+    ) : (
+      <Row key={entry.group.key} itemKey={entry.group.key} arrival={arrivalFor(entry.group.key)}>
+        <CollapsedSteps agentId={agent.info.id} group={entry.group}>
+          <EntryRuns
+            entries={entry.group.items.filter(isShown).map((item) => ({ kind: "item", item }))}
+            renderEntry={(folded) =>
+              folded.kind === "item" && (
+                <Row key={folded.item.key} itemKey={folded.item.key} arrival={null}>
+                  {renderItem(folded.item, false)}
+                </Row>
+              )
+            }
+          />
+        </CollapsedSteps>
+      </Row>
+    );
+
+  return (
+    <SidelineFrame agent={agent} scrollRef={scrollRef}>
+      <div ref={scrollRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+        <div className="mx-auto flex max-w-3xl flex-col gap-[22px] px-6 py-7">
+          <EntryRuns entries={shown} renderEntry={renderEntry} />
+          {isActive(agent.status) && <LiveLine agent={agent} />}
+          <PendingMessages agent={agent} />
+        </div>
+      </div>
+    </SidelineFrame>
+  );
+}
+
+interface EntryRunsProps {
+  entries: readonly TranscriptEntry[];
+  /** Renders one entry; `i` is its index among all the entries. */
+  renderEntry: (entry: TranscriptEntry, i: number) => ReactNode;
+}
+
+/** The entries, with each run of one-line steps drawn as one close-set block. */
+function EntryRuns({ entries, renderEntry }: EntryRunsProps) {
+  let i = 0;
+  return entryRuns(entries).map((run) => {
+    if (run.kind === "single") return renderEntry(run.entry, i++);
+    return (
+      <div key={runKey(run)} className="flex flex-col gap-1">
+        {run.entries.map((entry) => renderEntry(entry, i++))}
+      </div>
+    );
+  });
+}
+
+interface RowProps {
+  /** Measured by the sideline and found by `focusTranscriptItem`. */
+  itemKey: string;
+  /** How it enters, when it arrived live; null when it was already there. */
+  arrival: Arrival | null;
+  /** A user message after the first sets its turn apart. */
+  spaced?: boolean;
+  children: ReactNode;
+}
+
+const ENTRANCES: Record<Arrival, (el: HTMLElement | null) => void> = { send: sendIn, settle: fadeIn, arrive };
+
+function Row({ itemKey, arrival, spaced, children }: RowProps) {
+  return (
+    <div
+      ref={arrival ? ENTRANCES[arrival] : undefined}
+      data-item-key={itemKey}
+      className={cn("flex flex-col rounded-lg transition-colors duration-700", spaced && "mt-4")}
+    >
+      {children}
+    </div>
+  );
+}
+
+/**
+ * How each row enters. Items already there when the transcript opens stay still; ones arriving
+ * live ease in. Decided once per row, so a later render can't swap its ref and replay it.
+ */
+function useArrivals(agent: AgentState, entries: readonly TranscriptEntry[]): (key: string, item?: TranscriptItem) => Arrival | null {
+  const seen = useSeenKeys([...agent.transcript.map((i) => i.key), ...groupKeys(entries)], agent.info.id);
+  const memo = useRef<{ agentId: string; arrivals: Map<string, Arrival>; queuedTexts: Set<string> } | null>(null);
+  if (memo.current?.agentId !== agent.info.id) memo.current = { agentId: agent.info.id, arrivals: new Map(), queuedTexts: new Set() };
+  const { arrivals, queuedTexts } = memo.current;
+  // Every text queued so far: a queued message leaves the queue a moment before it shows as a
+  // user message, so the queue as it stands can't say where a message came from.
+  for (const message of agent.queued) queuedTexts.add(message.text);
+  return (key, item) => {
+    if (seen.has(key)) return null;
+    let arrival = arrivals.get(key);
+    if (!arrival) arrivals.set(key, (arrival = item ? arrivalOf(item, agent.info.kind, queuedTexts) : "arrive"));
+    return arrival;
+  };
+}
+
+function groupKeys(entries: readonly TranscriptEntry[]): string[] {
+  return entries.flatMap((e) => (e.kind === "group" ? [e.group.key] : []));
+}
+
+interface ItemProps {
+  item: TranscriptItem;
+  agent: AgentState;
+  isFirst: boolean;
+  checkpointTurns: ReadonlySet<number>;
+  /** Each turn's answering prose, keyed by item, with the message it answers. */
+  answers: ReturnType<typeof finalAnswers>;
+}
+
+function Item({ item, agent, isFirst, checkpointTurns, answers }: ItemProps) {
+  const id = agent.info.id;
+  switch (item.kind) {
+    case "user": {
+      // Branching before turn N restores the checkpoint that ended turn N−1.
+      const canBranch = agent.info.kind !== "subagent" && checkpointTurns.has(item.turn - 1);
+      return (
+        <UserMessage
+          agentId={id}
+          at={item.at}
+          text={item.text}
+          attachments={item.attachments}
+          label={agent.info.kind === "subagent" ? (isFirst ? "Task" : "Resumed") : undefined}
+          onBranch={canBranch ? () => void forkAt(id, item.turn - 1) : undefined}
+        />
+      );
+    }
+    case "text":
+      // Same tree whether or not it's the answer, so the text never remounts when the turn ends.
+      return (
+        <AnswerFrame
+          agentId={id}
+          isAnswer={answers.has(item.key)}
+          label={agent.info.kind === "subagent" ? "Report" : "Answer"}
+          question={answers.get(item.key) ?? null}
+        >
+          <DiffOriginContext value={{ itemKey: item.key, text: item.text }}>
+            <AssistantText text={item.text} at={item.at} />
+          </DiffOriginContext>
+        </AnswerFrame>
+      );
+    case "thinking":
+      return (
+        <DiffOriginContext value={{ itemKey: item.key, text: item.text }}>
+          <ThinkingRow text={item.text} at={item.at} live={agent.status === "thinking" && item.key === agent.transcript.at(-1)?.key} />
+        </DiffOriginContext>
+      );
+    case "tool":
+      return item.call.childAgentId ? (
+        <SubagentCard
+          agentId={item.call.childAgentId}
+          fallbackTitle={item.call.title}
+          run={subagentRun(agent, item.call.childAgentId, item.key)}
+        />
+      ) : (
+        <ToolRow call={item.call} result={item.result} />
+      );
+    case "permission":
+      return (
+        <PermissionCard
+          agentId={id}
+          options={agent.info.options}
+          request={item.request}
+          decision={item.decision}
+          pending={agent.pendingPermission?.id === item.request.id}
+        />
+      );
+    case "question":
+      return (
+        <QuestionCard
+          request={item.request}
+          answers={item.answers}
+          state={item.state}
+          pending={agent.pendingQuestion?.id === item.request.id}
+        />
+      );
+    case "checkpoint":
+      return <CheckpointDivider agentId={id} turn={item.turn} sha={item.sha} />;
+    case "focus":
+    case "discarded":
+      return <FocusRow threadId={agent.info.rootId} path={item.path} discarded={item.kind === "discarded"} />;
+    case "compacted":
+      return <CompactedDivider summary={item.summary} />;
+    case "notice":
+      return <NoticeRow message={item.message} approvalsIn={item.approvals ? agent.info.projectId : undefined} />;
+    case "hook":
+      return <HookRow run={item} />;
+    case "turnEnd":
+      return (
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <CircleCheck className="size-4 shrink-0 text-status-done" />
+          Turn {item.turn} done · {formatDuration(item.ms)}
+        </div>
+      );
+    case "outcome":
+      return <OutcomeRow outcome={item.outcome} />;
+    case "widget":
+      return <WidgetView agentId={id} item={item} />;
+    case "mention": {
+      const to = item.to.map((p) => participantOf(agent.everJoined, p));
+      return (
+        <UserMessage
+          agentId={id}
+          at={item.at}
+          text={item.text}
+          attachments={item.attachments}
+          label={`To ${listNames(to.map((p) => p.name))}`}
+          mentions={to}
+        />
+      );
+    }
+    case "external":
+      return (
+        <ExternalMessageRow
+          agentId={id}
+          participant={participantOf(agent.everJoined, item.participantId)}
+          reply={item}
+          onStop={() => void stopAgent(id)}
+        />
+      );
+  }
+}
+
+/**
+ * Prose, and when it answers its turn, a reply line above it tying it to the question, like a
+ * reply in a chat app. The line eases in once the turn ends; the text itself doesn't move or
+ * change, so a streamed answer never jumps into a different look.
+ */
+function AnswerFrame({ agentId, isAnswer, label, question, children }: AnswerFrameProps) {
+  const goToQuestion = question ? () => useFocus.getState().focusTranscriptItem(agentId, question.key) : undefined;
+  return (
+    <div>
+      <Collapse open={isAnswer}>
+        <div className="flex items-end gap-1.5 pb-1.5 pl-1.5 text-xs">
+          {/* The reply line: from the quote down to the answer's first line. */}
+          <span aria-hidden className="mb-[-6px] h-3.5 w-4 shrink-0 rounded-tl-lg border-t-[1.5px] border-l-[1.5px] border-border" />
+          <CircleCheck aria-hidden className="size-3.5 shrink-0 text-status-done" />
+          <span className="shrink-0 font-medium text-status-done">{label}</span>
+          {question && goToQuestion && (
+            <button
+              type="button"
+              onClick={goToQuestion}
+              title="Go to the question"
+              className="min-w-0 truncate text-muted-foreground underline decoration-muted-foreground/40 decoration-dotted underline-offset-4 hover:text-foreground hover:decoration-current"
+            >
+              {firstLine(question.text)}
+            </button>
+          )}
+        </div>
+      </Collapse>
+      {children}
+    </div>
+  );
+}
+
+interface AnswerFrameProps {
+  agentId: string;
+  isAnswer: boolean;
+  label: string;
+  question: { key: string; text: string } | null;
+  children: ReactNode;
+}
+
+function firstLine(text: string): string {
+  return text.trim().split("\n")[0] || "Your message";
+}
+
+/** The agent's prose: copyable as it reads, or as the Markdown it was written in. */
+function AssistantText({ text, at }: { text: string; at: number }) {
+  const menu = (el: HTMLElement) => {
+    const plain = el.innerText;
+    return [
+      [{ label: timeLabel("Written", at), icon: Clock, disabled: true }],
+      [
+        { label: "Copy text", onSelect: () => copyText(plain) },
+        { label: "Copy as Markdown", onSelect: () => copyText(text) },
+      ],
+    ];
+  };
+  return (
+    <ContextMenuFor items={menu}>
+      <div className="min-w-0">
+        <Markdown text={text} />
+      </div>
+    </ContextMenuFor>
+  );
+}
+
+/**
+ * Scrolls to and briefly highlights the item a timeline row pointed at. A step folded into a
+ * group opens the group first, and is scrolled to once it has opened.
+ */
+function useScrollToFocusedItem(
+  scrollRef: React.RefObject<HTMLDivElement | null>,
+  agentId: string,
+  entries: readonly TranscriptEntry[],
+) {
+  const focus = useFocus((s) => s.transcriptItem);
+  const handled = useRef(0);
+  // Read when a request arrives; streaming changes the entries far more often than requests come.
+  const entriesRef = useRef(entries);
+  useEffect(() => {
+    entriesRef.current = entries;
+  });
+  useEffect(() => {
+    if (!focus || focus.n === handled.current || focus.target.agentId !== agentId) return;
+    handled.current = focus.n;
+    const { key } = focus.target;
+    const group = groupContaining(entriesRef.current, key);
+    const tidy = useTidy.getState();
+    const opening = group !== null && !tidy.open.has(openKey(agentId, group.key));
+    if (!opening) return flash(scrollRef.current, key);
+    tidy.setOpen(agentId, group.key, true);
+    let unflash: (() => void) | undefined;
+    const id = setTimeout(() => (unflash = flash(scrollRef.current, key)), GROUP_OPEN_MS);
+    return () => {
+      clearTimeout(id);
+      unflash?.();
+    };
+  }, [focus, agentId, scrollRef]);
+}
+
+/** Scrolls an item to the middle and highlights it for a moment; returns how to cut that short. */
+function flash(container: HTMLElement | null, key: string): (() => void) | undefined {
+  const el = container?.querySelector<HTMLElement>(`[data-item-key="${key}"]`);
+  if (!el) return;
+  el.scrollIntoView({ block: "center", behavior: scrollBehavior() });
+  el.classList.add("bg-accent");
+  const id = setTimeout(() => el.classList.remove("bg-accent"), 1200);
+  return () => {
+    clearTimeout(id);
+    el.classList.remove("bg-accent");
+  };
+}
+
+/**
+ * `ask_user` and `show_widget` rows are left out (their question card or widget stands for them),
+ * pinned widgets show in the pinned bar, and a `collapse_steps` call shows as the group it made.
+ */
+function isShown(item: TranscriptItem): boolean {
+  if (isPinnedWidget(item) || isShownAsWidget(item)) return false;
+  return item.kind !== "tool" || !(isAskUserCall(item.call) || isCollapseCall(item.call));
+}
+
+/** Streaming grows the last item without adding new ones; include its size in the scroll key. */
+function lengthOf(item: TranscriptItem | undefined): number {
+  return item && (item.kind === "text" || item.kind === "thinking") ? item.text.length : 0;
+}

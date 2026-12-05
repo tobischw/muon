@@ -1,0 +1,109 @@
+// Tells the user when an agent needs them or finishes, in-app and natively.
+import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
+import { toast } from "sonner";
+import type { Envelope, ProjectId } from "@/lib/protocol";
+import { isActive, type AgentsState } from "@/store/agents";
+import { archiveThread } from "@/features/chat/actions";
+import { firstQuestion } from "@/features/chat/items/questions";
+import { openProjectOverview } from "@/features/project/actions";
+import { contextProgress, count } from "@/features/project/context-progress";
+import { openAgent, openPanel } from "@/features/workspace/open";
+import { useTabs } from "@/features/workspace/tabs-store";
+import { nativeNotificationsEnabled } from "@/features/preferences";
+import { useDone } from "./done-store";
+
+type Kind = "needsYou" | "question" | "done" | "failed";
+
+interface Action {
+  label: string;
+  onClick: () => void;
+}
+
+export function notifyOnEvent(env: Envelope, before: AgentsState): void {
+  const agent = before.agents[env.agentId];
+  if (!agent) return;
+  const { event } = env;
+
+  if (event.type === "archived") {
+    if (event.archived && event.automatic) queueAutoArchived(agent.info.projectId);
+    return;
+  }
+
+  let kind: Kind | null = null;
+  if (event.type === "permissionRequested") kind = "needsYou";
+  else if (event.type === "questionAsked") kind = "question";
+  else if (event.type === "finished" && event.outcome.kind === "done") kind = "done";
+  else if (event.type === "finished" && event.outcome.kind === "failed") kind = "failed";
+  // A thread going idle after working means its turn is complete.
+  else if (event.type === "status" && event.status === "idle" && isActive(agent.status)) kind = "done";
+  if (!kind) return;
+
+  if (kind === "done" && agent.info.kind === "context") {
+    const { filesRead } = contextProgress(agent);
+    const detail = filesRead > 0 ? `${count(filesRead, "file")} read` : undefined;
+    const headline = agent.info.updatesContext ? "Project context updated" : "Project context ready";
+    notify(kind, headline, detail, { label: "View", onClick: () => openProjectOverview(agent.info.projectId) });
+    return;
+  }
+
+  const detail =
+    event.type === "permissionRequested"
+      ? event.request.title
+      : event.type === "questionAsked"
+        ? firstQuestion(event.request)
+        : undefined;
+  // A thread that finished a turn can go straight to Done from here.
+  const turnEnded = event.type === "status" && (agent.info.kind === "thread" || agent.info.kind === "fork") && !agent.archived;
+  const moveToDone = turnEnded ? { label: "Move to Done", onClick: () => void archiveThread(env.agentId, true) } : undefined;
+  const open = { label: kind === "question" ? "Answer" : "Open", onClick: () => openAgent(env.agentId) };
+  notify(kind, HEADLINE[kind](agent.info.title), detail, open, moveToDone);
+}
+
+const HEADLINE: Record<Kind, (title: string) => string> = {
+  needsYou: (t) => `${t} needs you`,
+  question: (t) => `${t} has a question`,
+  done: (t) => `${t} is done`,
+  failed: (t) => `${t} failed`,
+};
+
+function notify(kind: Kind, headline: string, detail: string | undefined, action: Action, cancel?: Action) {
+  if (kind === "failed") toast.error(headline, { description: detail, action });
+  else if (kind === "needsYou" || kind === "question") toast.warning(headline, { description: detail, action });
+  else toast.success(headline, { description: detail, action, cancel });
+
+  if (!document.hasFocus() && nativeNotificationsEnabled()) void sendNative(headline, detail);
+}
+
+async function sendNative(title: string, body: string | undefined) {
+  try {
+    const granted = (await isPermissionGranted()) || (await requestPermission()) === "granted";
+    if (granted) sendNotification({ title, body });
+  } catch {
+    // Native notifications are best-effort; the in-app toast already showed.
+  }
+}
+
+// The engine archives idle threads in sweeps; one quiet toast covers each sweep.
+const AUTO_ARCHIVE_SETTLE_MS = 1500;
+let autoArchived: ProjectId[] = [];
+let autoArchiveTimer: ReturnType<typeof setTimeout> | undefined;
+
+function queueAutoArchived(projectId: ProjectId) {
+  autoArchived.push(projectId);
+  clearTimeout(autoArchiveTimer);
+  autoArchiveTimer = setTimeout(() => {
+    const projects = autoArchived;
+    autoArchived = [];
+    const n = projects.length;
+    toast(`Moved ${n === 1 ? "1 idle thread" : `${n} idle threads`} to Done`, {
+      action: { label: "Show", onClick: () => showDone(projects.at(-1)!) },
+    });
+  }, AUTO_ARCHIVE_SETTLE_MS);
+}
+
+/** Expands the Done section in the project's threads panel. */
+function showDone(projectId: ProjectId) {
+  useDone.getState().setSectionOpen(true);
+  useTabs.getState().openProject(projectId);
+  openPanel({ kind: "threads" });
+}

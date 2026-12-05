@@ -1,0 +1,272 @@
+//! The engine's side of MCP: which servers a project runs, giving agents
+//! their tools, approving a project's own servers, and telling the UI when
+//! servers start, stop or fail.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Result, anyhow};
+use tokio::sync::mpsc;
+
+use super::agent::Agent;
+use super::{Engine, Inner};
+use crate::mcp::project_file::{self, Approval, ProjectServer};
+use crate::mcp::{ServerEvent, ServerOrigin, ServerSpec, ServerState};
+use crate::protocol::{
+    AgentEvent, AgentKind, AgentStatus, EngineEvent, McpServerState, McpServerStatus, Project,
+};
+
+/// How often idle MCP servers are looked for.
+const IDLE_CHECK: Duration = Duration::from_secs(60);
+
+/// Forward the MCP manager's news to the UI and stop idle servers, for as
+/// long as the engine lives.
+pub(super) fn start(inner: &Arc<Inner>, mut events: mpsc::UnboundedReceiver<ServerEvent>) {
+    let weak = Arc::downgrade(inner);
+    tokio::spawn(async move {
+        while let Some(event) = events.recv().await {
+            let Some(inner) = weak.upgrade() else { break };
+            inner.on_mcp_event(event);
+        }
+    });
+    let weak = Arc::downgrade(inner);
+    tokio::spawn(async move {
+        let mut ticks = tokio::time::interval(IDLE_CHECK);
+        loop {
+            ticks.tick().await;
+            let Some(inner) = weak.upgrade() else { break };
+            inner.mcp.stop_idle();
+        }
+    });
+}
+
+impl Inner {
+    /// Give `agent` its MCP tools before its first step, starting the
+    /// project's servers if they aren't running. Done once per agent.
+    pub(super) async fn load_mcp_tools(&self, agent: &Agent) {
+        if agent.tools.has_mcp_tools() {
+            return;
+        }
+        let Ok(project) = self.project(&agent.info.project_id) else {
+            agent.tools.add_mcp_tools(Vec::new());
+            return;
+        };
+        // Muon's uv (or another managed runtime) is set up on first need,
+        // then the list is read again to use it. A server whose runtime
+        // couldn't be set up is left out.
+        let (servers, _) = self.mcp_servers_of(&project);
+        let without = self.set_up_server_runtimes(agent, &servers).await;
+        let (servers, pending) = self.mcp_servers_of(&project);
+        let servers: Vec<ServerSpec> = servers
+            .into_iter()
+            .filter(|s| !without.contains(&s.name))
+            .collect();
+        if !pending.is_empty() && matches!(agent.info.kind, AgentKind::Thread | AgentKind::Fork) {
+            let message = format!(
+                "This project's .mcp.json has MCP servers waiting for your approval: {}. \
+                 Threads started after you approve them get their tools.",
+                pending.join(", ")
+            );
+            agent.emit(&self.emitter, AgentEvent::ApprovalsPending { message });
+        }
+        if !servers.is_empty() {
+            let activity = Some("Starting MCP servers".to_owned());
+            agent.set_status(&self.emitter, AgentStatus::Thinking, activity);
+        }
+        let tools = self.mcp.tools(Path::new(&project.path), &servers).await;
+        agent.tools.add_mcp_tools(tools);
+    }
+
+    /// Stop servers that the extensions and approvals now in effect no longer
+    /// include. Called whenever the registry is replaced.
+    pub(super) fn refresh_mcp_servers(&self) {
+        let projects = self.projects.lock().expect("projects lock").clone();
+        for project in projects {
+            let (servers, _) = self.mcp_servers_of(&project);
+            self.mcp.set_servers(Path::new(&project.path), &servers);
+        }
+    }
+
+    /// The servers `project`'s threads get: the active extensions' first, then
+    /// the approved ones from the project's files. Also returns the names of
+    /// project servers still waiting for approval.
+    fn mcp_servers_of(&self, project: &Project) -> (Vec<ServerSpec>, Vec<String>) {
+        let mut servers = self.extension_mcp_servers(project);
+        let mut pending = Vec::new();
+        for (key, server, approval) in self.project_servers(project, &servers) {
+            match (approval, server.spec) {
+                (Approval::Approved, Ok(spec)) => servers.push(ServerSpec { name: key, ..spec }),
+                (Approval::Pending, _) => pending.push(server.name),
+                (Approval::Approved | Approval::Denied, _) => {}
+            }
+        }
+        let servers = servers
+            .into_iter()
+            .map(|spec| self.with_managed_runtimes(spec))
+            .collect();
+        (servers, pending)
+    }
+
+    /// The servers in the project's own files, each with the name it runs
+    /// under (`project_<name>` when an extension's server has its name) and
+    /// the user's decision about it.
+    fn project_servers(
+        &self,
+        project: &Project,
+        extension_servers: &[ServerSpec],
+    ) -> Vec<(String, ProjectServer, Approval)> {
+        let decisions = self.store.rules(&project.id).project_servers;
+        project_file::read(Path::new(&project.path))
+            .into_iter()
+            .map(|server| {
+                let key = if extension_servers.iter().any(|s| s.name == server.name) {
+                    format!("project_{}", server.name)
+                } else {
+                    server.name.clone()
+                };
+                let approval = server.approval(&decisions);
+                (key, server, approval)
+            })
+            .collect()
+    }
+
+    fn extension_mcp_servers(&self, project: &Project) -> Vec<ServerSpec> {
+        let servers = self
+            .extensions()
+            .effective(Some(&project.id))
+            .mcp_servers()
+            .to_vec();
+        // Tests never reach the network: bundled servers (Web research runs
+        // `uvx mcp-server-fetch`) don't start in them.
+        #[cfg(test)]
+        let servers: Vec<ServerSpec> = servers
+            .into_iter()
+            .filter(
+                |s| !matches!(&s.origin, ServerOrigin::Extension(id) if id.starts_with("muon.")),
+            )
+            .collect();
+        servers
+    }
+
+    fn on_mcp_event(&self, event: ServerEvent) {
+        let project = match &event {
+            ServerEvent::StatusChanged { project } => project,
+            ServerEvent::Problem {
+                project,
+                server,
+                origin,
+                message,
+            } => {
+                // A project server's failure shows in its status; an
+                // extension's is also one of the extension's problems.
+                if let ServerOrigin::Extension(id) = origin {
+                    self.record_extension_problem(id, &format!("mcpServers.{server}"), message);
+                }
+                project
+            }
+        };
+        let projects = self.projects.lock().expect("projects lock").clone();
+        for changed in projects.iter().filter(|p| Path::new(&p.path) == project) {
+            let project_id = changed.id.clone();
+            self.emitter
+                .engine_event(EngineEvent::McpServersChanged { project_id });
+        }
+    }
+}
+
+impl Engine {
+    /// Every MCP server `project_id`'s threads get or could get, with its state.
+    pub fn mcp_servers(&self, project_id: &str) -> Result<Vec<McpServerStatus>> {
+        let inner = &self.inner;
+        let project = inner.project(project_id)?;
+        let path = Path::new(&project.path);
+        let states = inner.mcp.states(path);
+        let running = |name: &str| match states.get(name) {
+            Some(state) => to_wire(state),
+            None => McpServerState::Stopped,
+        };
+        let extension_servers = inner.extension_mcp_servers(&project);
+        let mut list: Vec<McpServerStatus> = extension_servers
+            .iter()
+            .map(|spec| extension_status(spec, running(&spec.name)))
+            .collect();
+        for (key, server, approval) in inner.project_servers(&project, &extension_servers) {
+            let state = match (approval, &server.spec) {
+                (Approval::Pending, _) => McpServerState::NeedsApproval,
+                (Approval::Denied, _) => McpServerState::Denied,
+                (Approval::Approved, Err(message)) => McpServerState::Invalid {
+                    message: message.clone(),
+                },
+                (Approval::Approved, Ok(_)) => running(&key),
+            };
+            list.push(project_status(&server, key, state));
+        }
+        Ok(list)
+    }
+
+    /// Approve or deny a server from the project's `.mcp.json`. A denied
+    /// server stops; an approved one starts for threads started from now on.
+    pub fn set_mcp_server_approval(
+        &self,
+        project_id: &str,
+        name: &str,
+        approved: bool,
+    ) -> Result<()> {
+        let inner = &self.inner;
+        let project = inner.project(project_id)?;
+        let server = project_file::read(Path::new(&project.path))
+            .into_iter()
+            .find(|s| s.name == name)
+            .ok_or_else(|| anyhow!("This project's .mcp.json has no server called {name}"))?;
+        inner.store.update_rules(&project.id, |rules| {
+            project_file::decide(&mut rules.project_servers, &server, approved);
+            true
+        })?;
+        let (servers, _) = inner.mcp_servers_of(&project);
+        inner.mcp.set_servers(Path::new(&project.path), &servers);
+        let project_id = project.id;
+        inner
+            .emitter
+            .engine_event(EngineEvent::McpServersChanged { project_id });
+        Ok(())
+    }
+}
+
+fn extension_status(spec: &ServerSpec, state: McpServerState) -> McpServerStatus {
+    McpServerStatus {
+        name: spec.name.clone(),
+        extension_id: match &spec.origin {
+            ServerOrigin::Extension(id) => Some(id.clone()),
+            ServerOrigin::ProjectFile => None,
+        },
+        transport: spec.transport_kind(),
+        target: spec.target(),
+        state,
+    }
+}
+
+/// A project server's status, showing its definition as written, so
+/// variables like `${env:TOKEN}` stay unexpanded.
+fn project_status(server: &ProjectServer, key: String, state: McpServerState) -> McpServerStatus {
+    McpServerStatus {
+        name: key,
+        extension_id: None,
+        transport: server.transport_kind(),
+        target: server.target(),
+        state,
+    }
+}
+
+fn to_wire(state: &ServerState) -> McpServerState {
+    match state {
+        ServerState::Stopped => McpServerState::Stopped,
+        ServerState::Running { tools } => McpServerState::Running {
+            tools: tools.clone(),
+        },
+        ServerState::Failed { message, stderr } => McpServerState::Failed {
+            message: message.clone(),
+            stderr: stderr.clone(),
+        },
+    }
+}

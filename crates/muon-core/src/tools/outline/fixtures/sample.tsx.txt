@@ -1,0 +1,69 @@
+import { useState } from "react";
+
+export const MAX_TABS = 12;
+
+export interface Tab {
+  id: string;
+  title: string;
+  pinned?: boolean;
+}
+
+type Pinned = Tab & { pinned: true };
+
+/** Pins a tab; "}" in a comment. */
+export function pinTab(
+  tabs: Tab[],
+  id: string,
+): Tab[] {
+  const re = /[{]/g;
+  return tabs.map((t) =>
+    t.id === id ? { ...t, pinned: true } : t,
+  );
+}
+
+export class TabStore {
+  private tabs: Tab[] = [];
+
+  constructor(private readonly key: string) {
+    this.tabs = [];
+  }
+
+  async save(): Promise<void> {
+    const text = `saved ${this.tabs.length} {`;
+    localStorage.setItem(this.key, text);
+    return;
+  }
+
+  get count(): number {
+    return this.tabs.length;
+  }
+
+  onChange = (cb: () => void) => {
+    cb();
+  };
+}
+
+export default function TabList({ tabs }: { tabs: Tab[] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <ul>
+      {tabs.map((t) => (
+        <li key={t.id}>{t.title}</li>
+      ))}
+    </ul>
+  );
+}
+const handler = (e: Event) => e.preventDefault();
+
+enum Mode {
+  Fast,
+  Slow,
+}
+
+function legacy() {
+  return 1;
+}
+
+namespace Tabs {
+  export function reset() {}
+}

@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Board</title>
+<script type="module" src="../../_sdk/ui.js"></script>
+<script type="module" src="board-panel.js"></script>
+<style>
+  body { height: 100vh; display: flex; flex-direction: column; padding: 12px; gap: 12px; }
+  .board { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(4, minmax(160px, 1fr)); gap: 10px; overflow-x: auto; }
+  .column { display: flex; flex-direction: column; gap: 6px; min-height: 0; border-radius: var(--radius); padding: 6px; }
+  .column.drop { background: var(--accent); }
+  .column header { display: flex; justify-content: space-between; padding: 2px 4px 6px; }
+  .cards { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; flex: 1; }
+  .card { padding: 8px 10px; cursor: grab; user-select: none; display: flex; gap: 8px; align-items: flex-start; }
+  .card.dragging { opacity: 0.4; }
+  .card .body { flex: 1; min-width: 0; }
+  .card .remove { visibility: hidden; }
+  .card:hover .remove { visibility: visible; }
+  .card.cancelled .title { text-decoration: line-through; color: var(--muted-foreground); }
+  form { display: flex; gap: 8px; }
+  form muon-input { flex: 1; }
+</style>
+<p id="hint" class="m-empty" hidden><span class="m-empty-title">Open a thread to see its tasks</span></p>
+<form id="add" hidden>
+  <muon-input id="title" placeholder="Add a task"></muon-input>
+  <muon-button type="submit" variant="outline" size="sm">Add</muon-button>
+</form>
+<main id="board" class="board" hidden></main>

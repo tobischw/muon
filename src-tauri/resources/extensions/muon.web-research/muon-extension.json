@@ -1,0 +1,52 @@
+{
+  "$schema": "../../../../docs/schemas/muon-extension.schema.json",
+  "manifestVersion": 1,
+  "id": "muon.web-research",
+  "version": "1.0.0",
+  "engines": {
+    "muon": ">=0.1.0"
+  },
+  "displayName": "Web research",
+  "description": "Lets agents fetch and read web pages and docs, with a skill for when to look things up and how to cite them.",
+  "icon": "lucide:globe",
+  "categories": [
+    "tools",
+    "skills"
+  ],
+  "keywords": [
+    "web",
+    "fetch",
+    "docs",
+    "research",
+    "mcp"
+  ],
+  "publisher": {
+    "displayName": "Muon"
+  },
+  "license": "MIT",
+  "readme": "README.md",
+  "supersedes": [
+    "muon-samples.web-research",
+    "muon-samples.fetch"
+  ],
+  "contributes": {
+    "mcpServers": {
+      "fetch": {
+        "command": "uvx",
+        "args": [
+          "mcp-server-fetch@2026.11.18"
+        ],
+        "requires": [
+          "uvx"
+        ],
+        "readOnlyTools": [
+          "fetch"
+        ],
+        "timeoutSeconds": 60
+      }
+    },
+    "skills": [
+      "skills/web-research"
+    ]
+  }
+}

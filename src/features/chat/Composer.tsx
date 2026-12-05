@@ -1,0 +1,232 @@
+import { ArrowUp, Loader2 } from "lucide-react";
+import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { REFERENCE_DROP_ATTR, hasPanelDrag, readPanelDrag } from "@/features/workspace/drag";
+import { ConsentNotice } from "@/features/external/ConsentNotice";
+import { FocusChip } from "@/features/file-chat/FocusChip";
+import { useFocusDrafts } from "@/features/file-chat/store";
+import { MentionHighlights } from "@/features/external/MentionHighlights";
+import { MentionMenu } from "@/features/external/MentionMenu";
+import { needingConsent } from "@/features/external/mentions";
+import { useComposerMentions, type MentionConfig } from "@/features/external/use-composer-mentions";
+import type { AgentOptions, AttachmentUpload, ExternalAgentSummary, MessageMode } from "@/lib/protocol";
+import { cn } from "@/lib/utils";
+import { useFocus } from "@/store/focus";
+import { AttachButton } from "./attachments/AttachButton";
+import { AttachmentTray } from "./attachments/AttachmentTray";
+import { referencedPath } from "./attachments/drop";
+import { toUploads } from "./attachments/read";
+import { insertReference } from "./attachments/rules";
+import { useAttachments, useDraftAttachments } from "./attachments/store";
+import { OptionsBar } from "./OptionsBar";
+import { MODE_PLACEHOLDER, sendActionFor, type SendAction } from "./send-mode";
+import { SteerControls } from "./SteerControls";
+
+interface ComposerProps {
+  options: AgentOptions;
+  onOptionsChange: (options: AgentOptions) => void;
+  /**
+   * Resolves once the message is accepted; the draft and its files are kept if it throws.
+   * `shareWith`: external agents it mentions that the user just agreed to share the thread with.
+   * `focusFile`: the worktree file the message is about, from the composer's file chip.
+   */
+  onSend: (
+    text: string,
+    action: SendAction,
+    attachments: AttachmentUpload[],
+    shareWith: string[],
+    focusFile: string | null,
+  ) => Promise<void>;
+  /**
+   * Accepts files under this key: pasted, picked with the paperclip, or dropped on a
+   * `FileDropZone` with the same key around the composer.
+   */
+  attachKey?: string;
+  placeholder: string;
+  disabled?: boolean;
+  /** A labeled submit button instead of the arrow. */
+  submitLabel?: string;
+  /** Toast title when sending fails. */
+  errorTitle?: string;
+  /** A roomier box with larger type, for start screens. */
+  large?: boolean;
+  /** Controls the draft from outside, e.g. to keep it while the view around it changes. */
+  draft?: string;
+  onDraftChange?: (text: string) => void;
+  /** Extra controls next to the submit button. */
+  accessory?: ReactNode;
+  /** The agent is working: offer steering, queueing after this turn, or stopping first. */
+  steering?: boolean;
+  /** Takes focus whenever this changes, e.g. after text is put back into it. */
+  focusKey?: number;
+  /** External agents to offer after `@`, and asking before a thread is first shared with one. */
+  mentions?: MentionConfig;
+}
+
+export function Composer({
+  options,
+  onOptionsChange,
+  onSend,
+  placeholder,
+  disabled,
+  submitLabel,
+  errorTitle = "Couldn't send",
+  large,
+  draft: controlledDraft,
+  onDraftChange,
+  accessory,
+  steering,
+  focusKey,
+  attachKey,
+  mentions,
+}: ComposerProps) {
+  const [ownDraft, setOwnDraft] = useState("");
+  const draft = controlledDraft ?? ownDraft;
+  const [sending, setSending] = useState(false);
+  const [mode, setMode] = useState<MessageMode>("steer");
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const focusRequest = useFocus((s) => (s.input?.target === "composer" ? s.input.n : 0));
+  const attachments = useDraftAttachments(attachKey ?? "");
+  const addAttachments = useAttachments((s) => s.add);
+  const removeAttachments = useAttachments((s) => s.remove);
+  const focusFile = useFocusDrafts((s) => (attachKey ? (s.files[attachKey] ?? null) : null));
+
+  useEffect(() => textareaRef.current?.focus(), [focusRequest, focusKey]);
+
+  // Mentioned agents the thread isn't shared with yet, waiting for the user's yes.
+  const [consent, setConsent] = useState<{ agents: ExternalAgentSummary[]; action: SendAction } | null>(null);
+  const changeDraft = (text: string) => {
+    setOwnDraft(text);
+    onDraftChange?.(text);
+    setConsent(null);
+  };
+  const mentionMenu = useComposerMentions(mentions, draft, textareaRef, changeDraft);
+
+  const send = async (action: SendAction = steering ? mode : "steer", shareWith: string[] = []) => {
+    const text = draft.trim();
+    if ((!text && attachments.length === 0) || sending || disabled) return;
+    const unshared = mentions ? needingConsent(text, mentions.agents, [...mentions.joined, ...shareWith]) : [];
+    if (unshared.length > 0) return setConsent({ agents: unshared, action });
+    setConsent(null);
+    setSending(true);
+    try {
+      await onSend(text, action, await toUploads(attachments), shareWith, focusFile);
+      changeDraft("");
+      if (attachKey && focusFile) useFocusDrafts.getState().set(attachKey, null);
+      // Only what was sent: files added meanwhile stay for the next message.
+      if (attachKey) removeAttachments(attachKey, attachments.map((a) => a.id));
+    } catch (err) {
+      toast.error(errorTitle, { description: String(err) });
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mentionMenu.onKeyDown(e)) return;
+    const action = e.nativeEvent.isComposing ? null : sendActionFor(e, mode);
+    if (!action) return;
+    e.preventDefault();
+    void send(steering ? action : "steer");
+  };
+
+  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(e.clipboardData.files);
+    if (!attachKey || files.length === 0) return;
+    e.preventDefault();
+    addAttachments(attachKey, files);
+  };
+
+  // A file dragged from Muon's own tree inserts its path: the agent can read it where it is.
+  const onDragOver = (e: DragEvent) => {
+    if (!hasPanelDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+  };
+  const onDrop = (e: DragEvent) => {
+    const path = referencedPath(readPanelDrag(e.dataTransfer));
+    const textarea = textareaRef.current;
+    if (!path || !textarea) return;
+    e.preventDefault();
+    const next = insertReference(draft, textarea.selectionEnd, path);
+    changeDraft(next.text);
+    requestAnimationFrame(() => {
+      textarea.focus();
+      textarea.setSelectionRange(next.cursor, next.cursor);
+    });
+  };
+
+  const canSend = Boolean(draft.trim() || attachments.length > 0) && !sending && !disabled;
+  const spinner = <Loader2 className="size-4 animate-spin" />;
+
+  return (
+    <div className="px-4 pt-2 pb-4">
+      <div
+        {...{ [REFERENCE_DROP_ATTR]: "" }}
+        onDragOver={onDragOver}
+        onDrop={onDrop}
+        className="relative mx-auto max-w-3xl rounded-2xl border bg-background shadow-xs focus-within:border-ring"
+      >
+        {mentionMenu.menu && (
+          <MentionMenu
+            options={mentionMenu.menu.options}
+            active={mentionMenu.menu.active}
+            onPick={mentionMenu.menu.pick}
+            onHover={mentionMenu.menu.hover}
+          />
+        )}
+        {consent && (
+          <ConsentNotice
+            agents={consent.agents}
+            onShare={() => void send(consent.action, consent.agents.map((a) => a.id))}
+            onCancel={() => setConsent(null)}
+          />
+        )}
+        {attachKey && <FocusChip composerKey={attachKey} />}
+        {attachKey && <AttachmentTray attachKey={attachKey} />}
+        {mentions && <MentionHighlights text={draft} agents={mentions.agents} textareaRef={textareaRef} />}
+        <Textarea
+          ref={textareaRef}
+          value={draft}
+          onChange={(e) => {
+            changeDraft(e.target.value);
+            mentionMenu.trackCaret();
+          }}
+          onSelect={mentionMenu.trackCaret}
+          onKeyDown={onKeyDown}
+          onPaste={onPaste}
+          placeholder={steering ? MODE_PLACEHOLDER[mode] : placeholder}
+          disabled={disabled}
+          rows={large ? 4 : 2}
+          className={cn(
+            // Relative: above the mention highlights.
+            "relative resize-none border-0 bg-transparent shadow-none focus-visible:ring-0 dark:bg-transparent",
+            large ? "max-h-80 min-h-28 px-5 pt-4 text-lg md:text-lg" : "max-h-60 min-h-14 px-4 pt-3 text-base",
+          )}
+        />
+        <div className="@container flex items-center gap-1 px-2 pb-2">
+          {attachKey && <AttachButton attachKey={attachKey} disabled={disabled} />}
+          <OptionsBar options={options} onChange={onOptionsChange} />
+          <div className="ml-auto flex shrink-0 items-center gap-1">
+            {accessory}
+            {steering && (
+              <SteerControls mode={mode} onModeChange={setMode} onStopAndSend={() => void send("stopAndSend")} canSend={canSend} />
+            )}
+            {submitLabel ? (
+              <Button onClick={() => void send()} disabled={!canSend} className="h-8 rounded-lg">
+                {sending && spinner}
+                {submitLabel}
+              </Button>
+            ) : (
+              <Button size="icon" aria-label="Send" onClick={() => void send()} disabled={!canSend} className="size-8 rounded-lg">
+                {sending ? spinner : <ArrowUp className="size-4" />}
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

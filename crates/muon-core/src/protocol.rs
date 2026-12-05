@@ -1,0 +1,2538 @@
+//! The wire protocol between the engine and any UI.
+//!
+//! Everything an agent does is published as an [`Envelope`] carrying one
+//! [`AgentEvent`]. The UI never asks "what is agent X doing?" — it folds the
+//! event stream into its own state. The same events are appended to disk, so
+//! replaying a thread's log reproduces exactly what the user saw live.
+//!
+//! Keep this file in sync with `src/lib/protocol.ts`.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+pub type AgentId = String;
+
+/// Paths starting with this prefix are session artifacts: files kept with the
+/// thread (outside the worktree), never committed.
+pub const ARTIFACT_PREFIX: &str = "artifact:";
+pub type ProjectId = String;
+
+/// Milliseconds since the Unix epoch.
+pub type Millis = u64;
+
+pub fn now_ms() -> Millis {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as Millis)
+        .unwrap_or(0)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Envelope {
+    /// Monotonic across the whole engine; lets the UI order and de-duplicate.
+    pub seq: u64,
+    pub agent_id: AgentId,
+    pub at: Millis,
+    pub event: AgentEvent,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum AgentEvent {
+    /// A new agent exists. Always the first event for an agent.
+    Spawned {
+        agent: AgentInfo,
+    },
+    /// Lifecycle change, with a one-line description of what it is doing now.
+    Status {
+        status: AgentStatus,
+        activity: Option<String>,
+    },
+    /// Agent settings changed (model, effort, permission mode).
+    Configured {
+        options: AgentOptions,
+    },
+    UserMessage {
+        turn: u32,
+        text: String,
+        /// Files sent with the message. Absent from older logs.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<Attachment>,
+    },
+    /// Streamed reasoning summary. Deltas; concatenate per turn.
+    ThinkingDelta {
+        text: String,
+    },
+    /// Streamed assistant text. Deltas; concatenate until the next non-text event.
+    TextDelta {
+        text: String,
+    },
+    ToolStarted {
+        call: ToolCall,
+    },
+    ToolFinished {
+        result: ToolResult,
+    },
+    PermissionRequested {
+        request: PermissionRequest,
+    },
+    PermissionResolved {
+        request_id: String,
+        decision: PermissionDecision,
+    },
+    /// Cumulative token usage for this agent.
+    Usage {
+        usage: Usage,
+    },
+    /// The worktree state at the end of a turn, saved as a git commit.
+    Checkpoint {
+        turn: u32,
+        sha: String,
+    },
+    /// A recoverable problem, e.g. a retried API call.
+    Notice {
+        message: String,
+    },
+    /// A notice that the project has MCP servers or hook files waiting for
+    /// the user's approval. The UI links it to where they're approved.
+    ApprovalsPending {
+        message: String,
+    },
+    /// The thread and everything under it were deleted. Never persisted.
+    Deleted,
+    /// An agent showed a widget, or updated one (same id, higher version).
+    WidgetShown {
+        widget: Widget,
+    },
+    /// The user submitted a widget's inputs.
+    WidgetSubmitted {
+        widget_id: String,
+        values: serde_json::Map<String, serde_json::Value>,
+    },
+    /// A widget button's `run` command finished.
+    WidgetCommandRan {
+        widget_id: String,
+        command: String,
+        ok: bool,
+        summary: String,
+    },
+    /// The user sent a message while the agent was working. `steer`: delivered at
+    /// its next step; `queue`: delivered as a new turn once the current one ends.
+    MessageQueued {
+        message_id: String,
+        text: String,
+        mode: MessageMode,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<Attachment>,
+    },
+    /// A queued message reached the agent (a `userMessage` follows).
+    MessageDelivered {
+        message_id: String,
+    },
+    /// The user withdrew a queued message before it was delivered.
+    MessageCancelled {
+        message_id: String,
+    },
+    /// The agent asked the user multiple-choice questions and waits for answers.
+    QuestionAsked {
+        request: QuestionRequest,
+    },
+    /// The user answered (`answers`), or skipped the questions (`None`).
+    QuestionAnswered {
+        request_id: String,
+        answers: Option<Vec<QuestionAnswer>>,
+    },
+    /// The user deleted one of the thread's artifacts. Cards and tabs showing it close or
+    /// say so; a later write to the same path brings it back.
+    ArtifactDeleted {
+        path: String,
+    },
+    /// A conversation about one file started (or continued) in this thread. The UI shows
+    /// that file's changes from where the thread started.
+    FileFocused {
+        path: String,
+    },
+    /// The user discarded a file's changes, restoring it to where the thread started.
+    FileDiscarded {
+        path: String,
+    },
+    /// A thread was pinned or unpinned. Pinned threads stay on top and are never auto-archived.
+    Pinned {
+        pinned: bool,
+    },
+    /// A thread got a new title: named by a model (`automatic`), or renamed
+    /// by the user, which stops automatic titles for it.
+    Retitled {
+        title: String,
+        automatic: bool,
+    },
+    /// A thread moved to Done (archived) or back. `automatic` when it was
+    /// archived for inactivity.
+    Archived {
+        archived: bool,
+        automatic: bool,
+    },
+    /// A thread moved into one of its project's folders, or out to the top
+    /// level (`None`). Only changes where the sidebar shows it.
+    MovedToFolder {
+        folder_id: Option<String>,
+    },
+    /// Earlier context was summarized to stay within the window: server-side
+    /// for Claude, by Muon for other models (`engine/compaction`).
+    Compacted {
+        summary: Option<String>,
+    },
+    /// The agent's task list after an edit by it or the user: the whole list, in order.
+    TasksChanged {
+        tasks: Vec<Task>,
+        by: TaskEditor,
+    },
+    /// The agent folded a run of its earlier tool calls, `from_call_id`
+    /// through `to_call_id`, into one line labeled `summary`. Display only.
+    StepsCollapsed {
+        from_call_id: String,
+        to_call_id: String,
+        summary: String,
+    },
+    /// A hook ran for this agent. The transcript shows a line when it
+    /// blocked, denied, allowed, rewrote or added context.
+    HookRan {
+        /// `None` for a project hook (`.muon/hooks.json`, `.claude/settings.json`).
+        extension_id: Option<String>,
+        event: HookEvent,
+        /// It ran and its output parsed. A failed hook never blocks.
+        ok: bool,
+        decision: Option<HookDecision>,
+        reason: Option<String>,
+        /// It changed the tool input or the prompt.
+        rewrote: bool,
+        added_context: bool,
+        ms: u64,
+    },
+    /// A command the agent ran started, found a listening port, or ended.
+    /// The whole record each time; its output streams as `ProcessOutput`.
+    ProcessUpdated {
+        process: ProcessInfo,
+    },
+    /// Someone joined the thread: so far, an external agent the user agreed
+    /// to share the conversation with (docs/external-agents.md).
+    ParticipantJoined {
+        participant: Participant,
+    },
+    /// The user stopped sharing the thread with a participant.
+    ParticipantLeft {
+        participant_id: String,
+    },
+    /// A user message that went only to external participants, not to the
+    /// thread's agent.
+    MentionSent {
+        message_id: String,
+        text: String,
+        to: Vec<String>,
+        /// Files the user attached; each agent gets them per its file access.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<Attachment>,
+    },
+    /// An external participant began replying. Its text streams as
+    /// [`EngineEvent::ExternalDelta`]; `ExternalMessage` ends it.
+    ExternalReplyStarted {
+        message_id: String,
+        participant_id: String,
+    },
+    /// An external participant's reply, whole. Carries the agent's own ids so
+    /// the next mention continues the same conversation.
+    ExternalMessage {
+        message_id: String,
+        participant_id: String,
+        text: String,
+        status: ExternalReplyStatus,
+        error: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        context_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task_id: Option<String>,
+        /// Files it sent, saved as thread artifacts.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<ReceivedFile>,
+    },
+    /// Muon asks before sending files to an external agent: files the user
+    /// named in a message, or that the agent asked for (docs/external-agents.md §8).
+    ExternalFilesRequested {
+        message_id: String,
+        request: FileShareRequest,
+    },
+    ExternalFilesResolved {
+        message_id: String,
+        request_id: String,
+        decision: FileShareDecision,
+        /// The glob "Always allow" saved for the agent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rule: Option<String>,
+    },
+    /// Files went to an external agent with a message (paths, never contents),
+    /// and those that were held back.
+    ExternalFilesSent {
+        message_id: String,
+        participant_id: String,
+        files: Vec<SharedFile>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        skipped: Vec<SkippedFile>,
+    },
+    /// Terminal for subagents. Threads emit this only when cancelled or failed;
+    /// a thread that finished its turn goes `Idle` and can continue.
+    Finished {
+        outcome: Outcome,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentInfo {
+    pub id: AgentId,
+    pub parent_id: Option<AgentId>,
+    /// The thread this agent belongs to (its own id for threads).
+    pub root_id: AgentId,
+    pub project_id: ProjectId,
+    pub kind: AgentKind,
+    pub title: String,
+    /// Index into the UI's agent palette, so an agent keeps its color everywhere.
+    pub color: u8,
+    pub options: AgentOptions,
+    /// Directory the agent works in (a git worktree for threads in a repo).
+    pub cwd: String,
+    pub branch: Option<String>,
+    pub forked_from: Option<ForkOrigin>,
+    pub created_at: Millis,
+    /// A context agent updating the document from recent changes, rather than building it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub updates_context: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentKind {
+    Thread,
+    Subagent,
+    Fork,
+    /// Explores a project (read-only) and writes its context document.
+    Context,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForkOrigin {
+    pub agent_id: AgentId,
+    pub turn: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentStatus {
+    /// The model is generating.
+    Thinking,
+    /// A tool is running.
+    Working,
+    /// Blocked on the user (a permission prompt).
+    Waiting,
+    /// A thread finished its turn and is ready for the next message.
+    Idle,
+    /// A subagent completed its task.
+    Done,
+    Failed,
+    Cancelled,
+    /// Was running when Muon last quit.
+    Interrupted,
+}
+
+impl AgentStatus {
+    pub fn is_active(self) -> bool {
+        matches!(self, Self::Thinking | Self::Working | Self::Waiting)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentOptions {
+    pub model: String,
+    pub effort: Effort,
+    pub mode: PermissionMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Effort {
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PermissionMode {
+    /// Ask before edits and before any command that is not known to be safe.
+    Ask,
+    /// Edit files freely; ask before commands that are not known to be safe.
+    AutoEdit,
+    /// Never ask.
+    FullAuto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    /// Human summary of the call, e.g. "Read src/main.rs".
+    pub title: String,
+    /// Optional longer detail (a command line, a search pattern).
+    pub detail: Option<String>,
+    /// Set when this call spawned a subagent.
+    pub child_agent_id: Option<AgentId>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolResult {
+    pub call_id: String,
+    pub ok: bool,
+    /// Very short result, e.g. "+12 −3", "42 lines", "exit 1".
+    pub summary: String,
+    /// Output shown when the row is expanded. Truncated.
+    pub output: String,
+    /// Set for file edits, so the transcript can show the change inline.
+    pub patch: Option<Patch>,
+    /// Image files (worktree-relative) the call produced or read.
+    pub images: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Patch {
+    pub path: String,
+    /// Text before the edit (the replaced snippet, or the old file). Empty for new files.
+    pub before: String,
+    pub after: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionRequest {
+    pub id: String,
+    pub tool: String,
+    pub title: String,
+    pub detail: Option<String>,
+    /// The rule "Always allow" would save, e.g. `pnpm test *`.
+    pub suggested_rule: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionRequest {
+    pub id: String,
+    pub questions: Vec<Question>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Question {
+    pub question: String,
+    /// A very short label for the question, e.g. "Database".
+    pub header: Option<String>,
+    pub options: Vec<QuestionOption>,
+    pub multi_select: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionOption {
+    pub label: String,
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionAnswer {
+    pub question: String,
+    /// Labels of the chosen options.
+    pub selected: Vec<String>,
+    /// The user's own answer instead of, or in addition to, the options.
+    pub other: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PermissionDecision {
+    AllowOnce,
+    AllowAlways,
+    Deny,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Usage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+}
+
+impl Usage {
+    pub fn add(&mut self, other: &Usage) {
+        self.input_tokens += other.input_tokens;
+        self.output_tokens += other.output_tokens;
+        self.cache_read_tokens += other.cache_read_tokens;
+        self.cache_write_tokens += other.cache_write_tokens;
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Outcome {
+    Done { summary: String },
+    Failed { error: String },
+    Cancelled,
+}
+
+// ---- Non-event types returned by commands --------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Project {
+    pub id: ProjectId,
+    pub name: String,
+    pub path: String,
+    pub is_git: bool,
+    /// The model for new threads in this project, as `provider:model`.
+    /// Their subagents take it from the thread. `None` uses the global default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_model: Option<String>,
+}
+
+/// A project Muon created from a prompt, and the thread it started on it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewProject {
+    pub project: Project,
+    pub thread_id: AgentId,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelInfo {
+    /// Qualified as `<providerId>:<modelId>`.
+    pub id: String,
+    pub label: String,
+    /// The provider's display name.
+    pub provider: String,
+    pub provider_id: String,
+    pub note: String,
+    /// Its provider has a usable key, or needs none.
+    pub available: bool,
+    pub context_window: Option<u64>,
+    pub pricing: Option<ModelPricing>,
+}
+
+/// USD per million tokens. Cost of a turn: each `Usage` count times its price.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelPricing {
+    #[serde(default)]
+    pub input: Option<f64>,
+    #[serde(default)]
+    pub output: Option<f64>,
+    #[serde(default)]
+    pub cache_read: Option<f64>,
+    #[serde(default)]
+    pub cache_write: Option<f64>,
+}
+
+/// The wire protocol a provider speaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProviderApi {
+    AnthropicMessages,
+    OpenaiResponses,
+    OpenaiChat,
+    Gemini,
+    /// Amazon Bedrock: Claude through InvokeModel, other models through Converse.
+    Bedrock,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum KeyStatus {
+    Saved,
+    /// Read from the environment variable the provider names.
+    Env,
+    Missing,
+    NotNeeded,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderSummary {
+    pub id: String,
+    pub name: String,
+    pub api: ProviderApi,
+    pub built_in: bool,
+    /// The user's file, for user providers and overrides of built-in ones.
+    pub path: Option<String>,
+    pub key_status: KeyStatus,
+    pub key_env: Option<String>,
+    /// Why the file couldn't be used. A broken override of a built-in
+    /// provider is reported here while the built-in definition stays in use.
+    pub error: Option<String>,
+    pub models: Vec<ModelInfo>,
+    /// The extension that contributes this provider; `None` for core and
+    /// user providers.
+    pub extension_id: Option<String>,
+}
+
+/// One rate limit, as the provider's last reply reported it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RateLimit {
+    /// From the provider file, e.g. "Tokens".
+    pub name: String,
+    pub limit: Option<u64>,
+    pub remaining: Option<u64>,
+    pub resets_at: Option<Millis>,
+}
+
+/// The credit a provider's key has, in USD. `None` means the provider
+/// doesn't say.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Balance {
+    pub remaining: Option<f64>,
+    pub limit: Option<f64>,
+    pub used: Option<f64>,
+}
+
+/// What a provider last said about the room that is left.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderLimits {
+    pub provider_id: String,
+    /// From the headers of the latest reply; empty until one arrives.
+    pub rate_limits: Vec<RateLimit>,
+    /// When that reply arrived.
+    pub rate_limits_at: Option<Millis>,
+    pub balance: Option<Balance>,
+    pub balance_at: Option<Millis>,
+    /// Why the latest balance request failed.
+    pub balance_error: Option<String>,
+}
+
+/// Engine-wide news that isn't about any agent. Never persisted.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum EngineEvent {
+    /// Providers or their model lists changed (a key was set, a provider
+    /// installed or removed, or a live model list arrived).
+    ModelsChanged {
+        providers: Vec<ProviderSummary>,
+        /// Every provider's models, as `models()` returns them.
+        models: Vec<ModelInfo>,
+    },
+    /// The installed set, enablement or a dev extension changed. The UI
+    /// refetches what it shows; frames reload when `generation` moves.
+    ExtensionsChanged { generation: u64 },
+    /// A provider reported new rate limits or credit.
+    ProviderLimitsChanged { limits: ProviderLimits },
+    /// Progress of `extension_install`, keyed by the plan it installs.
+    ExtensionInstallProgress {
+        plan_id: String,
+        phase: InstallPhase,
+        received: u64,
+        total: u64,
+        /// Set when `phase` is `failed`.
+        error: Option<String>,
+    },
+    /// A contribution failed at runtime (an MCP server crashed, a frame
+    /// didn't load); also recorded in the extension's `runtimeProblems`.
+    ExtensionProblem { id: String, message: String },
+    /// A project's MCP servers changed: one started, stopped or failed, an
+    /// approval changed. The UI refetches `mcp_servers`.
+    McpServersChanged { project_id: ProjectId },
+    /// Marketplace sources were added, removed, toggled or refetched.
+    MarketplacesChanged {
+        sources: Vec<MarketplaceSourceSummary>,
+    },
+    /// New output from a tracked process, batched (about every 50 ms).
+    /// `offset..end` are byte offsets into everything it printed, so a view
+    /// that loaded `process_output` up to `end` skips what it already has and
+    /// notices a gap (then reloads).
+    ProcessOutput {
+        process_id: ProcessId,
+        thread_id: AgentId,
+        offset: u64,
+        end: u64,
+        text: String,
+    },
+    /// A project's thread folders were created, renamed, moved or deleted:
+    /// the whole list, in no particular order.
+    FoldersChanged {
+        project_id: ProjectId,
+        folders: Vec<ThreadFolder>,
+    },
+    /// A code hook must run in an extension's `main` page. The UI hands
+    /// `input` to the frame and answers with `extension_hook_result`.
+    ExtensionHookCall {
+        call_id: String,
+        extension_id: String,
+        /// The [`CodeHookRegistration`] to run.
+        registration_id: String,
+        // Boxed: it's far larger than the other variants.
+        input: Box<HookInput>,
+    },
+    /// More of an external participant's reply. `replace`: `text` is the
+    /// whole reply so far (the agent rewrote it), not an addition.
+    ExternalDelta {
+        thread_id: AgentId,
+        message_id: String,
+        text: String,
+        replace: bool,
+    },
+    /// Muon is setting up a runtime it manages (uv) because an extension
+    /// needs it and it isn't on PATH. Sent once per waiting extension per
+    /// change; `failed` is also one of the extension's runtime problems.
+    RuntimeSetup {
+        /// e.g. `uv`.
+        runtime: String,
+        /// Who needs it; `None` for a project's own hook or a retry from Settings.
+        extension_id: Option<String>,
+        phase: RuntimeSetupPhase,
+        received: u64,
+        /// 0 when unknown.
+        total: u64,
+        /// Set when `phase` is `failed`.
+        error: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RuntimeSetupPhase {
+    Downloading,
+    Ready,
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedFile {
+    pub path: String,
+    /// One of "added", "modified", "deleted", "renamed".
+    pub status: String,
+    pub additions: u32,
+    pub deletions: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileVersions {
+    pub path: String,
+    /// Content at the thread's base commit; empty for new files.
+    pub original: String,
+    /// Content in the working tree; empty for deleted files.
+    pub modified: String,
+}
+
+/// A folder in the threads sidebar, for grouping a project's threads. Nests
+/// through `parent_id`; `order` sorts it among its siblings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadFolder {
+    pub id: String,
+    pub name: String,
+    pub parent_id: Option<String>,
+    pub order: u32,
+}
+
+/// Outcome of an on-demand auto-group pass on a project's threads.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoGroupResult {
+    pub moved: usize,
+    pub folders_created: usize,
+}
+
+/// What every agent in a project knows about it up front.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectContext {
+    pub text: String,
+    pub updated_at: Millis,
+    /// The agent that last built it; `None` when the user wrote it.
+    pub agent_id: Option<AgentId>,
+    /// The project commit it describes; changes since then may call for an update.
+    #[serde(default)]
+    pub base_sha: Option<String>,
+    /// Why it was last updated automatically, fitting "Updated after …":
+    /// "merging `muon/fix-tabs`". `None` for builds and the user's edits.
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactFile {
+    /// Always starts with [`ARTIFACT_PREFIX`].
+    pub path: String,
+    pub bytes: u64,
+    pub modified_at: Millis,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchHit {
+    pub path: String,
+    pub line: u32,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchOptions {
+    pub regex: bool,
+    pub case_sensitive: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    pub has_api_key: bool,
+    pub defaults: AgentOptions,
+    /// The user has confirmed their defaults (first-run onboarding is done).
+    pub onboarded: bool,
+}
+
+// ---- Preferences (~/.muon/settings.json) ---------------------------------
+
+/// One setting, declared once in `preferences.rs`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingSpec {
+    /// Dotted key as written in settings.json, e.g. `agent.defaultMode`.
+    pub key: String,
+    pub category: String,
+    pub title: String,
+    pub description: String,
+    pub kind: SettingKind,
+    pub default: serde_json::Value,
+    pub applies_to: AppliesTo,
+    /// The extension that declares this setting; `None` for core settings.
+    /// Its `category` is then the extension's display name.
+    pub extension_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum SettingKind {
+    Boolean,
+    Integer {
+        min: Option<i64>,
+        max: Option<i64>,
+    },
+    Number {
+        min: Option<f64>,
+        max: Option<f64>,
+    },
+    String {
+        multiline: bool,
+    },
+    /// One of `options`. With `open`, the options are suggestions and any
+    /// text is accepted.
+    Enum {
+        options: Vec<EnumOption>,
+        #[serde(default)]
+        open: bool,
+    },
+    StringList,
+    /// Structured JSON whose shape the engine checks, such as
+    /// `extensions.marketplaces`. Edited in settings.json or a dedicated view.
+    Json,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnumOption {
+    pub value: String,
+    pub label: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AppliesTo {
+    Engine,
+    Ui,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preferences {
+    pub path: String,
+    /// The file's raw text, for the JSON editor.
+    pub text: String,
+    /// Effective value of every known setting.
+    pub values: serde_json::Map<String, serde_json::Value>,
+    pub specs: Vec<SettingSpec>,
+    /// Ignored entries in the file, as readable messages.
+    pub problems: Vec<String>,
+}
+
+// ---- Messages sent while an agent works -----------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MessageMode {
+    /// Delivered at the agent's next step, without stopping it.
+    Steer,
+    /// Delivered as a new turn once the current one ends.
+    Queue,
+}
+
+// ---- Attachments ----------------------------------------------------------
+
+/// A file the user attached to a message, as the UI sends it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentUpload {
+    pub name: String,
+    /// The file, base64. Saved unchanged.
+    pub data: String,
+    /// Images only: the copy the model sees, base64. The UI fits every image it
+    /// can decode to the model's limits (long edge ≤ 2000 px, ≤ 5 MB of base64);
+    /// an image without one is attached as a plain file.
+    #[serde(default)]
+    pub model_image: Option<String>,
+}
+
+/// A file attached to a user message, saved with the thread's artifacts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Attachment {
+    /// The file's name as the user attached it.
+    pub name: String,
+    /// Where it was saved, e.g. `artifact:attachments/logo.png`.
+    pub path: String,
+    pub kind: AttachmentKind,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AttachmentKind {
+    Image,
+    Pdf,
+    Text,
+    /// Anything else: the model is only told where it was saved.
+    File,
+}
+
+// ---- Widgets --------------------------------------------------------------
+//
+// A small, fixed vocabulary agents use to show interactive UI in a thread
+// (the `show_widget` tool). Field names are single words so the JSON is the
+// same for the model and the UI. Keep in sync with src/lib/protocol.ts.
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Widget {
+    pub id: String,
+    pub title: Option<String>,
+    /// Shown in the thread's pinned bar instead of the transcript.
+    pub pinned: bool,
+    /// The agent is waiting for the user to submit it.
+    pub waiting: bool,
+    pub body: Vec<WidgetNode>,
+    /// Increases with every update of the same widget.
+    pub version: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WidgetSize {
+    Sm,
+    Md,
+    Lg,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WidgetTone {
+    Default,
+    Muted,
+    Success,
+    Warning,
+    Danger,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ButtonStyle {
+    Primary,
+    Secondary,
+    Ghost,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WidgetChoiceOption {
+    pub label: String,
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum WidgetNode {
+    Row {
+        gap: Option<WidgetSize>,
+        children: Vec<WidgetNode>,
+    },
+    Column {
+        gap: Option<WidgetSize>,
+        children: Vec<WidgetNode>,
+    },
+    Card {
+        title: Option<String>,
+        children: Vec<WidgetNode>,
+    },
+    Divider,
+    Text {
+        text: String,
+        size: Option<WidgetSize>,
+        tone: Option<WidgetTone>,
+    },
+    Stat {
+        label: String,
+        value: String,
+        change: Option<String>,
+    },
+    Badge {
+        text: String,
+        tone: Option<WidgetTone>,
+    },
+    List {
+        items: Vec<String>,
+        ordered: Option<bool>,
+    },
+    Table {
+        columns: Vec<String>,
+        rows: Vec<Vec<String>>,
+    },
+    Code {
+        text: String,
+        language: Option<String>,
+    },
+    /// `value` is 0 to 1.
+    Progress {
+        value: f64,
+        label: Option<String>,
+    },
+    /// `src`: a worktree path, an `artifact:` path, or an http(s) URL.
+    Image {
+        src: String,
+        alt: Option<String>,
+    },
+    /// A live view of a URL, HTML file or HTML artifact.
+    Preview {
+        target: String,
+        height: Option<u32>,
+    },
+    Choice {
+        id: String,
+        label: Option<String>,
+        options: Vec<WidgetChoiceOption>,
+        multiple: Option<bool>,
+        value: Option<Vec<String>>,
+    },
+    Toggle {
+        id: String,
+        label: String,
+        value: Option<bool>,
+    },
+    Slider {
+        id: String,
+        label: String,
+        min: f64,
+        max: f64,
+        step: Option<f64>,
+        value: Option<f64>,
+        unit: Option<String>,
+    },
+    Select {
+        id: String,
+        label: String,
+        options: Vec<String>,
+        value: Option<String>,
+    },
+    TextInput {
+        id: String,
+        label: String,
+        placeholder: Option<String>,
+        multiline: Option<bool>,
+        value: Option<String>,
+    },
+    Button {
+        label: String,
+        style: Option<ButtonStyle>,
+        icon: Option<String>,
+        action: WidgetAction,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WidgetAction {
+    OpenUrl {
+        url: String,
+    },
+    OpenFile {
+        path: String,
+        line: Option<u32>,
+    },
+    OpenArtifact {
+        path: String,
+    },
+    /// Runs in the thread's worktree, under the user's permission mode.
+    Run {
+        command: String,
+    },
+    Copy {
+        text: String,
+    },
+    /// Sends `message` to the agent as if the user typed it.
+    Send {
+        message: String,
+    },
+    /// Sends the widget's current input values to the agent.
+    Submit,
+}
+
+// ---- Tasks -----------------------------------------------------------------
+//
+// Each agent's own plan (the `tasks` tool), editable by the user too. The same
+// ops come from the model and from the UI, so field names are single words.
+// Keep in sync with src/lib/protocol.ts.
+
+/// Task ids are small numbers, unique within one agent's list.
+pub type TaskId = u32;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Task {
+    pub id: TaskId,
+    pub title: String,
+    pub detail: Option<String>,
+    pub status: TaskStatus,
+    /// The outcome, or what it's blocked on.
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskStatus {
+    Pending,
+    #[serde(alias = "in-progress", alias = "active")]
+    InProgress,
+    #[serde(alias = "completed", alias = "complete")]
+    Done,
+    Blocked,
+    #[serde(alias = "canceled")]
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TaskEditor {
+    User,
+    Agent,
+}
+
+/// One edit to a task list. A batch applies in order, all or nothing.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum TaskOp {
+    /// Replace the whole list; ids start again from 1.
+    Set { tasks: Vec<NewTask> },
+    /// Add a task at the end, or before `before`.
+    Add {
+        title: String,
+        detail: Option<String>,
+        status: Option<TaskStatus>,
+        #[serde(default, deserialize_with = "task_ids::optional")]
+        before: Option<TaskId>,
+    },
+    /// Change some fields; an empty `detail` or `note` clears it.
+    Update {
+        #[serde(deserialize_with = "task_ids::required")]
+        id: TaskId,
+        title: Option<String>,
+        detail: Option<String>,
+        status: Option<TaskStatus>,
+        note: Option<String>,
+    },
+    Remove {
+        #[serde(deserialize_with = "task_ids::required")]
+        id: TaskId,
+    },
+    /// Move a task before `before`, or to the end.
+    Move {
+        #[serde(deserialize_with = "task_ids::required")]
+        id: TaskId,
+        #[serde(default, deserialize_with = "task_ids::optional")]
+        before: Option<TaskId>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewTask {
+    pub title: String,
+    pub detail: Option<String>,
+    pub status: Option<TaskStatus>,
+    pub note: Option<String>,
+}
+
+/// Models write task ids as `3`, `"3"` or `"#3"`; all mean task 3.
+mod task_ids {
+    use serde::de::Error;
+    use serde::{Deserialize, Deserializer};
+
+    use super::TaskId;
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Raw {
+        Number(TaskId),
+        Text(String),
+    }
+
+    pub fn required<'de, D: Deserializer<'de>>(deserializer: D) -> Result<TaskId, D::Error> {
+        match Raw::deserialize(deserializer)? {
+            Raw::Number(id) => Ok(id),
+            Raw::Text(text) => text.trim().trim_start_matches('#').parse().map_err(|_| {
+                D::Error::custom(format!("\"{text}\" is not a task id (ids are numbers)"))
+            }),
+        }
+    }
+
+    pub fn optional<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<TaskId>, D::Error> {
+        #[derive(Deserialize)]
+        struct Wrapped(#[serde(deserialize_with = "required")] TaskId);
+        Ok(Option::<Wrapped>::deserialize(deserializer)?.map(|Wrapped(id)| id))
+    }
+}
+
+// ---- Extensions -------------------------------------------------------------
+// docs/extensions-design.md describes these; §18 lists the contract as built.
+// Extension ids are `publisher.name`. A contribution's qualified id is
+// `<extensionId>.<id>` for commands and `<extensionId>/<id>` for themes and
+// writing styles (the form settings store).
+
+/// Where an installed extension came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ExtensionSource {
+    /// Ships inside the app; the id starts with `muon.`.
+    Bundled,
+    /// From a marketplace. Updates are checked against this source only.
+    Marketplace {
+        /// The [`MarketplaceSource`] id.
+        source_id: String,
+        /// The source's URL at install time, kept in case the source is removed.
+        url: String,
+        sha256: String,
+    },
+    /// From a local `.tgz`.
+    File { path: String, sha256: String },
+    /// Copied from a folder: a Muon extension, or a converted Claude Code plugin.
+    Folder { path: String },
+    /// A linked development folder, reloaded whenever it changes.
+    Dev { path: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ExtensionStatus {
+    Active,
+    Disabled,
+    /// The manifest or a file it names is invalid; nothing it contributes is active.
+    Error,
+    /// `engines.muon` doesn't match this version of Muon.
+    Incompatible,
+    /// A dev folder that no longer exists.
+    Missing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProjectOverride {
+    Enabled,
+    Disabled,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeProblem {
+    pub at: Millis,
+    /// e.g. `mcpServers.fetch` or `panels.meter`.
+    pub contribution: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionUpdate {
+    pub version: String,
+    /// Permission ids the update adds; non-empty means it needs consent.
+    pub new_permissions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionSummary {
+    pub id: String,
+    pub version: String,
+    pub display_name: String,
+    pub description: String,
+    /// `lucide:<name>`, or the icon file as a `data:` URL.
+    pub icon: Option<String>,
+    pub categories: Vec<String>,
+    pub source: ExtensionSource,
+    pub status: ExtensionStatus,
+    pub enabled_globally: bool,
+    /// The asked-about project's override, if it has one.
+    pub project_override: Option<ProjectOverride>,
+    /// Load errors, each naming the field, e.g. `contributes.themes[0].id: …`.
+    pub problems: Vec<String>,
+    /// The last 20 runtime failures, oldest first.
+    pub runtime_problems: Vec<RuntimeProblem>,
+    pub update: Option<ExtensionUpdate>,
+    /// When a dev extension was last (re)loaded; `None` for other sources.
+    pub reloaded_at: Option<Millis>,
+    /// The kinds of contribution it makes, by their manifest `contributes`
+    /// keys (`externalAgents`, `themes`, …), for the Contributes filter.
+    pub contributes: Vec<String>,
+}
+
+/// Everything the Extensions view lists, for one project or none.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionList {
+    pub generation: u64,
+    /// Only bundled extensions are loaded.
+    pub safe_mode: bool,
+    /// Installed, dev and bundled extensions, sorted by display name.
+    pub extensions: Vec<ExtensionSummary>,
+    /// Ids the project's `.muon/extensions.json` recommends, installed or not.
+    pub recommended: Vec<String>,
+}
+
+/// How far a capability reaches, for grouping consent by risk. Every group
+/// but `low` is high risk and gets the "Install it only if you trust …" notice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CapabilityGroup {
+    /// Can change what agents do: hooks that block, rewrite or auto-approve.
+    Agents,
+    /// Can run code on your computer: command hooks, MCP servers, shell.
+    Code,
+    /// Can read or send your data: transcripts, files, network origins.
+    Data,
+    /// Can change Muon: `agents:control`, `settings:write`.
+    Muon,
+    /// Themes, skills, instructions and the like.
+    Low,
+}
+
+/// One thing an extension can do, in plain words, e.g. "Runs before every
+/// `bash` command and can block it or change it".
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Capability {
+    /// The permission id it comes from (see §18), e.g. `mcp:fetch`,
+    /// `hooks:PreToolUse` or `network:https://api.acme.dev`.
+    pub id: String,
+    pub group: CapabilityGroup,
+    pub text: String,
+    /// Exact command lines, matchers or hosts, shown under the sentence.
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionDetail {
+    #[serde(flatten)]
+    pub summary: ExtensionSummary,
+    /// Markdown.
+    pub readme: Option<String>,
+    /// Markdown.
+    pub changelog: Option<String>,
+    /// What it can do, as the consent dialog showed it.
+    pub capabilities: Vec<Capability>,
+    pub contributions: ContributionSummary,
+}
+
+/// Everything an extension contributes, for its Contributions tab.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContributionSummary {
+    pub skills: Vec<SkillContribution>,
+    pub instructions: Vec<InstructionContribution>,
+    pub writing_styles: Vec<WritingStyleContribution>,
+    pub providers: Vec<ProviderContribution>,
+    pub mcp_servers: Vec<McpServerContribution>,
+    pub commands: Vec<CommandContribution>,
+    pub settings: Vec<SettingSpec>,
+    pub themes: Vec<ThemeContribution>,
+    pub editor_themes: Vec<EditorThemeContribution>,
+    pub previews: Vec<PreviewContribution>,
+    pub panels: Vec<PanelContribution>,
+    pub permission_presets: Vec<PresetContribution>,
+    pub composer_actions: Vec<ComposerAction>,
+    pub status_items: Vec<StatusItem>,
+    pub hooks: Vec<HookContribution>,
+    pub external_agents: Vec<ExternalAgentContribution>,
+    pub main: Option<MainContribution>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillContribution {
+    pub name: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum InstructionRole {
+    Thread,
+    Subagent,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstructionContribution {
+    pub id: String,
+    pub roles: Vec<InstructionRole>,
+    /// The condition in words, e.g. "when Accessibility notes is on".
+    pub when: Option<String>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WritingStyleContribution {
+    /// Qualified: `<extensionId>/<styleId>`, the `building.writingStyle` value.
+    pub id: String,
+    pub title: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderContribution {
+    pub id: String,
+    pub name: String,
+    /// Model labels from the definition file.
+    pub models: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum McpTransport {
+    Stdio,
+    Http,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpServerContribution {
+    /// The server key, after any rename for a clash (`<extName>_<server>`).
+    pub name: String,
+    pub transport: McpTransport,
+    /// The full command line for stdio, or the URL for HTTP.
+    pub target: String,
+    pub read_only_tools: Vec<String>,
+}
+
+/// An agent outside Muon that the extension lets the user @-mention
+/// (docs/external-agents.md §5), with its URL as written.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalAgentContribution {
+    /// Its own id, without the extension's.
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub url: String,
+    /// The host shared conversations are sent to.
+    pub source: String,
+    pub share: ShareMode,
+}
+
+/// One MCP server a project's threads get, from an active extension or the
+/// project's own `.mcp.json`, for the project overview and extension pages.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpServerStatus {
+    /// The server key; tools are `mcp__<name>__<tool>`.
+    pub name: String,
+    /// `None` for a server from the project's own files.
+    pub extension_id: Option<String>,
+    pub transport: McpTransport,
+    /// The full command line for stdio, or the URL for HTTP: what approval covers.
+    pub target: String,
+    pub state: McpServerState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum McpServerState {
+    /// From the project's files and not yet approved (`set_mcp_server_approval`).
+    NeedsApproval,
+    /// The user said no; it never runs unless approved later.
+    Denied,
+    /// The definition can't be used, e.g. a variable it names isn't set.
+    Invalid {
+        message: String,
+    },
+    /// Starts when a thread needs it.
+    Stopped,
+    Running {
+        tools: Vec<String>,
+    },
+    /// Couldn't start, or crashed too often. Tried again a minute later.
+    Failed {
+        message: String,
+        /// The end of what it printed to stderr.
+        stderr: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandContribution {
+    /// Qualified: `<extensionId>.<id>`.
+    pub id: String,
+    pub extension_id: String,
+    pub title: String,
+    /// Defaults to the extension's display name. ⌘K shows "<category>: <title>".
+    pub category: String,
+    /// `lucide:<name>`.
+    pub icon: Option<String>,
+    pub action: CommandAction,
+}
+
+/// What choosing a command does. Only `shell` goes through the engine
+/// (`extension_run_command`); the UI handles the others itself.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum CommandAction {
+    Shell {
+        command: String,
+        cwd: CommandCwd,
+        /// Show the command line and ask before running it.
+        confirm: bool,
+    },
+    Prompt {
+        text: String,
+        /// `false` puts the text in the composer for editing instead.
+        send: bool,
+    },
+    /// Opens one of the extension's own panels.
+    Panel { panel: String },
+    /// Delivered to the extension's `main` page (`muon.onCommand(name)`).
+    Code { name: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CommandCwd {
+    /// The active thread's worktree.
+    Thread,
+    Project,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemeContribution {
+    /// Qualified: `<extensionId>/<themeId>`, the `appearance.colorTheme` value.
+    pub id: String,
+    pub extension_id: String,
+    pub title: String,
+    pub light: Option<ThemeVariant>,
+    pub dark: Option<ThemeVariant>,
+}
+
+/// Validated colors. A token that's missing falls back to Muon's own.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemeVariant {
+    /// CSS color tokens (`background`, `status-working`, `agent-3`, …).
+    pub colors: BTreeMap<String, String>,
+    /// Monaco palette entries, hex only.
+    pub editor: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ThemeAppearance {
+    Light,
+    Dark,
+}
+
+/// How an editor theme file is written, detected by the engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EditorThemeFormat {
+    /// Monaco's `IStandaloneThemeData`: `base`, `inherit`, `rules`, `colors`.
+    Monaco,
+    /// A VS Code color theme: `colors` and TextMate `tokenColors`; the UI
+    /// converts it.
+    Vscode,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorThemeContribution {
+    /// Qualified: `<extensionId>/<themeId>`, an `editor.theme` value.
+    pub id: String,
+    pub extension_id: String,
+    pub title: String,
+    pub appearance: ThemeAppearance,
+    pub format: EditorThemeFormat,
+    /// The validated file without comments, reduced to the keys its format
+    /// uses (Monaco: base, inherit, rules, colors; VS Code: type, colors,
+    /// tokenColors).
+    pub theme: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComposerAction {
+    pub extension_id: String,
+    /// A qualified command id.
+    pub command: String,
+    /// `lucide:<name>`; defaults to the command's icon.
+    pub icon: Option<String>,
+}
+
+/// Text in the title bar, set at runtime with `muon.ui.setStatus`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusItem {
+    pub extension_id: String,
+    pub id: String,
+    pub tooltip: String,
+    /// A qualified command id, run on click.
+    pub command: Option<String>,
+}
+
+/// The built-in renderers a mapping can point a file type at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BuiltinPreview {
+    Markdown,
+    Html,
+    Svg,
+    Mermaid,
+    Image,
+    Code,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewPriority {
+    /// The default renderer for its file types, ahead of built-ins.
+    Default,
+    /// Listed under the preview's "Open with" menu.
+    Option,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(
+    tag = "form",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum PreviewContribution {
+    /// Shows more file types with a built-in renderer.
+    Mapping {
+        extension_id: String,
+        /// Matched against the end of the file name, e.g. `mdc` or `stats.json`.
+        extensions: Vec<String>,
+        #[serde(rename = "as")]
+        renderer: BuiltinPreview,
+        /// For `code`: the Monaco language id.
+        language: Option<String>,
+    },
+    /// Renders files in a sandboxed frame.
+    Code {
+        extension_id: String,
+        id: String,
+        title: String,
+        extensions: Vec<String>,
+        /// A `muon-ext:` URL.
+        entry: String,
+        priority: PreviewPriority,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PanelScope {
+    Global,
+    /// Follows the tab's project.
+    Project,
+    /// Follows the workspace's active thread.
+    Thread,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PanelContribution {
+    pub extension_id: String,
+    pub id: String,
+    pub title: String,
+    /// `lucide:<name>`.
+    pub icon: Option<String>,
+    /// A `muon-ext:` URL.
+    pub entry: String,
+    pub scope: PanelScope,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Activation {
+    /// Created when one of the extension's `code` commands first runs.
+    Lazy,
+    /// Created at app start.
+    Startup,
+}
+
+/// An extension's hidden background page.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MainContribution {
+    pub extension_id: String,
+    /// A `muon-ext:` URL.
+    pub entry: String,
+    pub activation: Activation,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresetContribution {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    /// "Always allow" command patterns.
+    pub commands: Vec<String>,
+    pub allow_edits: bool,
+    /// The project overview suggests the preset when this file exists.
+    pub detect_file: Option<String>,
+}
+
+/// A preset whose `detect` file exists in the asked-about project.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresetSuggestion {
+    pub extension_id: String,
+    pub preset_id: String,
+    pub title: String,
+    pub description: String,
+}
+
+/// The effective set's UI contributions for one project (or none), as the
+/// UI consumes them. Engine-side contributions (skills, instructions,
+/// providers, MCP servers, settings) don't appear here.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiContributions {
+    pub generation: u64,
+    pub themes: Vec<ThemeContribution>,
+    pub editor_themes: Vec<EditorThemeContribution>,
+    pub commands: Vec<CommandContribution>,
+    pub composer_actions: Vec<ComposerAction>,
+    pub status_items: Vec<StatusItem>,
+    pub previews: Vec<PreviewContribution>,
+    pub panels: Vec<PanelContribution>,
+    pub mains: Vec<MainContribution>,
+    pub preset_suggestions: Vec<PresetSuggestion>,
+    /// Extension id to its granted permission ids, for the frame bridge.
+    pub granted: BTreeMap<String, Vec<String>>,
+}
+
+/// What to install, for `extension_plan_install`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum InstallRequest {
+    Marketplace {
+        id: String,
+        /// A [`MarketplaceSource`] id. `None`: the installed extension's own
+        /// source, or else the first enabled source that has it.
+        source: Option<String>,
+        /// `None`: the newest version compatible with this Muon.
+        version: Option<String>,
+    },
+    /// A local `.tgz`.
+    File { path: String },
+    /// A folder to copy: a Muon extension or a Claude Code plugin.
+    Folder { path: String },
+}
+
+/// What an install would do, for the consent dialog. Valid for 10 minutes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallPlan {
+    pub plan_id: String,
+    pub id: String,
+    pub display_name: String,
+    /// Who the consent dialog asks the user to trust. `id` is the part of
+    /// the extension id before the dot; `verified` comes from the
+    /// marketplace and is false for files and folders.
+    pub publisher: MarketplacePublisher,
+    pub version: String,
+    /// Bytes to download (or copy).
+    pub size: u64,
+    /// The source it will be recorded with; carries the sha256 to show.
+    pub source: ExtensionSource,
+    /// Everything it can do, grouped by risk in the dialog.
+    pub capabilities: Vec<Capability>,
+    /// Capability ids not granted to an installed version, to highlight.
+    /// Empty means no dialog.
+    pub new_permissions: Vec<String>,
+    /// The installed version this replaces.
+    pub replaces: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum InstallPhase {
+    Downloading,
+    Verifying,
+    Installing,
+    Done,
+    Failed,
+}
+
+/// The outcome of a `shell` command.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionCommandOutput {
+    /// `None` when it was killed (timeout or signal).
+    pub exit_code: Option<i32>,
+    /// Stdout and stderr, interleaved, truncated from the front.
+    pub output: String,
+    pub timed_out: bool,
+}
+
+/// A code extension's storage call (`muon.storage`), at most 1 MB per extension.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase")]
+pub enum StorageOp {
+    Get {
+        key: String,
+    },
+    Set {
+        key: String,
+        value: serde_json::Value,
+    },
+    Delete {
+        key: String,
+    },
+    Keys,
+}
+
+/// A code extension's `muon.net.fetch`, allowed only to granted origins.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FetchRequest {
+    pub url: String,
+    /// Defaults to GET.
+    #[serde(default)]
+    pub method: Option<String>,
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    #[serde(default)]
+    pub body: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FetchResponse {
+    pub status: u16,
+    pub headers: BTreeMap<String, String>,
+    pub text: String,
+}
+
+/// A code extension's call that reads or acts on agents (`muon.agents.*`),
+/// for `extension_agents`. The engine checks the permission each one needs:
+/// `tasks` needs `agents:read`, `send` and `startThread` need
+/// `agents:write`, the rest `agents:control`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(
+    tag = "method",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ExtensionAgentCall {
+    Send {
+        agent_id: AgentId,
+        text: String,
+        #[serde(default)]
+        mode: Option<MessageMode>,
+    },
+    /// Returns the new thread's id.
+    StartThread {
+        project_id: ProjectId,
+        prompt: String,
+        /// Defaults to the user's default model.
+        #[serde(default)]
+        model: Option<String>,
+    },
+    Stop {
+        agent_id: AgentId,
+    },
+    /// Reopens a stopped or archived thread.
+    Resume {
+        agent_id: AgentId,
+    },
+    /// Returns the fork's id.
+    Fork {
+        agent_id: AgentId,
+        turn: u32,
+    },
+    AnswerQuestion {
+        request_id: String,
+        answers: Option<Vec<QuestionAnswer>>,
+    },
+    ResolvePermission {
+        request_id: String,
+        decision: PermissionDecision,
+    },
+    /// Changes only the given fields of the agent's options.
+    Configure {
+        agent_id: AgentId,
+        options: serde_json::Map<String, serde_json::Value>,
+    },
+    /// Returns the agent's task list.
+    Tasks {
+        agent_id: AgentId,
+    },
+    EditTasks {
+        agent_id: AgentId,
+        ops: Vec<TaskOp>,
+    },
+}
+
+// ---- Marketplaces -------------------------------------------------------------
+// Any number of sources speak the open `muon-marketplace/1` protocol
+// (docs/schemas/marketplace-index.schema.json). The list is the
+// `extensions.marketplaces` setting.
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketplaceSource {
+    pub id: String,
+    pub name: String,
+    /// The base URL that `index.json` and relative paths resolve against.
+    pub url: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketplaceSourceSummary {
+    #[serde(flatten)]
+    pub source: MarketplaceSource,
+    /// From the last index fetched; `None` before the first fetch.
+    pub extension_count: Option<u32>,
+    pub fetched_at: Option<Millis>,
+    /// Why the last fetch failed; the cached index stays in use.
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MarketplaceSort {
+    #[default]
+    Relevance,
+    Downloads,
+    Updated,
+    Name,
+}
+
+/// A search over every enabled source: static sources' cached indexes and
+/// the servers of sources with the search API, merged into one list. Empty
+/// text with the default sort lists featured entries first.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MarketplaceQuery {
+    pub text: String,
+    pub category: Option<String>,
+    /// Only entries that contribute at least one of these kinds, by their
+    /// manifest `contributes` keys (`externalAgents`, `themes`, …). Empty:
+    /// no filter.
+    pub contributes: Vec<String>,
+    /// Only this [`MarketplaceSource`] id.
+    pub source: Option<String>,
+    pub installed_only: bool,
+    pub compatible_only: bool,
+    pub sort: MarketplaceSort,
+    /// Where to continue: the previous page's
+    /// [`MarketplaceResults::next_cursor`]. `None`: the first page.
+    pub cursor: Option<String>,
+    /// Entries per page: 50 when `None`, at most 200. A refresh can ask for
+    /// everything already shown in one page.
+    pub page_size: Option<u32>,
+}
+
+impl Default for MarketplaceQuery {
+    fn default() -> Self {
+        Self {
+            text: String::new(),
+            category: None,
+            contributes: Vec::new(),
+            source: None,
+            installed_only: false,
+            compatible_only: true,
+            sort: MarketplaceSort::default(),
+            cursor: None,
+            page_size: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketplaceResults {
+    pub entries: Vec<MarketplaceEntry>,
+    /// Matches across all pages and sources.
+    pub total: u32,
+    /// Pass as [`MarketplaceQuery::cursor`] for the next page; `None` on the
+    /// last page. Opaque.
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketplacePublisher {
+    pub id: String,
+    pub display_name: String,
+    pub verified: bool,
+}
+
+/// One extension in one source. The same id in two sources is two entries.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketplaceEntry {
+    pub id: String,
+    /// The [`MarketplaceSource`] id it's listed in.
+    pub source: String,
+    pub display_name: String,
+    pub description: String,
+    pub publisher: MarketplacePublisher,
+    pub categories: Vec<String>,
+    pub keywords: Vec<String>,
+    /// `lucide:<name>`, or the cached icon as a `data:` URL.
+    pub icon: Option<String>,
+    pub downloads: u64,
+    /// RFC 3339.
+    pub updated_at: String,
+    /// The newest version this Muon can run, else the newest version.
+    pub latest: String,
+    /// Whether any version can run on this Muon.
+    pub compatible: bool,
+    /// The installed version, if any.
+    pub installed: Option<String>,
+    /// The source lists it under `featured`.
+    pub featured: bool,
+    /// `latest`'s permission ids.
+    pub permissions: Vec<String>,
+    /// `latest`'s contribution counts, e.g. `{"themes": 1}`.
+    pub contributes: BTreeMap<String, u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketplaceVersion {
+    pub version: String,
+    /// The `engines.muon` range.
+    pub engines: String,
+    pub compatible: bool,
+    /// RFC 3339.
+    pub published_at: String,
+    pub size: u64,
+    /// Withdrawn by its publisher: never installed, but still listed.
+    pub yanked: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketplaceDetail {
+    #[serde(flatten)]
+    pub entry: MarketplaceEntry,
+    /// Newest first.
+    pub versions: Vec<MarketplaceVersion>,
+    pub readme: Option<String>,
+    pub changelog: Option<String>,
+    /// What `latest` can do, from its published manifest.
+    pub capabilities: Vec<Capability>,
+    /// Other enabled sources that list the same id, to install from instead.
+    pub also_in: Vec<String>,
+}
+
+// ---- Hooks ---------------------------------------------------------------------
+// Lifecycle hooks compatible with Claude Code's: `hooks.json` files import as
+// is. Inputs use Claude Code's snake_case field names, so its hook scripts
+// read them unchanged; outputs use Muon's flat camelCase shape (Claude Code's
+// nested `hookSpecificOutput` is also accepted from command hooks).
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum HookEvent {
+    /// A thread starts or resumes.
+    SessionStart,
+    /// Before a user message reaches the agent.
+    UserPromptSubmit,
+    /// Before any tool runs; matched on the tool name.
+    PreToolUse,
+    /// Before Muon asks the user; an answer here answers for the user.
+    PermissionRequest,
+    /// After a tool finishes; matched on the tool name.
+    PostToolUse,
+    /// A thread is about to end its turn.
+    Stop,
+    SubagentStop,
+    /// The agent waits on the user, or finished. Output is ignored.
+    Notification,
+}
+
+/// What a hook decided. Which ones count depends on the event: `allow`,
+/// `deny` and `ask` for `PreToolUse`; `allow` and `deny` for
+/// `PermissionRequest`; `block` for `UserPromptSubmit`, `PostToolUse`,
+/// `Stop` and `SubagentStop`. The first `deny` or `block` wins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HookDecision {
+    Allow,
+    Deny,
+    Ask,
+    Block,
+}
+
+/// What a hook receives: JSON on stdin for command hooks, the handler's
+/// argument for code hooks.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HookInput {
+    /// The thread (Claude Code's name for it).
+    pub session_id: AgentId,
+    /// The agent the event is about: the thread or one of its subagents.
+    pub agent_id: AgentId,
+    pub project_id: ProjectId,
+    /// The agent's worktree.
+    pub cwd: String,
+    #[serde(flatten)]
+    pub event: HookEventInput,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "hook_event_name")]
+pub enum HookEventInput {
+    SessionStart {
+        source: SessionSource,
+    },
+    UserPromptSubmit {
+        prompt: String,
+        attachments: Vec<Attachment>,
+    },
+    PreToolUse {
+        tool_name: String,
+        tool_input: serde_json::Value,
+    },
+    PermissionRequest {
+        tool_name: String,
+        tool_input: serde_json::Value,
+        /// What the prompt would say.
+        title: String,
+        detail: Option<String>,
+    },
+    PostToolUse {
+        tool_name: String,
+        tool_input: serde_json::Value,
+        tool_response: HookToolResponse,
+    },
+    Stop {
+        /// A stop hook already kept this turn going; don't loop forever.
+        stop_hook_active: bool,
+        last_reply: String,
+    },
+    SubagentStop {
+        stop_hook_active: bool,
+        last_reply: String,
+    },
+    Notification {
+        kind: NotificationKind,
+        message: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionSource {
+    Startup,
+    Resume,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationKind {
+    /// Waiting on a permission prompt, a question or a widget.
+    Waiting,
+    Finished,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HookToolResponse {
+    pub is_error: bool,
+    /// The one-line summary the transcript shows.
+    pub summary: String,
+    /// What the model sees.
+    pub output: String,
+}
+
+/// What a hook returns. Every field is optional; `{}` means proceed.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HookOutput {
+    pub decision: Option<HookDecision>,
+    /// Why; shown to the user and, for `block` and `deny`, to the agent.
+    pub reason: Option<String>,
+    /// Added for the agent (`SessionStart`, `UserPromptSubmit`, `PostToolUse`).
+    pub additional_context: Option<String>,
+    /// `PreToolUse`: the tool input to use instead. Rewrites chain.
+    pub updated_input: Option<serde_json::Value>,
+    /// `UserPromptSubmit`: the message to send instead.
+    pub updated_prompt: Option<String>,
+}
+
+/// A command hook from a manifest's `contributes.hooks`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HookContribution {
+    pub event: HookEvent,
+    /// A regex over tool names (`bash`, `edit_file|write_file`, `mcp__.*`).
+    /// `None` matches everything.
+    pub matcher: Option<String>,
+    pub command: String,
+    pub timeout_seconds: u32,
+}
+
+/// A code hook a `main` page registered with `muon.hooks.on`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeHookRegistration {
+    /// Assigned by the frame bridge; comes back in `ExtensionHookCall`.
+    pub id: String,
+    pub event: HookEvent,
+    pub matcher: Option<String>,
+}
+
+/// A project file that defines hooks (`.muon/hooks.json`,
+/// `.claude/settings.json`, `.claude/settings.local.json`). Its hooks run
+/// only once the user approves them as written.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectHookFileStatus {
+    /// Relative to the project.
+    pub file: String,
+    /// With matchers mapped to Muon's tool names.
+    pub hooks: Vec<HookContribution>,
+    pub state: ProjectHooksState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProjectHooksState {
+    /// New, or changed since the user decided.
+    NeedsApproval,
+    Approved,
+    Denied,
+}
+
+pub type ProcessId = String;
+
+/// A shell command an agent (or a widget button) ran, tracked from start to exit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessInfo {
+    pub id: ProcessId,
+    /// The agent that ran it, and its thread.
+    pub agent_id: AgentId,
+    pub thread_id: AgentId,
+    /// The `bash` call that started it; `None` for a widget's run button.
+    pub call_id: Option<String>,
+    pub command: String,
+    pub cwd: String,
+    /// Started in the background: it outlives the call that started it.
+    pub background: bool,
+    /// The shell's pid, which is also its process group.
+    pub pid: Option<u32>,
+    pub started_at: Millis,
+    pub ended_at: Option<Millis>,
+    pub status: ProcessStatus,
+    /// Local ports it announced, e.g. 5173 from `http://localhost:5173/`.
+    pub ports: Vec<u16>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum ProcessStatus {
+    Running,
+    Exited {
+        code: i32,
+    },
+    /// Stopped by the user, an agent or Muon, or ended by a signal.
+    Killed,
+    TimedOut,
+}
+
+/// What a process printed (stdout and stderr together), for opening its view.
+/// Long output keeps its start and its latest part.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessLog {
+    pub head: String,
+    /// Empty unless bytes were omitted between `head` and `tail`.
+    pub tail: String,
+    pub omitted: u64,
+    /// Byte offset just past the last byte included; live `ProcessOutput`
+    /// continues from here.
+    pub end: u64,
+}
+
+// ---- Participants and external agents (docs/external-agents.md) ------------
+
+/// Someone in a thread besides the user: the thread's agent (implicit), an
+/// external agent, or (later) another Muon user.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Participant {
+    pub id: String,
+    pub kind: ParticipantKind,
+    pub name: String,
+    /// `lucide:<name>` or a small `data:` URL.
+    pub icon: Option<String>,
+    /// `#rgb` or `#rrggbb`, as the agent declares; the UI picks one when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Where its messages come from, e.g. the agent's host.
+    pub source: String,
+    pub extension_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ParticipantKind {
+    Agent,
+    External,
+    User,
+}
+
+/// What an external agent is sent when mentioned.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ShareMode {
+    /// The whole visible conversation.
+    #[default]
+    Full,
+    /// Only what happened since its last reply in the thread.
+    SinceLastMention,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ExternalReplyStatus {
+    Done,
+    /// It answered with a question; mentioning it again continues its task.
+    InputRequired,
+    Failed,
+    Cancelled,
+    /// Muon closed while it was replying.
+    Interrupted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ExternalAuthStatus {
+    /// It needs no credentials.
+    None,
+    Ready,
+    /// A token or environment variable it needs isn't set.
+    Missing,
+}
+
+/// An external agent the user can mention, for the composer and Settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalAgentSummary {
+    pub id: String,
+    pub name: String,
+    pub icon: Option<String>,
+    /// `#rgb` or `#rrggbb`, as declared.
+    pub color: Option<String>,
+    pub description: String,
+    /// The host conversations are sent to.
+    pub source: String,
+    pub url: String,
+    pub share: ShareMode,
+    pub extension_id: Option<String>,
+    pub auth: ExternalAuthStatus,
+    /// Its auth is a bearer token saved in Settings (none given inline).
+    pub takes_token: bool,
+    /// May it be sent files, in the project asked about.
+    pub files: ExternalFilePolicy,
+    /// Off when listed in `externalAgents.disabled`: it can't be mentioned.
+    pub enabled: bool,
+    /// The `~/.muon/agents` file that declares it; `None` for an extension's.
+    pub file: Option<String>,
+}
+
+// ---- Files and external agents (docs/external-agents.md §8) -----------------
+
+/// Whether an external agent may be sent files from a thread.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FileAccess {
+    /// Ask each time, except for files an "Always allow" glob covers.
+    #[default]
+    Ask,
+    /// Send files matching the agent's globs without asking; ask for the rest.
+    AllowReads,
+    /// Never send files.
+    Never,
+}
+
+/// An agent's file access in one project: what its declaration says, the
+/// user's own rule (which wins), and the result.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalFilePolicy {
+    pub access: FileAccess,
+    /// The globs sent without asking.
+    pub globs: Vec<String>,
+    pub declared_access: FileAccess,
+    pub declared_globs: Vec<String>,
+    /// Set by the user for this project; `None` follows the declaration.
+    pub user_access: Option<FileAccess>,
+    /// "Always allow" globs the user saved for this project.
+    pub user_globs: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileShareRequest {
+    pub id: String,
+    pub participant_id: String,
+    /// What it asks about, in order.
+    pub files: Vec<FileShareEntry>,
+    /// Requested paths that won't be sent whatever the answer, and why.
+    pub skipped: Vec<SkippedFile>,
+    pub by: FileRequester,
+    /// The agent's reason, when it asked.
+    pub reason: Option<String>,
+    /// The glob "Always allow" offers; `None` when only secrets are asked about.
+    pub suggested_glob: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileShareEntry {
+    /// Worktree-relative, or an `artifact:` path.
+    pub path: String,
+    pub bytes: u64,
+    /// Looks like a secret or key file: sent only with `allowWithSecrets`.
+    pub secret: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FileRequester {
+    /// Paths the user wrote or attached.
+    User,
+    /// The agent asked (A2A input-required with a `muonFileRequest`).
+    Agent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FileShareDecision {
+    /// The files that aren't secrets, this time.
+    AllowOnce,
+    /// Those, and save a glob so matching files go without asking.
+    AllowAlways,
+    /// Every file listed, secrets included, this time only.
+    AllowWithSecrets,
+    Deny,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedFile {
+    pub path: String,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkippedFile {
+    /// A path, or a pattern that matched nothing.
+    pub path: String,
+    /// Short and plain, e.g. "over 2 MB", "you declined".
+    pub reason: String,
+}
+
+/// A file an external agent sent, saved with the thread's artifacts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReceivedFile {
+    /// `artifact:external/<agent>/<name>`.
+    pub path: String,
+    pub bytes: u64,
+}

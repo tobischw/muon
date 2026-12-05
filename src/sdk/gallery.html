@@ -1,0 +1,370 @@
+<!doctype html>
+<!--
+  Muon extension SDK gallery: every muon.css class and ui.js component, in light and dark.
+  Open it from Muon's SDK folder (src-tauri/extension-sdk/) or any static server. Opened as a
+  file, the CSS classes always render; Chrome won't load ES modules from file://, so serve the
+  folder (e.g. `python3 -m http.server`) to see the web components there.
+  ?theme=light or ?theme=dark shows one theme; without it, both side by side.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Muon SDK gallery</title>
+    <link rel="stylesheet" href="./muon.css" />
+    <style>
+      html,
+      body {
+        height: 100%;
+      }
+      .both {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        height: 100%;
+      }
+      .both iframe {
+        width: 100%;
+        height: 100%;
+        border: 0;
+      }
+      .both iframe + iframe {
+        border-left: 1px solid var(--border);
+      }
+      main {
+        max-width: 760px;
+        margin: 0 auto;
+        padding: 2rem 1.5rem 4rem;
+      }
+      section {
+        margin-top: 2.5rem;
+      }
+      section > h2 {
+        margin-bottom: 0.875rem;
+      }
+      .wrap {
+        flex-wrap: wrap;
+      }
+      .demo-menu {
+        width: 14rem;
+      }
+    </style>
+    <script>
+      const theme = new URLSearchParams(location.search).get("theme");
+      if (theme === "dark") document.documentElement.classList.add("dark");
+    </script>
+  </head>
+  <body>
+    <div class="both" id="both" hidden>
+      <iframe title="Light" src="?theme=light"></iframe>
+      <iframe title="Dark" src="?theme=dark"></iframe>
+    </div>
+
+    <main id="gallery" hidden>
+      <header class="m-stack m-gap-1">
+        <h1 class="m-text-2xl m-title">Muon SDK</h1>
+        <p class="m-muted">muon.css classes and ui.js components.</p>
+      </header>
+
+      <section>
+        <h2 class="m-text-lg m-title">Button</h2>
+        <div class="m-stack">
+          <div class="m-row wrap">
+            <button class="m-button">Default</button>
+            <button class="m-button m-button-secondary">Secondary</button>
+            <button class="m-button m-button-outline">Outline</button>
+            <button class="m-button m-button-ghost">Ghost</button>
+            <button class="m-button m-button-destructive">Destructive</button>
+            <button class="m-button m-button-link">Link</button>
+            <button class="m-button" disabled>Disabled</button>
+          </div>
+          <div class="m-row wrap">
+            <button class="m-button m-button-outline m-button-xs">Extra small</button>
+            <button class="m-button m-button-outline m-button-sm">Small</button>
+            <button class="m-button m-button-outline">Default</button>
+            <button class="m-button m-button-outline m-button-lg">Large</button>
+            <button class="m-button m-button-outline m-button-icon-xs" aria-label="Add">+</button>
+            <button class="m-button m-button-outline m-button-icon-sm" aria-label="Add">+</button>
+            <button class="m-button m-button-outline m-button-icon" aria-label="Add">+</button>
+            <button class="m-button m-button-outline m-button-icon-lg" aria-label="Add">+</button>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2 class="m-text-lg m-title">Fields</h2>
+        <div class="m-stack">
+          <label class="m-stack m-gap-2">
+            <span class="m-label">Branch name</span>
+            <input class="m-input" placeholder="muon/fix-login" />
+          </label>
+          <input class="m-input" aria-invalid="true" value="Invalid value" aria-label="Invalid" />
+          <textarea class="m-textarea" placeholder="Describe the change" aria-label="Description"></textarea>
+          <select class="m-select" aria-label="Model">
+            <option>Opus</option>
+            <option>Sonnet</option>
+            <option>Haiku</option>
+          </select>
+          <div class="m-row m-gap-6 wrap">
+            <label class="m-choice"><input type="checkbox" class="m-checkbox" checked /> Run tests</label>
+            <label class="m-choice"><input type="checkbox" class="m-checkbox" /> Open a PR</label>
+            <label class="m-choice"><input type="checkbox" role="switch" class="m-switch" checked /> Notifications</label>
+            <label class="m-choice"><input type="checkbox" role="switch" class="m-switch" /> Sounds</label>
+            <label class="m-choice"><input type="checkbox" role="switch" class="m-switch" disabled /> Disabled</label>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2 class="m-text-lg m-title">Card</h2>
+        <div class="m-card">
+          <div class="m-card-header">
+            <div class="m-card-title">Ticket board</div>
+            <div class="m-card-description">Three tasks, one waiting for you.</div>
+          </div>
+          <div class="m-card-content m-text-sm">Cards are quiet surfaces: a border, no shadow.</div>
+          <div class="m-card-footer">
+            <button class="m-button m-button-sm">Open</button>
+            <button class="m-button m-button-ghost m-button-sm">Dismiss</button>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2 class="m-text-lg m-title">List</h2>
+        <div class="m-list" role="listbox" aria-label="Agents">
+          <div class="m-list-row" role="option" aria-selected="true" tabindex="0">
+            <span class="m-status m-status-working"></span> Fix the login redirect <span class="m-list-row-meta">2m</span>
+          </div>
+          <div class="m-list-row" role="option" aria-selected="false" tabindex="-1">
+            <span class="m-status m-status-waiting"></span> Upgrade dependencies <span class="m-list-row-meta">8m</span>
+          </div>
+          <div class="m-list-row" role="option" aria-selected="false" tabindex="-1">
+            <span class="m-status m-status-done" style="color: var(--agent-4)"></span> Write release notes <span class="m-list-row-meta">1h</span>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2 class="m-text-lg m-title">Badge, kbd, tooltip</h2>
+        <div class="m-row m-gap-3 wrap">
+          <span class="m-badge">Draft</span>
+          <span class="m-badge m-badge-primary">Merged</span>
+          <span class="m-badge m-badge-outline">v1.2.0</span>
+          <span class="m-badge m-badge-destructive">Failed</span>
+          <span class="m-kbd">⌘K</span>
+          <span class="m-kbd">Esc</span>
+          <button class="m-button m-button-outline m-button-sm" data-tooltip="CSS-only tooltip">Hover me</button>
+          <span class="m-tooltip">Tooltip bubble</span>
+        </div>
+      </section>
+
+      <section>
+        <h2 class="m-text-lg m-title">Status</h2>
+        <div class="m-row m-gap-4 wrap m-text-sm">
+          <span class="m-row"><span class="m-status m-status-thinking"></span> Thinking</span>
+          <span class="m-row"><span class="m-status m-status-working"></span> Working</span>
+          <span class="m-row"><span class="m-status m-status-waiting"></span> Needs you</span>
+          <span class="m-row"><span class="m-status m-status-idle"></span> Ready</span>
+          <span class="m-row"><span class="m-status m-status-done"></span> Done</span>
+          <span class="m-row"><span class="m-status m-status-failed"></span> Failed</span>
+          <span class="m-row"><span class="m-status m-status-cancelled"></span> Stopped</span>
+          <span class="m-row"><span class="m-status m-status-interrupted"></span> Interrupted</span>
+        </div>
+        <div class="m-row m-gap-3" style="margin-top: 0.75rem">
+          <span class="m-status m-status-done" style="color: var(--agent-0)"></span>
+          <span class="m-status m-status-done" style="color: var(--agent-1)"></span>
+          <span class="m-status m-status-done" style="color: var(--agent-2)"></span>
+          <span class="m-status m-status-done" style="color: var(--agent-3)"></span>
+          <span class="m-status m-status-done" style="color: var(--agent-4)"></span>
+          <span class="m-status m-status-done" style="color: var(--agent-5)"></span>
+          <span class="m-status m-status-done" style="color: var(--agent-6)"></span>
+          <span class="m-status m-status-done" style="color: var(--agent-7)"></span>
+          <span class="m-muted m-text-sm">done, in each agent color</span>
+        </div>
+      </section>
+
+      <section>
+        <h2 class="m-text-lg m-title">Tabs</h2>
+        <div class="m-stack">
+          <div class="m-tabs-list" role="tablist">
+            <button class="m-tabs-trigger" role="tab" aria-selected="true">Overview</button>
+            <button class="m-tabs-trigger" role="tab" aria-selected="false">Files</button>
+            <button class="m-tabs-trigger" role="tab" aria-selected="false">Checks</button>
+          </div>
+          <div class="m-tabs-list m-tabs-list-line" role="tablist">
+            <button class="m-tabs-trigger" role="tab" aria-selected="true">Overview</button>
+            <button class="m-tabs-trigger" role="tab" aria-selected="false">Files</button>
+            <button class="m-tabs-trigger" role="tab" aria-selected="false">Checks</button>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2 class="m-text-lg m-title">Table</h2>
+        <div class="m-table-frame">
+          <table class="m-table">
+            <thead>
+              <tr><th>File</th><th>Added</th><th>Removed</th></tr>
+            </thead>
+            <tbody>
+              <tr><td class="m-mono">src/login.ts</td><td>24</td><td>3</td></tr>
+              <tr><td class="m-mono">src/session.ts</td><td>7</td><td>12</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section>
+        <h2 class="m-text-lg m-title">Menu and dialog</h2>
+        <div class="m-row m-gap-6" style="align-items: flex-start">
+          <div class="m-menu demo-menu" role="menu">
+            <div class="m-menu-label">Branch</div>
+            <div class="m-menu-item" role="menuitem" tabindex="-1">Rename <span class="m-menu-shortcut">⌘R</span></div>
+            <div class="m-menu-item" role="menuitem" tabindex="-1">Copy name</div>
+            <div class="m-menu-item" role="menuitem" aria-disabled="true">Push</div>
+            <div class="m-menu-separator" role="separator"></div>
+            <div class="m-menu-item m-menu-item-destructive" role="menuitem" tabindex="-1">Delete</div>
+          </div>
+          <button class="m-button m-button-outline" id="open-dialog">Open dialog</button>
+        </div>
+        <dialog class="m-dialog" id="dialog" aria-labelledby="dialog-title">
+          <div class="m-dialog-header">
+            <h2 class="m-dialog-title" id="dialog-title">Delete branch?</h2>
+            <p class="m-dialog-description">This removes muon/fix-login and its worktree.</p>
+          </div>
+          <div class="m-dialog-footer">
+            <button class="m-button m-button-outline" id="close-dialog">Cancel</button>
+            <button class="m-button m-button-destructive">Delete</button>
+          </div>
+        </dialog>
+      </section>
+
+      <section>
+        <h2 class="m-text-lg m-title">Code and prose</h2>
+        <div class="m-stack">
+          <pre class="m-code" data-line-numbers><code><span class="m-code-line"><span class="m-tok-comment">// Ask Muon for the agents in this project.</span></span><span class="m-code-line"><span class="m-tok-keyword">const</span> agents <span class="m-tok-punct">=</span> <span class="m-tok-keyword">await</span> muon<span class="m-tok-punct">.</span>agents<span class="m-tok-punct">.</span>list<span class="m-tok-punct">({</span> projectId <span class="m-tok-punct">});</span></span><span class="m-code-line">console<span class="m-tok-punct">.</span>log<span class="m-tok-punct">(</span><span class="m-tok-string">"found"</span><span class="m-tok-punct">,</span> agents<span class="m-tok-punct">.</span>length <span class="m-tok-punct">+</span> <span class="m-tok-number">0</span><span class="m-tok-punct">);</span></span></code></pre>
+          <div class="markdown">
+            <h3>Prose</h3>
+            <p>Rendered markdown uses <code>.markdown</code>, the same styles as the chat, with <a href="#">links</a> and <strong>emphasis</strong>.</p>
+            <ul>
+              <li>Lists keep their markers</li>
+              <li>Quotes are ruled off</li>
+            </ul>
+            <blockquote>A quiet blockquote.</blockquote>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2 class="m-text-lg m-title">Empty state, layout and type</h2>
+        <div class="m-stack m-gap-6">
+          <div class="m-empty m-card">
+            <span class="m-empty-title">No tasks yet</span>
+            <span>Tasks your agents create show up here.</span>
+            <button class="m-button m-button-outline m-button-sm">New task</button>
+          </div>
+          <div class="m-stack m-gap-1">
+            <span class="m-text-2xl m-title">Text 2xl</span>
+            <span class="m-text-xl m-title">Text xl</span>
+            <span class="m-text-lg">Text lg</span>
+            <span class="m-text-base">Text base</span>
+            <span class="m-text-sm">Text sm</span>
+            <span class="m-text-xs m-muted">Text xs, muted</span>
+            <span class="m-mono m-text-sm">Mono, tabular 0123456789</span>
+          </div>
+          <div class="m-separator"></div>
+          <div class="m-row m-gap-1"><span class="m-badge">gap-1</span><span class="m-badge">gap-1</span></div>
+          <div class="m-row m-gap-4"><span class="m-badge">gap-4</span><span class="m-badge">gap-4</span></div>
+          <div class="m-row m-gap-8"><span class="m-badge">gap-8</span><span class="m-badge">gap-8</span></div>
+        </div>
+      </section>
+
+      <section>
+        <h2 class="m-text-lg m-title">Web components (ui.js)</h2>
+        <div class="m-stack m-gap-4">
+          <div class="m-row wrap">
+            <muon-button>Default</muon-button>
+            <muon-button variant="secondary">Secondary</muon-button>
+            <muon-button variant="outline">Outline</muon-button>
+            <muon-button variant="ghost">Ghost</muon-button>
+            <muon-button variant="destructive">Destructive</muon-button>
+            <muon-button variant="outline" size="sm">Small</muon-button>
+            <muon-button disabled>Disabled</muon-button>
+          </div>
+          <label class="m-label" for="wc-input">Title</label>
+          <muon-input id="wc-input" placeholder="Untitled"></muon-input>
+          <muon-input multiline placeholder="Notes" aria-label="Notes"></muon-input>
+          <muon-select value="sonnet" aria-label="Model">
+            <option value="opus">Opus</option>
+            <option value="sonnet">Sonnet</option>
+            <option value="haiku">Haiku</option>
+          </muon-select>
+          <div class="m-row m-gap-6 wrap">
+            <muon-switch checked>Notifications</muon-switch>
+            <muon-switch>Sounds</muon-switch>
+          </div>
+          <div class="m-row m-gap-4 wrap">
+            <muon-menu id="wc-menu">
+              <muon-button slot="trigger" variant="outline">Actions</muon-button>
+              <muon-menu-item value="rename">Rename</muon-menu-item>
+              <muon-menu-item value="copy">Copy name</muon-menu-item>
+              <muon-menu-item value="push" disabled>Push</muon-menu-item>
+              <hr />
+              <muon-menu-item value="delete" variant="destructive">Delete</muon-menu-item>
+            </muon-menu>
+            <muon-tooltip text="Opens a modal dialog">
+              <muon-button variant="outline" id="wc-open-dialog">Dialog</muon-button>
+            </muon-tooltip>
+            <span class="m-muted m-text-sm" id="wc-output"></span>
+          </div>
+          <muon-dialog id="wc-dialog" heading="Delete branch?">
+            <span slot="description">This removes muon/fix-login and its worktree.</span>
+            <muon-button slot="footer" variant="outline" id="wc-cancel">Cancel</muon-button>
+            <muon-button slot="footer" variant="destructive">Delete</muon-button>
+          </muon-dialog>
+          <div class="m-row m-gap-4">
+            <muon-status status="thinking"></muon-status>
+            <muon-status status="working"></muon-status>
+            <muon-status status="waiting"></muon-status>
+            <muon-status status="idle"></muon-status>
+            <muon-status status="done"></muon-status>
+            <muon-status status="done" agent-color="1"></muon-status>
+            <muon-status status="failed"></muon-status>
+            <muon-status status="cancelled"></muon-status>
+            <muon-status status="interrupted"></muon-status>
+          </div>
+          <muon-code language="rust" line-numbers>
+            // Rust, highlighted without an editor.
+            fn main() {
+                let name = "muon";
+                println!("hello, {name} {}", 42);
+            }
+          </muon-code>
+          <muon-markdown>
+            **Done.** Fixed the redirect loop in `login.ts`:
+
+            | File | Change |
+            | --- | --- |
+            | src/login.ts | +24 −3 |
+
+            - [x] Tests pass
+            - [ ] Open a PR
+          </muon-markdown>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      document.getElementById(theme ? "gallery" : "both").hidden = false;
+      const dialog = document.getElementById("dialog");
+      document.getElementById("open-dialog").onclick = () => dialog.showModal();
+      document.getElementById("close-dialog").onclick = () => dialog.close();
+      document.getElementById("wc-open-dialog").onclick = () => document.getElementById("wc-dialog").show();
+      document.getElementById("wc-cancel").onclick = () => document.getElementById("wc-dialog").close();
+      document.getElementById("wc-menu").addEventListener("select", (e) => {
+        document.getElementById("wc-output").textContent = `Chose ${e.detail.value}`;
+      });
+    </script>
+    <script type="module" src="./ui.js"></script>
+  </body>
+</html>

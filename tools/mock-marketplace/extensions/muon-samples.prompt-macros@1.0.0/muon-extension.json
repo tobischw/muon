@@ -1,0 +1,41 @@
+{
+  "$schema": "https://muon.dev/schemas/extension-v1.json",
+  "manifestVersion": 1,
+  "id": "muon-samples.prompt-macros",
+  "version": "1.0.0",
+  "engines": { "muon": ">=0.1.0" },
+  "displayName": "Prompt macros",
+  "description": "One-click prompts: review this branch, explain this diff, write release notes.",
+  "icon": "lucide:wand-sparkles",
+  "categories": ["commands"],
+  "keywords": ["prompts", "review", "macros"],
+  "publisher": { "displayName": "Muon Samples" },
+  "license": "MIT",
+  "contributes": {
+    "commands": [
+      {
+        "id": "review",
+        "title": "Review this branch",
+        "category": "Prompt macros",
+        "icon": "lucide:scan-eye",
+        "prompt": "Review the changes on this branch against the branch it started from. Read each changed file around the change, check every finding before reporting it, and list findings most serious first, each with path:line, what goes wrong, and the smallest fix. Skip style nits."
+      },
+      {
+        "id": "explainDiff",
+        "title": "Explain this diff",
+        "category": "Prompt macros",
+        "icon": "lucide:file-diff",
+        "prompt": "Explain the uncommitted changes and the commits on this branch to someone who hasn't seen them: what changed, why it was probably done, and anything surprising or risky. Keep it short and concrete."
+      },
+      {
+        "id": "releaseNotes",
+        "title": "Write release notes",
+        "category": "Prompt macros",
+        "icon": "lucide:scroll-text",
+        "prompt": "Write release notes for everything since the latest git tag, grouped as New, Changed, Fixed and Breaking, one plain line per item, describing what users notice. Leave out refactors and CI changes.",
+        "send": false
+      }
+    ],
+    "composerActions": [{ "command": "review" }]
+  }
+}
