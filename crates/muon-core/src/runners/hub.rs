@@ -346,7 +346,9 @@ impl HubInner {
         let project = self.project(&info.project_id)?;
         let repo = Path::new(&project.path);
         git_sync::pull_thread(link.transport.as_ref(), repo, &thread, Some(&branch)).await?;
-        crate::git::merge(repo, &branch).await
+        // Without hooks: the branch was written on another machine, and it
+        // can change hook scripts the repository keeps in its tree.
+        crate::git::merge(repo, &branch, crate::git::Hooks::Off).await
     }
 
     /// Tell the UI a thread is gone (its runner was removed or deleted it

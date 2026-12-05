@@ -5,29 +5,25 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
 
-use super::git;
+use super::{ScratchDir, git};
 
-/// A bundle written to a temporary file, deleted when dropped.
-pub struct BundleFile(PathBuf);
+/// A bundle in a temporary owner-only folder, deleted when dropped. It holds
+/// a project's code, so other users of the machine mustn't read it.
+pub struct BundleFile {
+    _dir: ScratchDir,
+    file: PathBuf,
+}
 
 impl BundleFile {
     pub fn write(bytes: &[u8]) -> Result<Self> {
-        let path = std::env::temp_dir().join(format!(
-            "muon-bundle-{}.bundle",
-            uuid::Uuid::new_v4().simple()
-        ));
-        std::fs::write(&path, bytes)?;
-        Ok(Self(path))
+        let dir = ScratchDir::new("muon-bundle")?;
+        let file = dir.0.join("code.bundle");
+        std::fs::write(&file, bytes)?;
+        Ok(Self { _dir: dir, file })
     }
 
     fn path(&self) -> String {
-        self.0.to_string_lossy().into_owned()
-    }
-}
-
-impl Drop for BundleFile {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        self.file.to_string_lossy().into_owned()
     }
 }
 
@@ -43,7 +39,7 @@ pub async fn create(repo: &Path, refs: &[String], exclude: &[String]) -> Result<
         args.extend(exclude.iter().map(String::as_str));
     }
     match git(repo, &args).await {
-        Ok(_) => Ok(Some(std::fs::read(&file.0)?)),
+        Ok(_) => Ok(Some(std::fs::read(&file.file)?)),
         Err(e) if e.to_string().contains("empty bundle") => Ok(None),
         Err(e) => Err(e),
     }

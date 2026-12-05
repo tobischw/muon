@@ -21,18 +21,50 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 /// A commit the user asked for runs their hooks, which may run a test suite.
 const HOOKS_TIMEOUT: Duration = Duration::from_secs(600);
 
+/// Whether a git call runs the repository's hooks and fsmonitor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hooks {
+    /// Muon's own bookkeeping (checkpoints, worktrees, status, diffs, syncing
+    /// runners): no hooks, no fsmonitor. Those are programs the repository
+    /// names, and an agent's worktree, or a runner's branch, can change what
+    /// they run; nobody asked for them to run here.
+    Off,
+    /// A commit or merge the user asked for, which runs their hooks as git does.
+    User,
+}
+
+/// Turns off every hook (`post-checkout`, `reference-transaction`,
+/// `post-commit`, …) and the fsmonitor daemon for one call.
+const NO_HOOKS: [&str; 4] = [
+    "-c",
+    "core.hooksPath=/dev/null",
+    "-c",
+    "core.fsmonitor=false",
+];
+
 async fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    run(dir, args, None, TIMEOUT).await
+    run(dir, args, None, Hooks::Off, TIMEOUT).await
 }
 
 async fn git_with_index(dir: &Path, args: &[&str], index: Option<&Path>) -> Result<String> {
-    run(dir, args, index, TIMEOUT).await
+    run(dir, args, index, Hooks::Off, TIMEOUT).await
 }
 
 /// Run git in its own process group, killed with everything it started
 /// (hooks, helpers) when it outlives `timeout` or the caller stops waiting.
-async fn run(dir: &Path, args: &[&str], index: Option<&Path>, timeout: Duration) -> Result<String> {
+/// It gets Muon's environment without provider keys, like every child.
+async fn run(
+    dir: &Path,
+    args: &[&str],
+    index: Option<&Path>,
+    hooks: Hooks,
+    timeout: Duration,
+) -> Result<String> {
     let mut command = Command::new("git");
+    crate::child_env::scrub(command.as_std_mut());
+    if hooks == Hooks::Off {
+        command.args(NO_HOOKS);
+    }
     command
         .arg("-C")
         .arg(dir)
@@ -241,26 +273,50 @@ pub async fn add_worktree(repo: &Path, path: &Path, branch: &str, base: &str) ->
     Ok(())
 }
 
-/// A scratch index file that is deleted when dropped.
-struct TempIndex(PathBuf);
+/// A new owner-only folder in the system's temp folder, removed when
+/// dropped. What git writes there (an index listing the worktree, a bundle of
+/// its commits) keeps git's default mode, so the folder is what keeps other
+/// users of the machine out. Creating it fails rather than reuse a folder
+/// someone made in advance.
+struct ScratchDir(PathBuf);
 
-impl TempIndex {
-    fn new() -> Self {
-        Self(std::env::temp_dir().join(format!("muon-index-{}", uuid::Uuid::new_v4().simple())))
+impl ScratchDir {
+    fn new(prefix: &str) -> Result<Self> {
+        use std::os::unix::fs::DirBuilderExt;
+        let dir = std::env::temp_dir().join(format!("{prefix}-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&dir)
+            .with_context(|| format!("cannot create {}", dir.display()))?;
+        Ok(Self(dir))
     }
 }
 
-impl Drop for TempIndex {
+impl Drop for ScratchDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A scratch index file, deleted with its folder when dropped.
+struct TempIndex {
+    _dir: ScratchDir,
+    path: PathBuf,
+}
+
+impl TempIndex {
+    fn new() -> Result<Self> {
+        let dir = ScratchDir::new("muon-index")?;
+        let path = dir.0.join("index");
+        Ok(Self { _dir: dir, path })
     }
 }
 
 /// Stage the whole working tree into a scratch index and return its tree id.
 async fn snapshot_tree(dir: &Path, index: &TempIndex) -> Result<String> {
-    git_with_index(dir, &["read-tree", "HEAD"], Some(&index.0)).await?;
-    git_with_index(dir, &["add", "-A"], Some(&index.0)).await?;
-    Ok(git_with_index(dir, &["write-tree"], Some(&index.0))
+    git_with_index(dir, &["read-tree", "HEAD"], Some(&index.path)).await?;
+    git_with_index(dir, &["add", "-A"], Some(&index.path)).await?;
+    Ok(git_with_index(dir, &["write-tree"], Some(&index.path))
         .await?
         .trim()
         .to_owned())
@@ -268,7 +324,7 @@ async fn snapshot_tree(dir: &Path, index: &TempIndex) -> Result<String> {
 
 /// Save the working tree as a commit on top of HEAD, kept alive by `ref_name`.
 pub async fn checkpoint(dir: &Path, ref_name: &str, message: &str) -> Result<String> {
-    let index = TempIndex::new();
+    let index = TempIndex::new()?;
     let tree = snapshot_tree(dir, &index).await?;
     let sha = git(dir, &["commit-tree", &tree, "-p", "HEAD", "-m", message])
         .await?
@@ -280,9 +336,9 @@ pub async fn checkpoint(dir: &Path, ref_name: &str, message: &str) -> Result<Str
 
 /// Files that differ between `base` and the working tree, untracked included.
 pub async fn changes(dir: &Path, base: &str) -> Result<Vec<ChangedFile>> {
-    let index = TempIndex::new();
+    let index = TempIndex::new()?;
     snapshot_tree(dir, &index).await?;
-    let idx = Some(index.0.as_path());
+    let idx = Some(index.path.as_path());
     // `-z`: paths verbatim (no quoting of spaces or non-ASCII), NUL-separated.
     let diff = |format: &'static str| ["diff", "--cached", "-M", "-z", format, base];
     let statuses = git_with_index(dir, &diff("--name-status"), idx).await?;
@@ -429,18 +485,26 @@ fn nul_separated(out: &str) -> Vec<String> {
 /// Commit everything, running the user's commit hooks: a commit the user asked for.
 pub async fn commit_all(dir: &Path, message: &str) -> Result<String> {
     git(dir, &["add", "-A"]).await?;
-    run(dir, &["commit", "-m", message], None, HOOKS_TIMEOUT).await?;
+    run(
+        dir,
+        &["commit", "-m", message],
+        None,
+        Hooks::User,
+        HOOKS_TIMEOUT,
+    )
+    .await?;
     head(dir).await
 }
 
-/// Commit everything without the user's commit hooks: Muon's own commit of
-/// what an agent left at the end of a turn. Nobody is watching it: a hook
-/// that is slow, asks something or rewrites files would hold up the turn's end
-/// (or quietly leave the work uncommitted), and it only ever lands on the
+/// Commit everything with no hooks at all: Muon's own commit of what an
+/// agent left at the end of a turn. Nobody is watching it: a hook that is
+/// slow, asks something or rewrites files would hold up the turn's end (or
+/// quietly leave the work uncommitted), and it only ever lands on the
 /// thread's `muon/` branch, where hooks run when the user commits or merges.
+/// (`--no-verify` alone would still run `prepare-commit-msg` and `post-commit`.)
 pub async fn auto_commit_all(dir: &Path, message: &str) -> Result<String> {
     git(dir, &["add", "-A"]).await?;
-    git(dir, &["commit", "--no-verify", "-m", message]).await?;
+    git(dir, &["commit", "-m", message]).await?;
     head(dir).await
 }
 
@@ -448,8 +512,9 @@ pub async fn auto_commit_all(dir: &Path, message: &str) -> Result<String> {
 /// Refuses to start if tracked files have uncommitted changes, and aborts a
 /// conflicting merge, so a failed merge never leaves the checkout half-merged.
 /// Untracked files don't block it: git itself refuses, before changing
-/// anything, if the merge would overwrite one.
-pub async fn merge(repo: &Path, branch: &str) -> Result<String> {
+/// anything, if the merge would overwrite one. `hooks` says whether the
+/// merge itself runs the repository's hooks.
+pub async fn merge(repo: &Path, branch: &str, hooks: Hooks) -> Result<String> {
     if has_uncommitted_changes(repo).await? {
         bail!(
             "{} has uncommitted changes. Commit or stash them, then merge again.",
@@ -457,7 +522,12 @@ pub async fn merge(repo: &Path, branch: &str) -> Result<String> {
         );
     }
     let message = format!("Merge {branch}");
-    if let Err(error) = git(repo, &["merge", "--no-ff", branch, "-m", &message]).await {
+    let args = ["merge", "--no-ff", branch, "-m", &message];
+    let timeout = match hooks {
+        Hooks::User => HOOKS_TIMEOUT,
+        Hooks::Off => TIMEOUT,
+    };
+    if let Err(error) = run(repo, &args, None, hooks, timeout).await {
         let conflicts = conflicted_files(repo).await;
         if conflicts.is_empty() {
             return Err(error);
@@ -615,7 +685,10 @@ mod tests {
         let p = repo.path();
         let before = head(p).await.unwrap();
 
-        let error = merge(p, "feature").await.unwrap_err().to_string();
+        let error = merge(p, "feature", Hooks::User)
+            .await
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("conflicts in a.txt"), "{error}");
         assert_eq!(head(p).await.unwrap(), before);
         assert!(is_clean(p).await.unwrap(), "no half-merged files left");
@@ -639,7 +712,10 @@ mod tests {
         std::fs::write(p.join("a.txt"), "edited\n").unwrap();
         let before = head(p).await.unwrap();
 
-        let error = merge(p, "feature").await.unwrap_err().to_string();
+        let error = merge(p, "feature", Hooks::User)
+            .await
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("uncommitted changes"), "{error}");
         assert_eq!(head(p).await.unwrap(), before);
         assert_eq!(
@@ -649,7 +725,7 @@ mod tests {
 
         git(p, &["checkout", "--", "a.txt"]).await.unwrap();
         std::fs::write(p.join("untracked.txt"), "u\n").unwrap();
-        merge(p, "feature").await.unwrap();
+        merge(p, "feature", Hooks::User).await.unwrap();
         assert!(p.join("b.txt").exists());
     }
 
@@ -674,6 +750,57 @@ mod tests {
         assert!(is_clean(p).await.unwrap());
     }
 
+    /// Every hook Muon's own calls could reach, each leaving a mark in `marks`.
+    fn add_marking_hooks(repo: &Path, marks: &Path) {
+        std::fs::create_dir_all(marks).unwrap();
+        for name in [
+            "pre-commit",
+            "prepare-commit-msg",
+            "commit-msg",
+            "post-commit",
+            "post-checkout",
+            "post-merge",
+            "post-index-change",
+            "reference-transaction",
+        ] {
+            add_hook(repo, name, &format!("touch '{}/{name}'", marks.display()));
+        }
+    }
+
+    fn marks(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[tokio::test]
+    async fn muons_own_git_calls_run_no_hooks() {
+        let repo = init_repo().await;
+        let p = repo.path();
+        let marked = tempfile::tempdir().unwrap();
+        let marks_dir = marked.path().join("marks");
+        add_marking_hooks(p, &marks_dir);
+        let base = head(p).await.unwrap();
+
+        let tree = marked.path().join("wt");
+        add_worktree(p, &tree, "muon/t", &base).await.unwrap();
+        std::fs::write(tree.join("b.txt"), "b\n").unwrap();
+        changes(&tree, &base).await.unwrap();
+        checkpoint(&tree, "refs/muon/t/1", "turn 1").await.unwrap();
+        is_clean(&tree).await.unwrap();
+        auto_commit_all(&tree, "muon: leftovers").await.unwrap();
+        merge(p, "muon/t", Hooks::Off).await.unwrap();
+        assert_eq!(marks(&marks_dir), Vec::<String>::new());
+
+        // What the user asks for runs their hooks, as git would.
+        std::fs::write(tree.join("c.txt"), "c\n").unwrap();
+        commit_all(&tree, "by hand").await.unwrap();
+        assert!(marks(&marks_dir).contains(&"post-commit".to_owned()));
+    }
+
     #[tokio::test]
     async fn a_stuck_git_is_killed_with_its_hooks() {
         let repo = init_repo().await;
@@ -687,9 +814,16 @@ mod tests {
         std::fs::write(p.join("b.txt"), "b\n").unwrap();
         git(p, &["add", "-A"]).await.unwrap();
         let started = std::time::Instant::now();
-        let error = run(p, &["commit", "-m", "x"], None, Duration::from_secs(1))
-            .await
-            .unwrap_err();
+        let error = run(
+            p,
+            &["commit", "-m", "x"],
+            None,
+            Hooks::User,
+            // Long enough for the hook to start even on a busy machine.
+            Duration::from_secs(3),
+        )
+        .await
+        .unwrap_err();
         assert!(error.to_string().contains("timed out"), "{error:#}");
         assert!(started.elapsed() < Duration::from_secs(10));
         let pid: i32 = std::fs::read_to_string(&pid_file)
