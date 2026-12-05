@@ -60,7 +60,7 @@ pub(super) fn control_plane_url(runtime_url: &str) -> String {
 
 /// Bedrock model ids are `provider.model`, behind a geography for inference
 /// profiles (`us.anthropic.claude-…`), and possibly inside an ARN.
-fn is_anthropic(model_id: &str) -> bool {
+pub(super) fn is_anthropic(model_id: &str) -> bool {
     let id = model_id.rsplit('/').next().unwrap_or(model_id);
     id.split('.').take(2).any(|part| part == "anthropic")
 }

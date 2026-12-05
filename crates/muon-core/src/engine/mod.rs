@@ -1,6 +1,7 @@
 //! The engine: owns every agent and is the only API the UI layer talks to.
 
 mod agent;
+mod api_errors;
 mod archive;
 mod ask;
 mod auto_group;

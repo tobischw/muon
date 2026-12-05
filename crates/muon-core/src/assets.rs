@@ -9,6 +9,7 @@ use base64::engine::general_purpose::STANDARD;
 use regex::Regex;
 
 use crate::attachments::image_media_type;
+use crate::image_fit;
 use crate::tools::Roots;
 
 /// Largest image previewed in the UI.
@@ -43,16 +44,21 @@ pub fn model_mime(path: &Path) -> Option<&'static str> {
     image_media_type(&head[..read])
 }
 
-/// Base64 contents of an image for the model, if it is one (by its bytes)
-/// and isn't too large.
+/// Base64 contents of an image for the model, if it is one (by its bytes),
+/// fitted to the pixel size the model reads, and not too large then.
 pub async fn read_for_model(path: &Path) -> Option<String> {
+    // Past this, even decoding it to fit is too much.
     let size = tokio::fs::metadata(path).await.ok()?.len();
-    if size > MAX_MODEL_IMAGE_BYTES {
+    if size > MAX_PREVIEW_BYTES {
         return None;
     }
     let bytes = tokio::fs::read(path).await.ok()?;
     image_media_type(&bytes)?;
-    Some(STANDARD.encode(bytes))
+    // Decoding and resizing a large image takes a while.
+    let bytes = tokio::task::spawn_blocking(move || image_fit::fit(&bytes).unwrap_or(bytes))
+        .await
+        .ok()?;
+    (bytes.len() as u64 <= MAX_MODEL_IMAGE_BYTES).then(|| STANDARD.encode(bytes))
 }
 
 pub async fn data_url(path: &Path) -> Option<String> {

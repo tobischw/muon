@@ -19,6 +19,7 @@ use crate::provider::{
     ModelRequest, ModelResponse, Provider, ProviderError, StopReason, StreamEvent,
 };
 
+mod api_errors;
 mod commands;
 mod compaction;
 mod context_refresh;
@@ -84,6 +85,14 @@ impl Provider for SkipsTitles {
 
     async fn balance(&self) -> Result<Option<crate::protocol::Balance>, ProviderError> {
         self.0.balance().await
+    }
+
+    fn rejected_block(
+        &self,
+        request: &ModelRequest,
+        error: &str,
+    ) -> Option<crate::provider::RejectedBlock> {
+        self.0.rejected_block(request, error)
     }
 }
 

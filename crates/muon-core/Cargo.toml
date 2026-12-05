@@ -21,6 +21,8 @@ flate2 = "1.1"
 futures = "0.3"
 globset = "0.4"
 ignore = "0.4"
+# Downscales images over the model APIs' pixel limits; only the formats the APIs take.
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 libc = "0.2"
 notify = { version = "8.2", default-features = false, features = ["macos_fsevent"] }
 regex = "1"

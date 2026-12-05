@@ -12,9 +12,10 @@ use super::agent::{Agent, UserMessage};
 use super::external::tool as ask_external;
 use super::hook_points::{self, StopGate};
 use super::step_stream::StepStream;
-use super::{ask, collapse, compaction, delegate, schedule, scout, tasks, widgets};
+use super::{api_errors, ask, collapse, compaction, delegate, schedule, scout, tasks, widgets};
 use crate::git;
 use crate::hooks::Hooks;
+use crate::image_fit;
 use crate::permissions::{self, Subject, Verdict};
 use crate::preferences::keys;
 use crate::protocol::{
@@ -247,6 +248,9 @@ pub(crate) async fn run_loop(
     // A paused server-side turn (a long web search) is resumed by sending the
     // paused reply back last, so nothing may join the conversation after it.
     let mut resuming = false;
+    // A request whose image or document the API refused runs again once
+    // without it; a second refusal in the same step fails the turn.
+    let mut fed_back = false;
     loop {
         if cancel.is_cancelled() {
             return Err(LoopError::Cancelled);
@@ -275,10 +279,11 @@ pub(crate) async fn run_loop(
         let registry = inner.providers();
         let (provider, model) = registry.route(&options.model)?;
         let provider_id = registry.provider_id(&options.model);
+        let history = agent.conversation.lock().await.messages.clone();
         let request = ModelRequest {
             model,
             system: agent.system_prompt.clone(),
-            messages: agent.conversation.lock().await.messages.clone(),
+            messages: image_fit::sendable_history(history).await,
             tools,
             effort: options.effort,
             compact_at_tokens: plan.compact_at_tokens,
@@ -308,7 +313,21 @@ pub(crate) async fn run_loop(
             }
             StreamEvent::ServerTool(event) => inner.show_server_tool(agent, event),
         };
-        let response = provider.stream(&request, &mut on_event, cancel).await?;
+        let response = match provider.stream(&request, &mut on_event, cancel).await {
+            Ok(response) => response,
+            Err(ProviderError::Api(error)) => {
+                if !fed_back
+                    && api_errors::feed_back(inner, agent, &provider, &request, &error).await
+                {
+                    fed_back = true;
+                    continue;
+                }
+                api_errors::note_failure(inner, agent, &error);
+                return Err(LoopError::Failed(error));
+            }
+            Err(other) => return Err(other.into()),
+        };
+        fed_back = false;
         agent.add_usage(&inner.emitter, &response.usage);
         agent.reads.next_step();
         if let Some(provider_id) = &provider_id {
@@ -377,6 +396,7 @@ pub(crate) async fn run_loop(
                 .map(|call| execute_call(inner, agent, &hooks, call, truncated, cancel)),
         )
         .await;
+        let results = image_fit::fit_new_blocks(results).await;
         agent
             .conversation
             .lock()

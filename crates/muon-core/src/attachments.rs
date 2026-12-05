@@ -15,6 +15,7 @@ use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
 use crate::assets::MAX_MODEL_IMAGE_BYTES;
+use crate::image_fit;
 use crate::protocol::{ARTIFACT_PREFIX, Attachment, AttachmentKind, AttachmentUpload};
 
 /// Where attachments go inside the thread's artifacts.
@@ -99,12 +100,14 @@ fn describe(file: &Decoded, path: &str) -> (AttachmentKind, Vec<Value>) {
 
     let image = file.model_image.as_deref().and_then(|image| {
         let media_type = image_media_type(image)?;
+        // The app fits images before sending them; this guards other callers.
+        let image = image_fit::fit(image).unwrap_or_else(|| image.to_vec());
         (image.len() as u64 <= MAX_MODEL_IMAGE_BYTES).then_some((media_type, image))
     });
     if let Some((media_type, image)) = image {
         let block = json!({
             "type": "image",
-            "source": { "type": "base64", "media_type": media_type, "data": STANDARD.encode(image) },
+            "source": { "type": "base64", "media_type": media_type, "data": STANDARD.encode(&image) },
         });
         return (
             AttachmentKind::Image,

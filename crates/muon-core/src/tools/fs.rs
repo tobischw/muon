@@ -628,7 +628,10 @@ mod tests {
     #[tokio::test]
     async fn images_too_large_for_the_model_are_refused() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("big.png"), vec![0u8; 4 * 1024 * 1024]).unwrap();
+        // A PNG by its signature that can't be decoded, so fitting can't shrink it.
+        let mut big = b"\x89PNG\r\n\x1a\n".to_vec();
+        big.resize(4 * 1024 * 1024, 0);
+        std::fs::write(dir.path().join("big.png"), big).unwrap();
         let out = ReadFile
             .run(json!({"path": "big.png"}), &ctx(dir.path()))
             .await;

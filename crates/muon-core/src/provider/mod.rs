@@ -24,6 +24,7 @@ mod listing;
 mod openai_chat;
 mod openai_responses;
 mod registry;
+mod rejected;
 #[cfg(test)]
 mod retry_tests;
 mod server_tools;
@@ -38,6 +39,7 @@ pub use definition::{TEMPLATE as PROVIDER_TEMPLATE, Tier, parse as parse_definit
 #[cfg(test)]
 pub(crate) use registry::testing;
 pub use registry::{Registry, Sources};
+pub use rejected::RejectedBlock;
 pub use server_tools::{NAMES as SERVER_TOOL_NAMES, ServerToolRequest, WEB_FETCH, WEB_SEARCH};
 
 use std::collections::HashMap;
@@ -259,6 +261,12 @@ pub trait Provider: Send + Sync {
     async fn balance(&self) -> Result<Option<Balance>, ProviderError> {
         Ok(None)
     }
+
+    /// The block of `request`'s last message that `error` (from [`Self::stream`])
+    /// blames, when the API's errors say which.
+    fn rejected_block(&self, _request: &ModelRequest, _error: &str) -> Option<RejectedBlock> {
+        None
+    }
 }
 
 /// A provider definition, connected: requests go through the translator for
@@ -298,6 +306,21 @@ impl Provider for ApiProvider {
 
     async fn balance(&self) -> Result<Option<Balance>, ProviderError> {
         limits::balance(&self.0).await
+    }
+
+    /// Claude's errors name the block; it's sent through the Messages API or InvokeModel.
+    fn rejected_block(&self, request: &ModelRequest, error: &str) -> Option<RejectedBlock> {
+        let endpoint = &self.0;
+        let sent = match endpoint.def.api {
+            ProviderApi::AnthropicMessages => {
+                anthropic::for_provider(&request.messages, &endpoint.def.id)
+            }
+            ProviderApi::Bedrock if bedrock::is_anthropic(&endpoint.model(&request.model).id) => {
+                anthropic::for_provider_without_server_tools(&request.messages)
+            }
+            _ => return None,
+        };
+        rejected::in_last_message(&request.messages, &sent, error)
     }
 }
 

@@ -12,6 +12,7 @@ mod extensions;
 mod git;
 mod history;
 mod hooks;
+mod image_fit;
 mod mcp;
 mod net;
 mod pending;

@@ -70,6 +70,14 @@ fn route(
     }
 }
 
+/// Wait for the thread's turn to be closed (its end recorded).
+async fn turn_closed(engine: &Engine, thread: &str) {
+    let agent = engine.inner.agent(thread).unwrap();
+    while agent.conversation.lock().await.turn_ends.is_empty() {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
 async fn history(engine: &Engine, thread: &str) -> Vec<serde_json::Value> {
     let agent = engine.inner.agent(thread).unwrap();
     agent.conversation.lock().await.messages.clone()
@@ -137,23 +145,14 @@ async fn retry_runs_a_failed_turn_again_without_a_new_message() {
     };
     recorder.wait_for("the turn failed", failed).await;
     // The turn is closed and saved before the thread takes anything new.
-    while engine
-        .inner
-        .agent(&thread)
-        .unwrap()
-        .conversation
-        .lock()
-        .await
-        .turn_ends
-        .is_empty()
-    {
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
+    turn_closed(&engine, &thread).await;
 
     engine.retry_turn(&thread).await.unwrap();
     recorder
         .wait_for("thread idle", |e| is_idle(e, &thread))
         .await;
+    // The status goes idle just before the turn is closed.
+    turn_closed(&engine, &thread).await;
 
     let messages = history(&engine, &thread).await;
     assert_eq!(messages.len(), 2, "{messages:#?}");
