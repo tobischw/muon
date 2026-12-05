@@ -2,7 +2,7 @@
   "$schema": "../../../../docs/schemas/muon-extension.schema.json",
   "manifestVersion": 1,
   "id": "muon.themes",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "engines": {
     "muon": ">=0.1.0"
   },
