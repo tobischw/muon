@@ -31,7 +31,7 @@ export function isModel(model: ModelInfo, id: string): boolean {
   return model.providerId === DEFAULT_PROVIDER_ID && `${DEFAULT_PROVIDER_ID}:${id}` === qualified;
 }
 
-export function findModel(models: ModelInfo[], id: string): ModelInfo | undefined {
+export function findModel(models: readonly ModelInfo[], id: string): ModelInfo | undefined {
   return models.find((m) => isModel(m, id));
 }
 
@@ -53,6 +53,14 @@ export function groupByProvider(models: ModelInfo[]): ModelGroup[] {
     groups.set(m.providerId, group);
   }
   return [...groups.values()].map((g) => ({ ...g, models: curatedFirst(g.models) }));
+}
+
+/** The groups without `models` (listed elsewhere), dropping groups left empty. */
+export function withoutModels(groups: readonly ModelGroup[], models: readonly ModelInfo[]): ModelGroup[] {
+  if (models.length === 0) return [...groups];
+  return groups
+    .map((g) => ({ ...g, models: g.models.filter((m) => !models.includes(m)) }))
+    .filter((g) => g.models.length > 0);
 }
 
 function curatedFirst(models: ModelInfo[]): ModelInfo[] {

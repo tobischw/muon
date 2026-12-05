@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { useDone } from "@/features/agents/done-store";
 import { useMentionableAgents } from "@/features/external/store";
 import { offerProjectModel } from "@/features/project/actions";
+import { recordModelUse } from "@/features/providers";
 import { api } from "@/lib/api";
 import type { AgentOptions } from "@/lib/protocol";
 import { finishedTurn, isActive, type AgentState } from "@/store/agents";
@@ -40,6 +41,7 @@ export function ThreadComposer({ agent, onSent }: { agent: AgentState; onSent?: 
         const turn = finishedTurn(agent);
         if (turn !== null) useDone.getState().dismiss(id, turn);
         await sendFromComposer(id, text, action, attachments, shareWith, focusFile);
+        recordModelUse(agent.info.options.model);
         onSent?.();
       }}
       mentions={{ agents: externalAgents, joined }}

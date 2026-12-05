@@ -6,7 +6,8 @@ import { openPreferencesAt } from "@/features/preferences/host";
 import type { ModelInfo, ProviderSummary } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/store/workspace";
-import { DEFAULT_PROVIDER_ID, FILTER_THRESHOLD, findModel, groupByProvider, isModel, PROVIDERS } from "./model";
+import { DEFAULT_PROVIDER_ID, FILTER_THRESHOLD, findModel, groupByProvider, isModel, PROVIDERS, withoutModels } from "./model";
+import { frequentModels, useModelUsage } from "./model-usage";
 import { useProviders } from "./store";
 
 interface ModelPickerProps {
@@ -81,6 +82,10 @@ function ModelList({ rootRef, value, allowCustom, onPick, onAddKey }: ModelListP
   const custom = allowCustom ? query.trim() : "";
   const current = findModel(models, value);
   const unlisted = useUnlistedProviders(models);
+  const uses = useModelUsage((s) => s.uses);
+  // While filtering, every model stays in its provider's group; otherwise the most used lead.
+  const frequent = useMemo(() => (query ? [] : frequentModels(uses, models)), [query, uses, models]);
+  const listed = useMemo(() => withoutModels(groups, frequent), [groups, frequent]);
 
   return (
     <Command ref={rootRef} tabIndex={-1} loop defaultValue={current?.id} className="outline-none">
@@ -89,7 +94,14 @@ function ModelList({ rootRef, value, allowCustom, onPick, onAddKey }: ModelListP
       )}
       <CommandList className="max-h-96">
         <CommandEmpty className="py-4 text-center text-sm text-muted-foreground">No models</CommandEmpty>
-        {groups.map((group) => (
+        {frequent.length > 0 && (
+          <CommandGroup heading="Most used">
+            {frequent.map((m) => (
+              <ModelItem key={m.id} model={m} selected={m === current} onPick={onPick} onAddKey={onAddKey} showProvider />
+            ))}
+          </CommandGroup>
+        )}
+        {listed.map((group) => (
           <CommandGroup key={group.providerId} heading={group.provider}>
             {group.models.map((m) => (
               <ModelItem key={m.id} model={m} selected={m === current} onPick={onPick} onAddKey={onAddKey} />
@@ -140,9 +152,11 @@ interface ModelItemProps {
   selected: boolean;
   onPick: (id: string) => void;
   onAddKey: (() => void) | undefined;
+  /** Outside its provider's group, the row says which provider it is. */
+  showProvider?: boolean;
 }
 
-function ModelItem({ model, selected, onPick, onAddKey }: ModelItemProps) {
+function ModelItem({ model, selected, onPick, onAddKey, showProvider = false }: ModelItemProps) {
   const { available } = model;
   return (
     <CommandItem
@@ -156,6 +170,7 @@ function ModelItem({ model, selected, onPick, onAddKey }: ModelItemProps) {
         <span className="truncate">{model.label}</span>
         {model.note && <span className="text-xs text-muted-foreground">{model.note}</span>}
       </span>
+      {showProvider && <span className="shrink-0 text-xs text-muted-foreground">{model.provider}</span>}
       {!available && onAddKey && <span className="shrink-0 text-xs text-muted-foreground">Add key</span>}
     </CommandItem>
   );

@@ -7,6 +7,7 @@ import { newThreadOptions } from "@/features/project/default-model";
 import { api } from "@/lib/api";
 import type { AgentId, AttachmentUpload, ProjectId } from "@/lib/protocol";
 import { useWorkspace } from "@/store/workspace";
+import { recordModelUse } from "@/features/providers";
 import { FileDropZone } from "./attachments/FileDropZone";
 import { newThreadKey } from "./attachments/store";
 import { Composer } from "./Composer";
@@ -44,6 +45,7 @@ export function NewThreadView({ projectId, newProject, onNewProjectChange, onCre
 
   const start = async (prompt: string, _action: SendAction, attachments: AttachmentUpload[], shareWith: string[], focusFile: string | null) => {
     const threadId = await api.createThread(projectId, prompt, options, attachments, shareWith, focusFile);
+    recordModelUse(options.model);
     onCreated(threadId);
     if (focusFile) showFileChanges(threadId, focusFile);
   };
