@@ -54,9 +54,18 @@ export function TopTabs() {
     <div
       data-tauri-drag-region
       onDragOver={onStripDragOver}
-      onDragLeave={() => setPanelOver(false)}
+      onDragLeave={(e) => {
+        // Moving between tabs fires this too; only leaving the strip clears what it shows.
+        if (e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)) return;
+        setPanelOver(false);
+        setDropIndex(null);
+      }}
       onDrop={onStripDrop}
-      className={cn("scrollbar-none flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-md", panelOver && "ring-1 ring-ring ring-dashed")}
+      // Inset, so the strip's scrolling doesn't clip it.
+      className={cn(
+        "scrollbar-none flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-md",
+        panelOver && "outline-1 -outline-offset-1 outline-ring/70 outline-dashed",
+      )}
     >
       {tabs.map((tab, index) => (
         <TopTabItem
@@ -76,6 +85,7 @@ export function TopTabs() {
             move(id, index);
             setDropIndex(null);
           }}
+          onDragEnd={() => setDropIndex(null)}
         />
       ))}
       {/* The start page: build something new, or open a recent project or folder from there. */}
@@ -94,12 +104,14 @@ export function TopTabs() {
 
 interface TopTabItemProps {
   tab: TopTab;
+  /** A dragged tab would land here: a bar marks the spot, before this tab. */
   dropTarget: boolean;
   onDragOver: (e: DragEvent) => void;
   onDrop: (e: DragEvent) => void;
+  onDragEnd: () => void;
 }
 
-function TopTabItem({ tab, dropTarget, onDragOver, onDrop }: TopTabItemProps) {
+function TopTabItem({ tab, dropTarget, onDragOver, onDrop, onDragEnd }: TopTabItemProps) {
   const active = useTabs((s) => s.activeTabId === tab.id);
   const activate = useTabs((s) => s.activate);
   const close = useTabs((s) => s.close);
@@ -122,16 +134,18 @@ function TopTabItem({ tab, dropTarget, onDragOver, onDrop }: TopTabItemProps) {
         onDragStart={(e) => e.dataTransfer.setData(TAB_DRAG, tab.id)}
         onDragOver={onDragOver}
         onDrop={onDrop}
+        onDragEnd={onDragEnd}
         onClick={() => activate(tab.id)}
         onAuxClick={(e) => e.button === 1 && !tab.pinned && close(tab.id)}
         className={cn(
-          "group flex h-7 max-w-56 shrink-0 cursor-default items-center gap-2 rounded-md pr-1 pl-2.5 text-sm",
+          "group relative flex h-7 max-w-56 shrink-0 cursor-default items-center gap-2 rounded-md pr-1 pl-2.5 text-sm",
           active
             ? "bg-accent text-foreground"
             : "text-muted-foreground hover:bg-accent/50 hover:text-foreground data-[state=open]:bg-accent/50",
-          dropTarget && "ring-1 ring-ring",
         )}
       >
+        {/* Where a dragged tab would land: a thin bar in the gap before this one. */}
+        {dropTarget && <span aria-hidden className="pointer-events-none absolute inset-y-1 -left-px w-0.5 rounded-full bg-foreground" />}
         <TabIcon tab={tab} />
         <span className="truncate font-medium">{title}</span>
         {tab.kind === "project" && <RunningCount projectId={tab.projectId} />}
