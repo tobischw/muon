@@ -612,23 +612,26 @@ impl Inner {
         id: &str,
         from: Option<&str>,
     ) -> Result<Workspace> {
-        let in_place = |reason| Workspace {
-            cwd: PathBuf::from(&project.path),
-            branch: None,
-            base_sha: None,
-            in_place: Some(reason),
+        let in_place = |reason| -> Result<Workspace> {
+            refuse_whole_disk_in_place(Path::new(&project.path))?;
+            Ok(Workspace {
+                cwd: PathBuf::from(&project.path),
+                branch: None,
+                base_sha: None,
+                in_place: Some(reason),
+            })
         };
         if !self.refresh_is_git(project).await {
-            return Ok(in_place(InPlace::NotGit));
+            return in_place(InPlace::NotGit);
         }
         if !self.prefs().bool(keys::USE_WORKTREES) {
-            return Ok(in_place(InPlace::WorktreesOff));
+            return in_place(InPlace::WorktreesOff);
         }
         let base = match from {
             Some(sha) => sha.to_owned(),
             None => match git::head(Path::new(&project.path)).await {
                 Ok(head) => head,
-                Err(_) => return Ok(in_place(InPlace::NoCommits)),
+                Err(_) => return in_place(InPlace::NoCommits),
             },
         };
         let suffix = id_suffix(id);
@@ -1289,6 +1292,22 @@ fn title_from(prompt: &str) -> String {
     format!("{}…", cut.trim_end_matches([',', '.', ';', ':']))
 }
 
+/// Agents never work directly in the home folder or `/`: every file the
+/// user has would be inside their working directory, guarded only by the
+/// short list of protected places (`tools::protected`).
+fn refuse_whole_disk_in_place(path: &Path) -> Result<()> {
+    let home = dirs::home_dir().and_then(|home| home.canonicalize().ok());
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    if path.parent().is_none() || Some(&path) == home.as_ref() {
+        bail!(
+            "Agents can't work directly in {}. Open a project folder inside it, or make it a git \
+             repository so agents work in a worktree.",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
 /// Up to the last four ASCII alphanumerics of an id, to tell branch and
 /// folder names apart. Safe for any id, including short or hand-edited ones.
 fn id_suffix(id: &str) -> String {
@@ -1313,6 +1332,17 @@ fn slugify(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agents_never_work_in_place_at_home_or_the_root() {
+        assert!(refuse_whole_disk_in_place(Path::new("/")).is_err());
+        if let Some(home) = dirs::home_dir() {
+            let refused = refuse_whole_disk_in_place(&home).unwrap_err();
+            assert!(refused.to_string().contains("Open a project folder"));
+        }
+        let project = tempfile::tempdir().unwrap();
+        assert!(refuse_whole_disk_in_place(project.path()).is_ok());
+    }
 
     #[test]
     fn titles_and_slugs() {

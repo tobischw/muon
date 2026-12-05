@@ -13,14 +13,14 @@ use http_body_util::{BodyExt, Full, Limited, StreamBody};
 use hyper::body::{Bytes, Incoming};
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode, header};
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{Semaphore, broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 
 use super::auth::{Clients, Identity, authorize};
-use super::dispatch::dispatch;
+use super::dispatch::{check, dispatch};
 use super::git_sync::RunnerRepos;
 use super::journal::{Journal, position};
 use super::transport::LinkError;
@@ -34,6 +34,13 @@ const MAX_COMMAND: usize = 64 << 20;
 const MAX_BUNDLE: usize = 1 << 30;
 /// Keeps proxies from closing a quiet stream.
 const PING_EVERY: Duration = Duration::from_secs(15);
+/// How long a client has to send a request's headers. Without a limit, a
+/// connection that never finishes them stays open, unauthenticated, for good.
+const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
+/// Connections served at once; more wait to be accepted. A desktop needs a
+/// stream and a few calls, so this leaves room for many clients but keeps
+/// someone opening connections from exhausting the runner.
+const MAX_CONNECTIONS: usize = 64;
 
 pub struct Host {
     engine: Engine,
@@ -85,15 +92,20 @@ impl Host {
 
     /// Answer connections on `listener` until the process ends.
     pub async fn serve(self: Arc<Self>, listener: TcpListener) -> Result<()> {
+        let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
         loop {
+            let slot = slots.clone().acquire_owned().await?;
             let (stream, _) = listener.accept().await?;
             let host = self.clone();
             tokio::spawn(async move {
+                let _slot = slot;
                 let service = service_fn(move |request| {
                     let host = host.clone();
                     async move { Ok::<_, Infallible>(host.handle(request).await) }
                 });
                 let served = hyper::server::conn::http1::Builder::new()
+                    .timer(TokioTimer::new())
+                    .header_read_timeout(HEADER_TIMEOUT)
                     .serve_connection(TokioIo::new(stream), service)
                     .await;
                 if let Err(e) = served {
@@ -158,6 +170,8 @@ impl Host {
     ) -> Result<Response<Body>> {
         let body = read_body(request, MAX_COMMAND).await?;
         let command: Command = serde_json::from_slice(&body).context("Not a command")?;
+        // Before anything moves: a new thread's base is checked out first.
+        check(&self.engine, identity, &command)?;
         let base = match &command {
             Command::CreateThread {
                 project_id, base, ..

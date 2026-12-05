@@ -11,17 +11,23 @@ use crate::engine::{Engine, NewMessage, NewThread, as_actor};
 
 /// Check that `identity` may run `command`, then run it as them.
 pub async fn dispatch(engine: &Engine, identity: &Identity, command: Command) -> Result<Value> {
+    check(engine, identity, &command)?;
+    as_actor(identity.actor(), run(engine, command)).await
+}
+
+/// Whether `identity` may run `command`, in the project it's about.
+pub fn check(engine: &Engine, identity: &Identity, command: &Command) -> Result<()> {
     let project = match command.subject() {
         Subject::Agent(id) => engine.project_of(id),
-        Subject::NewThread => match &command {
+        Subject::Pending(id) => engine.project_of_pending(id),
+        Subject::NewThread => match command {
             Command::CreateThread { project_id, .. }
             | Command::ScheduleThread { project_id, .. } => Some(project_id.clone()),
             _ => None,
         },
-        Subject::Pending(_) | Subject::Everyone => None,
+        Subject::Everyone => None,
     };
-    authorize(identity, project.as_deref(), command.action())?;
-    as_actor(identity.actor(), run(engine, command)).await
+    authorize(identity, project.as_deref(), command.action())
 }
 
 fn json(value: impl Serialize) -> Result<Value> {

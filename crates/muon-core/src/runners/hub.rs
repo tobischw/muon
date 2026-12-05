@@ -20,9 +20,10 @@ use super::transport::{LinkError, Transport};
 use super::wire::{Command, Frame, Subject};
 use crate::engine::{Emitter, Engine, EventSink};
 use crate::protocol::{
-    AgentEvent, Envelope, LOCAL_RUNNER, Project, RunnerId, RunnerState, RunnerSummary,
+    AgentEvent, AgentInfo, Envelope, LOCAL_RUNNER, Project, RunnerId, RunnerState, RunnerSummary,
     ScheduleCondition, Snapshot,
 };
+use crate::store::is_plain_id;
 
 #[derive(Clone)]
 pub struct Hub {
@@ -346,7 +347,9 @@ impl HubInner {
         let project = self.project(&info.project_id)?;
         let repo = Path::new(&project.path);
         git_sync::pull_thread(link.transport.as_ref(), repo, &thread, Some(&branch)).await?;
-        crate::git::merge(repo, &branch).await
+        // Without hooks: the branch was written on another machine, and it
+        // can change hook scripts the repository keeps in its tree.
+        crate::git::merge(repo, &branch, crate::git::Hooks::Off).await
     }
 
     /// Tell the UI a thread is gone (its runner was removed or deleted it
@@ -468,6 +471,14 @@ impl HubInner {
     fn mirrored_thread(&self, link: &Link, envelope: &mut Envelope) -> Option<String> {
         match &mut envelope.event {
             AgentEvent::Spawned { agent } => {
+                if let Err(problem) = self.check_remote_agent(link, agent) {
+                    tracing::error!(
+                        "{} sent an agent with {problem} ({:?}); ignoring it",
+                        link.name,
+                        agent.id
+                    );
+                    return None;
+                }
                 let known = if agent.id == agent.root_id {
                     self.project(&agent.project_id).is_ok()
                 } else {
@@ -490,6 +501,45 @@ impl HubInner {
                 .root_of(&envelope.agent_id)
                 .filter(|root| link.mirrors(root)),
         }
+    }
+
+    /// Whether a remote runner's new agent can be shown. Its ids become
+    /// folder and ref names here, so they must have the engine's own shape;
+    /// they must not be an agent of this machine or another runner, whose
+    /// thread a later `deleted` would then remove; and its branch must be a
+    /// `muon/` one no other thread has, since pulls and deletes write it.
+    fn check_remote_agent(&self, link: &Link, agent: &AgentInfo) -> Result<(), &'static str> {
+        let ids = [
+            Some(&agent.id),
+            Some(&agent.root_id),
+            agent.parent_id.as_ref(),
+        ];
+        if !ids.into_iter().flatten().all(|id| is_plain_id(id)) {
+            return Err("an id Muon doesn't make");
+        }
+        let owner = self
+            .routes
+            .lock()
+            .expect("routes lock")
+            .get(&agent.id)
+            .cloned();
+        if self.emitter.info_of(&agent.id).is_some() && owner.as_deref() != Some(&link.id) {
+            return Err("the id of an agent it doesn't run");
+        }
+        if let Some(branch) = &agent.branch {
+            let taken = self.emitter.read(|events| {
+                events.iter().any(|e| match &e.event {
+                    AgentEvent::Spawned { agent: other } => {
+                        other.branch.as_ref() == Some(branch) && other.root_id != agent.root_id
+                    }
+                    _ => false,
+                })
+            });
+            if !branch.starts_with("muon/") || taken {
+                return Err("a branch it can't have");
+            }
+        }
+        Ok(())
     }
 
     fn apply_remote(self: &Arc<Self>, link: &Arc<Link>, n: u64, mut envelope: Envelope) {
@@ -552,11 +602,16 @@ impl HubInner {
             _ => return,
         };
         // The local runner's ids are the default, so only remote ones are kept.
-        if runner != LOCAL_RUNNER {
-            self.routes
-                .lock()
-                .expect("routes lock")
-                .insert(id.clone(), runner.to_owned());
+        if runner == LOCAL_RUNNER {
+            return;
         }
+        // A runner may only route what it introduced, never claim another's.
+        let mut routes = self.routes.lock().expect("routes lock");
+        let claimed = routes.get(id).is_some_and(|owner| owner != runner);
+        if !is_plain_id(id) || claimed {
+            tracing::error!("runner {runner} sent an id it can't have ({id:?}); ignoring it");
+            return;
+        }
+        routes.insert(id.clone(), runner.to_owned());
     }
 }

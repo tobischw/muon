@@ -11,6 +11,7 @@ use tokio::sync::Mutex;
 use super::transport::{LinkError, Transport};
 use crate::git::{self, bundle};
 use crate::protocol::{AgentId, ProjectId};
+use crate::store::is_plain_id;
 
 /// Send `repo`'s HEAD to the runner, building on `sent` (the last commit it
 /// got) when it can. Returns HEAD's commit.
@@ -67,10 +68,7 @@ pub(super) async fn pull_thread(
     thread: &AgentId,
     branch: Option<&str>,
 ) -> Result<Pulled> {
-    if !thread
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '_')
-    {
+    if !is_plain_id(thread) {
         bail!("Unexpected thread id {thread}");
     }
     let branch = match branch {
@@ -152,11 +150,7 @@ impl RunnerRepos {
     }
 
     pub fn path(&self, project: &ProjectId) -> Result<PathBuf> {
-        if project.is_empty()
-            || !project
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_')
-        {
+        if !is_plain_id(project) {
             bail!("Unexpected project id {project}");
         }
         Ok(self.dir.join(project))

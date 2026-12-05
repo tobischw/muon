@@ -576,6 +576,10 @@ pub struct PermissionRequest {
     pub detail: Option<String>,
     /// The rule "Always allow" would save, e.g. `pnpm test *`.
     pub suggested_rule: Option<String>,
+    /// The rule allows a build or test, which runs code from the project
+    /// that the agent can change; the prompt says so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rule_runs_project_code: bool,
     /// Set when an agent wants to ask an external agent (docs/external-agents.md §9).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external_ask: Option<ExternalAskRequest>,
@@ -1807,7 +1811,7 @@ pub enum McpScope {
 /// `.mcp.json` entry; its env and header values may name secrets as
 /// `${secret:NAME}`, whose values are in `secrets` and are saved only in
 /// `config.json`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpServerAdd {
     pub name: String,
@@ -1815,6 +1819,43 @@ pub struct McpServerAdd {
     pub scope: McpScope,
     #[serde(default)]
     pub secrets: BTreeMap<String, String>,
+}
+
+/// Names only: `secrets` holds keys, and the entry's env and header values,
+/// arguments and URL may hold keys typed in directly.
+impl std::fmt::Debug for McpServerAdd {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let names = |field: &str| -> Vec<String> {
+            self.server[field]
+                .as_object()
+                .map(|values| values.keys().cloned().collect())
+                .unwrap_or_default()
+        };
+        f.debug_struct("McpServerAdd")
+            .field("name", &self.name)
+            .field("scope", &self.scope)
+            .field("env", &names("env"))
+            .field("headers", &names("headers"))
+            .field("secrets", &self.secrets.keys().collect::<Vec<_>>())
+            .finish()
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn mcp_server_add_debug_shows_no_values() {
+    let add = McpServerAdd {
+        name: "linear".into(),
+        server: serde_json::json!({
+            "url": "https://mcp.example.com/?key=url-secret",
+            "headers": {"Authorization": "Bearer typed-secret"},
+        }),
+        scope: McpScope::AllProjects,
+        secrets: BTreeMap::from([("LINEAR_KEY".into(), "saved-secret".into())]),
+    };
+    let shown = format!("{add:?}");
+    assert!(shown.contains("Authorization") && shown.contains("LINEAR_KEY"));
+    assert!(!shown.contains("-secret"), "{shown}");
 }
 
 /// An agent's `add_mcp_server` call. It never carries secret values: the

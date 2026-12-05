@@ -7,7 +7,7 @@ use std::sync::{Arc, LazyLock, Mutex, Weak};
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::OwnedMutexGuard;
 
 use super::edits::{self, Replacement};
@@ -69,18 +69,85 @@ async fn lock_file(path: &Path) -> OwnedMutexGuard<()> {
     lock.lock_owned().await
 }
 
-/// Write a file without following a symlink at its final component, in case
-/// one appeared after the path was resolved.
-async fn write_no_follow(path: &Path, content: &str) -> std::io::Result<()> {
-    let mut file = tokio::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)
-        .await?;
-    file.write_all(content.as_bytes()).await?;
-    file.flush().await
+/// Most bytes `read_file` and `edit_file` load: past this a file is a log,
+/// data or a build output, better searched or read in parts.
+const MAX_READ_BYTES: u64 = 16 * 1024 * 1024;
+
+/// A file's bytes, or why not; `raw` is the path as the agent gave it.
+async fn read_capped(path: &Path, raw: &str) -> Result<Vec<u8>, String> {
+    let cannot = |e: std::io::Error| format!("Cannot read {raw}: {e}");
+    let file = tokio::fs::File::open(path).await.map_err(cannot)?;
+    let mut bytes = Vec::new();
+    // One byte past the limit tells a file at the limit from a larger one.
+    file.take(MAX_READ_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(cannot)?;
+    if bytes.len() as u64 > MAX_READ_BYTES {
+        return Err(format!(
+            "{raw} is larger than {} MB, more than this tool reads. Search it with grep, or read \
+             parts with bash (`head`, `tail`, `sed -n '100,200p'`).",
+            MAX_READ_BYTES / (1024 * 1024)
+        ));
+    }
+    Ok(bytes)
+}
+
+/// Write a file by writing a temporary file beside it and renaming that into
+/// place. Readers never see half a file, and the rename replaces the name
+/// itself, so a symlink that appeared there after the path was resolved is
+/// replaced, not followed. A file with other hard links is refused: one of
+/// them may be outside the worktree, and the rename would quietly split
+/// them. The file keeps its permissions.
+async fn write_atomically(path: &Path, content: &str) -> std::io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let existing = match tokio::fs::symlink_metadata(path).await {
+        Ok(metadata) => Some(metadata),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    if let Some(metadata) = &existing {
+        if metadata.file_type().is_symlink() {
+            return Err(std::io::Error::other("it became a symlink"));
+        }
+        if metadata.is_file() && metadata.nlink() > 1 {
+            return Err(std::io::Error::other(
+                "it's hard-linked to another file, which Muon doesn't write through",
+            ));
+        }
+    }
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(std::io::Error::other("not a file path"));
+    };
+    let temp = dir.join(format!(
+        ".{}.muon-{}.tmp",
+        name.to_string_lossy(),
+        uuid::Uuid::new_v4().simple()
+    ));
+    let written = async {
+        let mut file = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o666)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&temp)
+            .await?;
+        file.write_all(content.as_bytes()).await?;
+        file.flush().await?;
+        if let Some(metadata) = &existing {
+            let mode = metadata.permissions().mode() & 0o7777;
+            file.set_permissions(std::fs::Permissions::from_mode(mode))
+                .await?;
+        }
+        drop(file);
+        tokio::fs::rename(&temp, path).await
+    }
+    .await;
+    if written.is_err() {
+        let _ = tokio::fs::remove_file(&temp).await;
+    }
+    written
 }
 
 fn path_view(verb: &str, input: &Value) -> CallView {
@@ -227,9 +294,9 @@ impl Tool for ReadFile {
         if let Some(media_type) = assets::model_mime(&path) {
             return read_image(&path, media_type, ctx.display(&path)).await;
         }
-        let bytes = match tokio::fs::read(&path).await {
+        let bytes = match read_capped(&path, &input.path).await {
             Ok(b) => b,
-            Err(e) => return ToolOutput::error(format!("Cannot read {}: {e}", input.path)),
+            Err(e) => return ToolOutput::error(e),
         };
         if bytes.iter().take(8192).any(|b| *b == 0) {
             return ToolOutput::error(format!("{} looks like a binary file.", input.path));
@@ -318,13 +385,17 @@ impl Tool for WriteFile {
             Err(e) => return e,
         };
         let _lock = lock_file(&path).await;
-        let old = tokio::fs::read_to_string(&path).await.unwrap_or_default();
+        let old = read_capped(&path, &input.path)
+            .await
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .unwrap_or_default();
         if let Some(parent) = path.parent()
             && let Err(e) = tokio::fs::create_dir_all(parent).await
         {
             return ToolOutput::error(format!("Cannot create {}: {e}", parent.display()));
         }
-        match write_no_follow(&path, &input.content).await {
+        match write_atomically(&path, &input.content).await {
             Ok(()) => {
                 if let Some(ledger) = &ctx.reads {
                     let lines = input.content.lines().count();
@@ -452,9 +523,11 @@ impl Tool for EditFile {
             Err(e) => return e,
         };
         let _lock = lock_file(&path).await;
-        let text = match tokio::fs::read_to_string(&path).await {
+        let text = match read_capped(&path, &raw_path).await.and_then(|bytes| {
+            String::from_utf8(bytes).map_err(|_| format!("{raw_path} isn't UTF-8 text."))
+        }) {
             Ok(t) => t,
-            Err(e) => return ToolOutput::error(format!("Cannot read {raw_path}: {e}")),
+            Err(e) => return ToolOutput::error(e),
         };
         let hash = content_hash(&text);
         let known = ctx
@@ -466,7 +539,7 @@ impl Tool for EditFile {
             Ok(applied) => applied,
             Err(message) => return ToolOutput::error(message),
         };
-        match write_no_follow(&path, &applied.text).await {
+        match write_atomically(&path, &applied.text).await {
             Ok(()) => {
                 if let Some(ledger) = &ctx.reads {
                     ledger.record_edit(&path, hash, content_hash(&applied.text), &applied.hunks);
@@ -565,6 +638,83 @@ mod tests {
             .await;
         assert!(!out.ok);
         assert!(!target.exists());
+    }
+
+    #[tokio::test]
+    async fn writes_replace_the_file_and_keep_its_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("run.sh");
+        std::fs::write(&script, "echo old\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ctx = ctx(dir.path());
+        let out = WriteFile
+            .run(json!({"path": "run.sh", "content": "echo new\n"}), &ctx)
+            .await;
+        assert!(out.ok, "{}", out.content);
+        let out = EditFile
+            .run(
+                json!({"path": "run.sh", "old_string": "new", "new_string": "newer"}),
+                &ctx,
+            )
+            .await;
+        assert!(out.ok, "{}", out.content);
+        assert_eq!(std::fs::read_to_string(&script).unwrap(), "echo newer\n");
+        let mode = std::fs::metadata(&script).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o755);
+        // No temporary files left behind.
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn writes_refuse_hard_linked_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("target.txt");
+        std::fs::write(&target, "original").unwrap();
+        std::fs::hard_link(&target, dir.path().join("link.txt")).unwrap();
+        let ctx = ctx(dir.path());
+        let out = WriteFile
+            .run(json!({"path": "link.txt", "content": "x"}), &ctx)
+            .await;
+        assert!(!out.ok);
+        assert!(out.content.contains("hard-linked"), "{}", out.content);
+        let out = EditFile
+            .run(
+                json!({"path": "link.txt", "old_string": "original", "new_string": "x"}),
+                &ctx,
+            )
+            .await;
+        assert!(!out.ok);
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "original");
+    }
+
+    #[tokio::test]
+    async fn reads_stop_at_a_size_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let big = std::fs::File::create(dir.path().join("big.log")).unwrap();
+        big.set_len(MAX_READ_BYTES + 1).unwrap();
+        let out = ReadFile
+            .run(json!({"path": "big.log"}), &ctx(dir.path()))
+            .await;
+        assert!(!out.ok);
+        assert!(out.content.contains("larger than 16 MB"), "{}", out.content);
+    }
+
+    #[tokio::test]
+    async fn file_tools_refuse_secrets_inside_a_project_at_home() {
+        let Some(home) = dirs::home_dir() else {
+            return;
+        };
+        // A project opened at `~` (not a git repository, so no worktree).
+        let ctx = ctx(&home);
+        for path in [".muon/config.json", ".ssh/id_ed25519", ".zshenv"] {
+            let read = ReadFile.run(json!({ "path": path }), &ctx).await;
+            assert!(!read.ok, "{path}");
+            assert!(read.content.contains("credentials"), "{}", read.content);
+        }
+        // Writes go through the same check (`confine`); not tried here, as
+        // a regression would overwrite the real file.
     }
 
     #[tokio::test]

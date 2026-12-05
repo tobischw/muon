@@ -18,7 +18,7 @@ use super::{
 use crate::git;
 use crate::hooks::Hooks;
 use crate::image_fit;
-use crate::permissions::{self, Subject, Verdict};
+use crate::permissions::{self, Rule, Subject, Verdict};
 use crate::preferences::keys;
 use crate::protocol::{
     AgentEvent, AgentKind, AgentStatus, HookDecision, NotificationKind, PermissionDecision,
@@ -667,6 +667,7 @@ async fn authorize(
         title: view.title.clone(),
         detail: view.detail.clone(),
         suggested_rule: suggested_rule.as_ref().map(|rule| rule.label().to_owned()),
+        rule_runs_project_code: suggested_rule.as_ref().is_some_and(Rule::runs_project_code),
         external_ask: None,
     };
     let answer = hooks

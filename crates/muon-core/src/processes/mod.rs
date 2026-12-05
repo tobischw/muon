@@ -15,6 +15,7 @@
 mod buffer;
 mod log;
 mod ports;
+mod shell;
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -26,7 +27,7 @@ use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::unix::pipe;
-use tokio::process::{Child, ChildStdin, Command};
+use tokio::process::{Child, ChildStdin};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -158,12 +159,9 @@ impl Processes {
         background: bool,
     ) -> std::io::Result<ProcessHandle> {
         let (reader, writer) = std::io::pipe()?;
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
-        let mut command = Command::new(shell);
+        let mut command = shell::Shell::for_commands().command(command_line);
         crate::child_env::scrub(command.as_std_mut());
         command
-            .arg("-c")
-            .arg(command_line)
             .current_dir(&scope.cwd)
             .envs(scope.env.iter().map(|(k, v)| (k, v)))
             .stdin(if background {

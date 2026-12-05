@@ -280,17 +280,17 @@ impl Store {
     }
 
     pub fn artifacts_dir(&self, thread: &AgentId) -> PathBuf {
-        self.thread_dir(thread).join("artifacts")
+        self.thread_path(thread).join("artifacts")
     }
 
     /// Where the thread keeps copies of files as conversations about them found them.
     pub fn focus_dir(&self, thread: &AgentId) -> PathBuf {
-        self.thread_dir(thread).join("focus")
+        self.thread_path(thread).join("focus")
     }
 
     /// Where the output of the thread's processes is logged.
     pub fn process_logs_dir(&self, thread: &AgentId) -> PathBuf {
-        self.thread_dir(thread).join("processes")
+        self.thread_path(thread).join("processes")
     }
 
     /// Copy one thread's artifacts to another (used when forking).
@@ -331,7 +331,19 @@ impl Store {
         self.root.join("rules").join(format!("{project}.json"))
     }
 
-    fn thread_dir(&self, thread: &AgentId) -> PathBuf {
+    /// Where a thread's files live. The id becomes a path component, so an
+    /// id that isn't plain (a runner can send any string) is refused rather
+    /// than allowed to name a folder outside `threads/`.
+    fn thread_dir(&self, thread: &AgentId) -> Result<PathBuf> {
+        if !is_plain_id(thread) {
+            anyhow::bail!("Unexpected thread id {thread:?}");
+        }
+        Ok(self.thread_path(thread))
+    }
+
+    /// [`Self::thread_dir`] unchecked, for the folders the engine asks for
+    /// by its own threads' ids.
+    fn thread_path(&self, thread: &AgentId) -> PathBuf {
         self.root.join("threads").join(thread)
     }
 
@@ -341,7 +353,7 @@ impl Store {
         if deleted.contains(&record.info.id) {
             return Ok(());
         }
-        let dir = self.thread_dir(&record.info.id);
+        let dir = self.thread_dir(&record.info.id)?;
         fs::create_dir_all(&dir)?;
         write_json(&dir.join("thread.json"), record)
     }
@@ -352,19 +364,23 @@ impl Store {
         if deleted.contains(&record.info.root_id) {
             return Ok(());
         }
-        let dir = self.thread_dir(&record.info.root_id).join("subagents");
+        if !is_plain_id(&record.info.id) {
+            anyhow::bail!("Unexpected subagent id {:?}", record.info.id);
+        }
+        let dir = self.thread_dir(&record.info.root_id)?.join("subagents");
         fs::create_dir_all(&dir)?;
         write_json(&dir.join(format!("{}.json", record.info.id)), record)
     }
 
     pub fn subagent(&self, thread: &AgentId, id: &str) -> Option<SubagentRecord> {
         // Ids come from the model: only plain ids, never paths.
-        if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        if !is_plain_id(id) {
             return None;
         }
         read_json(
             &self
                 .thread_dir(thread)
+                .ok()?
                 .join("subagents")
                 .join(format!("{id}.json")),
         )
@@ -372,7 +388,10 @@ impl Store {
 
     /// A thread's subagents, oldest first.
     pub fn subagents(&self, thread: &AgentId) -> Vec<SubagentRecord> {
-        let Ok(entries) = fs::read_dir(self.thread_dir(thread).join("subagents")) else {
+        let Ok(dir) = self.thread_dir(thread) else {
+            return Vec::new();
+        };
+        let Ok(entries) = fs::read_dir(dir.join("subagents")) else {
             return Vec::new();
         };
         let mut records: Vec<SubagentRecord> = entries
@@ -385,6 +404,7 @@ impl Store {
 
     /// Delete everything stored for a thread: its log, history, artifacts and subagents.
     pub fn delete_thread(&self, thread: &AgentId) -> Result<()> {
+        let dir = self.thread_dir(thread)?;
         {
             // Under the log lock, so no event for it can be mid-write.
             let mut logs = self.logs.lock().expect("log lock");
@@ -394,7 +414,6 @@ impl Store {
                 .expect("deleted lock")
                 .insert(thread.clone());
         }
-        let dir = self.thread_dir(thread);
         // A writer that started just before (a process's log flushing as it's
         // killed) can add a file mid-removal; try again briefly.
         for attempt in 0.. {
@@ -428,7 +447,7 @@ impl Store {
             return Ok(());
         }
         if !logs.contains_key(thread) {
-            let dir = self.thread_dir(thread);
+            let dir = self.thread_dir(thread)?;
             fs::create_dir_all(&dir)?;
             logs.insert(
                 thread.clone(),
@@ -481,6 +500,14 @@ impl Store {
 
 /// Open a log for appending. If it ends mid-line (a crash tore the last
 /// write), start on a fresh line so the next event isn't glued onto the fragment.
+/// Whether `id` has the shape of the ids the engine makes (`t_3f2a…`,
+/// `a_…`, `perm_…`): ASCII letters, digits and `_`, at most 64 of them. Ids
+/// become file and ref names, so anything else (`..`, `/`, an absolute path)
+/// that arrives from outside, like a runner's stream, is refused.
+pub fn is_plain_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 fn open_log(path: &Path) -> Result<File> {
     let mut file = OpenOptions::new()
         .create(true)
@@ -642,6 +669,39 @@ mod tests {
         let history = store.events();
         let seqs: Vec<u64> = history.events().iter().map(|e| e.seq).collect();
         assert_eq!(seqs, vec![1, 2]);
+    }
+
+    #[test]
+    fn ids_that_are_paths_reach_nothing_on_disk() {
+        let home = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let victim = outside.path().join("keep");
+        fs::create_dir_all(&victim).unwrap();
+        fs::write(victim.join("file.txt"), "mine").unwrap();
+        let store = Store::open(home.path().join("muon")).unwrap();
+        let notice = AgentEvent::Notice {
+            message: "x".into(),
+        };
+        let escapes = [
+            victim.to_string_lossy().into_owned(),
+            "../../keep".to_owned(),
+            "..".to_owned(),
+            "t/../x".to_owned(),
+            String::new(),
+        ];
+        for id in &escapes {
+            assert!(store.delete_thread(id).is_err(), "{id}");
+            assert!(
+                store
+                    .append_event(id, &envelope(1, id, notice.clone()))
+                    .is_err(),
+                "{id}"
+            );
+        }
+        assert_eq!(fs::read_to_string(victim.join("file.txt")).unwrap(), "mine");
+        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 1);
+        assert!(store.events().events().is_empty());
+        assert!(is_plain_id("t_3f2a9c01b2d4"));
     }
 
     #[test]

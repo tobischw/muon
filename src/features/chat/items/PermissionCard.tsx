@@ -79,6 +79,11 @@ export function PermissionCard({ agentId, options, request, decision, pending }:
           Deny
         </Button>
       </div>
+      {request.suggestedRule && request.ruleRunsProjectCode && (
+        <p className="text-xs text-muted-foreground">
+          This runs the project's own code, which the agent can edit.
+        </p>
+      )}
     </div>
   );
 }

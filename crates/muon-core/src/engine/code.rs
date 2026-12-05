@@ -229,7 +229,8 @@ impl Engine {
             bail!("Commit the thread's changes before merging");
         }
         let project = self.inner.project(&thread.info.project_id)?;
-        let merged = git::merge(Path::new(&project.path), branch).await?;
+        // The user's merge into their own checkout runs their hooks, as git does.
+        let merged = git::merge(Path::new(&project.path), branch, git::Hooks::User).await?;
         self.inner.after_merge(&thread, branch);
         Ok(merged)
     }

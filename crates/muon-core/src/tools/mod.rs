@@ -12,7 +12,9 @@ mod edits;
 mod focused;
 mod fs;
 mod outline;
+mod page_server;
 mod process;
+pub(crate) mod protected;
 mod reads;
 pub(crate) use reads::ReadLedger;
 mod screenshot;
@@ -409,19 +411,26 @@ fn confine_for_write(cwd: &Path, raw: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// The real root and the real path, with every symlink resolved.
+/// The real root and the real path, with every symlink resolved. Credentials,
+/// Muon's data and shell startup files stay out of reach even inside the
+/// root, for a project opened at `~`.
 fn confine(cwd: &Path, raw: &str) -> Result<(PathBuf, PathBuf), String> {
     let root = resolve_symlinks(cwd)?;
     // `join` keeps `raw` as is when it's absolute.
     let path = resolve_symlinks(&cwd.join(raw))?;
-    if path.starts_with(&root) {
-        Ok((root, path))
-    } else {
-        Err(format!(
+    if !path.starts_with(&root) {
+        return Err(format!(
             "{raw} is outside the working directory {}",
             cwd.display()
-        ))
+        ));
     }
+    if protected::is_protected(&root, &path) {
+        return Err(format!(
+            "{raw} holds credentials, Muon's data or shell startup files, which agents can't \
+             read or change. Ask the user to do it."
+        ));
+    }
+    Ok((root, path))
 }
 
 /// `path` made absolute with `.`, `..` and every symlink resolved, like

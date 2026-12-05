@@ -70,7 +70,7 @@ Cost: the hub keeps its own merged history, so local events are held in memory t
 
 ### 3.2 Remote runners
 
-`muon-runner serve` runs an `Engine` over its own data dir (`~/.muon-runner` by default): its own `config.json` (provider keys), `settings.json`, extensions, threads and worktrees. It listens on `127.0.0.1:7390` by default. Reach it over an SSH tunnel (`ssh -L 7390:127.0.0.1:7390 host`) or Tailscale; binding elsewhere takes `--bind`.
+`muon-runner serve` runs an `Engine` over its own data dir (`~/.muon-runner` by default): its own `config.json` (provider keys), `settings.json`, extensions, threads and worktrees. It listens on `127.0.0.1:7390` by default. Reach it over an SSH tunnel (`ssh -L 7390:127.0.0.1:7390 host`) or Tailscale; binding elsewhere takes `--bind`. The desktop uses plain `http://` only to loopback and Tailscale addresses (§11); anything else needs `https://`, through a TLS proxy.
 
 It loads the extensions bundled with the app (`--extensions <dir>`, normally the app's `resources/extensions`) and whatever is installed in its data dir. Project extensions come with the repo.
 
@@ -163,7 +163,7 @@ The local runner works on the user's repo as today. A remote runner doesn't shar
   - `refs/muon/<thread>/*` (checkpoints) are fetched under the same names.
   - The branch `muon/<slug>-<id>` is fetched as a fast-forward under the same name. If the local branch moved on its own or is checked out, it's left alone and the runner's tip goes to `refs/muon/<thread>/remote` instead, with a notice.
   - Only refs under `refs/heads/muon/` and `refs/muon/` are ever written, branch names from the runner are checked, and the user's checkout is never touched.
-- **Merge** of a remote thread syncs first, then merges the branch into the user's checkout as for a local thread.
+- **Merge** of a remote thread syncs first, then merges the branch into the user's checkout as for a local thread, but with the repository's hooks off: the branch was written on another machine and can change hook scripts kept in the tree.
 - **Fork** of a remote thread happens on its runner, from the runner's checkpoint.
 
 ## 8. Failure modes
@@ -190,14 +190,17 @@ A scheduled thread created with a remote `target` is created by the runner's sch
 - `muon-runner clients` lists clients; `muon-runner revoke <id>` revokes one without affecting the others. A running runner reads `clients.json` again when it changes, and a revoked client's open stream closes at its next ping (15 s). Single-user is the case with one client.
 - The desktop stores the token in `~/.muon/config.json` (`runner:<id>`, mode 0600), never in `settings.json`.
 - Each request is checked against every live client in constant time. The connection knows its **identity** (`{ id, name, role }`), and commands run with it.
-- **Roles**: `runners::auth::authorize(identity, project, action)` is called at the command boundary for every command, with an action of `view`, `send`, `approve` or `admin`. Today the only role is `owner`, which may do everything.
+- **Roles**: `runners::auth::authorize(identity, project, action)` is called at the command boundary for every command, with an action of `view`, `send`, `approve` or `admin` and the project the command is about (for an answer to a permission request, question or proposal, the project of the agent that asked). Today the only role is `owner`, which may do everything.
 
 ## 11. Security
 
-- **A runner executes code.** Anyone holding a valid token can make it run shell commands as the runner's user. It binds `127.0.0.1` by default; expose it only through an SSH tunnel, Tailscale or a TLS proxy. The desktop takes `http://` and `https://` URLs; plain `http://` is meant for a loopback tunnel, and anything that crosses a network should go through TLS.
+- **A runner executes code.** Anyone holding a valid token can make it run shell commands as the runner's user. It binds `127.0.0.1` by default; expose it only through an SSH tunnel, Tailscale or a TLS proxy.
+- **Plain http only where the network is private.** The desktop takes an `http://` URL only when its host is, or resolves only to, a loopback address (an SSH tunnel) or a Tailscale address (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`, so MagicDNS names work), whose traffic WireGuard encrypts. Any other host needs `https://`. This is checked on every connect, so a runner added earlier with a LAN `http://` URL shows as unreachable with the reason until it's re-added.
+- **The desktop trusts a runner with its threads, not its disk.** Agent, thread and request ids in a runner's stream must have the engine's own shape (letters, digits and `_`); an agent whose id is anything else, belongs to this machine or another runner, or whose branch isn't a `muon/` branch of its own is ignored and logged. The mirror store refuses ids that aren't plain names as well. Answers, stream events and bundles from a runner have size limits.
+- **The runner's server** closes connections that don't send a request's headers within 10 s and serves at most 64 connections at once. A command is authorized before anything it causes, including checking out a new thread's base.
 - **Tokens** are random 256-bit values, stored hashed on the runner, compared in constant time, never logged, and revocable one at a time.
 - **No keys on the wire.** The desktop never sends provider keys. The runner uses its own (`muon-runner set-key <provider>`, or the usual environment variables). Which keys pay is decided by one function on the runner (`Engine`'s provider registry), so per-person keys or budgets can come later without touching the wire.
-- **Git**: the desktop writes only `refs/heads/muon/*` and `refs/muon/*`, checks branch names from the runner, and verifies bundles before fetching them.
+- **Git**: the desktop writes only `refs/heads/muon/*` and `refs/muon/*`, checks branch names from the runner, and verifies bundles before fetching them. Bundles are written to owner-only temporary folders. Muon's own git calls on either side (fetching bundles, checkpoints, worktrees, status, the merge of a remote thread) run with hooks and fsmonitor off and without provider keys in their environment.
 - **Permissions** are decided on the runner, with the runner's rules, and answered by whoever has `approve`.
 
 ## 12. Collaboration later: what this design keeps open

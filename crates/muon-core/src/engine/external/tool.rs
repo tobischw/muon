@@ -330,6 +330,7 @@ async fn confirm(
         title: format!("{asker} wants to ask {}", target.name),
         detail: Some(truncate_middle(card.message, PREVIEW_CHARS)),
         suggested_rule: Some(format!("{} in this project", target.name)),
+        rule_runs_project_code: false,
         external_ask: Some(ExternalAskRequest {
             participant_id: target.id.clone(),
             name: target.name.clone(),
