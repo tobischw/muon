@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ModelInfo, ProviderSummary } from "@/lib/protocol";
-import { findModel, groupByProvider, isModel, keyStatusLabel, preferredModel, ranOnText, routedModelLabel, routedProvider } from "./model";
+import { findModel, groupByProvider, isModel, keyStatusLabel, preferredModel, ranOnText, routedModelLabel, routedProvider, usableModelId } from "./model";
 
 function model(providerId: string, id: string, note = "", provider = providerId): ModelInfo {
   return { id: `${providerId}:${id}`, label: id, provider, providerId, note, available: true, contextWindow: null, pricing: null };
@@ -116,5 +116,22 @@ describe("ranOnText", () => {
 
   it("leaves the provider out when the model isn't listed", () => {
     expect(ranOnText(models, "anthropic:claude-haiku-4", "claude-haiku-4")).toBe("Ran on claude-haiku-4");
+  });
+});
+
+describe("usableModelId", () => {
+  const entry = (id: string, available: boolean, note = ""): ModelInfo => ({
+    id, label: id, provider: "p", providerId: "p", note, available, contextWindow: null, pricing: null,
+  });
+  it("keeps a usable choice", () => {
+    expect(usableModelId([entry("p:a", true), entry("p:b", true, "curated")], "p:a")).toBe("p:a");
+  });
+  it("picks the first usable curated model when the choice is empty or can't be used", () => {
+    const models = [entry("p:x", false, "curated"), entry("p:live", true), entry("p:best", true, "curated")];
+    expect(usableModelId(models, "")).toBe("p:best");
+    expect(usableModelId(models, "p:x")).toBe("p:best");
+  });
+  it("leaves it alone while nothing can be used", () => {
+    expect(usableModelId([entry("p:x", false)], "")).toBe("");
   });
 });

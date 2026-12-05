@@ -72,6 +72,16 @@ export function preferredModel(provider: ProviderSummary): ModelInfo | undefined
   return curatedFirst(provider.models)[0];
 }
 
+/**
+ * `id` if it names a model that can be used now; otherwise the first usable model, curated ones
+ * first. Onboarding starts before there's a key, so its default model is empty until one is added.
+ */
+export function usableModelId(models: readonly ModelInfo[], id: string): string {
+  if (findModel(models, id)?.available) return id;
+  const available = models.filter((m) => m.available);
+  return (available.find((m) => m.note) ?? available[0])?.id ?? id;
+}
+
 /** Short text for where a provider's key comes from. */
 export function keyStatusLabel(status: KeyStatus, keyEnv: string | null): string {
   switch (status) {
