@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Archive, ArchiveRestore, FileSearch, FolderOpen, FolderPlus, FolderSync, LayoutPanelLeft, MessageSquarePlus, MessagesSquare, Palette, Pin, PinOff, Plus, Search, Settings } from "lucide-react";
+import { Archive, ArchiveRestore, FileSearch, FolderOpen, FolderPlus, FolderSync, LayoutPanelLeft, MessageSquarePlus, MessagesSquare, Palette, Pin, PinOff, Plus, RotateCw, Search, Settings } from "lucide-react";
 import {
   CommandDialog,
   CommandEmpty,
@@ -205,6 +205,13 @@ function Commands({ close, openPage }: { close: () => void; openPage: (page: Pal
           <CommandItem onSelect={run(resetLayout)}>
             <LayoutPanelLeft />
             Reset layout
+          </CommandItem>
+        </CommandGroup>
+        {/* Reloads only the UI: the engine keeps running, and the reloaded window catches up from it. */}
+        <CommandGroup heading="Developer">
+          <CommandItem value="developer reload window ui webview" onSelect={run(() => window.location.reload())}>
+            <RotateCw />
+            Reload window
           </CommandItem>
         </CommandGroup>
         <ExtensionPaletteGroups run={run} />
