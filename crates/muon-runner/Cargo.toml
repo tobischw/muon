@@ -1,0 +1,13 @@
+[package]
+name = "muon-runner"
+description = "Runs Muon threads on an always-on machine and serves them to the desktop app (docs/remote-runners.md)."
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow = "1"
+dirs = "6"
+muon-core = { path = "../muon-core" }
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
