@@ -3,6 +3,9 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import type { AgentId } from "@/lib/protocol";
 
+/** How long "Moved … to Done" stays up: long enough to read it and reach Show or Undo. */
+export const DONE_TOAST_MS = 12_000;
+
 interface DoneStore {
   sectionOpen: boolean;
   setSectionOpen: (open: boolean) => void;
