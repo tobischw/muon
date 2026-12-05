@@ -32,6 +32,7 @@ Most AI tools put all your work in one long chat. Muon gives each task a separat
 | **Subagents** | Agents split work across parallel subagents, each with its own transcript, status, and cost. |
 | **Git worktrees** | Each thread works on a `muon/*` branch under `~/.muon/worktrees/`. Your checkout stays untouched. |
 | **Checkpoints and forks** | Every turn saves a checkpoint commit. Fork from any turn to test another approach. |
+| **External agents** | Type `@River` to bring your company's own agents into a thread over [A2A](https://a2a-protocol.org/). The agent can also ask them by itself. |
 | **Permissions** | Choose Ask, Auto-edit, or Auto-allow. Reads never ask, and approved rules save per project. |
 | **Models and MCP** | Anthropic, OpenAI, Gemini, OpenRouter, and Bedrock are built in. Add local models or MCP servers in Settings; tokens stay in `~/.muon/config.json`. |
 | **Local and remote runners** | Run threads on this machine or on a remote `muon-runner` host from the same window. |
@@ -54,6 +55,16 @@ Each thread edits its own `muon/*` worktree branch and saves a checkpoint commit
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/diff-dark.png" />
   <source media="(prefers-color-scheme: light)" srcset="docs/images/diff-light.png" />
   <img alt="Monaco diff editor open beside an agent transcript and checkpoint divider" src="docs/images/diff-dark.png" width="100%" />
+</picture>
+
+### External agents in the thread
+
+Mention an agent that lives outside Muon, such as your company's internal agent, and its reply shows in the thread under its own name. The thread's agent can ask it too. Muon asks you before any file leaves your machine.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/external-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/external-light.png" />
+  <img alt="A thread where the user mentions River, an external agent, and the thread's agent asks River a follow-up question" src="docs/images/external-dark.png" width="100%" />
 </picture>
 
 ### Questions, widgets, permissions, and live processes
