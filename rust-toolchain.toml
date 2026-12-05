@@ -1,0 +1,4 @@
+# The same Rust everywhere, so a new toolchain's lints don't fail CI unannounced. Bump it on purpose.
+[toolchain]
+channel = "1.97.1"
+components = ["clippy", "rustfmt"]

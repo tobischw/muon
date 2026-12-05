@@ -11,7 +11,7 @@
     "tauri": "tauri",
     "dev:steady": "node tools/dev-steady.mjs",
     "test": "vitest run",
-    "test:marketplace": "node --test tools/mock-marketplace/test/ tools/marketplace/test/",
+    "test:marketplace": "node --test \"tools/mock-marketplace/test/**/*.test.mjs\" \"tools/marketplace/test/**/*.test.mjs\"",
     "mock-marketplace": "node tools/mock-marketplace/build.mjs && node tools/mock-marketplace/server.mjs",
     "marketplace": "node tools/marketplace/cli.mjs serve",
     "marketplace:publish": "node tools/marketplace/cli.mjs publish",

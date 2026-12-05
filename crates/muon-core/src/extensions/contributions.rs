@@ -220,7 +220,7 @@ pub fn hooks(m: &Manifest) -> Vec<HookContribution> {
                     command: hook.command.clone(),
                     timeout_seconds: hook
                         .timeout
-                        .map_or(crate::hooks::DEFAULT_TIMEOUT.as_secs(), |t| t)
+                        .unwrap_or(crate::hooks::DEFAULT_TIMEOUT.as_secs())
                         as u32,
                 })
             })

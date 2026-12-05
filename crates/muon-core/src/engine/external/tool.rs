@@ -308,6 +308,8 @@ struct Card<'a> {
 
 /// Ask the user with a permission card. "Always allow" sets the agent to
 /// `allow` in this project. The error is what the agent is told.
+// The error is the tool's whole result, returned once per call, so boxing it buys nothing.
+#[allow(clippy::result_large_err)]
 async fn confirm(
     inner: &Inner,
     agent: &Agent,
