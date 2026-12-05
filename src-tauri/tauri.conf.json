@@ -61,7 +61,13 @@
     },
     "createUpdaterArtifacts": true,
     "macOS": {
-      "signingIdentity": "-"
+      "signingIdentity": "-",
+      "dmg": {
+        "background": "dmg/background.tiff",
+        "windowSize": { "width": 660, "height": 400 },
+        "appPosition": { "x": 170, "y": 180 },
+        "applicationFolderPosition": { "x": 490, "y": 180 }
+      }
     }
   },
   "plugins": {
