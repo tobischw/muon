@@ -59,6 +59,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         send_message,
         cancel_queued_message,
         retry_turn,
+        resume_turn,
         configure_agent,
         cancel_agent,
         archive_thread,
@@ -365,6 +366,11 @@ async fn cancel_queued_message(
 #[tauri::command]
 async fn retry_turn(hub: State<'_, Hub>, agent_id: String) -> Result<Value> {
     on_runner(&hub, Command::RetryTurn { agent_id }).await
+}
+
+#[tauri::command]
+async fn resume_turn(hub: State<'_, Hub>, agent_id: String) -> Result<Value> {
+    on_runner(&hub, Command::ResumeTurn { agent_id }).await
 }
 
 #[tauri::command]

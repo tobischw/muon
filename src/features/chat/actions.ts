@@ -23,6 +23,15 @@ export async function retryTurn(agentId: AgentId): Promise<void> {
   }
 }
 
+/** Continues a thread whose turn was cut off when Muon closed, without a new message. */
+export async function resumeTurn(agentId: AgentId): Promise<void> {
+  try {
+    await api.resumeTurn(agentId);
+  } catch (err) {
+    toast.error("Couldn't resume", { description: String(err) });
+  }
+}
+
 export async function stopAgent(agentId: AgentId): Promise<void> {
   try {
     await api.cancelAgent(agentId);

@@ -39,6 +39,7 @@ const AGENT_EVENT_TAGS: Record<AgentEvent["type"], true> = {
   usage: true,
   checkpoint: true,
   notice: true,
+  turnInterrupted: true,
   retrying: true,
   stepRestarted: true,
   approvalsPending: true,

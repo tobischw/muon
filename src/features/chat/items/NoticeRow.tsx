@@ -11,9 +11,11 @@ interface NoticeRowProps {
   retryAt?: number;
   /** Set on the notice a failed turn ended with: runs its last step again. */
   onRetry?: () => void;
+  /** Set on the notice a turn cut off by Muon closing ended with: continues it. */
+  onResume?: () => void;
 }
 
-export function NoticeRow({ message, approvalsIn, retryAt, onRetry }: NoticeRowProps) {
+export function NoticeRow({ message, approvalsIn, retryAt, onRetry, onResume }: NoticeRowProps) {
   const now = useNow(retryAt !== undefined);
   const seconds = retryAt === undefined ? null : Math.max(0, Math.ceil((retryAt - now) / 1000));
   return (
@@ -39,6 +41,14 @@ export function NoticeRow({ message, approvalsIn, retryAt, onRetry }: NoticeRowP
             {" "}
             <button type="button" onClick={onRetry} className="text-foreground underline-offset-2 hover:underline">
               Retry
+            </button>
+          </>
+        )}
+        {onResume && (
+          <>
+            {" "}
+            <button type="button" onClick={onResume} className="text-foreground underline-offset-2 hover:underline">
+              Resume
             </button>
           </>
         )}

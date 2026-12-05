@@ -20,7 +20,7 @@ import { participantOf } from "@/features/external/reply";
 import { useLiveReply } from "@/features/external/store";
 import { DiffOriginContext } from "@/features/diffs/origin";
 import { FocusRow } from "@/features/file-chat/FocusRow";
-import { forkAt, retryTurn, stopAgent } from "./actions";
+import { forkAt, resumeTurn, retryTurn, stopAgent } from "./actions";
 import { timeLabel } from "./sent-at";
 import { COLUMN, COLUMN_INSET } from "./column";
 import { arrivalOf, type Arrival } from "./arrival";
@@ -274,6 +274,7 @@ const Item = memo(function Item({ item, info, everJoined, isFirst, ...facts }: I
           approvalsIn={item.approvals ? info.projectId : undefined}
           retryAt={facts.retryAt}
           onRetry={facts.canRetry ? () => void retryTurn(id) : undefined}
+          onResume={facts.canResume ? () => void resumeTurn(id) : undefined}
         />
       );
     case "hook":

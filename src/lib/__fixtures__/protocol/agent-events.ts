@@ -152,6 +152,10 @@ export const agentEvents = [
     "message": "Retrying"
   },
   {
+    "type": "turnInterrupted",
+    "message": "Interrupted when Muon quit"
+  },
+  {
     "type": "retrying",
     "message": "Connection to Anthropic failed: Connection refused",
     "retryAt": 1700000000000,

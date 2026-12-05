@@ -118,6 +118,11 @@ pub enum AgentEvent {
     Notice {
         message: String,
     },
+    /// The agent's turn was cut off when Muon closed. Recorded once, at the
+    /// next launch; on a thread, the UI offers to resume from it.
+    TurnInterrupted {
+        message: String,
+    },
     /// A model call failed and is tried again at `retry_at`. Shown as one
     /// notice that each further retry of the step updates. `offline`: it's
     /// waiting for the network to come back, not for the server.

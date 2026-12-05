@@ -1,6 +1,7 @@
 // What each transcript row needs to know about the rest of the transcript, as plain values. Rows
 // are memoized on these, so a streamed delta re-renders only the rows whose facts changed. Pure.
 import { failedNoticeKey } from "@/store/retries";
+import { resumableNoticeKey } from "@/store/interruptions";
 import { isActive, type AgentState, type TranscriptItem } from "@/store/agents";
 import { subagentRuns } from "@/features/agents/steps";
 import { finalAnswers } from "./final-answer";
@@ -14,6 +15,7 @@ export interface TranscriptFacts {
   pendingPermissionId: string | null;
   pendingQuestionId: string | null;
   failedNoticeKey: string | null;
+  resumableNoticeKey: string | null;
   /** Turns that ended in a checkpoint, which a fork can start from. */
   checkpointTurns: ReadonlySet<number>;
   /** Each turn's answering prose, by item key, with the message it answers. */
@@ -39,6 +41,8 @@ export interface ItemFacts {
   retryAt: number | undefined;
   /** The notice a failed turn ended with, where Retry goes. */
   canRetry: boolean;
+  /** The notice a turn cut off by Muon closing ended with, where Resume goes. */
+  canResume: boolean;
 }
 
 const NO_FACTS: ItemFacts = {
@@ -50,6 +54,7 @@ const NO_FACTS: ItemFacts = {
   pending: false,
   retryAt: undefined,
   canRetry: false,
+  canResume: false,
 };
 
 export function transcriptFacts(agent: AgentState): TranscriptFacts {
@@ -59,6 +64,7 @@ export function transcriptFacts(agent: AgentState): TranscriptFacts {
     pendingPermissionId: agent.pendingPermission?.id ?? null,
     pendingQuestionId: agent.pendingQuestion?.id ?? null,
     failedNoticeKey: failedNoticeKey(agent),
+    resumableNoticeKey: resumableNoticeKey(agent),
     checkpointTurns: new Set(agent.transcript.flatMap((i) => (i.kind === "checkpoint" ? [i.turn] : []))),
     answers: finalAnswers(agent.transcript),
     subagentRuns: subagentRuns(agent),
@@ -83,7 +89,12 @@ export function itemFacts(item: TranscriptItem, facts: TranscriptFacts): ItemFac
     case "notice": {
       // Counts down only while the step is still waiting on it.
       const counting = item.retryAt !== undefined && isActive(facts.status) && item.key === facts.lastKey;
-      return { ...NO_FACTS, retryAt: counting ? item.retryAt : undefined, canRetry: item.key === facts.failedNoticeKey };
+      return {
+        ...NO_FACTS,
+        retryAt: counting ? item.retryAt : undefined,
+        canRetry: item.key === facts.failedNoticeKey,
+        canResume: item.key === facts.resumableNoticeKey,
+      };
     }
     default:
       return NO_FACTS;

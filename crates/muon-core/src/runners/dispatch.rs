@@ -73,6 +73,7 @@ async fn run(engine: &Engine, command: Command) -> Result<Value> {
             message_id,
         } => json(engine.cancel_queued_message(&agent_id, &message_id)?),
         RetryTurn { agent_id } => json(engine.retry_turn(&agent_id).await?),
+        ResumeTurn { agent_id } => json(engine.resume_turn(&agent_id).await?),
         Configure { agent_id, options } => json(engine.configure(&agent_id, options).await?),
         Cancel { agent_id } => json(engine.cancel(&agent_id)?),
         Archive { agent_id, archived } => json(engine.archive_thread(&agent_id, archived).await?),

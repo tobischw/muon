@@ -29,6 +29,7 @@ mod extensions;
 mod external;
 mod file_focus;
 mod hooks;
+mod interruptions;
 mod mcp;
 mod mcp_add;
 mod network_retries;
