@@ -75,6 +75,26 @@ impl Engine {
         self.inner.emitter.info_of(agent_id).map(|i| i.project_id)
     }
 
+    /// The project of whatever introduced `id`: a permission request,
+    /// question, schedule or MCP server proposal, or a process. Role checks
+    /// judge answering one by the project it's about.
+    pub fn project_of_pending(&self, id: &str) -> Option<ProjectId> {
+        let agent = self.inner.emitter.read(|events| {
+            events.iter().rev().find_map(|e| {
+                let introduced = match &e.event {
+                    AgentEvent::PermissionRequested { request } => &request.id,
+                    AgentEvent::QuestionAsked { request } => &request.id,
+                    AgentEvent::ScheduleProposed { proposal } => &proposal.id,
+                    AgentEvent::McpServerProposed { proposal } => &proposal.id,
+                    AgentEvent::ProcessUpdated { process } => &process.id,
+                    _ => return None,
+                };
+                (introduced == id).then(|| e.agent_id.clone())
+            })
+        })?;
+        self.project_of(&agent)
+    }
+
     /// A thread's repository (the project's) and its branch, for git sync.
     pub fn thread_repo(&self, thread_id: &str) -> Result<(PathBuf, Option<String>)> {
         let info = self
