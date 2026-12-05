@@ -23,7 +23,7 @@ export function ExtensionComposerActions() {
         <ActionButton key={command.id} command={command} icon={icon} />
       ))}
       {overflow.length > 0 && (
-        <DropdownMenu>
+        <DropdownMenu modal={false}>
           <DropdownMenuTrigger aria-label="More actions" className={BUTTON_CLASS}>
             <Ellipsis className="size-4" />
           </DropdownMenuTrigger>

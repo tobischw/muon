@@ -46,7 +46,9 @@ interface PickerProps {
 export function Picker({ label, heading, icon: Icon, compactBelow = "lg", keepIcon = false, align = "start", children }: PickerProps) {
   const compact = COMPACT[compactBelow];
   return (
-    <DropdownMenu>
+    // Not modal: a modal menu locks the whole page (pointer events, scrolling, aria-hidden on
+    // everything else) as it opens, and restyling a page holding long transcripts lags.
+    <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
         <PickerTrigger title={`${heading}: ${label}`}>
           {Icon && <Icon className={cn("size-4", !keepIcon && compact.icon)} />}
