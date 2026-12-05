@@ -23,6 +23,19 @@ fn ui_error(error: anyhow::Error) -> String {
     format!("{error:#}")
 }
 
+/// Runs engine work that reads or writes files on a blocking thread. A plain (sync) command runs
+/// on the main thread, so the window would stop responding until the work is done.
+async fn off_main<T: Send + 'static>(
+    engine: &Engine,
+    work: impl FnOnce(&Engine) -> anyhow::Result<T> + Send + 'static,
+) -> Result<T> {
+    let engine = engine.clone();
+    tauri::async_runtime::spawn_blocking(move || work(&engine))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(ui_error)
+}
+
 pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         crate::handshake::engine_info,
@@ -769,25 +782,30 @@ fn provider_limits(engine: State<Engine>) -> Vec<ProviderLimits> {
 
 /// An empty key removes the saved one.
 #[tauri::command]
-fn set_provider_key(engine: State<Engine>, provider_id: String, key: String) -> Result<()> {
-    engine
-        .set_provider_key(&provider_id, &key)
-        .map_err(ui_error)
+async fn set_provider_key(
+    engine: State<'_, Engine>,
+    provider_id: String,
+    key: String,
+) -> Result<()> {
+    off_main(&engine, move |engine| {
+        engine.set_provider_key(&provider_id, &key)
+    })
+    .await
 }
 
 #[tauri::command]
-fn install_provider(engine: State<Engine>, json: String) -> Result<ProviderSummary> {
-    engine.install_provider(&json).map_err(ui_error)
+async fn install_provider(engine: State<'_, Engine>, json: String) -> Result<ProviderSummary> {
+    off_main(&engine, move |engine| engine.install_provider(&json)).await
 }
 
 #[tauri::command]
-fn remove_provider(engine: State<Engine>, id: String) -> Result<()> {
-    engine.remove_provider(&id).map_err(ui_error)
+async fn remove_provider(engine: State<'_, Engine>, id: String) -> Result<()> {
+    off_main(&engine, move |engine| engine.remove_provider(&id)).await
 }
 
 #[tauri::command]
-fn reload_providers(engine: State<Engine>) -> Vec<ProviderSummary> {
-    engine.reload_providers()
+async fn reload_providers(engine: State<'_, Engine>) -> Result<Vec<ProviderSummary>> {
+    off_main(&engine, |engine| Ok(engine.reload_providers())).await
 }
 
 #[tauri::command]
