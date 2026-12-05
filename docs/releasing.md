@@ -36,6 +36,12 @@ The build writes these files to `target/aarch64-apple-darwin/release/bundle/`:
 - `macos/Muon.app.tar.gz`: the updater bundle.
 - `macos/Muon.app.tar.gz.sig`: its signature.
 
+The `.dmg` window shows `src-tauri/dmg/background.tiff`, with the app and Applications icons at the
+positions in `bundle.macOS.dmg` (`tauri.conf.json`). `pnpm brand:dmg` regenerates the background from
+`tools/brand/dmg.ts`; if you move the icons, change both files. Tauri applies this layout through
+Finder, and skips it when `CI` is set unless `TAURI_BUNDLER_DMG_IGNORE_CI=true`. The release workflow
+sets it.
+
 Bump `version` in `package.json` before building; `tauri.conf.json` reads it from there. The updater
 compares that version, as semver, with the one in `latest.json`.
 

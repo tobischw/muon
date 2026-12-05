@@ -71,6 +71,8 @@ jobs:
           # The updater key from `pnpm tauri signer generate`; the bundle's .sig comes from it.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # With CI set, Tauri skips the Finder step that applies the DMG's background and icon layout.
+          TAURI_BUNDLER_DMG_IGNORE_CI: "true"
         with:
           tagName: v__VERSION__
           releaseName: Muon __VERSION__
