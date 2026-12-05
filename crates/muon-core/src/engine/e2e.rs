@@ -29,6 +29,7 @@ mod extensions;
 mod external;
 mod file_focus;
 mod hooks;
+mod interrupt_now;
 mod interruptions;
 mod mcp;
 mod mcp_add;

@@ -58,6 +58,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         create_thread,
         send_message,
         cancel_queued_message,
+        interrupt_with_message,
         retry_turn,
         resume_turn,
         configure_agent,
@@ -357,6 +358,23 @@ async fn cancel_queued_message(
     on_runner(
         &hub,
         Command::CancelQueuedMessage {
+            agent_id,
+            message_id,
+        },
+    )
+    .await
+}
+
+/// "Interrupt now" on a waiting message: stop the current turn and run it next.
+#[tauri::command]
+async fn interrupt_with_message(
+    hub: State<'_, Hub>,
+    agent_id: String,
+    message_id: String,
+) -> Result<Value> {
+    on_runner(
+        &hub,
+        Command::InterruptWith {
             agent_id,
             message_id,
         },

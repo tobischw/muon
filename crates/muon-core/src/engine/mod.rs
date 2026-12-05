@@ -60,7 +60,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use self::agent::{Agent, Conversation, Inbound, UserMessage};
+use self::agent::{Agent, Conversation, Inbound, NextTurn, UserMessage};
 pub(crate) use self::emitter::Emitter;
 use crate::history::EventHistory;
 use crate::mcp::McpManager;
@@ -366,26 +366,19 @@ impl Inner {
         let (inner, worker) = (Arc::clone(self), Arc::clone(&agent));
         let task = tokio::spawn(async move {
             // Ends when the thread is deleted, letting go of it and its conversation.
-            loop {
-                let next = tokio::select! {
-                    biased;
-                    () = worker.until_retired() => None,
-                    inbound = messages.recv() => inbound,
-                };
-                let Some(inbound) = next else { break };
-                if let Some(id) = inbound.message_id {
-                    if !worker.deliver_queued(&id) {
-                        continue; // Withdrawn by the user.
+            while let Some(next) = worker.next_turn(&mut messages).await {
+                match next {
+                    NextTurn::Message {
+                        message,
+                        message_id,
+                    } => {
+                        if let Some(message_id) = message_id {
+                            let delivered = AgentEvent::MessageDelivered { message_id };
+                            worker.emit(&inner.emitter, delivered);
+                        }
+                        runner::run_thread_turn(&inner, &worker, message).await;
                     }
-                    worker.emit(
-                        &inner.emitter,
-                        AgentEvent::MessageDelivered { message_id: id },
-                    );
-                }
-                if inbound.retry {
-                    runner::retry_thread_turn(&inner, &worker).await;
-                } else {
-                    runner::run_thread_turn(&inner, &worker, inbound.message).await;
+                    NextTurn::Retry => runner::retry_thread_turn(&inner, &worker).await,
                 }
             }
         });
@@ -1099,6 +1092,16 @@ impl Engine {
             &self.inner.emitter,
             AgentEvent::MessageCancelled { message_id },
         );
+        Ok(())
+    }
+
+    /// "Interrupt now" on a message sent while the agent worked: stop the
+    /// current turn, as `cancel` does, and run that message next with its
+    /// attachments. The other waiting messages stay queued, in order, after it.
+    pub fn interrupt_with(&self, agent_id: &str, message_id: &str) -> Result<()> {
+        let agent = self.inner.agent(agent_id)?;
+        agent.interrupt_with(message_id)?;
+        self.inner.external.cancel(agent_id);
         Ok(())
     }
 

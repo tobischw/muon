@@ -153,6 +153,9 @@ export const api = {
   /** Withdraws a queued message that hasn't been delivered yet. */
   cancelQueuedMessage: (agentId: AgentId, messageId: string) =>
     invoke<void>("cancel_queued_message", { agentId, messageId }),
+  /** Stops the current turn and runs this waiting message next; the rest stay queued. */
+  interruptWithMessage: (agentId: AgentId, messageId: string) =>
+    invoke<void>("interrupt_with_message", { agentId, messageId }),
   /** Runs a thread's failed last step again, without a new message. */
   retryTurn: (agentId: AgentId) => invoke<void>("retry_turn", { agentId }),
   /** Continues a thread whose turn was cut off when Muon closed, without a new message. */
