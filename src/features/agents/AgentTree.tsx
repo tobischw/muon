@@ -32,7 +32,7 @@ export function AgentTree() {
   const projectId = useActiveProject();
   const agents = useAgents((s) => s.agents);
   // Scheduled threads that haven't started show in their own group above (`ScheduledThreads`).
-  // The project context has its own pinned row (`PinnedContextRow`).
+  // The project context agent lives in the Project panel, not in this tree.
   const threads = useAgents(
     useShallow((s) => selectActiveThreads(s, projectId).filter((t) => !isPendingSchedule(t) && t.info.kind !== "context")),
   );

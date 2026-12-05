@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Archive, ArchiveRestore, BookOpen, FileSearch, FolderOpen, FolderPlus, FolderSync, LayoutPanelLeft, MessageSquarePlus, MessagesSquare, Palette, Pin, PinOff, Plus, Search, Settings } from "lucide-react";
+import { Archive, ArchiveRestore, FileSearch, FolderOpen, FolderPlus, FolderSync, LayoutPanelLeft, MessageSquarePlus, MessagesSquare, Palette, Pin, PinOff, Plus, Search, Settings } from "lucide-react";
 import {
   CommandDialog,
   CommandEmpty,
@@ -23,7 +23,6 @@ import { useUi, type PalettePage } from "@/store/ui";
 import { findFile, openNewProject, openNewThread, openPanel, resetLayout, searchCode } from "@/features/workspace/open";
 import { usePanelEntries } from "@/features/workspace/panel-entries";
 import { PanelEntryIcon } from "@/features/workspace/PanelEntryIcon";
-import { useContextRow } from "@/features/agents/context-row-store";
 import { useActiveProject, useTabs } from "@/features/workspace/tabs-store";
 import { useActiveThreadId } from "@/features/workspace/use-active-thread";
 import { useWorkspace } from "@/store/workspace";
@@ -102,7 +101,6 @@ function ThreadSearch({ close }: { close: () => void }) {
 
 function Commands({ close, openPage }: { close: () => void; openPage: (page: PalettePage) => void }) {
   const projectId = useActiveProject();
-  const contextHidden = useContextRow((s) => (projectId ? s.hidden[projectId] === true : false));
   const panels = usePanelEntries();
   const projects = useWorkspace((s) => s.projects);
   const threadId = useActiveThreadId();
@@ -129,12 +127,6 @@ function Commands({ close, openPage }: { close: () => void; openPage: (page: Pal
             New thread
             <CommandShortcut>⌘N</CommandShortcut>
           </CommandItem>
-          {projectId && contextHidden && (
-            <CommandItem onSelect={run(() => useContextRow.getState().setHidden(projectId, false))}>
-              <BookOpen />
-              Show project context in sidebar
-            </CommandItem>
-          )}
           <CommandItem onSelect={run(openNewProject)}>
             <FolderPlus />
             New project from prompt…

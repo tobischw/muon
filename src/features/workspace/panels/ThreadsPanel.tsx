@@ -5,7 +5,6 @@ import { CleanupBanner } from "@/features/agents/CleanupBanner";
 import { DeleteThreadDialog } from "@/features/agents/DeleteThreadDialog";
 import { NeedsYou } from "@/features/agents/NeedsYou";
 import { ScheduledThreads } from "@/features/schedule/ScheduledThreads";
-import { PinnedContextRow } from "@/features/agents/PinnedContextRow";
 import { FoldersMenu, ThreadSearchSortBar, ThreadSearchToggle } from "@/features/agents/ThreadControls";
 import { FOLDER_NAME, ROW_FOCUS, rowSurface } from "@/features/agents/tree";
 import { openNewThread } from "../open";
@@ -31,7 +30,6 @@ export function ThreadsPanel() {
         {projectId && <FoldersMenu projectId={projectId} />}
       </div>
       <ThreadSearchSortBar />
-      <PinnedContextRow />
       <NeedsYou />
       <ScheduledThreads />
       <CleanupBanner />
