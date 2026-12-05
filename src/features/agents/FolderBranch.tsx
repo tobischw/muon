@@ -11,8 +11,8 @@ import { beginFolderDrag, endFolderDrag } from "./folder-drag";
 import { folderMenu } from "./folder-menu";
 import { dropZone, folderActivity, type FolderNode } from "./folders";
 import { renameFolder, startRenaming, useCollapsedFolders, useFolders } from "./folders-store";
-import { FOLDER_NAME, ROW_FOCUS, rowSurface, TOP_GLYPH_Y, TREE_INDENT } from "./tree";
-import { TreeChild } from "./TreeGuide";
+import { FOLDER_ICON_Y, FOLDER_NAME, ROW_FOCUS, rowSurface, TOP_GLYPH_Y, TREE_INDENT } from "./tree";
+import { ParentStem, TreeChild } from "./TreeGuide";
 import { useFolderDrop } from "./use-folder-drop";
 
 interface FolderBranchProps {
@@ -53,6 +53,9 @@ export function FolderBranch({ node, projectId, folders, forceExpanded = false, 
           className={cn("group relative flex items-center", rowSurface(false))}
           style={{ paddingLeft: depth * TREE_INDENT }}
         >
+          {!collapsed && (node.folders.length > 0 || node.threads.length > 0) && (
+            <ParentStem level={depth} glyphY={FOLDER_ICON_Y} gap={1} />
+          )}
           {beside && (
             <span
               aria-hidden
