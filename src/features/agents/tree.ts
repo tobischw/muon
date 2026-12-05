@@ -11,6 +11,12 @@ export function guideLeft(level: number): number {
   return level * TREE_INDENT + 15;
 }
 
+/** A top-level thread or folder row's glyph center, from the row's top (its 8px padding plus half a line). */
+export const TOP_GLYPH_Y = 19;
+
+/** A folder's name, Done's too: a quiet header, a step below thread titles. */
+export const FOLDER_NAME = "text-sm font-medium leading-5 text-foreground/75";
+
 /** A row's soft, rounded surface: a faint shade on hover or with its menu open, a little more when selected. */
 export function rowSurface(selected: boolean): string {
   return selected

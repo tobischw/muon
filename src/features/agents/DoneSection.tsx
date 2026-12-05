@@ -1,19 +1,21 @@
 import { useMemo } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, FolderCheck } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
-import { Collapse } from "@/components/Collapse";
-import type { AgentId, ProjectId } from "@/lib/protocol";
+import type { AgentId, ProjectId, ThreadFolder } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
 import { selectDoneThreads, type AgentState } from "@/store/agents";
 import { useAgents } from "@/store/agents-store";
 import { AgentBranch } from "./AgentBranch";
 import { useDone } from "./done-store";
-import { SECTION_HEADER } from "./section";
-import { ROW_FOCUS } from "./tree";
+import { FOLDER_NAME, ROW_FOCUS, rowSurface, TOP_GLYPH_Y } from "./tree";
+import { TreeChild } from "./TreeGuide";
 import { sortThreads, type ThreadSort } from "./thread-sort";
+import { useFolderDrop } from "./use-folder-drop";
 
 interface DoneSectionProps {
   projectId: ProjectId | null;
+  /** The project's folders, for the drop rules. */
+  folders: readonly ThreadFolder[];
   sort: ThreadSort;
   /** Filtered Done threads when searching; overrides the project's full Done list. */
   threadsOverride?: readonly AgentState[];
@@ -22,43 +24,54 @@ interface DoneSectionProps {
   matchHints?: ReadonlyMap<AgentId, string | null>;
 }
 
-/** Threads moved to Done, collapsed below the active ones; sorted by the active sort mode. */
-export function DoneSection({ projectId, sort, threadsOverride, forceOpen = false, matchHints }: DoneSectionProps) {
-  const allDone = useAgents(useShallow((s) => selectDoneThreads(s, projectId)));
+/**
+ * Done, as a folder at the end of the tree: threads dropped on it move to Done, and threads
+ * dragged out of it reopen where they land. Unlike other folders it can't be renamed, moved or
+ * deleted, and it's there even when empty, so there's always somewhere to drop a finished thread.
+ */
+export function DoneSection({ projectId, folders, sort, threadsOverride, forceOpen = false, matchHints }: DoneSectionProps) {
+  const allDone = useAgents(useShallow((s) => selectDoneThreads(s, projectId).filter((t) => t.info.kind !== "context")));
   const agents = useAgents((s) => s.agents);
   const storedOpen = useDone((s) => s.sectionOpen);
   const setOpen = useDone((s) => s.setSectionOpen);
+  const drop = useFolderDrop(projectId, folders, () => ({ kind: "done" }));
   const threads = useMemo(
     () => sortThreads(threadsOverride ?? allDone, sort, agents, { done: true }),
     [threadsOverride, allDone, sort, agents],
   );
   const open = forceOpen || storedOpen;
-  if (threads.length === 0) return null;
+  // While searching, Done shows only when it holds matches.
+  if (threadsOverride && threads.length === 0) return null;
 
   return (
-    <section className="mt-4 flex flex-col">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => !forceOpen && setOpen(!storedOpen)}
-        className={cn("group rounded-lg hover:text-foreground", SECTION_HEADER, ROW_FOCUS)}
-      >
-        Done
-        <span className="tabular-nums">{threads.length}</span>
-        <ChevronRight className={cn("size-3.5 opacity-70 transition-transform", open && "rotate-90")} />
-      </button>
-      <Collapse open={open}>
-        <div className="mt-1 flex flex-col gap-1 opacity-70">
-          {threads.map((thread) => (
-            <AgentBranch
-              key={thread.info.id}
-              agent={thread}
-              depth={0}
-              matchHint={matchHints?.get(thread.info.id)}
-            />
+    <div {...drop.handlers} className={cn("flex flex-col gap-px rounded-lg", drop.over && "bg-foreground/[0.06]")}>
+      <div className={cn("group relative flex items-center", rowSurface(false))}>
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => !forceOpen && setOpen(!storedOpen)}
+          className={cn("flex min-w-0 flex-1 items-center gap-2.5 py-1.5 pr-2 pl-2 text-left", ROW_FOCUS)}
+        >
+          <FolderCheck className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className={cn("min-w-0 flex-1 truncate", FOLDER_NAME)}>Done</span>
+          {threads.length > 0 && <span className="text-xs text-muted-foreground tabular-nums">{threads.length}</span>}
+          <ChevronRight
+            className={cn(
+              "size-3.5 shrink-0 text-muted-foreground/70 opacity-0 transition group-hover:opacity-100",
+              open && "rotate-90",
+            )}
+          />
+        </button>
+      </div>
+      {open && threads.length > 0 && (
+        <div className="relative flex flex-col gap-1">
+          {threads.map((thread, i) => (
+            <TreeChild key={thread.info.id} level={0} last={i === threads.length - 1} glyphY={TOP_GLYPH_Y}>
+              <AgentBranch agent={thread} depth={0} indent={1} matchHint={matchHints?.get(thread.info.id)} />
+            </TreeChild>
           ))}
         </div>
-      </Collapse>
-    </section>
+      )}
+    </div>
   );
 }

@@ -81,10 +81,16 @@ export function folderPaths(folders: readonly ThreadFolder[]): { folder: ThreadF
 // ---- Dragging ---------------------------------------------------------------
 
 /** What is being dragged in the threads tree. */
-export type FolderDrag = { kind: "thread"; agentId: AgentId; folderId: string | null } | { kind: "folder"; folderId: string };
+/** A dragged thread remembers its folder, and whether it's in Done. */
+export type FolderDrag =
+  | { kind: "thread"; agentId: AgentId; folderId: string | null; done: boolean }
+  | { kind: "folder"; folderId: string };
 
 /** Where it would land: in a folder (`null`: the top level), or beside a folder among its siblings. */
 export type FolderDrop = { kind: "into"; folderId: string | null } | { kind: "before" | "after"; folderId: string };
+
+/** Any drop in the tree: a folder placement, or into Done, which takes threads only. */
+export type TreeDrop = FolderDrop | { kind: "done" };
 
 /** The part of a folder row the pointer is over: its top and bottom quarters place a dragged folder beside it. */
 export function dropZone(drag: FolderDrag, folderId: string, offsetY: number, height: number): FolderDrop {
@@ -95,9 +101,16 @@ export function dropZone(drag: FolderDrag, folderId: string, offsetY: number, he
   return { kind: "into", folderId };
 }
 
-/** Threads go into folders; folders go into or beside folders, never into themselves or their own subfolders. */
-export function canDrop(folders: readonly ThreadFolder[], drag: FolderDrag, drop: FolderDrop): boolean {
-  if (drag.kind === "thread") return drop.kind === "into" && drop.folderId !== drag.folderId;
+/**
+ * Threads go into folders or Done, and a thread taken out of Done may land in its own folder (it
+ * reopens there); folders go into or beside folders, never into themselves or their own subfolders.
+ */
+export function canDrop(folders: readonly ThreadFolder[], drag: FolderDrag, drop: TreeDrop): boolean {
+  if (drag.kind === "thread") {
+    if (drop.kind === "done") return !drag.done;
+    return drop.kind === "into" && (drag.done || drop.folderId !== drag.folderId);
+  }
+  if (drop.kind === "done") return false;
   const dragged = folders.find((f) => f.id === drag.folderId);
   if (!dragged) return false;
   if (drop.kind === "into") {

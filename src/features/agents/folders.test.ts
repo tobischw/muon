@@ -82,17 +82,28 @@ describe("drop rules", () => {
     expect(canDrop(folders, dragFolder("api"), { kind: "into", folderId: "docs" })).toBe(false);
     expect(canDrop(folders, dragFolder("docs"), { kind: "into", folderId: null })).toBe(false);
     expect(canDrop(folders, dragFolder("api"), { kind: "into", folderId: null })).toBe(true);
-    const thread = { kind: "thread" as const, agentId: "t1", folderId: "api" };
+    const thread = { kind: "thread" as const, agentId: "t1", folderId: "api", done: false };
     expect(canDrop(folders, thread, { kind: "into", folderId: "api" })).toBe(false);
     expect(canDrop(folders, thread, { kind: "into", folderId: null })).toBe(true);
     expect(canDrop(folders, thread, { kind: "before", folderId: "docs" })).toBe(false);
+  });
+
+  it("takes threads into Done and back out, but never folders", () => {
+    const open = { kind: "thread" as const, agentId: "t1", folderId: "api", done: false };
+    const done = { ...open, done: true };
+    expect(canDrop(folders, open, { kind: "done" })).toBe(true);
+    expect(canDrop(folders, done, { kind: "done" })).toBe(false);
+    // Out of Done, even into the folder it was in: it reopens there.
+    expect(canDrop(folders, done, { kind: "into", folderId: "api" })).toBe(true);
+    expect(canDrop(folders, done, { kind: "into", folderId: null })).toBe(true);
+    expect(canDrop(folders, dragFolder("api"), { kind: "done" })).toBe(false);
   });
 
   it("places folders beside a row near its edges, threads always into it", () => {
     expect(dropZone(dragFolder("a"), "f", 2, 32)).toEqual({ kind: "before", folderId: "f" });
     expect(dropZone(dragFolder("a"), "f", 16, 32)).toEqual({ kind: "into", folderId: "f" });
     expect(dropZone(dragFolder("a"), "f", 30, 32)).toEqual({ kind: "after", folderId: "f" });
-    expect(dropZone({ kind: "thread", agentId: "t", folderId: null }, "f", 2, 32)).toEqual({ kind: "into", folderId: "f" });
+    expect(dropZone({ kind: "thread", agentId: "t", folderId: null, done: false }, "f", 2, 32)).toEqual({ kind: "into", folderId: "f" });
   });
 
   it("turns a drop into a parent and an index among the new siblings", () => {

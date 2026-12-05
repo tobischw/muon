@@ -140,6 +140,7 @@ export function AgentTree() {
       ))}
       <DoneSection
         projectId={projectId}
+        folders={folders}
         sort={sort}
         threadsOverride={view.matchedDone}
         forceOpen={searching}

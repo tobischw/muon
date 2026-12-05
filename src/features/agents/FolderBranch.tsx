@@ -11,7 +11,7 @@ import { beginFolderDrag, endFolderDrag } from "./folder-drag";
 import { folderMenu } from "./folder-menu";
 import { dropZone, folderActivity, type FolderNode } from "./folders";
 import { renameFolder, startRenaming, useCollapsedFolders, useFolders } from "./folders-store";
-import { TREE_INDENT, ROW_FOCUS, rowSurface } from "./tree";
+import { FOLDER_NAME, ROW_FOCUS, rowSurface, TOP_GLYPH_Y, TREE_INDENT } from "./tree";
 import { TreeChild } from "./TreeGuide";
 import { useFolderDrop } from "./use-folder-drop";
 
@@ -26,11 +26,6 @@ interface FolderBranchProps {
   matchHints?: ReadonlyMap<AgentId, string | null>;
 }
 
-
-/** A thread or folder row's glyph center, from the row's top (its 8px padding plus half a line). */
-const TOP_GLYPH_Y = 19;
-/** A folder's name: a quiet header, a step below thread titles. */
-const FOLDER_NAME = "text-sm font-medium leading-5 text-foreground/75";
 
 /** A folder row with its subfolders and threads below, collapsible. Threads and folders drop onto it. */
 export function FolderBranch({ node, projectId, folders, forceExpanded = false, matchHints }: FolderBranchProps) {

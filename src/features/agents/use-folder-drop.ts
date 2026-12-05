@@ -1,8 +1,9 @@
 // Makes an element of the threads tree take dropped threads and folders.
 import { useRef, type DragEvent } from "react";
+import { archiveThread } from "@/features/chat/actions";
 import type { ProjectId, ThreadFolder } from "@/lib/protocol";
 import { endFolderDrag, folderDragOf, useDropIndicator } from "./folder-drag";
-import { canDrop, folderMove, type FolderDrag, type FolderDrop } from "./folders";
+import { canDrop, folderMove, type FolderDrag, type TreeDrop } from "./folders";
 import { moveFolder, moveThreadToFolder } from "./folders-store";
 
 /**
@@ -13,16 +14,16 @@ import { moveFolder, moveThreadToFolder } from "./folders-store";
 export function useFolderDrop(
   projectId: ProjectId | null,
   folders: readonly ThreadFolder[],
-  target: (e: DragEvent<HTMLElement>, drag: FolderDrag) => FolderDrop,
+  target: (e: DragEvent<HTMLElement>, drag: FolderDrag) => TreeDrop,
 ) {
   const owner = useRef({}).current;
   const over = useDropIndicator((s) => (s.owner === owner ? s.drop : null));
 
-  const show = (drop: FolderDrop | null) => {
+  const show = (drop: TreeDrop | null) => {
     const shown = useDropIndicator.getState();
     if (drop === null) {
       if (shown.owner === owner) useDropIndicator.setState({ owner: null, drop: null });
-    } else if (shown.owner !== owner || shown.drop?.kind !== drop.kind || shown.drop.folderId !== drop.folderId) {
+    } else if (shown.owner !== owner || dropKey(shown.drop) !== dropKey(drop)) {
       useDropIndicator.setState({ owner, drop });
     }
   };
@@ -56,11 +57,23 @@ export function useFolderDrop(
   return { over, handlers: { onDragOver, onDragLeave, onDrop } };
 }
 
-function applyDrop(projectId: ProjectId, folders: readonly ThreadFolder[], drag: FolderDrag, drop: FolderDrop): void {
+function dropKey(drop: TreeDrop | null): string {
+  return drop === null ? "" : drop.kind === "done" ? "done" : `${drop.kind}:${drop.folderId}`;
+}
+
+function applyDrop(projectId: ProjectId, folders: readonly ThreadFolder[], drag: FolderDrag, drop: TreeDrop): void {
   if (drag.kind === "thread") {
-    if (drop.kind === "into") void moveThreadToFolder(drag.agentId, drop.folderId);
+    if (drop.kind === "done") void archiveThread(drag.agentId, true);
+    if (drop.kind === "into") void reopenInto(drag, drop.folderId);
     return;
   }
+  if (drop.kind === "done") return;
   const { parentId, index } = folderMove(folders, drag.folderId, drop);
   void moveFolder(projectId, drag.folderId, parentId, index);
+}
+
+/** A thread dropped into a folder or the top level: out of Done first if it was there. */
+async function reopenInto(drag: Extract<FolderDrag, { kind: "thread" }>, folderId: string | null): Promise<void> {
+  if (drag.done) await archiveThread(drag.agentId, false);
+  if (folderId !== drag.folderId) await moveThreadToFolder(drag.agentId, folderId);
 }

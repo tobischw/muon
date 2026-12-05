@@ -4,7 +4,7 @@ import type { DragEvent } from "react";
 import { create } from "zustand";
 import type { AgentState } from "@/store/agents";
 import { startPanelDrag } from "@/features/workspace/drag";
-import type { FolderDrag, FolderDrop } from "./folders";
+import type { FolderDrag, TreeDrop } from "./folders";
 
 const FOLDER_DRAG = "application/x-muon-folder-item";
 
@@ -18,7 +18,7 @@ export const useFolderDragActive = create(() => ({ active: false }));
  * The one drop indicator showing, and which element of the tree shows it. Shared, so moving from
  * an outer drop area into an inner one hands the indicator over instead of showing both.
  */
-export const useDropIndicator = create<{ owner: object | null; drop: FolderDrop | null }>(() => ({ owner: null, drop: null }));
+export const useDropIndicator = create<{ owner: object | null; drop: TreeDrop | null }>(() => ({ owner: null, drop: null }));
 
 export function beginFolderDrag(e: DragEvent, drag: FolderDrag): void {
   current = drag;
@@ -47,11 +47,11 @@ export function startAgentDrag(e: DragEvent, agent: AgentState): void {
 }
 
 /**
- * The drag for a thread row, when it can go in a folder: a top-level thread outside Done that isn't
+ * The drag for a thread row, when it can go in a folder or Done: a top-level thread that isn't
  * pinned (pinned threads stay on top). Subagents and forks stay under their thread.
  */
 export function threadFolderDrag(agent: AgentState): FolderDrag | null {
   const { kind, parentId, id } = agent.info;
-  if (kind === "subagent" || parentId !== null || agent.pinned || agent.archived) return null;
-  return { kind: "thread", agentId: id, folderId: agent.folderId };
+  if (kind === "subagent" || parentId !== null || agent.pinned) return null;
+  return { kind: "thread", agentId: id, folderId: agent.folderId, done: agent.archived };
 }
