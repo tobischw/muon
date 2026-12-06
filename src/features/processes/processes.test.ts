@@ -9,6 +9,7 @@ import {
   selectProcessForCall,
   selectRunningProcessCount,
   shortCommand,
+  stillRunningText,
 } from "./processes";
 
 function thread(id: string, projectId = "p1"): AgentInfo {
@@ -126,5 +127,19 @@ describe("display helpers", () => {
     expect(shortCommand("cd /repo && npm run dev")).toBe("npm run dev");
     expect(shortCommand("echo a\necho b")).toBe("echo a …");
     expect(shortCommand("x".repeat(80), 10)).toBe(`${"x".repeat(9)}…`);
+  });
+});
+
+describe("stillRunningText", () => {
+  it("says nothing when nothing runs", () => {
+    expect(stillRunningText([])).toBeNull();
+  });
+
+  it("names the ports of what still runs", () => {
+    expect(stillRunningText([proc("a", { ports: [5173] })])).toBe("A process on :5173 is still running");
+    expect(stillRunningText([proc("a", { ports: [5173] }), proc("b", { ports: [3000, 5173] })])).toBe(
+      "2 processes on :3000, :5173 are still running",
+    );
+    expect(stillRunningText([proc("a", { ports: [] })])).toBe("A process is still running");
   });
 });

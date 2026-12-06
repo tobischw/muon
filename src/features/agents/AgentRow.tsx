@@ -16,6 +16,7 @@ import { TaskProgress } from "@/features/tasks/TaskProgress";
 import { Elapsed } from "./Elapsed";
 import { ContextDot } from "./ContextDot";
 import { StatusGlyph } from "./StatusGlyph";
+import { StillRunningMark } from "@/features/processes/StillRunningMark";
 import { ThreadHoverCard } from "./ThreadCard";
 import { isPendingSchedule } from "@/features/schedule/schedule";
 import { ScheduleGlyph } from "@/features/schedule/ScheduleGlyph";
@@ -98,6 +99,8 @@ export function AgentRow({ agent, depth, indent = 0, expanded, onToggle, matchHi
           {/* Who's looking at it now. */}
           {top && <ThreadRowPresence projectId={agent.info.projectId} threadId={agent.info.id} className="self-center" />}
           <span className="ml-auto flex shrink-0 items-baseline gap-2 pl-1 text-xs text-muted-foreground tabular-nums">
+            {/* Stopped, but something it started still runs: not quite done. */}
+            {top && !running && <StillRunningMark threadId={agent.info.id} className="self-center" />}
             {projectLabel ? (
               <span className="max-w-24 truncate">{projectLabel}</span>
             ) : (

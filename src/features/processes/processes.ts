@@ -77,6 +77,24 @@ export function selectRunningProcessCount(state: AgentsState, threadId: AgentId)
   return Object.values(state.processes).filter((p) => p.threadId === threadId && isRunning(p)).length;
 }
 
+/**
+ * What a thread row says about processes still running after its agent stopped: "Dev server on
+ * :5173 still running", "2 processes still running". Null when nothing runs. Pure.
+ */
+export function stillRunningText(running: readonly ProcessInfo[]): string | null {
+  if (running.length === 0) return null;
+  const ports = [...new Set(running.flatMap((p) => p.ports))].sort((a, b) => a - b);
+  const on = ports.length > 0 ? ` on ${ports.map((port) => `:${port}`).join(", ")}` : "";
+  return running.length === 1 ? `A process${on} is still running` : `${running.length} processes${on} are still running`;
+}
+
+/** The running processes started by `threadId`'s agents, oldest first (stable for selectors). */
+export function selectRunningProcesses(state: AgentsState, threadId: AgentId): ProcessInfo[] {
+  return Object.values(state.processes)
+    .filter((p) => p.threadId === threadId && isRunning(p))
+    .sort((a, b) => a.startedAt - b.startedAt);
+}
+
 // Tool rows look their process up on every store change; an index per `processes` object keeps that cheap.
 const byCall = new WeakMap<AgentsState["processes"], Map<string, ProcessInfo>>();
 
