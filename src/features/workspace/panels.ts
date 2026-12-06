@@ -91,11 +91,8 @@ export const PANEL_KINDS: readonly PanelKind[] = [
   "browser",
 ];
 
-/** Shown again like standalone kinds, but only while shared projects are on (`multiplayer.enabled`). */
-export const MULTIPLAYER_KINDS = ["people"] as const satisfies readonly PanelKind[];
-
 /** Kinds that need nothing to show: closed, they can be shown again from ⌘K, a group's + menu or the empty dock. */
-export const STANDALONE_KINDS = ["threads", "fileTree", "changes", "artifacts", "processes", "search", "project", "browser", "terminal"] as const satisfies readonly PanelKind[];
+export const STANDALONE_KINDS = ["threads", "fileTree", "changes", "artifacts", "processes", "search", "project", "people", "browser", "terminal"] as const satisfies readonly PanelKind[];
 export type StandaloneKind = (typeof STANDALONE_KINDS)[number];
 
 /** Kinds that open as a reusable preview until kept. */
@@ -142,7 +139,7 @@ const STATIC_TITLES: Partial<Record<PanelKind, string>> = {
   fileTree: "Files",
   newThread: "New thread",
   project: "Project",
-  people: "People",
+  people: "Multiplayer",
   changes: "Changes",
   search: "Search",
   artifacts: "Artifacts",

@@ -19,7 +19,7 @@ export function projectSharingItems(projectId: ProjectId): MenuGroup {
   const canShare = !computer || computer.mine || atLeast(role, "admin");
   return [
     canShare && { label: computer ? "Invite…" : "Share…", icon: Share2, onSelect: () => openMultiplayerDialog({ kind: "share", projectId }) },
-    computer && { label: "People", icon: Users, onSelect: () => openPanel({ kind: "people", projectId }) },
+    computer && { label: "Multiplayer", icon: Users, onSelect: () => openPanel({ kind: "people", projectId }) },
     computer && !computer.mine && { label: "Leave project…", destructive: true, onSelect: () => openMultiplayerDialog({ kind: "leave", projectId }) },
   ];
 }

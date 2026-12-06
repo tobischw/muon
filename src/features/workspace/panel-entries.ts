@@ -3,8 +3,7 @@
 import { useMemo } from "react";
 import { useExtensions } from "@/features/extensions/store";
 import type { ExtensionSummary, PanelContribution } from "@/lib/protocol";
-import { useMultiplayerEnabled } from "@/features/multiplayer/use-people";
-import { MULTIPLAYER_KINDS, panelTitle, STANDALONE_KINDS, type PanelSpec } from "./panels";
+import { panelTitle, STANDALONE_KINDS, type PanelSpec } from "./panels";
 
 export interface PanelEntry {
   key: string;
@@ -18,14 +17,13 @@ export interface PanelEntry {
   needsProject: boolean;
 }
 
-function builtIn(kind: (typeof STANDALONE_KINDS)[number] | (typeof MULTIPLAYER_KINDS)[number]): PanelEntry {
+function builtIn(kind: (typeof STANDALONE_KINDS)[number]): PanelEntry {
   return { key: kind, spec: { kind }, title: panelTitle({ kind }), detail: null, icon: null, needsProject: true };
 }
 
 const BUILT_IN: PanelEntry[] = STANDALONE_KINDS.map(builtIn);
-const MULTIPLAYER: PanelEntry[] = MULTIPLAYER_KINDS.map(builtIn);
 
-export function panelEntries(panels: readonly PanelContribution[], extensions: readonly ExtensionSummary[], multiplayer = false): PanelEntry[] {
+export function panelEntries(panels: readonly PanelContribution[], extensions: readonly ExtensionSummary[]): PanelEntry[] {
   const names = new Map(extensions.map((e) => [e.id, e.displayName]));
   const contributed = [...panels]
     .sort((a, b) => a.title.localeCompare(b.title))
@@ -37,7 +35,7 @@ export function panelEntries(panels: readonly PanelContribution[], extensions: r
       icon: panel.icon,
       needsProject: panel.scope !== "global",
     }));
-  const entries = [...BUILT_IN, ...(multiplayer ? MULTIPLAYER : []), ...contributed];
+  const entries = [...BUILT_IN, ...contributed];
   const shared = (title: string) => entries.filter((e) => e.title.toLowerCase() === title.toLowerCase()).length > 1;
   return entries.map((entry) => ({ ...entry, detail: entry.detail && shared(entry.title) ? entry.detail : null }));
 }
@@ -51,6 +49,5 @@ export function paletteLabel(entry: PanelEntry): string {
 export function usePanelEntries(): PanelEntry[] {
   const panels = useExtensions((s) => s.contributions?.panels);
   const extensions = useExtensions((s) => s.list?.extensions);
-  const multiplayer = useMultiplayerEnabled();
-  return useMemo(() => panelEntries(panels ?? [], extensions ?? [], multiplayer), [panels, extensions, multiplayer]);
+  return useMemo(() => panelEntries(panels ?? [], extensions ?? []), [panels, extensions]);
 }
