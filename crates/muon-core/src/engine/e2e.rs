@@ -37,6 +37,7 @@ mod mcp;
 mod mcp_add;
 mod memory;
 mod model_profiles;
+mod multiplayer;
 mod network_retries;
 mod notes;
 mod old_logs;
