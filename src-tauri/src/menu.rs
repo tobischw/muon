@@ -29,10 +29,6 @@ const DEVTOOLS: &str = "devtools";
 /// Forwards app commands chosen from the menu to the window, and opens the web inspector.
 pub fn on_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
     let id = event.id().as_ref();
-    #[cfg(target_os = "macos")]
-    if crate::dock::on_menu_event(app, id) {
-        return;
-    }
     #[cfg(debug_assertions)]
     if id == DEVTOOLS {
         if let Some(webview) = app.get_webview("main") {
