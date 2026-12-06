@@ -114,3 +114,16 @@ describe("addFormProblem", () => {
     expect(addFormProblem(" https://studio.tail.ts.net ", "abc")).toBeNull();
   });
 });
+
+describe("a shared host", () => {
+  const host: RunnerSummary = { id: "r_3", name: "Tobi's Mac", url: "wss://x", local: false, isDefault: false, state: "unreachable", kind: "shared" };
+  it("is offline rather than unreachable, and nothing is queued for it", () => {
+    expect(sendBlocked(host)).toBe("Tobi's Mac is offline.");
+    expect(connectionNotice(host)).toEqual({ text: "Tobi's Mac is offline.", repair: false });
+  });
+  it("says why it refused us, with no pairing to repair", () => {
+    const changed = { ...host, state: "authFailed" as const, error: "This isn't the computer you joined. Ask Tobi for a new invite." };
+    expect(connectionNotice(changed)?.text).toBe(changed.error);
+    expect(connectionNotice(changed)?.repair).toBe(false);
+  });
+});

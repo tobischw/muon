@@ -1,4 +1,5 @@
 import { Clock, GitBranch } from "lucide-react";
+import type { ReactNode } from "react";
 import { ContextMenuFor } from "@/components/ContextMenuFor";
 import type { AgentId, Attachment, Participant } from "@/lib/protocol";
 import { copyText } from "@/lib/os";
@@ -15,11 +16,13 @@ interface UserMessageProps {
   at?: number;
   /** External agents the message is sent to; their mentions are marked. */
   mentions?: readonly Pick<Participant, "id" | "name" | "color">[];
+  /** Who wrote it, above the bubble, in a thread more than one person writes in. */
+  author?: ReactNode;
   /** Starts a fork from just before this message; omitted when no checkpoint exists for that point. */
   onBranch?: () => void;
 }
 
-export function UserMessage({ agentId, text, attachments, label, at, mentions, onBranch }: UserMessageProps) {
+export function UserMessage({ agentId, text, attachments, label, at, mentions, author, onBranch }: UserMessageProps) {
   const menu = () => [
     [at !== undefined && { label: timeLabel("Sent", at), icon: Clock, disabled: true }],
     [
@@ -31,6 +34,7 @@ export function UserMessage({ agentId, text, attachments, label, at, mentions, o
   return (
     <ContextMenuFor items={menu}>
       <div className="group relative flex max-w-[85%] flex-col items-end gap-2 self-end">
+        {author}
         <MessageAttachments agentId={agentId} attachments={attachments} />
         {/* A message can be files alone. */}
         {(text || label) && (

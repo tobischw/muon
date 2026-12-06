@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Archive, ArchiveRestore, FileSearch, FolderOpen, FolderPlus, FolderSync, LayoutPanelLeft, MessageSquarePlus, MessagesSquare, Palette, Pin, PinOff, Plus, RotateCw, Search, Settings } from "lucide-react";
+import { Archive, ArchiveRestore, FileSearch, FolderOpen, FolderPlus, FolderSync, LayoutPanelLeft, MessageSquarePlus, MessagesSquare, Palette, Pin, PinOff, Plus, RotateCw, Search, Settings, UserPlus } from "lucide-react";
 import {
   CommandDialog,
   CommandEmpty,
@@ -15,6 +15,8 @@ import { autoGroupThreads } from "@/features/agents/folders-store";
 import { openBrowser } from "@/features/browser/open";
 import { ExtensionPaletteGroups } from "@/features/extensions/contributions/PaletteGroups";
 import { LayoutCommandItems, LayoutProfilesPage } from "@/features/layouts/LayoutPalette";
+import { openMultiplayerDialog } from "@/features/multiplayer/dialogs";
+import { useMultiplayerEnabled } from "@/features/multiplayer/use-people";
 import { browseContributions } from "@/features/extensions/view";
 import { openPreferences } from "@/features/preferences";
 import { openFolder } from "@/features/projects/open-folder";
@@ -107,6 +109,7 @@ function ThreadSearch({ close }: { close: () => void }) {
 }
 
 function Commands({ close, openPage }: { close: () => void; openPage: (page: PalettePage) => void }) {
+  const multiplayer = useMultiplayerEnabled();
   const projectId = useActiveProject();
   const panels = usePanelEntries();
   const projects = useWorkspace((s) => s.projects);
@@ -142,6 +145,12 @@ function Commands({ close, openPage }: { close: () => void; openPage: (page: Pal
             <FolderOpen />
             Open folder…
           </CommandItem>
+          {multiplayer && (
+            <CommandItem onSelect={run(() => openMultiplayerDialog({ kind: "join" }))}>
+              <UserPlus />
+              Join a project…
+            </CommandItem>
+          )}
           <CommandItem onSelect={run(openPreferences)}>
             <Settings />
             Settings

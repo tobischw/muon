@@ -2,6 +2,7 @@ import { getPanelData } from "dockview-react";
 import { Check, Pin, Plus, Puzzle, Settings, X } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { ContextMenuFor } from "@/components/ContextMenuFor";
+import { ComputerLabel } from "@/features/multiplayer/ComputerLabel";
 import { selectBuildingLabel } from "@/features/project/context-agents";
 import { selectNeedsYou, selectRunningCount } from "@/store/agents";
 import { useAgents } from "@/store/agents-store";
@@ -148,6 +149,7 @@ function TopTabItem({ tab, dropTarget, onDragOver, onDrop, onDragEnd }: TopTabIt
         {dropTarget && <span aria-hidden className="pointer-events-none absolute inset-y-1 -left-px w-0.5 rounded-full bg-foreground" />}
         <TabIcon tab={tab} />
         <span className="truncate font-medium">{title}</span>
+        {tab.kind === "project" && <ComputerLabel projectId={tab.projectId} glyph={false} showMine={false} className="text-xs" />}
         {tab.kind === "project" && <RunningCount projectId={tab.projectId} />}
         {tab.pinned ? (
           <TabButton label={`Unpin ${title}`} title="Unpin" onClick={() => setPinned(tab.id, false)} className={cn(BUTTON_HOVER, "opacity-60")}>

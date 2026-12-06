@@ -4,6 +4,7 @@ import type { MenuGroup } from "@/lib/menu";
 import { copyText, revealInFinder } from "@/lib/os";
 import { useWorkspace } from "@/store/workspace";
 import { openProjectOverview } from "@/features/project/actions";
+import { projectSharingItems } from "@/features/multiplayer/menu";
 import { resetLayout } from "./open";
 import { isPinnedTab, useTabs, type TopTab } from "./tabs-store";
 
@@ -41,7 +42,9 @@ export function topTabMenu(tab: TopTab): MenuGroup[] {
         },
       },
     ],
-    [project && { label: "Copy path", onSelect: () => copyText(project.path) }],
-    [project && { label: "Reveal in Finder", icon: FolderOpen, onSelect: () => revealInFinder(project.path) }],
+    project ? projectSharingItems(project.id) : [],
+    // A project shared with you has no folder on this Mac.
+    [!!project?.path && { label: "Copy path", onSelect: () => copyText(project.path) }],
+    [!!project?.path && { label: "Reveal in Finder", icon: FolderOpen, onSelect: () => revealInFinder(project.path) }],
   ];
 }

@@ -7,6 +7,7 @@ import { SchedulePlan } from "@/features/schedule/SchedulePlan";
 import { ProcessDock } from "@/features/processes/ProcessDock";
 import { PinnedDock } from "@/features/widgets/PinnedDock";
 import { RunnerNotice } from "@/features/runners/RunnerNotice";
+import { SharedTurnBar } from "@/features/multiplayer/SharedTurnBar";
 import { DoneBanner } from "./DoneBanner";
 import { FileDropZone } from "./attachments/FileDropZone";
 import { DonePrompt } from "./DonePrompt";
@@ -47,6 +48,7 @@ const AgentViewOf = memo(function AgentViewOf({ agent, onSent }: { agent: AgentS
         <ProcessDock threadId={agent.info.rootId} />
         <TaskDock agent={agent} />
         <RunnerNotice runnerId={agent.info.runner} />
+        <SharedTurnBar agent={agent} />
         {agent.info.kind === "subagent" ? (
           <SubagentComposer agent={agent} />
         ) : (

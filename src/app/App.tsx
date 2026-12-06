@@ -8,6 +8,7 @@ import { OnboardingGate } from "@/features/onboarding/OnboardingGate";
 import { followProcessOutput } from "@/features/processes/output-store";
 import { followExternalAgents } from "@/features/external/store";
 import { followModelChanges } from "@/features/providers";
+import { MultiplayerDialogs } from "@/features/multiplayer/MultiplayerDialogs";
 import { followMultiplayer } from "@/features/multiplayer/store";
 import { followRunners } from "@/features/runners/store";
 import { followUpdates } from "@/features/updates/store";
@@ -93,6 +94,7 @@ export function App() {
         <ExtensionHost />
         <DeleteArtifactDialog />
         <DiscardFileDialog />
+        <MultiplayerDialogs />
       </OnboardingGate>
       <Toaster position="bottom-right" />
     </TooltipProvider>

@@ -2,8 +2,9 @@ import { ShieldCheck, ShieldQuestion, ShieldX } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ExternalAskCard } from "@/features/external/ExternalAskCard";
+import { useApprovalControls } from "@/features/multiplayer/use-people";
 import { api } from "@/lib/api";
-import type { AgentId, AgentOptions, PermissionDecision, PermissionRequest } from "@/lib/protocol";
+import type { AgentId, AgentOptions, PermissionDecision, PermissionRequest, ProjectId } from "@/lib/protocol";
 
 const DECIDED: Record<PermissionDecision, string> = {
   allowOnce: "Allowed",
@@ -13,6 +14,8 @@ const DECIDED: Record<PermissionDecision, string> = {
 
 interface PermissionCardProps {
   agentId: AgentId;
+  /** In a shared project, only approvers answer. */
+  projectId: ProjectId;
   options: AgentOptions;
   request: PermissionRequest;
   decision: PermissionDecision | null;
@@ -20,7 +23,8 @@ interface PermissionCardProps {
   pending: boolean;
 }
 
-export function PermissionCard({ agentId, options, request, decision, pending }: PermissionCardProps) {
+export function PermissionCard({ agentId, projectId, options, request, decision, pending }: PermissionCardProps) {
+  const controls = useApprovalControls(projectId);
   // Asking an external agent is its own trust decision (docs/external-agents.md §9).
   if (request.externalAsk) {
     return <ExternalAskCard request={request} ask={request.externalAsk} decision={decision} pending={pending} />;
@@ -63,26 +67,30 @@ export function PermissionCard({ agentId, options, request, decision, pending }:
           )}
         </div>
       </div>
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" onClick={() => decide("allowOnce")}>
-          Allow once
-        </Button>
-        {request.suggestedRule && (
-          <Button size="sm" variant="outline" onClick={() => decide("allowAlways")}>
-            Always allow <code className="font-mono text-xs">{request.suggestedRule}</code>
+      {!controls.answer ? (
+        <p className="text-sm text-muted-foreground">Waiting for an approver.</p>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" onClick={() => decide("allowOnce")}>
+            Allow once
           </Button>
-        )}
-        <Button size="sm" variant="outline" onClick={() => void autoAllow()} title="Allow everything in this thread from now on">
-          Auto-allow
-        </Button>
-        <Button size="sm" variant="ghost" onClick={() => decide("deny")}>
-          Deny
-        </Button>
-      </div>
+          {request.suggestedRule && controls.always && (
+            <Button size="sm" variant="outline" onClick={() => decide("allowAlways")}>
+              Always allow <code className="font-mono text-xs">{request.suggestedRule}</code>
+            </Button>
+          )}
+          {controls.autoAllow && (
+            <Button size="sm" variant="outline" onClick={() => void autoAllow()} title="Allow everything in this thread from now on">
+              Auto-allow
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" onClick={() => decide("deny")}>
+            Deny
+          </Button>
+        </div>
+      )}
       {request.suggestedRule && request.ruleRunsProjectCode && (
-        <p className="text-xs text-muted-foreground">
-          This runs the project's own code, which the agent can edit.
-        </p>
+        <p className="text-xs text-muted-foreground">This runs the project's own code, which the agent can edit.</p>
       )}
     </div>
   );

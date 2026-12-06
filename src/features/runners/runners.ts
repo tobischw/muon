@@ -96,6 +96,8 @@ export function runnerTooltip(runner: RunnerSummary): string {
 export function sendBlocked(runner: RunnerSummary | undefined): string | null {
   if (!runner || runner.state === "connected") return null;
   const name = runnerName(runner);
+  // Nothing is queued for a shared host: a message sent hours later could act on a project that moved on.
+  if (runner.kind === "shared") return runner.state === "connecting" ? `Connecting to ${name}` : runner.state === "authFailed" ? (runner.error ?? `${name} refused this Mac`) : `${name} is offline.`;
   switch (runner.state) {
     case "connecting":
       return `Connecting to ${name}`;
@@ -116,6 +118,10 @@ export interface ConnectionNotice {
 export function connectionNotice(runner: RunnerSummary | undefined): ConnectionNotice | null {
   if (!runner) return null;
   const name = runnerName(runner);
+  if (runner.kind === "shared" && runner.state !== "connected") {
+    if (runner.state === "connecting") return { text: `Connecting to ${name}…`, repair: false };
+    return { text: runner.state === "authFailed" ? (runner.error ?? `${name} refused this Mac.`) : `${name} is offline.`, repair: false };
+  }
   switch (runner.state) {
     case "connected":
       return null;

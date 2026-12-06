@@ -63,6 +63,7 @@ import type {
   MemberEntry,
   MemberId,
   Role,
+  TurnMode,
   TurnOfferReason,
   ProviderLimits,
   ProviderSummary,
@@ -347,6 +348,10 @@ export const api = {
   /** Resolves once the host lets this device in; rejects with why not ("Tobi didn't let you in."). */
   awaitAdmission: (runnerId: RunnerId) => invoke<RunnerSummary>("await_admission", { runnerId }),
   leaveProject: (projectId: ProjectId) => invoke<void>("leave_project", { projectId }),
+  /** Shares one of this Mac's projects; this Mac starts listening if nothing was shared yet. */
+  shareProject: (projectId: ProjectId, turns: TurnMode) => invoke<void>("share_project", { projectId, turns }),
+  /** Where others reach this Mac while it shares (its Tailscale address first); empty while nothing is shared. */
+  sharingAddresses: () => invoke<string[]>("sharing_addresses"),
   /** `expiresIn` in milliseconds. */
   createInvite: (projectId: ProjectId, role: Role, label: string, expiresIn: number | null = null, uses: number | null = null) =>
     invoke<CreatedInvite>("create_invite", { projectId, role, label, expiresIn, uses }),

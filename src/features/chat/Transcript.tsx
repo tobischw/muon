@@ -20,6 +20,7 @@ import { participantOf } from "@/features/external/reply";
 import { useLiveReply } from "@/features/external/store";
 import { DiffOriginContext } from "@/features/diffs/origin";
 import { FocusRow } from "@/features/file-chat/FocusRow";
+import { MessageAuthor, SharedNotice, TurnLoopAvatar } from "@/features/multiplayer/TranscriptPeople";
 import { forkAt, resumeTurn, retryTurn, stopAgent } from "./actions";
 import { timeLabel } from "./sent-at";
 import { COLUMN, COLUMN_INSET } from "./column";
@@ -196,14 +197,18 @@ const Item = memo(function Item({ item, info, everJoined, isFirst, ...facts }: I
     case "user": {
       const canBranch = info.kind !== "subagent" && facts.canBranch;
       return (
-        <UserMessage
-          agentId={id}
-          at={item.at}
-          text={item.text}
-          attachments={item.attachments}
-          label={info.kind === "subagent" ? (isFirst ? "Task" : "Resumed") : undefined}
-          onBranch={canBranch ? () => void forkAt(id, item.turn - 1) : undefined}
-        />
+        <>
+          <UserMessage
+            agentId={id}
+            at={item.at}
+            text={item.text}
+            attachments={item.attachments}
+            label={info.kind === "subagent" ? (isFirst ? "Task" : "Resumed") : undefined}
+            author={<MessageAuthor projectId={info.projectId} agentId={id} by={item.by} />}
+            onBranch={canBranch ? () => void forkAt(id, item.turn - 1) : undefined}
+          />
+          <TurnLoopAvatar projectId={info.projectId} agentId={id} turn={item.turn} />
+        </>
       );
     }
     case "text":
@@ -240,6 +245,7 @@ const Item = memo(function Item({ item, info, everJoined, isFirst, ...facts }: I
       return (
         <PermissionCard
           agentId={id}
+          projectId={info.projectId}
           options={info.options}
           request={item.request}
           decision={item.decision}
@@ -315,6 +321,11 @@ const Item = memo(function Item({ item, info, everJoined, isFirst, ...facts }: I
         />
       );
     }
+    case "turnPaused":
+    case "turnTakenOver":
+    case "waitingForBudget":
+    case "scheduleRunMissed":
+      return <SharedNotice projectId={info.projectId} agentId={id} item={item} />;
     case "external":
       return (
         <ExternalMessageRow
