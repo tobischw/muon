@@ -15,6 +15,7 @@ import { rebuildContext, updateContext } from "./actions";
 import { ContextBuildCard } from "./build/ContextBuildCard";
 import { updateReason } from "./context-byline";
 import { DraftView } from "./build/DraftView";
+import { MemorySection } from "./MemorySection";
 import { ProjectHeader } from "./ProjectHeader";
 import { ProjectScreenshots } from "./ProjectScreenshots";
 import { ToolsAndHooks } from "./ToolsAndHooks";
@@ -23,7 +24,7 @@ import { useProjectContext } from "./use-project-context";
 
 const ContextEditor = lazy(() => import("./ContextEditor"));
 
-/** The project at a glance and the context document every agent starts with. */
+/** The project at a glance, what agents remember about it, and the context document every agent starts with. */
 export function ProjectOverview({ projectId }: { projectId: ProjectId }) {
   const project = useWorkspace((s) => s.projects.find((p) => p.id === projectId));
   const { load, save } = useProjectContext(projectId);
@@ -35,6 +36,7 @@ export function ProjectOverview({ projectId }: { projectId: ProjectId }) {
       <ProjectHeader project={project} />
       <ToolsAndHooks projectId={projectId} />
       <ProjectScreenshots projectId={projectId} />
+      <MemorySection projectId={projectId} />
       <Loaded load={load} failed="Couldn't read the project context.">
         {(context) =>
           editing ? (

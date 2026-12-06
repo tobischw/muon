@@ -29,6 +29,7 @@ import { CheckpointDivider } from "./items/CheckpointDivider";
 import { citedMarkdown } from "./items/citations";
 import { CompactedDivider } from "./items/CompactedDivider";
 import { HookRow } from "./items/HookRow";
+import { MemoryRow } from "./items/MemoryRow";
 import { Markdown } from "./items/Markdown";
 import { NoticeRow } from "./items/NoticeRow";
 import { OutcomeRow } from "./items/OutcomeRow";
@@ -297,6 +298,8 @@ const Item = memo(function Item({ item, info, everJoined, isFirst, ...facts }: I
       return <ScheduleFiredRow reason={item.reason} />;
     case "reminder":
       return <ReminderFiredRow message={item.message} />;
+    case "memory":
+      return <MemoryRow projectId={info.projectId} change={item} />;
     case "widget":
       return <WidgetView agentId={id} item={item} />;
     case "mention": {

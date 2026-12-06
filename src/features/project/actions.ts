@@ -3,11 +3,24 @@ import { findModel } from "@/features/providers/model";
 import { api } from "@/lib/api";
 import type { ProjectId } from "@/lib/protocol";
 import { useWorkspace } from "@/store/workspace";
+import type { MemoryOp } from "./memory";
 import { offersProjectModel, projectModel } from "./default-model";
 import { withDock } from "@/features/workspace/dock-registry";
 import { openAgent } from "@/features/workspace/open";
 import { placePanel } from "@/features/workspace/placement";
 import { useTabs } from "@/features/workspace/tabs-store";
+
+/** Changes the project's memory as the user asked; resolves false (after a toast) if that failed. */
+export async function changeMemory(projectId: ProjectId, op: MemoryOp): Promise<boolean> {
+  try {
+    if (op.op === "save") await api.saveMemory(projectId, op.scope, op.text, op.replaces);
+    else await api.removeMemory(projectId, op.scope, op.text);
+    return true;
+  } catch (err) {
+    toast.error("Couldn't change the project memory", { description: String(err) });
+    return false;
+  }
+}
 
 /** Starts a context agent that rebuilds the project's document, and follows it. */
 export async function rebuildContext(projectId: ProjectId): Promise<void> {
