@@ -71,8 +71,3 @@ function startOfDay(at: number): number {
   date.setHours(0, 0, 0, 0);
   return date.getTime();
 }
-
-/** Whether pasted text looks like an invite link, so the sheet can show its terms. */
-export function isInviteLink(text: string): boolean {
-  return text.trim().startsWith("muon://join#");
-}

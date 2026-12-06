@@ -10,6 +10,7 @@ import { useExtensions } from "@/features/extensions/store";
 import type { CreatedInvite, ProjectId, SharingPreset, TeamInfo } from "@/lib/protocol";
 import { useWorkspace } from "@/store/workspace";
 import { firstShareNote } from "./invites";
+import { ListedForTeam } from "./ListedForTeam";
 import { ReachableThroughRow, ReachCheck } from "./ReachLine";
 import { applyPreset, initialForm, orderPresets, type ShareForm, shareSettings, teamDefaults } from "./share-presets";
 import { AdjustFields, PresetList } from "./SharePresets";
@@ -114,6 +115,7 @@ export function ShareDialog({ projectId, onClose }: { projectId: ProjectId; onCl
             )}
             {showFields && <AdjustFields form={form} onChange={adjust} firstShare={!alreadyShared} />}
             {alreadyShared && <ReachableThroughRow addresses={addresses} onSetUpRelay={setUpRelay} />}
+            {alreadyShared && <ListedForTeam projectId={projectId} />}
           </div>
         )}
         {!alreadyShared && !invite && (

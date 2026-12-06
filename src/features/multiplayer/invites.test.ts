@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { InvitePreview } from "@/lib/protocol";
-import { firstShareNote, inviteProblemLine, invitedLine, isInviteLink, whenLabel, youCanLines } from "./invites";
+import { firstShareNote, inviteProblemLine, invitedLine, whenLabel, youCanLines } from "./invites";
 
 describe("join sheet lines", () => {
   const preview: InvitePreview = { byCode: false, inviter: "Tobi", role: "collaborator", hostName: "Tobi's Mac", projectName: "shop-app" };
@@ -22,11 +22,6 @@ describe("join sheet lines", () => {
   it("says plainly when an invite can't be used", () => {
     expect(inviteProblemLine("expired", "Tobi")).toBe("This invite has expired. Ask Tobi for a new one.");
     expect(inviteProblemLine("invalid", "Tobi")).toBe("This invite isn't valid.");
-  });
-
-  it("tells links from codes", () => {
-    expect(isInviteLink(" muon://join#c1.abc")).toBe(true);
-    expect(isInviteLink("7KQ4-XM2P-9DRT-Q3VB")).toBe(false);
   });
 });
 
