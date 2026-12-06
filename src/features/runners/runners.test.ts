@@ -2,14 +2,15 @@ import { describe, expect, it } from "vitest";
 import type { RunnerSummary } from "@/lib/protocol";
 import {
   addFormProblem,
+  computerLine,
   connectionNotice,
   defaultRunnerId,
   NO_RUNNERS,
   reduceRunners,
-  remoteRunners,
   runnerName,
   runnerTooltip,
   sendBlocked,
+  takesThisMacsProjects,
   type RunnersState,
 } from "./runners";
 
@@ -58,10 +59,6 @@ describe("reduceRunners", () => {
 });
 
 describe("runner helpers", () => {
-  it("lists remote runners only", () => {
-    expect(remoteRunners([local, studio, box]).map((r) => r.id)).toEqual(["r_1", "r_2"]);
-  });
-
   it("defaults to this Mac before anything loads", () => {
     expect(defaultRunnerId([])).toBe("local");
   });
@@ -125,5 +122,21 @@ describe("a shared host", () => {
     const changed = { ...host, state: "authFailed" as const, error: "This isn't the computer you joined. Ask Tobi for a new invite." };
     expect(connectionNotice(changed)?.text).toBe(changed.error);
     expect(connectionNotice(changed)?.repair).toBe(false);
+  });
+});
+
+describe("computers", () => {
+  const owned: RunnerSummary = { ...studio, id: "r_3", url: "ws://100.101.102.103:7390/chamber", profile: "CI box" };
+  const shared: RunnerSummary = { ...studio, id: "r_4", url: "wss://tobi.example.org/chamber", kind: "shared" };
+
+  it("lets only this Mac and token runners take this Mac's projects", () => {
+    expect([local, studio, owned, shared].map(takesThisMacsProjects)).toEqual([true, true, false, false]);
+  });
+
+  it("says whose each computer is, with its profile", () => {
+    expect(computerLine(local)).toBeNull();
+    expect(computerLine(studio)).toBe("Your runner, paired with a token");
+    expect(computerLine(owned)).toBe("Your runner · CI box");
+    expect(computerLine({ ...shared, profile: "Team server" })).toBe("Shared with you · Team server");
   });
 });

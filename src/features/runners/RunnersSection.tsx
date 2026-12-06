@@ -3,14 +3,14 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { usePreferences } from "@/features/preferences/store";
 import type { RunnerSummary } from "@/lib/protocol";
-import { AddRunner } from "./AddRunner";
+import { openAddRunner } from "./add-runner-store";
 import { RemoveRunnerDialog } from "./RemoveRunnerDialog";
 import { RunnerDot } from "./RunnerBadges";
-import { defaultRunnerId, RUNNER_STATE_LABEL, runnerName } from "./runners";
+import { computerLine, defaultRunnerId, RUNNER_STATE_LABEL, runnerName, takesThisMacsProjects } from "./runners";
 import { DEFAULT_RUNNER_KEY } from "./settings";
 import { loadRunners, setDefaultRunner, useRunners } from "./store";
 
-/** Settings → Runners: the machines threads can run on, which one new threads use, and pairing a new one. */
+/** Settings → Computers: this Mac, your runners and hosts shared with you, where new threads go, and adding one. */
 export function RunnersSection() {
   const runners = useRunners((s) => s.list);
   const [removing, setRemoving] = useState<RunnerSummary | null>(null);
@@ -22,13 +22,20 @@ export function RunnersSection() {
   return (
     <div className="flex flex-col gap-1 py-2 pl-5">
       <p className="pb-2 text-sm text-muted-foreground">
-        Run threads on another machine, such as one that stays on. They keep going while this Mac sleeps or Muon is closed.
+        Where agents run: this Mac, servers of yours that stay on, and computers others shared projects from. Threads on a server keep going while this
+        Mac sleeps or Muon is closed.
       </p>
       {runners.map((runner) => (
         <RunnerRow key={runner.id} runner={runner} onRemove={() => setRemoving(runner)} />
       ))}
-      {runners.length > 1 && <DefaultRunner runners={runners} />}
-      <AddRunner />
+      {runners.filter(takesThisMacsProjects).length > 1 && <DefaultRunner runners={runners.filter(takesThisMacsProjects)} />}
+      <button
+        type="button"
+        onClick={openAddRunner}
+        className="self-start py-2 text-sm text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+      >
+        Add a runner…
+      </button>
       {removing && <RemoveRunnerDialog runner={removing} onClose={() => setRemoving(null)} />}
     </div>
   );
@@ -43,6 +50,7 @@ function RunnerRow({ runner, onRemove }: { runner: RunnerSummary; onRemove: () =
           <span className="font-medium">{runnerName(runner)}</span>
           {runner.url && <span className="selectable truncate font-mono text-xs text-muted-foreground">{runner.url}</span>}
         </div>
+        {computerLine(runner) && <p className="text-xs text-muted-foreground">{computerLine(runner)}</p>}
         {runner.state !== "connected" && (
           <p className="selectable text-xs text-muted-foreground">
             {RUNNER_STATE_LABEL[runner.state]}

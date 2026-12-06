@@ -1,8 +1,9 @@
 import { Server } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { Choice, Picker } from "@/features/chat/ComposerPicker";
 import type { RunnerId } from "@/lib/protocol";
-import { RUNNER_STATE_LABEL, runnerName } from "./runners";
-import { useRemoteRunners, useRunners } from "./store";
+import { RUNNER_STATE_LABEL, runnerName, takesThisMacsProjects } from "./runners";
+import { useRunners } from "./store";
 
 interface RunnerPickerProps {
   value: RunnerId;
@@ -11,11 +12,13 @@ interface RunnerPickerProps {
   label?: string;
 }
 
-/** Where a new thread runs. Only shown once a remote runner is set up; until then everything runs here. */
+/**
+ * Where a new thread in one of this Mac's projects runs. Only shown once a runner can take them;
+ * until then everything runs here. A runner's own projects start their threads there anyway.
+ */
 export function RunnerPicker({ value, onChange, label }: RunnerPickerProps) {
-  const runners = useRunners((s) => s.list);
-  const remote = useRemoteRunners();
-  if (remote.length === 0) return null;
+  const runners = useRunners(useShallow((s) => s.list.filter(takesThisMacsProjects)));
+  if (runners.length < 2) return null;
   const current = runners.find((r) => r.id === value);
   const picker = (
     <Picker label={current ? runnerName(current) : "Choose a runner"} heading="Runs on" icon={Server} keepIcon>

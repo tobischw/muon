@@ -33,7 +33,7 @@ const ICONS: Readonly<Record<string, LucideIcon>> = {
   Permissions: Shield,
   Tools: Wrench,
   "MCP servers": Cable,
-  Runners: Server,
+  Computers: Server,
   Threads: MessagesSquare,
   Projects: FolderGit2,
   Browser: Compass,

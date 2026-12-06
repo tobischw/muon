@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Archive, ArchiveRestore, FileSearch, FolderOpen, FolderPlus, FolderSync, LayoutPanelLeft, MessageSquarePlus, MessagesSquare, Palette, Pin, PinOff, Plus, RotateCw, Search, Settings, UserPlus } from "lucide-react";
+import { Archive, ArchiveRestore, FileSearch, FolderOpen, FolderPlus, FolderSync, LayoutPanelLeft, MessageSquarePlus, MessagesSquare, Palette, Pin, PinOff, Plus, RotateCw, Search, Server, Settings, UserPlus } from "lucide-react";
 import { NO_MATCHES } from "@/components/search/search";
 import {
   CommandDialog,
@@ -21,6 +21,7 @@ import { openMultiplayerDialog } from "@/features/multiplayer/dialogs";
 import { useOffersSharing } from "@/features/multiplayer/use-people";
 import { browseContributions } from "@/features/extensions/view";
 import { openPreferences } from "@/features/preferences";
+import { openAddRunner } from "@/features/runners/add-runner-store";
 import { openFolder } from "@/features/projects/open-folder";
 import { ThemePicker } from "@/features/themes/ThemePicker";
 import { useThemePicker } from "@/features/themes/use-theme-picker";
@@ -154,6 +155,10 @@ function Commands({ close, openPage }: { close: () => void; openPage: (page: Pal
               Join a project…
             </CommandItem>
           )}
+          <CommandItem onSelect={run(openAddRunner)}>
+            <Server />
+            Add a runner…
+          </CommandItem>
           <CommandItem onSelect={run(openPreferences)}>
             <Settings />
             Settings

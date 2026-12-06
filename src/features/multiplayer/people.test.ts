@@ -8,6 +8,7 @@ import {
   authorOf,
   canManage,
   computerLabel,
+  computerTooltip,
   computerOf,
   hasSeveralAuthors,
   initials,
@@ -64,6 +65,11 @@ describe("computerOf", () => {
     expect(computerLabel(computerOf("p_shop", runners)!)).toBe("Tobi's Mac");
     const offline = computerOf("p_shop", [{ ...tobisMac, state: "unreachable" }])!;
     expect(computerLabel(offline)).toBe("Tobi's Mac · offline");
+  });
+
+  it("says a server runs in a sandbox when it says so", () => {
+    expect(computerTooltip(computerOf("p_shop", [tobisMac])!)).not.toMatch(/sandbox/);
+    expect(computerTooltip(computerOf("p_shop", [{ ...tobisMac, sandboxed: true }])!)).toMatch(/runs in a sandbox\.$/);
   });
 });
 

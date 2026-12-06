@@ -33,10 +33,11 @@ export function computerLabel(computer: Computer): string {
   return computer.offline ? `${computer.name} · offline` : computer.name;
 }
 
-/** The hover text of the computer indicator in a thread's header. */
+/** The hover text of the computer indicator in a thread's header; a server adds that it's sandboxed when it says so. */
 export function computerTooltip(computer: Computer): string {
   if (computer.mine) return "Agents in this thread run on this Mac. Others in the project can see it.";
-  return `Agents in this thread run on ${computer.name}. Files, commands and tests run there, not on your computer.`;
+  const where = `Agents in this thread run on ${computer.name}. Files, commands and tests run there, not on your computer.`;
+  return computer.runner.sandboxed ? `${where} It runs in a sandbox.` : where;
 }
 
 /** Who you are where `projectId` runs: your member id on its host, or null on this Mac (its owner). */

@@ -48,8 +48,20 @@ function markDefault(list: RunnerSummary[], id: RunnerId): RunnerSummary[] {
   return list.map((r) => (r.isDefault === (r.id === id) ? r : { ...r, isDefault: r.id === id }));
 }
 
-export function remoteRunners(list: readonly RunnerSummary[]): RunnerSummary[] {
-  return list.filter((r) => !r.local);
+/**
+ * Whether a new thread in one of this Mac's projects can run there: this Mac, or a runner paired
+ * over HTTP, which takes the project's code as a git bundle. Runners added with an invite serve
+ * their own projects; moving one of this Mac's there isn't built yet (docs/remote-runners.md §15).
+ */
+export function takesThisMacsProjects(runner: RunnerSummary): boolean {
+  return runner.local || (runner.kind === "own" && /^https?:\/\//.test(runner.url));
+}
+
+/** What a computer is, under its name in Settings: "Your runner · CI box", "Shared with you". */
+export function computerLine(runner: RunnerSummary): string | null {
+  if (runner.local) return null;
+  const kind = runner.kind === "shared" ? "Shared with you" : takesThisMacsProjects(runner) ? "Your runner, paired with a token" : "Your runner";
+  return [kind, runner.profile].filter(Boolean).join(" · ");
 }
 
 /** Where new threads go unless told otherwise: the default runner, else this Mac. */
@@ -111,7 +123,7 @@ export function sendBlocked(runner: RunnerSummary | undefined): string | null {
 /** The one line a remote thread's view shows while its runner can't be reached, or null. */
 export interface ConnectionNotice {
   text: string;
-  /** Pairing again is the fix: link to Settings → Runners. */
+  /** Pairing again is the fix: link to Settings → Computers. */
   repair: boolean;
 }
 
