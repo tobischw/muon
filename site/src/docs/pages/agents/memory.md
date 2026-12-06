@@ -9,7 +9,7 @@ Agents can remember facts and preferences about a project, so you don't repeat y
 | **Shared memory** | `MEMORY.md` at the project's root | Everyone with the repository, once you commit it |
 | **Private memory** | `~/.muon/projects/<project>/memory.md` | Only you, on this Mac |
 
-Both are given to every agent in the project at the start of each thread.
+Both are given to every agent in the project at the start of each thread. In a [shared project](/docs/multiplayer/sharing), agents work for several people, so they get shared memory only; your private memory is kept and used again once it isn't shared.
 
 ## How agents use it
 

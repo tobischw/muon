@@ -386,6 +386,16 @@ When the computer can't be reached (asleep, quit, no network):
 - When it comes back, the view catches up from where it left off, and one muted line marks the gap in each thread that changed: "Back · 3 updates".
 - On the host's side, "Keep this Mac awake while shared" (in the share dialog and the members panel) prevents sleep while a shared project has running agents. For a project people rely on, the members panel suggests moving it to an always-on runner, once.
 
+## 12a. The Project panel
+
+In a project someone shares with you, the Project panel shows the host's context document and shared memory (`MEMORY.md`), and keeps them current.
+
+- Everyone in the project reads both. Edits, and the host's context agent rebuilding the document, show as they're saved. While the agent works, its card says "Building project context", as it does for the owner.
+- **Edit** on the document, and **Add**, edit and delete on memory entries, are there for admins only. Others see the text without them. **Build context**, **Update now**, **Rebuild** and **Retry** stay with the owner: a build runs on the host's keys. Collaborators and up can **Stop** one.
+- The byline names who wrote the document by hand: "Updated 5m ago · by Sam".
+- There's no **Private memory** group, for anyone: a shared project's agents work for several people and use nobody's private memory, the owner's included. The owner's private entries are kept, and show again once the project isn't shared.
+- To add a memory entry without the role, ask an agent to remember it. Writing `MEMORY.md` asks an approver first, unless the owner always allowed it.
+
 ## 13. Editing files (M3)
 
 Muon's code view is read-only today, so this arrives with an editor for people:

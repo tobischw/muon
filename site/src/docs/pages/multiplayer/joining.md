@@ -16,6 +16,7 @@ With a code instead of a link, Muon may not be able to check the computer in adv
 - **Your role** decides what you can do: watch, message agents, approve commands, or invite people. See [Roles](/docs/multiplayer/roles).
 - **Your turns usually use your own provider key,** while commands run on their computer. Add a provider before you send; you can watch without one. The sheet says when the host pays instead. See [Whose keys pay](/docs/multiplayer/keys).
 - **You see every thread in the project,** but not the host's other projects, keys or settings. The host can read everything you send there. See [Security model](/docs/multiplayer/security).
+- **The Project panel shows the host's context document and shared memory** (`MEMORY.md`), updated as they change. Admins can edit them; others read them, and can ask an agent to remember something, which waits for an approver. Nobody's private memory is used in a shared project, yours or the host's.
 - **Others see which thread you're in,** never what you type. See [Presence](/docs/multiplayer/presence).
 
 The project's tab names its computer, like `Tobi's Mac`, and says `offline` when you can't send. To leave, right-click the tab → **Leave project…**. Your queued messages are withdrawn, your running turns pause for others to continue, and your threads stay.

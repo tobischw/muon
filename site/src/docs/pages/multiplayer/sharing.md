@@ -36,6 +36,7 @@ A request shows as a toast, in the sidebar and the **Multiplayer** panel, and as
 - The **Multiplayer** panel lists members and open invites, with **Revoke** for each invite.
 - **Listed for the team**, in the Share dialog, shows the project in Join to people who are already members of this computer. See [Teams and managed settings](/docs/multiplayer/teams#your-teams-servers-in-join).
 - Nobody's layout changes. Commenters and up can **Suggest to everyone** a layout they applied. See [Layouts](/docs/workspace/layouts#in-a-shared-project).
+- Everyone sees the project context and shared memory in the Project panel, and admins can edit them. Agents use shared memory only: your private memory waits until you stop sharing. See [Project memory](/docs/agents/memory).
 
 ## Disconnect, remove or stop sharing
 

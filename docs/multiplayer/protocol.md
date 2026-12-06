@@ -432,12 +432,12 @@ Each command has one **action**, and each role allows a set of actions. The host
 
 | Action | Lowest role | Commands |
 |---|---|---|
-| `view` | viewer | `changes`, `fileVersions`, `turnChanges`, `turnFileVersions`, `listFiles`, `readFile`, `searchCode`, `readAsset`, `listArtifacts`, `listProcesses`, `processOutput`, `listThreads`, `listMembers`, `fetchBranch` (needs `git`), `usage` (own) |
+| `view` | viewer | `changes`, `fileVersions`, `turnChanges`, `turnFileVersions`, `listFiles`, `readFile`, `searchCode`, `readAsset`, `listArtifacts`, `listProcesses`, `processOutput`, `listThreads`, `listMembers`, `projectContext`, `projectMemory`, `fetchBranch` (needs `git`), `usage` (own) |
 | `comment` | commenter | `addComment`, `removeComment` (own), `shareLayout` |
 | `send` | collaborator | `createThread`, `sendMessage`, `cancelQueuedMessage`\*, `interruptWith`\*, `retryTurn`, `resumeTurn`, `takeOverTurn`, `claimTurn`°, `turnContext`°, `step`°, `toolCall`°, `pauseTurn`°, `endTurn`°, `configure`†, `cancel`, `rename`\*, `archive`\*, `fork`, `editTasks`, `submitWidget`, `dismissWidget`, `answerQuestion`‡, `scheduleThread`, `updateSchedule`\*, `cancelSchedule`\*, `cancelReminder`\*, `runNow`\*, `stopProcess`, `acquireLease`, `renewLease`, `releaseLease`, `saveFile` |
 | `approve` | approver | `resolvePermission`, `resolveScheduleProposal`, `runWidgetCommand`, `discardFileChanges`, `commit`, `merge`, `deleteArtifact` |
 | (any member of the host) | | `listJoinable` (§2.9): the caller's own view, never another project's contents |
-| `admin` | admin | `delete`, `resolveMcpServerProposal`, `createInvite`, `listInvites`, `revokeInvite`, `admit`, `deny`, `setRole`, `removeMember`, `disconnectMember`, `revokeDevice` (others'), `setProjectPolicy`, `setBudget`, `auditLog`, `usage` (everyone's) |
+| `admin` | admin | `delete`, `resolveMcpServerProposal`, `createInvite`, `listInvites`, `revokeInvite`, `admit`, `deny`, `setRole`, `removeMember`, `disconnectMember`, `revokeDevice` (others'), `setProjectPolicy`, `setBudget`, `auditLog`, `usage` (everyone's), `setProjectContext`, `saveMemory`, `removeMemory` |
 | `shell` | owner | `openTerminal`, `writeProcessInput`, `resizeProcess` |
 
 \* **Ownership.** Starred commands on something another person started (their queued message, their thread, their schedule) need `approve` instead of `send`. The starter of a thread is `AgentInfo.startedBy` (§12.5).
@@ -451,6 +451,8 @@ Each command has one **action**, and each role allows a set of actions. The host
 **Why `shell` is owner-only:** a terminal, or typing into a running process, is exactly as much as the host account can do, with no agent and no permission check in between. On a hosted server where each project runs in its own sandbox (§11), project policy MAY allow admins to use it.
 
 **Not on the wire for members.** `pin` and `moveToFolder` describe one person's sidebar. In shared projects they're kept on each client (§5.1); the host answers `unsupported` when a member sends them.
+
+**Writing what every agent reads needs `admin`.** The context document and shared memory (§5.1) go into every agent's prompt, the owner's own threads' included, so they're project settings like the policy. Others suggest a memory entry by asking an agent to `remember` it, which asks an approver first (§8.5) unless the owner always allowed shared memory. A context agent runs on the host's keys, so only the owner starts one, from their own Muon; that isn't on the wire.
 
 **Unknown or hidden things look the same.** A command naming a thread, request or file in a project the member can't see gets `not_found`, never `forbidden`, so members can't probe for what exists elsewhere on the host. `forbidden` is for things the member can see but their role doesn't allow.
 
@@ -469,6 +471,7 @@ Never sent to anyone but the owner:
 - **Secret files.** `readFile`, `readAsset`, `searchCode` and `fetchBranch` refuse or skip files that look like secrets (`.env*`, `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*`, `.npmrc`, `.netrc`, matched case-insensitively) for anyone below admin.
 - **Tool results sent to a loop owner** (§9.5) get the same redaction as items in the stream, unless the loop owner is the owner. Secret-looking files read by a tool call in their turn ask an approver first.
 - **The host's paths.** A thread's `cwd` and paths in tool calls are shown to members relative to the project (`shop-app/…`), not as `/Users/tobi/…`. This is cosmetic, not a security boundary.
+- **Private memory.** It's one person's: a shared project's agents use none, the owner's included, and `projectMemory` answers only `MEMORY.md`'s entries (§5.1).
 - **The host's other projects,** its settings, its extensions and their UI. Extension panels from the host's extensions do not render on members' clients in 0.1; a client shows its own extensions (§10.7).
 
 ### 4.5 Project policy
@@ -506,9 +509,12 @@ Each shared project has a policy, set by admins, stored on the host, recorded as
 | Worktrees, branches, checkpoints, diffs | The name you gave the host |
 | Comments | Local copies of the stream (if policy allows) |
 | Usage and budgets | Your device key |
-| | Your provider keys, models and spending limits (`members` mode) |
+| The context document and shared memory (`MEMORY.md`) | Your provider keys, models and spending limits (`members` mode) |
+| | Private memory, used only in projects nobody shares |
 | Presence (ephemeral, not in the log) | |
 | Edit leases (ephemeral, not in the log) | |
+
+**The context document and shared memory** live on the host too. Members read them with `projectContext` and `projectMemory`, and hear each change as live `engine` news with only the project id (`contextChanged`, `memoryChanged`); they then read again, as they do after reconnecting. The text stays out of the log: a document is long and changes often, and each read passes the role check and redaction (§4.4). The context agent is one of the project's agents, so members see a build as it runs. A shared project's agents use shared memory only: one person's private preferences aren't everyone's, and prompts reach every loop owner.
 
 **Code** lives on the host. Clients read it through commands (`readFile`, `changes`, …). Members don't push their own `HEAD`: new threads start from the host's project. A member allowed by `allowGitFetch` can fetch a thread's branch and checkpoints into a repository on their own machine, under `refs/muon/shared/<host id>/…` only, with the same rules runners use for the owner's sync: only those refs are written, branch names are checked, bundles are verified, and hooks are off.
 
@@ -713,7 +719,7 @@ In both modes everything that touches the project happens on the host, and the h
 |---|---|---|
 | **Model calls** (the turn, its subagents, scouts, compaction summaries, titles) | Makes them, with its own provider keys and settings | Never |
 | **Model and effort** | The loop owner picks from their own providers | Records which model ran each step |
-| **System prompt, tool definitions, model history** | Receives them (`claimTurn`, `turnContext`) and translates them for its provider | Composes them: Muon's prompt for the thread, project context, the roster, fenced messages (§8.2), the thread's tool set |
+| **System prompt, tool definitions, model history** | Receives them (`claimTurn`, `turnContext`) and translates them for its provider | Composes them: Muon's prompt for the thread, project context, shared memory, the roster, fenced messages (§8.2), the thread's tool set |
 | **Tool calls** | Sends each one (`toolCall`) | Authorizes it (§9.5), asks approvers if needed, runs it in the thread's worktree, records it, returns the redacted result |
 | **Streaming text and thinking** | Sends deltas (`stream`) | Forwards them live to members viewing the thread; doesn't log them |
 | **Finished steps** | Sends each one (`step`): content blocks, model, usage | Appends it to the thread's model history and records it as events, with `loop` set to the loop owner |
@@ -772,7 +778,7 @@ So running their own loop gets a member nothing beyond what they'd get by asking
 
 - **Provider-side tools** never touch the host, so the host's network rules don't apply to them. Whatever they could leak is context the loop owner's client already holds.
 - **Network access from the host** (a `fetch` tool, `curl` in a shell) still asks an approver in shared-input threads (§8.5).
-- **Nothing runs on the client.** In a shared project's turn, a client MUST NOT offer the model any tool that acts on the client's machine. In 0.1 it also doesn't add the person's own MCP servers or skills. Every tool of a shared turn runs on the host or at the provider.
+- **Nothing runs on the client.** In a shared project's turn, a client MUST NOT offer the model any tool that acts on the client's machine. In 0.1 it also doesn't add the person's own MCP servers, skills or private memory. Every tool of a shared turn runs on the host or at the provider.
 
 ### 9.6 Recording and streaming
 
@@ -928,7 +934,7 @@ The host keeps `audit.jsonl` (owner-only), one JSON object per line, readable by
 
 - sessions: connected, closed, with device, member, IP address and close code;
 - identity: invites created, redeemed, admitted, denied, revoked; members added, removed, left; roles changed; devices added, revoked, rotated; host key rotated; company sign-ins (`ssoSignedIn`, `ssoRefused`, `ssoJoined`, `ssoRechecked`, `ssoDeprovisioned`, `ssoSignedOut`), with the provider's subject and email but never a token;
-- authority: permission decisions, merges, commits, discards, deletes, policy and budget changes, refused commands (`forbidden`, `rate_limited`, `quota_exceeded`);
+- authority: permission decisions, merges, commits, discards, deletes, policy and budget changes, edits of the context document and shared memory (`contextEdited`, `memoryEdited`), refused commands (`forbidden`, `rate_limited`, `quota_exceeded`);
 - each entry has `at`, `by` (member or `host`), `action`, `project` and details without secrets or content.
 
 Thread activity is already in the event log with `by`; the audit log doesn't copy transcripts. Entries are hash-chained (each carries the SHA-256 of the previous line), so a truncated or edited log is detectable. That protects against accidents and against someone who gets into the log file later; it can't protect against the host's owner, who can rewrite the whole chain.
@@ -1232,7 +1238,7 @@ Items marked "admins only" are filtered out of other members' streams. A member 
 | `error` | `id` or `blob`, `code`, `message`, `details?` |
 | `event` | `n`, `envelope` |
 | `project` | `n`, `projectId`, `at`, `by?`, `event` |
-| `engine` | `event` (live only: process output, usage, lease and budget news) |
+| `engine` | `event` (live only: process output, usage, lease and budget news, and `contextChanged` and `memoryChanged` with the project id) |
 | `live` | `n`: caught up to here |
 | `reset` | `end` |
 | `presence` | `member`, `device`, `view?`, `focus?`, `typing?`, `at` |
@@ -1266,6 +1272,11 @@ Items marked "admins only" are filtered out of other members' streams. A member 
 | `setBudget` | `project`, `member?`, `daily?`, `monthly?` | | admin |
 | `usage` | `project`, `member?` | `{ day, month, byMember? }` | view (own) / admin |
 | `auditLog` | `project`, `before?`, `limit?` | entries | admin |
+| `projectContext` | `project` | `{ text, updatedAt, agentId?, by?, baseSha?, reason? }`, or `null` before there's one; redacted. `agentId` is the context agent that built it, `by` the member who last wrote it by hand | view |
+| `setProjectContext` | `project`, `text` | the document, with `by` | admin |
+| `projectMemory` | `project` | `{ shared, private: [] }`: `MEMORY.md`'s entries; never anyone's private memory | view |
+| `saveMemory` | `project`, `text`, `replaces?` | as `projectMemory`; adds an entry to `MEMORY.md`, or puts it in place of `replaces` | admin |
+| `removeMemory` | `project`, `text` | as `projectMemory` | admin |
 | `addComment` | `agentId`, `target`, `text` | `{ commentId }` | comment |
 | `removeComment` | `agentId`, `commentId` | | comment (own) / admin |
 | `shareLayout` | `agentId`, `title`, `spec` | | comment; at most one per member and project every 10 seconds (`rate_limited`) |
