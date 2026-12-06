@@ -14,11 +14,13 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 anyhow = "1"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 muon-core = { path = "../crates/muon-core" }
 # No "devtools": the web inspector is for debug builds only, which Tauri
-# enables it in by default.
-tauri = { version = "2", features = [] }
+# enables it in by default. "unstable" is the multiwebview API (`Window::add_child`)
+# the browser panel's pages need; it isn't covered by semver, so check it on Tauri updates.
+tauri = { version = "2", features = ["unstable"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-opener = "2"
@@ -26,3 +28,10 @@ tauri-plugin-process = "2.4.0"
 tauri-plugin-updater = "2.14.1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# The Dock menu (src/dock.rs): Tauri has no API for it, so it's an AppKit
+# delegate method drawn with muda. Both crates already come with Tauri; these
+# are the versions it uses.
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = { version = "0.22.2", default-features = false }
+objc2 = "0.6.5"

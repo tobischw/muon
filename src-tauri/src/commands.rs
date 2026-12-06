@@ -41,6 +41,11 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
     tauri::generate_handler![
         crate::handshake::engine_info,
         crate::handshake::restart_app,
+        crate::browser::browser_open,
+        crate::browser::browser_place,
+        crate::browser::browser_navigate,
+        crate::browser::browser_command,
+        crate::browser::browser_close,
         list_projects,
         add_project,
         set_project_model,
@@ -844,12 +849,18 @@ async fn set_preference(
     key: String,
     value: Option<serde_json::Value>,
 ) -> Result<Preferences> {
-    off_main(&engine, move |engine| engine.set_preference(&key, value)).await
+    let preferences = off_main(&engine, move |engine| engine.set_preference(&key, value)).await;
+    #[cfg(target_os = "macos")]
+    crate::dock::refresh();
+    preferences
 }
 
 #[tauri::command]
 async fn write_preferences_file(engine: State<'_, Engine>, text: String) -> Result<Preferences> {
-    off_main(&engine, move |engine| engine.write_preferences_file(&text)).await
+    let preferences = off_main(&engine, move |engine| engine.write_preferences_file(&text)).await;
+    #[cfg(target_os = "macos")]
+    crate::dock::refresh();
+    preferences
 }
 
 #[tauri::command]

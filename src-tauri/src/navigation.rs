@@ -1,4 +1,4 @@
-//! Keeps the window and its frames on Muon's own pages. A sandboxed preview
+//! Keeps the app's webview and its frames on Muon's own pages. A sandboxed preview
 //! or extension frame can still navigate itself, so without this a frame
 //! could carry data out in a URL. WebKit asks about subframe navigations too
 //! (wry passes no main-frame flag), so frames' own schemes and loopback dev
@@ -20,7 +20,12 @@ const LOOPBACK_HOSTS: [&str; 4] = ["localhost", "127.0.0.1", "0.0.0.0", "[::1]"]
 
 pub fn guard<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("navigation-guard")
-        .on_navigation(|_, url| {
+        .on_navigation(|webview, url| {
+            // Browser panel pages go anywhere on the web; their own guard
+            // (`browser::guard`) keeps them off the app's pages.
+            if crate::browser::is_browser(webview.label()) {
+                return true;
+            }
             let ok = allowed(url);
             if !ok {
                 tracing::warn!(

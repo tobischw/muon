@@ -1,7 +1,10 @@
 //! Tauri shell around `muon-core`: wires the hub's events to the window and
 //! exposes the hub's and engine's methods as commands. No product logic lives here.
 
+mod browser;
 mod commands;
+#[cfg(target_os = "macos")]
+mod dock;
 mod extension_scheme;
 mod handshake;
 mod menu;
@@ -75,13 +78,17 @@ pub fn run() {
         .menu(menu::build)
         .on_menu_event(menu::on_event)
         .setup(|app| {
-            let sink = Arc::new(WindowSink(app.handle().clone()));
+            let sink: Arc<dyn EventSink> = Arc::new(WindowSink(app.handle().clone()));
+            #[cfg(target_os = "macos")]
+            let (sink, dock) = dock::observe(sink);
             let extensions = bundled_extensions(app);
             // Threads go through the hub to their runner; engine-wide calls
             // (settings, providers, extensions) go to the local engine.
             let hub = tauri::async_runtime::block_on(async {
                 Hub::open(Store::default_root(), extensions, sink)
             })?;
+            #[cfg(target_os = "macos")]
+            dock.install(app.handle(), hub.local().clone());
             app.manage(hub.local().clone());
             app.manage(hub);
             Ok(())
@@ -101,7 +108,9 @@ pub fn run() {
         .run(|app, event| match event {
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Reopen { .. } => {
-                if let Some(window) = app.get_webview_window("main") {
+                // The window, not `get_webview_window`: with browser pages in it,
+                // the window holds several webviews and is no longer a "webview window".
+                if let Some(window) = app.get_window("main") {
                     let _ = window.show();
                     let _ = window.set_focus();
                 }

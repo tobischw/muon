@@ -4,14 +4,22 @@
 //! "Settings…" and "Command Palette…" are real menu items so their shortcuts
 //! work everywhere, even where key events never reach the app's own handlers.
 
-#[cfg(debug_assertions)]
-use tauri::Manager;
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, Emitter, Runtime};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 /// Must match MENU_COMMAND in src/app/use-shortcuts.ts.
 const MENU_COMMAND: &str = "muon://menu-command";
+/// The browser panel's keys, menu items so they also work while its page has
+/// the keyboard. Must match BROWSER_MENU_COMMANDS in src/features/browser/shortcuts.ts.
+const BROWSER_COMMANDS: [(&str, &str, &str); 4] = [
+    ("browserAddress", "Open Location…", "CmdOrCtrl+L"),
+    ("browserReload", "Reload Page", "CmdOrCtrl+R"),
+    ("browserBack", "Back", "CmdOrCtrl+["),
+    ("browserForward", "Forward", "CmdOrCtrl+]"),
+];
 const APP_COMMANDS: &[&str] = &["palette", "settings", "checkForUpdates"];
+/// Typing an address needs the keyboard back from the page.
+const NEEDS_APP_FOCUS: &str = "browserAddress";
 
 /// The web inspector, in debug builds only: release builds don't include
 /// it, so nothing in the app can open it.
@@ -21,16 +29,25 @@ const DEVTOOLS: &str = "devtools";
 /// Forwards app commands chosen from the menu to the window, and opens the web inspector.
 pub fn on_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
     let id = event.id().as_ref();
+    #[cfg(target_os = "macos")]
+    if crate::dock::on_menu_event(app, id) {
+        return;
+    }
     #[cfg(debug_assertions)]
     if id == DEVTOOLS {
-        if let Some(window) = app.get_webview_window("main") {
-            window.open_devtools();
+        if let Some(webview) = app.get_webview("main") {
+            webview.open_devtools();
         }
         return;
     }
-    if APP_COMMANDS.contains(&id)
-        && let Err(e) = app.emit(MENU_COMMAND, id)
+    if id == NEEDS_APP_FOCUS
+        && let Some(webview) = app.get_webview("main")
+        && let Err(e) = webview.set_focus()
     {
+        tracing::warn!("failed to focus the app for {id}: {e}");
+    }
+    let forwarded = APP_COMMANDS.contains(&id) || BROWSER_COMMANDS.iter().any(|(b, ..)| *b == id);
+    if forwarded && let Err(e) = app.emit(MENU_COMMAND, id) {
         tracing::warn!("failed to forward menu command {id}: {e}");
     }
 }
@@ -87,6 +104,10 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             Some("CmdOrCtrl+K"),
         )?],
     )?;
+    view.append(&separator()?)?;
+    for (id, title, keys) in BROWSER_COMMANDS {
+        view.append(&MenuItem::with_id(app, id, title, true, Some(keys))?)?;
+    }
     #[cfg(debug_assertions)]
     view.append_items(&[
         &separator()?,
