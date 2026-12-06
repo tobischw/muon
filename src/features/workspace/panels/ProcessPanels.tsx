@@ -2,9 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { PanelMessage } from "@/features/inspector/PanelMessage";
 import { shellFor } from "@/features/processes/actions";
 import { ProcessList } from "@/features/processes/ProcessList";
-import { isRunning, shortCommand } from "@/features/processes/processes";
+import { isRunning, processLabel, selectTerminalName } from "@/features/processes/processes";
 import { ProcessView } from "@/features/processes/ProcessView";
-import { fileName } from "@/lib/path";
 import { useAgents } from "@/store/agents-store";
 import { useActiveProject } from "../tabs-store";
 import { useActiveThreadId, useThreadFor } from "../use-active-thread";
@@ -18,11 +17,12 @@ export function ProcessesPanel({ params, api }: PanelProps<"processes">) {
 }
 
 export function ProcessPanel({ params, api }: PanelProps<"process">) {
-  const command = useAgents((s) => s.processes[params.processId]?.command);
+  const process = useAgents((s) => s.processes[params.processId]);
+  const label = process ? processLabel(process, 40) : null;
 
   useEffect(() => {
-    if (command) api.setTitle(shortCommand(command, 40));
-  }, [api, command]);
+    if (label) api.setTitle(label);
+  }, [api, label]);
 
   return <ProcessView processId={params.processId} />;
 }
@@ -61,9 +61,11 @@ export function TerminalPanel({ params, api }: PanelProps<"terminal">) {
     if (exited) api.close();
   }, [api, exited]);
 
+  // Named as the transcript names it when shared ("You shared Terminal 2").
+  const name = useAgents((s) => (params.processId ? selectTerminalName(s, params.processId) : null));
   useEffect(() => {
-    if (process) api.setTitle(fileName(process.command));
-  }, [api, process]);
+    if (name) api.setTitle(name);
+  }, [api, name]);
 
   if (error) return <PanelMessage>Couldn't start a shell: {error}</PanelMessage>;
   if (!threadId) return <PanelMessage>Open a thread to start a terminal in its folder.</PanelMessage>;

@@ -11,7 +11,8 @@ import { useUi } from "@/store/ui";
 import { openPreferences } from "@/features/preferences";
 import { openExtensions } from "@/features/extensions/view";
 import { checkFromMenu } from "@/features/updates/store";
-import { inTerminal } from "@/features/processes/terminal/keys";
+import { openTerminal } from "@/features/processes/actions";
+import { inTerminal, isNewTerminalKey } from "@/features/processes/terminal/keys";
 import { browserMenuCommand } from "@/features/browser/shortcuts";
 
 /** Must match MENU_COMMAND in src-tauri/src/menu.rs. */
@@ -24,8 +25,9 @@ let chordStartedAt = -Infinity;
 /**
  * App-wide keys. ⌘K palette · ⌘K ⌘T color theme · ⌘N new thread · ⌘T open folder · ⌘W close tab ·
  * ⌘1…9 switch tab · ⌘P find file · ⌘⇧F search code · ⌘⇧E files · ⌘⇧X extensions · ⌘, settings ·
- * Esc stops the focused agent. With the activity bar on, ⌘B hides or shows the sidebar. The
- * browser panel's ⌘L, ⌘R, ⌘[ and ⌘] are menu items only (see features/browser/shortcuts).
+ * ⌃` new terminal (also from inside one) · Esc stops the focused agent. With the activity bar on,
+ * ⌘B hides or shows the sidebar. The browser panel's ⌘L, ⌘R, ⌘[ and ⌘] are menu items only (see
+ * features/browser/shortcuts).
  *
  * Ctrl works like ⌘ except in a focused terminal, where it goes to the program.
  *
@@ -37,8 +39,12 @@ let chordStartedAt = -Infinity;
 export function useShortcuts() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      // In a terminal, Ctrl keys are the program's (^K, ^W, ^P…); ⌘ keys stay the app's.
-      if (e.metaKey || (e.ctrlKey && !inTerminal(e.target))) {
+      if (isNewTerminalKey(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        openTerminal();
+      } else if (e.metaKey || (e.ctrlKey && !inTerminal(e.target))) {
+        // In a terminal, Ctrl keys are the program's (^K, ^W, ^P…); ⌘ keys stay the app's.
         const action = commandFor(e.key.toLowerCase(), e.shiftKey);
         if (action) {
           e.preventDefault();

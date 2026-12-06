@@ -105,6 +105,8 @@ type ItemBody =
   | { kind: "reminder"; message: string }
   /** The agent saved, updated or removed a project memory entry (`remember`, `forget`). */
   | ({ kind: "memory" } & Omit<Extract<AgentEvent, { type: "memoryChanged" }>, "type">)
+  /** The user shared one of their terminals with the thread's agents, or stopped. */
+  | { kind: "terminalShared"; processId: ProcessId; shared: boolean }
   /** The agent proposed adding an MCP server; `addedAs` is the name it was added under. */
   | { kind: "mcpServerProposal"; proposal: McpServerProposal; state: McpServerProposalState; addedAs: string | null }
   | { kind: "outcome"; outcome: Outcome }
@@ -561,6 +563,8 @@ function reduceAgent(agent: AgentState, { event, seq, at, by }: Envelope): Agent
       const { type: _type, ...change } = event;
       return push(agent, { kind: "memory", ...change, ...meta });
     }
+    case "terminalShared":
+      return push(agent, { kind: "terminalShared", processId: event.processId, shared: event.shared, ...meta });
     // Shared projects (docs/multiplayer/protocol.md §9.7, §9.9, §9.11).
     case "turnPaused":
       return push(

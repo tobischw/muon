@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import { ListFilter } from "lucide-react";
+import { ListFilter, SquareTerminal } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -12,6 +12,7 @@ import {
 import { SearchField } from "@/components/search/SearchField";
 import { SEARCH_FIELD_BUTTON } from "@/components/search/styles";
 import { Segmented } from "@/components/Segmented";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { AgentId } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
 import { agentColor } from "@/features/agents/status";
@@ -37,10 +38,11 @@ interface ProcessListHeaderProps {
   onArrowDown: () => void;
   /** Processes shown, while searching or filtering. */
   count: number | null;
+  onNewTerminal: () => void;
 }
 
-/** One line above the processes: search, the filter menu, and the Thread/Project switch. */
-export function ProcessListHeader({ filter, onFilter, counts, agents, scope, inputRef, onArrowDown, count }: ProcessListHeaderProps) {
+/** One line above the processes: search, the filter menu, a new terminal, and the Thread/Project switch. */
+export function ProcessListHeader({ filter, onFilter, counts, agents, scope, inputRef, onArrowDown, count, onNewTerminal }: ProcessListHeaderProps) {
   return (
     <div className="flex items-center gap-2 px-2 pt-2 pb-1">
       <SearchField
@@ -53,6 +55,19 @@ export function ProcessListHeader({ filter, onFilter, counts, agents, scope, inp
         trailing={<FilterMenu filter={filter} onFilter={onFilter} counts={counts} agents={agents} />}
         className="flex-1"
       />
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            type="button"
+            aria-label="New terminal"
+            onClick={onNewTerminal}
+            className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <SquareTerminal className="size-4" />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent>New terminal (⌃`)</TooltipContent>
+      </Tooltip>
       {scope && <Segmented options={SCOPE_LABELS} value={scope.value} onChange={scope.onChange} />}
     </div>
   );

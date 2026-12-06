@@ -14,6 +14,7 @@ import { archiveThread, pinThread } from "@/features/chat/actions";
 import { chatAboutFile, frontFile } from "@/features/file-chat/actions";
 import { autoGroupThreads } from "@/features/agents/folders-store";
 import { openBrowser } from "@/features/browser/open";
+import { openTerminal } from "@/features/processes/actions";
 import { ExtensionPaletteGroups } from "@/features/extensions/contributions/PaletteGroups";
 import { LayoutCommandItems, LayoutProfilesPage } from "@/features/layouts/LayoutPalette";
 import { openMultiplayerDialog } from "@/features/multiplayer/dialogs";
@@ -25,7 +26,7 @@ import { useThemePicker } from "@/features/themes/use-theme-picker";
 import { useAgents } from "@/store/agents-store";
 import { useUi, type PalettePage } from "@/store/ui";
 import { findFile, openNewProject, openNewThread, openPanel, resetLayout, searchCode } from "@/features/workspace/open";
-import { paletteLabel, usePanelEntries } from "@/features/workspace/panel-entries";
+import { paletteLabel, usePanelEntries, type PanelEntry } from "@/features/workspace/panel-entries";
 import { PanelEntryIcon } from "@/features/workspace/PanelEntryIcon";
 import { useActiveProject, useTabs } from "@/features/workspace/tabs-store";
 import { useActiveThreadId } from "@/features/workspace/use-active-thread";
@@ -189,9 +190,10 @@ function Commands({ close, openPage }: { close: () => void; openPage: (page: Pal
           {panels
             .filter((entry) => projectId || !entry.needsProject)
             .map((entry) => (
-              <CommandItem key={entry.key} value={`${paletteLabel(entry)} ${entry.detail ?? ""} ${entry.key}`} onSelect={run(() => (entry.spec.kind === "browser" ? openBrowser() : openPanel(entry.spec)))}>
+              <CommandItem key={entry.key} value={`${paletteLabel(entry)} ${entry.detail ?? ""} ${entry.key}`} onSelect={run(() => openEntry(entry))}>
                 <PanelEntryIcon entry={entry} />
                 {paletteLabel(entry)}
+                {entry.spec.kind === "terminal" && <CommandShortcut>⌃`</CommandShortcut>}
                 {entry.detail && <span className="truncate text-xs text-muted-foreground">{entry.detail}</span>}
               </CommandItem>
             ))}
@@ -247,4 +249,11 @@ function Commands({ close, openPage }: { close: () => void; openPage: (page: Pal
       </CommandList>
     </>
   );
+}
+
+/** Opens what an entry shows; the browser and the terminal open a new one each time. */
+function openEntry(entry: PanelEntry): void {
+  if (entry.spec.kind === "browser") openBrowser();
+  else if (entry.spec.kind === "terminal") openTerminal();
+  else openPanel(entry.spec);
 }

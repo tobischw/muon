@@ -9,16 +9,16 @@ import { dockedProcesses, LONG_RUNNING_MS } from "./announce-rules";
 import { dockPorts, dockSummary } from "./dock";
 import { useProcessDock } from "./dock-store";
 import { PortLinks } from "./PortLinks";
-import { ProcessGlyph } from "./ProcessGlyph";
-import { shortCommand } from "./processes";
+import { ProcessGlyph, ProcessMark } from "./ProcessGlyph";
+import { processLabel } from "./processes";
 import { Runtime } from "./Runtime";
 import { StopButton } from "./StopButton";
 
 const RUNNING = { state: "running" } as const;
 
 /**
- * The thread's long-running processes, docked above its composer while they run: servers and
- * watchers at once, other commands once they've run a while. Closed, it's one line; open, a row
+ * The thread's long-running processes, docked above its composer while they run: servers,
+ * watchers and the user's terminals at once, other commands once they've run a while. Closed, it's one line; open, a row
  * per process. Click one for its live terminal.
  */
 export function ProcessDock({ threadId }: { threadId: AgentId }) {
@@ -83,8 +83,8 @@ function ProcessRow({ process }: { process: ProcessInfo }) {
         title="Open its live terminal"
         className="flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <ProcessGlyph status={process.status} />
-        <span className="min-w-0 truncate font-mono text-[12.5px]">{shortCommand(process.command, 80)}</span>
+        <ProcessMark process={process} />
+        <span className="min-w-0 truncate font-mono text-[12.5px]">{processLabel(process, 80)}</span>
         <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100" />
       </button>
       <PortLinks ports={process.ports} host />

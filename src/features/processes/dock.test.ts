@@ -20,6 +20,12 @@ describe("dockSummary", () => {
     expect(dockSummary(four)).toEqual({ kind: "many", count: "4 processes running", commands: "pnpm dev, cargo watch, tsc -w, …" });
   });
 
+  it("names the user's terminal as theirs", () => {
+    const terminal = { ...proc("/bin/zsh"), terminal: true };
+    expect(dockSummary([terminal])).toEqual({ kind: "one", command: "Your terminal" });
+    expect(dockSummary([proc("pnpm dev"), { ...terminal, foreground: "vim" }])).toMatchObject({ commands: "pnpm dev, vim" });
+  });
+
   it("shortens long commands in the list", () => {
     const summary = dockSummary([proc("pnpm exec vite --host 0.0.0.0 --port 5173"), proc("pnpm test")]);
     expect(summary.kind === "many" && summary.commands).toBe("pnpm exec vite --host 0…, pnpm test");

@@ -195,6 +195,7 @@ function fieldsOf(item: TranscriptItem, ctx: MarkerContext): Fields | null {
     case "scheduleFired":
     case "reminder":
     case "memory":
+    case "terminalShared":
     case "turnPaused":
     case "turnTakenOver":
     case "waitingForBudget":

@@ -47,9 +47,10 @@ describe("panelEntries", () => {
     expect(detail("search")).toBe(null);
   });
 
-  it("offers the browser in ⌘K as a new tab", () => {
+  it("offers the browser and the terminal in ⌘K as new ones", () => {
     const entries = panelEntries([], []);
     expect(paletteLabel(entries.find((e) => e.key === "browser")!)).toBe("New browser tab");
+    expect(paletteLabel(entries.find((e) => e.key === "terminal")!)).toBe("New terminal");
     expect(paletteLabel(entries.find((e) => e.key === "fileTree")!)).toBe("Show Files");
   });
 

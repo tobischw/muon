@@ -40,9 +40,11 @@ export function panelEntries(panels: readonly PanelContribution[], extensions: r
   return entries.map((entry) => ({ ...entry, detail: entry.detail && shared(entry.title) ? entry.detail : null }));
 }
 
-/** How ⌘K offers an entry: "Show Files", but "New browser tab", since each one is a new page. */
+/** How ⌘K offers an entry: "Show Files", but "New browser tab" and "New terminal", since each one is a new one. */
 export function paletteLabel(entry: PanelEntry): string {
-  return entry.spec.kind === "browser" ? "New browser tab" : `Show ${entry.title}`;
+  if (entry.spec.kind === "browser") return "New browser tab";
+  if (entry.spec.kind === "terminal") return "New terminal";
+  return `Show ${entry.title}`;
 }
 
 /** The entries, following installs, enabling and disabling as they happen. */

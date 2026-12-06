@@ -3,8 +3,8 @@ import { toast } from "sonner";
 import { api } from "@/lib/api";
 import type { AgentId, ProcessId, ProcessInfo } from "@/lib/protocol";
 import { openLink } from "@/features/browser/open";
-import { openPanel } from "@/features/workspace/open";
-import { portUrl, shortCommand } from "./processes";
+import { activeThreadId, openPanel } from "@/features/workspace/open";
+import { portUrl, processLabel } from "./processes";
 import { inputQueue } from "./terminal/input-queue";
 import type { TerminalSize } from "./terminal/Terminal";
 
@@ -31,9 +31,21 @@ export function resizeTerminal(id: ProcessId, size: TerminalSize): void {
   api.resizeProcess(id, size.cols, size.rows).catch(() => {});
 }
 
-/** Opens a terminal: the user's own shell in the active thread's folder. */
-export function openTerminal(): void {
-  openPanel({ kind: "terminal" }, { keep: true });
+/**
+ * Opens a new terminal: the user's own shell in a thread's folder, the active thread's unless
+ * given. Terminals belong to a thread (its processes, its worktree), so there's none without one.
+ */
+export function openTerminal(threadId: AgentId | null = activeThreadId()): void {
+  if (!threadId) {
+    toast("Open a thread to start a terminal in its folder");
+    return;
+  }
+  openPanel({ kind: "terminal", agentId: threadId }, { keep: true });
+}
+
+/** Lets the thread's agents read the user's terminal and, asking each time, type into it; or stops. */
+export function shareTerminal(id: ProcessId, shared: boolean): void {
+  api.shareTerminal(id, shared).catch(failed(shared ? "Couldn't share the terminal" : "Couldn't stop sharing the terminal"));
 }
 
 const shells = new Map<string, Promise<ProcessInfo>>();
@@ -56,7 +68,7 @@ export function openPort(port: number, options: { metaKey?: boolean } = {}): voi
 
 /** Opens a process's output as a terminal tab. */
 export function openProcess(process: ProcessInfo, options: { keep?: boolean } = {}): void {
-  openPanel({ kind: "process", processId: process.id }, { keep: options.keep, title: shortCommand(process.command, 40) });
+  openPanel({ kind: "process", processId: process.id }, { keep: options.keep, title: processLabel(process, 40) });
 }
 
 /** Shows the Processes panel, following the active thread. */

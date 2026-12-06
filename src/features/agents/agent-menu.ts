@@ -1,10 +1,11 @@
 // Right-click menu of an agent in the threads tree.
-import { AppWindow, Archive, ArchiveRestore, Columns2, GitBranchPlus, GitFork, Pencil, Pin, PinOff, RefreshCw, Square, Trash2 } from "lucide-react";
+import { AppWindow, Archive, ArchiveRestore, Columns2, GitBranchPlus, GitFork, Pencil, Pin, PinOff, RefreshCw, Square, SquareTerminal, Trash2 } from "lucide-react";
 import { isActive, latestCheckpointTurn, type AgentState } from "@/store/agents";
 import type { MenuGroup } from "@/lib/menu";
 import { copyText } from "@/lib/os";
 import { archiveThread, forkAt, pinThread, stopAgent } from "@/features/chat/actions";
 import { askCreateBranch } from "@/features/git/dialogs";
+import { openTerminal } from "@/features/processes/actions";
 import { rebuildContext } from "@/features/project/actions";
 import { detachSpec, openAgent } from "@/features/workspace/open";
 import { requestDelete } from "./delete-thread";
@@ -25,6 +26,7 @@ export function agentMenu(agent: AgentState, { open = true }: { open?: boolean }
       { label: "Open in new tab", icon: AppWindow, onSelect: () => detachSpec({ kind: "agent", agentId: id }) },
     ],
     [
+      (kind === "thread" || kind === "fork") && { label: "New terminal", icon: SquareTerminal, onSelect: () => openTerminal(id) },
       forkTurn !== null && { label: "Fork from latest checkpoint", icon: GitFork, onSelect: () => void forkAt(id, forkTurn) },
       isThread && branch !== null && { label: "Create branch…", icon: GitBranchPlus, onSelect: () => void askCreateBranch(id) },
       kind === "context" &&

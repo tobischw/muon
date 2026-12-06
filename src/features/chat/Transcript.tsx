@@ -40,6 +40,7 @@ import { QuestionCard } from "./items/QuestionCard";
 import { isScheduleCall } from "@/features/schedule/schedule";
 import { ScheduleFiredRow } from "@/features/schedule/ScheduleFiredRow";
 import { ReminderFiredRow } from "@/features/schedule/ReminderFiredRow";
+import { TerminalSharedRow } from "@/features/processes/terminal/TerminalSharedRow";
 import { ScheduleProposalCard } from "@/features/schedule/ScheduleProposalCard";
 import { McpServerProposalCard } from "@/features/mcp-add/McpServerProposalCard";
 import { isAskUserCall } from "./items/questions";
@@ -308,6 +309,8 @@ const Item = memo(function Item({ item, info, everJoined, isFirst, ...facts }: I
       return <ReminderFiredRow message={item.message} />;
     case "memory":
       return <MemoryRow projectId={info.projectId} change={item} />;
+    case "terminalShared":
+      return <TerminalSharedRow processId={item.processId} shared={item.shared} />;
     case "widget":
       return <WidgetView agentId={id} item={item} />;
     case "mention": {

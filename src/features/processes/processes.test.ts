@@ -2,14 +2,18 @@ import { describe, expect, it } from "vitest";
 import type { AgentEvent, AgentInfo, Envelope, ProcessInfo } from "@/lib/protocol";
 import { applyEvents, initialAgentsState } from "@/store/agents";
 import {
+  isBusy,
+  processLabel,
   processRuntime,
   processState,
   RECENT_FINISHED,
   selectProcesses,
   selectProcessForCall,
   selectRunningProcessCount,
+  selectRunningProcesses,
   shortCommand,
   stillRunningText,
+  terminalName,
 } from "./processes";
 
 function thread(id: string, projectId = "p1"): AgentInfo {
@@ -141,5 +145,35 @@ describe("stillRunningText", () => {
       "2 processes on :3000, :5173 are still running",
     );
     expect(stillRunningText([proc("a", { ports: [] })])).toBe("A process is still running");
+  });
+});
+
+describe("the user's terminals", () => {
+  const shell = (id: string, overrides: Partial<ProcessInfo> = {}) => proc(id, { command: "/bin/zsh", terminal: true, ...overrides });
+
+  it("are labeled as theirs, or by what runs in them", () => {
+    expect(processLabel(shell("a"))).toBe("Your terminal");
+    expect(processLabel(shell("a", { foreground: "vim" }))).toBe("vim");
+    expect(processLabel(proc("b", { command: "cd web && pnpm dev" }))).toBe("pnpm dev");
+  });
+
+  it("are numbered per thread in the order they were opened", () => {
+    const all = [shell("a", { startedAt: 5 }), shell("b", { startedAt: 9 }), proc("c", { startedAt: 1 }), shell("d", { threadId: "t2", startedAt: 1 })];
+    const [first, second, , elsewhere] = all;
+    expect([first, second, elsewhere].map((p) => terminalName(p, all))).toEqual(["Terminal 1", "Terminal 2", "Terminal 1"]);
+  });
+
+  it("count as still running only while a command runs in them", () => {
+    expect(isBusy(shell("a"))).toBe(false);
+    expect(isBusy(shell("a", { foreground: "npm" }))).toBe(true);
+    expect(isBusy(shell("a", { foreground: "npm", status: { state: "killed" } }))).toBe(false);
+    expect(isBusy(proc("b"))).toBe(true);
+
+    const state = applyEvents(
+      initialAgentsState,
+      stream(["t1", { type: "spawned", agent: thread("t1") }], updated(shell("idle")), updated(shell("busy", { foreground: "cargo", startedAt: 2 }))),
+    );
+    expect(selectRunningProcesses(state, "t1").map((p) => p.id)).toEqual(["busy"]);
+    expect(selectRunningProcessCount(state, "t1")).toBe(1);
   });
 });

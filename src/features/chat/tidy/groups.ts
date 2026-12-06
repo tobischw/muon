@@ -154,6 +154,7 @@ function agentMayHide(item: TranscriptItem): boolean {
     case "scheduleFired":
     case "reminder":
     case "memory":
+    case "terminalShared":
     case "mcpServerProposal":
     case "turnPaused":
     case "turnTakenOver":

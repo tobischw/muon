@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { terminalKey } from "./keys";
+import { isNewTerminalKey, terminalKey } from "./keys";
 
 const key = (k: string, metaKey = false) => ({ key: k, metaKey });
 
@@ -23,5 +23,24 @@ describe("terminalKey", () => {
 
   it("leaves the app's ⌘ shortcuts to the app", () => {
     for (const k of ["k", "w", "b", "t", "1", "f", ","]) expect(terminalKey(key(k, true), false)).toBe("app");
+  });
+});
+
+describe("isNewTerminalKey", () => {
+  const shortcut = (code: string, mods: { ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean } = {}) => ({
+    code,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    ...mods,
+  });
+
+  it("is ⌃` and nothing else", () => {
+    expect(isNewTerminalKey(shortcut("Backquote", { ctrlKey: true }))).toBe(true);
+    expect(isNewTerminalKey(shortcut("Backquote"))).toBe(false);
+    expect(isNewTerminalKey(shortcut("Backquote", { metaKey: true }))).toBe(false);
+    expect(isNewTerminalKey(shortcut("Backquote", { ctrlKey: true, shiftKey: true }))).toBe(false);
+    expect(isNewTerminalKey(shortcut("KeyK", { ctrlKey: true }))).toBe(false);
   });
 });

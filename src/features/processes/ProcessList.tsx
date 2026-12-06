@@ -7,6 +7,7 @@ import type { AgentId, ProcessInfo, ProjectId } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
 import { ROW_FOCUS } from "@/features/agents/tree";
 import { useAgents } from "@/store/agents-store";
+import { openTerminal } from "./actions";
 import { useProcessList } from "./list-store";
 import { finishedForcedOpen, groupProcesses, listNotice, NO_FILTER, processAgents, searchCount, type ProcessFilter } from "./process-filter";
 import { selectScopedProcesses } from "./processes";
@@ -63,6 +64,7 @@ export function ProcessList({ listId, threadId, projectId }: ProcessListProps) {
         inputRef={searchRef}
         onArrowDown={() => focusFirstRow(listRef.current, ROW)}
         count={searchCount(groups, filter)}
+        onNewTerminal={() => openTerminal(threadId)}
       />
       {/* Arrow keys step through the rows (and the Finished toggle); up from the first returns to search. */}
       <div ref={listRef} onKeyDown={(e) => stepRowFocus(e, ROW, () => searchRef.current?.focus())} className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">

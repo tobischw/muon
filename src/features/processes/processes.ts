@@ -1,5 +1,6 @@
-// Pure views of the processes agents ran: ordering, counts, status, runtime and display strings.
-import type { AgentId, ProcessInfo, ProcessStatus, ProjectId } from "@/lib/protocol";
+// Pure views of the processes agents ran and the user's own terminals: ordering, counts, status,
+// runtime and display strings.
+import type { AgentId, ProcessId, ProcessInfo, ProcessStatus, ProjectId } from "@/lib/protocol";
 import type { AgentsState } from "@/store/agents";
 
 /** Finished processes kept in lists after the running ones; older ones only clutter. */
@@ -30,6 +31,32 @@ export const STATE_LABEL: Record<ProcessState, string> = {
 
 export function isRunning(process: ProcessInfo): boolean {
   return process.status.state === "running";
+}
+
+/**
+ * Running and at work: any running process but one of the user's terminals waiting at its prompt.
+ * A shell left open is no work in progress; a command running in it is.
+ */
+export function isBusy(process: ProcessInfo): boolean {
+  return isRunning(process) && (!process.terminal || !!process.foreground);
+}
+
+/** One line naming a process: its command, or for the user's terminal what runs in it. */
+export function processLabel(process: ProcessInfo, max = 60): string {
+  if (process.terminal) return process.foreground ?? "Your terminal";
+  return shortCommand(process.command, max);
+}
+
+/** "Terminal 2": the user's terminals in a thread, numbered in the order they were opened. */
+export function terminalName(process: ProcessInfo, all: readonly ProcessInfo[]): string {
+  const earlier = all.filter((p) => p.terminal && p.threadId === process.threadId && p.startedAt < process.startedAt);
+  return `Terminal ${earlier.length + 1}`;
+}
+
+/** The name of terminal `processId`, or plain "Terminal" once it's no longer known. */
+export function selectTerminalName(state: AgentsState, processId: ProcessId): string {
+  const process = state.processes[processId];
+  return process ? terminalName(process, Object.values(state.processes)) : "Terminal";
 }
 
 /** A short status for headers: "Running", "Exit 1", "Timed out", "Stopped". */
@@ -72,9 +99,9 @@ export function selectScopedProcesses(state: AgentsState, scope: ProcessScope): 
   return Object.values(state.processes).filter(inScope);
 }
 
-/** Running processes started by `threadId`'s agents. */
+/** Busy processes of `threadId`: its agents' running ones, and commands running in its terminals. */
 export function selectRunningProcessCount(state: AgentsState, threadId: AgentId): number {
-  return Object.values(state.processes).filter((p) => p.threadId === threadId && isRunning(p)).length;
+  return Object.values(state.processes).filter((p) => p.threadId === threadId && isBusy(p)).length;
 }
 
 /**
@@ -88,10 +115,10 @@ export function stillRunningText(running: readonly ProcessInfo[]): string | null
   return running.length === 1 ? `A process${on} is still running` : `${running.length} processes${on} are still running`;
 }
 
-/** The running processes started by `threadId`'s agents, oldest first (stable for selectors). */
+/** The busy processes of `threadId` (see `isBusy`), oldest first (stable for selectors). */
 export function selectRunningProcesses(state: AgentsState, threadId: AgentId): ProcessInfo[] {
   return Object.values(state.processes)
-    .filter((p) => p.threadId === threadId && isRunning(p))
+    .filter((p) => p.threadId === threadId && isBusy(p))
     .sort((a, b) => a.startedAt - b.startedAt);
 }
 

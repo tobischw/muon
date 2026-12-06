@@ -8,10 +8,11 @@ import { useAgents } from "@/store/agents-store";
 import { PanelMessage } from "@/features/inspector/PanelMessage";
 import { resizeTerminal, typeInto } from "./actions";
 import { PortLinks } from "./PortLinks";
-import { ProcessGlyph } from "./ProcessGlyph";
-import { isRunning, statusText } from "./processes";
+import { ProcessMark } from "./ProcessGlyph";
+import { isRunning, processLabel, statusText } from "./processes";
 import { Runtime } from "./Runtime";
 import { StopButton } from "./StopButton";
+import { ShareToggle } from "./terminal/ShareToggle";
 import type { TerminalHandle } from "./terminal/Terminal";
 import { TerminalView } from "./terminal/TerminalView";
 import { useProcessFeed } from "./use-process-feed";
@@ -71,16 +72,17 @@ function Header({ process, terminal, onSearch }: { process: ProcessInfo; termina
   };
   return (
     <div className="flex items-center gap-2.5 border-b px-3 py-2">
-      <ProcessGlyph status={process.status} />
+      <ProcessMark process={process} />
       <div className="min-w-0 flex-1">
         <p className="truncate font-mono text-[13px]" title={process.command}>
-          {process.command}
+          {process.terminal ? processLabel(process) : process.command}
         </p>
         <p className="truncate text-xs text-muted-foreground" title={process.cwd}>
           {statusText(process.status)} · <Runtime process={process} /> · {process.cwd}
         </p>
       </div>
       <PortLinks ports={running ? process.ports : []} />
+      {process.terminal && running && <ShareToggle terminal={process} />}
       <IconButton label="Find (⌘F)" onClick={onSearch}>
         <Search className="size-3.5" />
       </IconButton>

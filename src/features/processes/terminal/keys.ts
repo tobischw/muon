@@ -36,3 +36,13 @@ export function terminalKey(e: Key, hasSelection: boolean): TerminalKey {
 export function inTerminal(target: EventTarget | null): boolean {
   return typeof Element !== "undefined" && target instanceof Element && target.closest("[data-terminal]") !== null;
 }
+
+type Shortcut = Pick<KeyboardEvent, "code" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">;
+
+/**
+ * ⌃` (the key left of 1, whatever it types), as in VS Code: a new terminal. It works inside a
+ * terminal too, where it would only send a NUL. ⌘` stays macOS's window switching.
+ */
+export function isNewTerminalKey(e: Shortcut): boolean {
+  return e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === "Backquote";
+}

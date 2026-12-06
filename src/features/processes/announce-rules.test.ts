@@ -6,11 +6,11 @@ const proc = (fields: Partial<ProcessInfo>) =>
   ({ id: "p", command: "npm run dev", background: false, startedAt: 0, status: { state: "running" }, ports: [], ...fields }) as ProcessInfo;
 
 describe("announcing processes", () => {
-  it("announces background processes right away", () => {
+  it("announces background processes and terminals right away", () => {
     expect(announceAtStart(proc({ background: true }))).toBe(true);
     expect(announceAtStart(proc({ background: false }))).toBe(false);
     expect(announceAtStart(proc({ background: true, status: { state: "exited", code: 0 } }))).toBe(false);
-    expect(announceAtStart(proc({ background: true, terminal: true }))).toBe(false);
+    expect(announceAtStart(proc({ background: true, terminal: true }))).toBe(true);
   });
 
   it("announces foreground commands only once they've run a while", () => {
