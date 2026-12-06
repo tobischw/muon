@@ -28,6 +28,10 @@ pub struct Config {
     /// server they belong to (see `mcp::secrets`), then by name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mcp_secrets: BTreeMap<String, BTreeMap<String, String>>,
+    /// Chamber identity keys, as Ed25519 seeds in base64url, by what they
+    /// identify: `host` when sharing, `device` when joining (`chamber::keys`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub chamber_keys: BTreeMap<String, String>,
     /// The Anthropic key from before there were other providers; moved to
     /// `api_keys` when read.
     #[serde(default, skip_serializing)]
@@ -51,6 +55,10 @@ impl fmt::Debug for Config {
         f.debug_struct("Config")
             .field("api_keys", &keys)
             .field("mcp_secrets", &secrets)
+            .field(
+                "chamber_keys",
+                &self.chamber_keys.keys().collect::<Vec<_>>(),
+            )
             .field("api_key", &self.api_key.as_ref().map(|_| HIDDEN))
             .finish()
     }

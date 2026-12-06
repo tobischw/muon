@@ -7,6 +7,12 @@
 //! framing, the WebSocket server and client and rate limits live in
 //! submodules here.
 
+pub mod audit;
+pub mod invites;
+pub mod keys;
+pub mod limits;
+pub mod members;
+
 use std::collections::BTreeMap;
 
 use anyhow::Result;
