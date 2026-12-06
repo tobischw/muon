@@ -19,6 +19,8 @@
 //! muon-runner revoke  CLIENT_ID
 //! muon-runner set-key PROVIDER                          (reads the key from stdin)
 //! muon-runner host-key                                  (for a team extension's `hostKey`)
+//! muon-runner sso test                                  (checks company sign-in, docs/multiplayer/sso.md)
+//! muon-runner sso set-secret                            (reads the client secret from stdin)
 //! ```
 //! Every command takes `--data DIR`. `--relay` adds to the relays in the
 //! runner's `multiplayer.relays` setting (docs/multiplayer/relay.md).
@@ -27,6 +29,7 @@ mod ask;
 mod qr;
 mod service;
 mod setup;
+mod sso;
 mod up;
 
 use std::io::Read;
@@ -73,6 +76,8 @@ const USAGE: &str = "usage:
   muon-runner revoke  CLIENT_ID
   muon-runner set-key PROVIDER         (the key is read from stdin)
   muon-runner host-key                 (the public key a team extension lists as hostKey)
+  muon-runner sso test                 (checks company sign-in in settings.json's multiplayer.sso)
+  muon-runner sso set-secret           (the provider's client secret, read from stdin; empty clears it)
 every command takes --data DIR (default ~/.muon-runner)";
 
 /// The command line, parsed: a command, its one positional argument, and flags.
@@ -248,6 +253,7 @@ fn main() -> Result<()> {
         "revoke" => revoke(&args),
         "set-key" => set_key(&args),
         "host-key" => print_host_key(&args),
+        "sso" => sso::run(&args),
         _ => bail!("{USAGE}"),
     }
 }

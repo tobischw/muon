@@ -3,6 +3,7 @@
 //! `multiplayer.sso` setting; the client secret, when there is one, is in
 //! `config.json`, never here.
 
+use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
@@ -10,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::secure_url;
+use crate::preferences::{self, Additions, keys};
 use crate::protocol::Role;
 
 /// Google's issuer is shared by every Google account, so a host that trusts
@@ -107,6 +109,15 @@ impl SsoConfig {
             .map_err(|e| anyhow::anyhow!("multiplayer.sso: {e}"))?;
         config.check()?;
         Ok(Some(config))
+    }
+
+    /// The setting in a runner's `<data>/settings.json`, for its command
+    /// line (`muon-runner sso test`).
+    pub fn configured(data: &Path) -> Result<Option<Self>> {
+        let text = std::fs::read_to_string(data.join("settings.json")).unwrap_or_default();
+        let loaded = preferences::load(&text, &Additions::default());
+        let value = loaded.prefs.values().get(keys::MULTIPLAYER_SSO);
+        Self::from_setting(value.unwrap_or(&Value::Null))
     }
 
     pub fn session(&self) -> Duration {

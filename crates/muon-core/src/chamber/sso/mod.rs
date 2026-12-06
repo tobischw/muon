@@ -15,6 +15,7 @@
 //! decides who someone is. The client never does.
 
 pub mod browser;
+pub mod check;
 pub mod config;
 #[cfg(test)]
 pub(crate) mod fake_issuer;
