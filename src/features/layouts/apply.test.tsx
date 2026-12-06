@@ -29,14 +29,7 @@ beforeAll(() => {
 const PROFILES = manifest.contributes.layoutProfiles as unknown as Omit<LayoutProfileContribution, "extensionId" | "detectFiles">[];
 const spec = (id: string) => PROFILES.find((p) => p.id === id)!.spec;
 
-const context = (over: Partial<LayoutContext> = {}): LayoutContext => ({
-  focused: "t1",
-  others: ["t2"],
-  known: () => true,
-  extensionPanels: [],
-  serverUrl: null,
-  ...over,
-});
+const context: LayoutContext = { focused: "t1", others: ["t2"], extensionPanels: [], serverUrl: null };
 
 let tabs = 0;
 /** A project tab's dock with the activity bar's default layout, on thread t1. */
@@ -63,7 +56,7 @@ const firstGroupId = (api: DockviewApi) => {
   return Array.isArray(root.data) && !Array.isArray(root.data[0].data) ? root.data[0].data.id : null;
 };
 
-const apply = (api: DockviewApi, layout: LayoutSpec, over?: Partial<LayoutContext>) => applyLayout(api, resolveLayout(layout, context(over)), { activityBar: true });
+const apply = (api: DockviewApi, layout: LayoutSpec) => applyLayout(api, resolveLayout(layout, context), { activityBar: true });
 
 describe("applyLayout", () => {
   const expected: Record<string, unknown> = {
@@ -94,11 +87,9 @@ describe("applyLayout", () => {
 
   it("skips kinds the dock doesn't have", async () => {
     const api = await dock();
-    apply(api, spec("game"), { known: (kind) => kind !== "terminal" && kind !== "browser" });
-    expect(shape(api)).toEqual([["threads", "fileTree"], [["agent"], ["processes"]], ["artifacts", "changes"]]);
-    const other = await dock();
-    apply(other, spec("website"), { known: (kind) => kind !== "browser" });
-    expect(shape(other)).toEqual([["threads", "fileTree"], ["agent"], ["changes", "artifacts"]]);
+    // A newer extension's profile may name a kind this build doesn't have.
+    apply(api, { sidebar: ["fileTree"], main: { split: "row", children: [{ panels: ["thread"] }, { panels: ["holodeck"] }, { panels: ["holodeck", "changes"] }] } });
+    expect(shape(api)).toEqual([["threads", "fileTree"], ["agent"], ["changes"]]);
   });
 
   it("keeps panels the layout doesn't mention, where they'd open by default", async () => {

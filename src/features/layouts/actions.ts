@@ -83,7 +83,6 @@ function layoutContext(tabId: string, projectId: ProjectId): LayoutContext {
   return {
     focused,
     others,
-    known: (kind) => Object.hasOwn(PANEL_COMPONENTS, kind),
     extensionPanels: useExtensions.getState().contributions?.panels ?? [],
     serverUrl: server ? `http://localhost:${server.ports[0]}` : null,
   };

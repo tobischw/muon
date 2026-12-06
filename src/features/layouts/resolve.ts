@@ -11,8 +11,6 @@ export interface LayoutContext {
   focused: AgentId | null;
   /** The project's other threads, most recent first. */
   others: readonly AgentId[];
-  /** Whether a panel kind is one the dock has (`browser` and `terminal` may not exist yet). */
-  known: (kind: string) => boolean;
   /** Panels extensions contribute, for `{ "extension": "<id>/<panel>" }` refs. */
   extensionPanels: readonly PanelContribution[];
   /** Where a plain `browser` opens: the focused thread's dev server, when it runs one. */
@@ -89,15 +87,14 @@ class Resolver {
   }
 
   private specOf(ref: PanelRef, inSidebar: boolean): PanelSpec | null {
-    const { known } = this.ctx;
     if (typeof ref === "string") {
       // Threads is placed first in the sidebar already, wherever else a spec puts it.
       if (ref === "threads") return null;
       if (ref === "thread") return inSidebar ? null : this.nextThread();
-      if (ref === "browser") return known("browser") ? browser(this.ctx.serverUrl) : null;
-      return known(ref) && STANDALONE.has(ref) ? ({ kind: ref } as PanelSpec) : null;
+      if (ref === "browser") return browser(this.ctx.serverUrl);
+      return STANDALONE.has(ref) ? ({ kind: ref } as PanelSpec) : null;
     }
-    if ("browser" in ref) return known("browser") ? browser(ref.browser) : null;
+    if ("browser" in ref) return browser(ref.browser);
     if ("thread" in ref) return ref.thread === this.ctx.focused || this.ctx.others.includes(ref.thread) ? { kind: "agent", agentId: ref.thread } : null;
     const [extensionId, panelId] = ref.extension.split("/");
     const panel = this.ctx.extensionPanels.find((p) => p.extensionId === extensionId && p.id === panelId);
@@ -107,13 +104,11 @@ class Resolver {
 
 /**
  * Kinds a bare string may name: the ones that need nothing to show. `file`, `diff` and the like
- * need parameters a layout doesn't have. `browser` and `terminal` may not exist in this build,
- * which `known` decides.
+ * need parameters a layout doesn't have. Any other kind is one this build doesn't have.
  */
 const STANDALONE: ReadonlySet<string> = new Set(["fileTree", "changes", "artifacts", "processes", "search", "project", "terminal", "newThread"]);
 
-// The browser kind belongs to another feature and may not be in `PanelSpec` yet.
-const browser = (url: string | null): PanelSpec => (url ? { kind: "browser", url } : { kind: "browser" }) as unknown as PanelSpec;
+const browser = (url: string | null): PanelSpec => (url ? { kind: "browser", url } : { kind: "browser" });
 
 function flatten(node: LayoutNode): PanelRef[] {
   return "panels" in node ? [...node.panels] : node.children.flatMap(flatten);

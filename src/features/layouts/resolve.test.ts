@@ -5,7 +5,6 @@ import { resolveLayout, shares, type LayoutContext, type ResolvedNode } from "./
 const context = (over: Partial<LayoutContext> = {}): LayoutContext => ({
   focused: "t1",
   others: ["t2"],
-  known: (kind) => kind !== "terminal",
   extensionPanels: [],
   serverUrl: null,
   ...over,
@@ -27,7 +26,7 @@ describe("resolveLayout", () => {
   it("skips kinds the dock doesn't know, then the groups and splits they empty", () => {
     const spec: LayoutSpec = {
       sidebar: [],
-      main: { split: "row", children: [{ panels: ["thread"], size: 0.6 }, { split: "column", children: [{ panels: ["terminal"] }, { panels: ["holodeck", "processes"] }] }] },
+      main: { split: "row", children: [{ panels: ["thread"], size: 0.6 }, { split: "column", children: [{ panels: ["holodeck"] }, { panels: ["holodeck", "processes"] }] }] },
     };
     // The column is left with one child, which takes its place.
     expect(kinds(resolveLayout(spec, context()).main)).toEqual({ row: [["agent"], ["processes"]] });
