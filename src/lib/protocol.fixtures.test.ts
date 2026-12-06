@@ -1,7 +1,8 @@
-// Checks protocol.ts against what the Rust engine serializes. The fixtures are generated from
-// crates/muon-core/src/protocol.rs by crates/muon-core/tests/protocol_fixtures.rs; each ends in
-// `satisfies <TsType>`, so `tsc` rejects tags and fields protocol.ts lacks. These tests catch the
-// same drift at runtime, and also cases protocol.ts has that Rust no longer sends.
+// Checks the generated wire types (protocol.generated.ts, via protocol.ts) against what the Rust
+// engine serializes. The fixtures are generated from crates/muon-core/src/protocol.rs by
+// crates/muon-core/tests/protocol_fixtures.rs; each ends in `satisfies <TsType>`, so `tsc` rejects
+// tags and fields the types get wrong. These tests catch the same drift at runtime, and also
+// cases the types have that Rust no longer sends.
 import { describe, expect, it } from "vitest";
 
 import { agentEvents } from "./__fixtures__/protocol/agent-events";

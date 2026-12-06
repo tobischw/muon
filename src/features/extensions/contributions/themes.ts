@@ -2,7 +2,7 @@
 // defaults come from the bundled `muon.themes`). Values are validated again here, so nothing that
 // reaches the document can inject CSS. Pure.
 import type { Palette } from "@/features/inspector/monaco/themes";
-import type { ColorToken, ThemeContribution, ThemeVariant } from "@/lib/protocol";
+import type { ThemeContribution, ThemeVariant } from "@/lib/protocol";
 
 /** The `appearance.colorTheme` setting and its default: Muon's own theme, from `muon.themes`. */
 export const COLOR_THEME_SETTING = "appearance.colorTheme";
@@ -48,7 +48,7 @@ export function themeVariant(theme: ThemeContribution | undefined, dark: boolean
 export function tokenProperties(variant: ThemeVariant | null): [string, string][] {
   if (!variant) return [];
   return Object.entries(variant.colors).flatMap(([token, value]) =>
-    COLOR_TOKEN.test(token) && typeof value === "string" && isSafeColor(value.trim()) ? [[`--${token as ColorToken}`, value.trim()]] : [],
+    COLOR_TOKEN.test(token) && typeof value === "string" && isSafeColor(value.trim()) ? [[`--${token}`, value.trim()]] : [],
   );
 }
 

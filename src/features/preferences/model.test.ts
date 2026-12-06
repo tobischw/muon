@@ -40,6 +40,7 @@ const theme = spec({
       { value: "light", label: "Light", description: "" },
       { value: "dark", label: "Dark", description: "Easy on the eyes" },
     ],
+    open: false,
   },
   default: "system",
   appliesTo: "ui",

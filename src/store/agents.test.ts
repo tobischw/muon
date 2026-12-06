@@ -626,7 +626,7 @@ describe("scheduled threads", () => {
 
 describe("MCP server proposals", () => {
   it("fold a proposal and its answer into one transcript item", () => {
-    const proposal = { id: "mp1", name: "linear", server: { type: "http", url: "https://mcp.linear.app/mcp" }, scope: "allProjects" as const, reason: "Tickets" };
+    const proposal = { id: "mp1", name: "linear", server: { type: "http", url: "https://mcp.linear.app/mcp" }, scope: "allProjects" as const, reason: "Tickets", details: [] };
     const proposed = stream(
       ["t1", 0, { type: "spawned", agent: info("t1") }],
       ["t1", 1, { type: "mcpServerProposed", proposal }],
