@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { DockviewApi, DockviewGroupPanel } from "dockview-react";
 import { useShallow } from "zustand/react/shallow";
 import { useExtensions } from "@/features/extensions/store";
+import { useSharedProject, useYou } from "@/features/multiplayer/use-people";
 import { useSetting } from "@/features/preferences/store";
 import { mountedDocks } from "@/features/workspace/dock-registry";
 import { useTabs } from "@/features/workspace/tabs-store";
@@ -11,9 +12,10 @@ import { useAgents } from "@/store/agents-store";
 import { isUntouched, offerGroup } from "./apply";
 import { useHandledKeys } from "./handled-store";
 import { pickOffer, suggestionsFor, type LayoutOffer } from "./offer";
+import { isOwn } from "./suggestions";
 
 /** Declared in preferences.rs; the engine reads it too, to offer agents `suggest_layout`. */
-const SUGGESTIONS_SETTING = "workspace.layoutSuggestions";
+export const SUGGESTIONS_SETTING = "workspace.layoutSuggestions";
 
 export function useLayoutOffer(api: DockviewApi | null, tabId: string | null): LayoutOffer | null {
   const enabled = useSetting<boolean>(SUGGESTIONS_SETTING, true);
@@ -27,16 +29,18 @@ export function useLayoutOffer(api: DockviewApi | null, tabId: string | null): L
   const contributions = useExtensions((s) => (s.projectId === projectId ? s.contributions : null));
   const handled = useHandledKeys(projectId);
   const untouched = useDockValue(api, isUntouched, false);
+  const you = useYou(projectId);
+  const project = useSharedProject(projectId);
   return useMemo(() => {
     if (!enabled || !projectId || !contributions) return null;
     return pickOffer({
-      suggestions,
+      suggestions: suggestions.filter((item) => !isOwn(item, you, project)),
       detected: contributions.layoutSuggestions,
       profiles: contributions.layoutProfiles,
       handled: new Set(handled),
       untouched,
     });
-  }, [enabled, projectId, contributions, suggestions, handled, untouched]);
+  }, [enabled, projectId, contributions, suggestions, handled, untouched, you, project]);
 }
 
 /**

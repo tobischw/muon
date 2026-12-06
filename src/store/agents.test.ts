@@ -669,18 +669,31 @@ describe("finishedTurn after the user writes", () => {
 });
 
 describe("layout suggestions", () => {
-  it("keeps the latest suggestion, and leaves the transcript alone", () => {
-    const first = { id: "c1", profile: "muon.layouts/website", spec: null, title: "Website", reason: "The dev server is up" };
-    const second = { ...first, id: "c2", profile: "muon.layouts/review", title: "Review", reason: "Reviewing the branch" };
+  const first = { id: "c1", profile: "muon.layouts/website", spec: null, title: "Website", reason: "The dev server is up" };
+  const shared = { id: "ls_1", profile: null, spec: { sidebar: [], main: { panels: ["thread" as const] } }, title: "Review", reason: "" };
+
+  it("puts each one in the transcript and keeps the latest, an agent's or a person's", () => {
     const state = applyEvents(
       initialAgentsState,
-      stream(
-        ["t1", 0, { type: "spawned", agent: info("t1") }],
-        ["t1", 1, { type: "layoutSuggested", suggestion: first }],
-        ["t1", 2, { type: "layoutSuggested", suggestion: second }],
-      ),
+      [
+        ...stream(["t1", 0, { type: "spawned", agent: info("t1") }], ["t1", 1, { type: "layoutSuggested", suggestion: first }]),
+        { seq: 3, agentId: "t1", at: 2, by: "m_ana", event: { type: "layoutShared", suggestion: shared } },
+      ],
     );
-    expect(state.agents.t1.layoutSuggestion).toEqual(second);
-    expect(state.agents.t1.transcript).toEqual([]);
+    const items = state.agents.t1.transcript;
+    expect(items.map((i) => i.kind)).toEqual(["layout", "layout"]);
+    expect(items[0]).toMatchObject({ suggestion: first, person: false });
+    expect(items[0]).not.toHaveProperty("by");
+    expect(items[1]).toMatchObject({ suggestion: shared, person: true, by: "m_ana", key: "3" });
+    expect(state.agents.t1.layoutSuggestion).toBe(items[1]);
+  });
+
+  it("leaves out who, for the host's own user", () => {
+    const state = applyEvents(
+      initialAgentsState,
+      stream(["t1", 0, { type: "spawned", agent: info("t1") }], ["t1", 1, { type: "layoutShared", suggestion: shared }]),
+    );
+    expect(state.agents.t1.layoutSuggestion).toMatchObject({ person: true });
+    expect(state.agents.t1.layoutSuggestion).not.toHaveProperty("by");
   });
 });

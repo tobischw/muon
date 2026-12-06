@@ -20,6 +20,8 @@ import { participantOf } from "@/features/external/reply";
 import { useLiveReply } from "@/features/external/store";
 import { DiffOriginContext } from "@/features/diffs/origin";
 import { FocusRow } from "@/features/file-chat/FocusRow";
+import { isShownAsLayoutLine } from "@/features/layouts/item";
+import { LayoutSuggestionRow } from "@/features/layouts/LayoutSuggestionRow";
 import { MessageAuthor, SharedNotice, TurnLoopAvatar } from "@/features/multiplayer/TranscriptPeople";
 import { TypingLine } from "@/features/multiplayer/TypingLine";
 import { useWrittenByOthers } from "@/features/multiplayer/use-people";
@@ -325,6 +327,8 @@ const Item = memo(function Item({ item, info, everJoined, isFirst, ...facts }: I
       return <MemoryRow projectId={info.projectId} change={item} />;
     case "terminalShared":
       return <TerminalSharedRow processId={item.processId} shared={item.shared} />;
+    case "layout":
+      return <LayoutSuggestionRow agentId={id} projectId={info.projectId} item={item} />;
     case "widget":
       return <WidgetView agentId={id} item={item} />;
     case "mention": {
@@ -471,11 +475,12 @@ function flash(container: HTMLElement | null, key: string): (() => void) | undef
 }
 
 /**
- * `ask_user` and `show_widget` rows are left out (their question card or widget stands for them),
- * pinned widgets show in the pinned bar, and a `collapse_steps` call shows as the group it made.
+ * `ask_user`, `show_widget` and `suggest_layout` rows are left out (their question card, widget or
+ * layout line stands for them), pinned widgets show in the pinned bar, and a `collapse_steps` call
+ * shows as the group it made.
  */
 function isShown(item: TranscriptItem): boolean {
-  if (isPinnedWidget(item) || isShownAsWidget(item)) return false;
+  if (isPinnedWidget(item) || isShownAsWidget(item) || isShownAsLayoutLine(item)) return false;
   return item.kind !== "tool" || !(isAskUserCall(item.call) || isCollapseCall(item.call) || isScheduleCall(item.call));
 }
 

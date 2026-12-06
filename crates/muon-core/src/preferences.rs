@@ -540,7 +540,7 @@ fn declarations() -> Vec<Spec> {
             key: keys::LAYOUT_SUGGESTIONS,
             category: "Appearance",
             title: "Layout suggestions",
-            description: "Agents, and the files in a project, may suggest a panel layout for the work, like a browser beside the thread for a website. A dot on the panels button shows it; nothing changes until you apply it.",
+            description: "Agents, a project's files, and the people you share a project with may suggest a panel layout for the work, like a browser beside the thread for a website. Nothing changes until you apply it.",
             kind: SettingKind::Boolean,
             default: json!(true),
             applies_to: Engine,

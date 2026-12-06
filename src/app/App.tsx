@@ -7,6 +7,7 @@ import { useDockCommands } from "@/features/dock/dock-commands";
 import { OnboardingGate } from "@/features/onboarding/OnboardingGate";
 import { followProcessOutput } from "@/features/processes/output-store";
 import { followExternalAgents } from "@/features/external/store";
+import { announceLayoutSuggestion } from "@/features/layouts/announce";
 import { followModelChanges } from "@/features/providers";
 import { MultiplayerDialogs } from "@/features/multiplayer/MultiplayerDialogs";
 import { followJoinRequests } from "@/features/multiplayer/join-announcements";
@@ -58,7 +59,10 @@ export function App() {
     const loaded = useWorkspace.getState().load();
     Promise.all([
       loaded,
-      startSync(notifyOnEvent),
+      startSync((env, before) => {
+        notifyOnEvent(env, before);
+        announceLayoutSuggestion(env);
+      }),
       followModelChanges(),
       followProcessOutput(),
       followExternalAgents(),

@@ -138,6 +138,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         edit_tasks,
         run_widget_command,
         dismiss_widget,
+        share_layout,
         list_changes,
         file_versions,
         git_branches,
@@ -1159,6 +1160,25 @@ async fn dismiss_widget(hub: State<'_, Hub>, agent_id: String, widget_id: String
         Command::DismissWidget {
             agent_id,
             widget_id,
+        },
+    )
+    .await
+}
+
+/// Suggests a layout to everyone in a shared project; it's recorded in the thread.
+#[tauri::command]
+async fn share_layout(
+    hub: State<'_, Hub>,
+    agent_id: String,
+    title: String,
+    spec: muon_core::protocol::LayoutSpec,
+) -> Result<Value> {
+    on_runner(
+        &hub,
+        Command::ShareLayout {
+            agent_id,
+            title,
+            spec,
         },
     )
     .await

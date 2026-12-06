@@ -107,6 +107,11 @@ type ItemBody =
   | ({ kind: "memory" } & Omit<Extract<AgentEvent, { type: "memoryChanged" }>, "type">)
   /** The user shared one of their terminals with the thread's agents, or stopped. */
   | { kind: "terminalShared"; processId: ProcessId; shared: boolean }
+  /**
+   * A layout suggested for the work: by the agent (`suggest_layout`), or by a person to everyone in
+   * a shared project (`person`; `by` is who, absent for the host's own user).
+   */
+  | { kind: "layout"; suggestion: LayoutSuggestion; person: boolean; by?: MemberId }
   /** The agent proposed adding an MCP server; `addedAs` is the name it was added under. */
   | { kind: "mcpServerProposal"; proposal: McpServerProposal; state: McpServerProposalState; addedAs: string | null }
   | { kind: "outcome"; outcome: Outcome }
@@ -153,6 +158,7 @@ export interface PausedTurn {
 /** `key` is the seq of the event that created the item (unique, chronological); `at` its time. */
 export type TranscriptItem = ItemBody & { key: string; at: number };
 export type TranscriptItemKind = TranscriptItem["kind"];
+export type LayoutItem = Extract<TranscriptItem, { kind: "layout" }>;
 
 export interface AgentState {
   info: AgentInfo;
@@ -203,8 +209,8 @@ export interface AgentState {
   schedule: Schedule | null;
   /** Reminders its agent set that haven't gone off. */
   reminders: Reminder[];
-  /** The layout it suggested last (`suggest_layout`), whether or not the user took it. */
-  layoutSuggestion: LayoutSuggestion | null;
+  /** The last layout suggested in it, by its agent or a person, whether or not the user took it. */
+  layoutSuggestion: LayoutItem | null;
   /** Shared projects: whose Muon ran each turn, by turn; turns the host ran itself aren't here. */
   loops: Record<number, MemberId>;
   /** Its paused turn, until someone resumes, takes over or stops it. */
@@ -558,7 +564,11 @@ function reduceAgent(agent: AgentState, { event, seq, at, by }: Envelope): Agent
           : null,
       );
     case "layoutSuggested":
-      return { ...agent, layoutSuggestion: event.suggestion };
+    case "layoutShared": {
+      const person = event.type === "layoutShared";
+      const item: LayoutItem = { kind: "layout", suggestion: event.suggestion, person, ...(person && by ? { by } : {}), ...meta };
+      return push({ ...agent, layoutSuggestion: item }, item);
+    }
     case "memoryChanged": {
       const { type: _type, ...change } = event;
       return push(agent, { kind: "memory", ...change, ...meta });

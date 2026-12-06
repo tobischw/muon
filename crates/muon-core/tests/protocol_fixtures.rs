@@ -246,6 +246,7 @@ fn agent_event_tag(event: &AgentEvent) -> &'static str {
         AgentEvent::McpServerProposed { .. } => "mcpServerProposed",
         AgentEvent::McpServerProposalResolved { .. } => "mcpServerProposalResolved",
         AgentEvent::LayoutSuggested { .. } => "layoutSuggested",
+        AgentEvent::LayoutShared { .. } => "layoutShared",
         AgentEvent::MemoryChanged { .. } => "memoryChanged",
         AgentEvent::Commented { .. } => "commented",
         AgentEvent::CommentRemoved { .. } => "commentRemoved",
@@ -680,6 +681,31 @@ fn agent_event_samples() -> Vec<AgentEvent> {
                 }),
                 title: "Browser beside the thread".into(),
                 reason: "The dev server is up".into(),
+            },
+        },
+        AgentEvent::LayoutShared {
+            suggestion: LayoutSuggestion {
+                id: "ls_3f9a1c2d4e5b".into(),
+                profile: None,
+                spec: Some(LayoutSpec {
+                    sidebar: Vec::new(),
+                    main: LayoutNode::Split(LayoutSplit {
+                        split: SplitDirection::Row,
+                        children: vec![
+                            LayoutNode::Group(LayoutGroup {
+                                panels: vec![PanelRef::Kind("thread".into())],
+                                size: None,
+                            }),
+                            LayoutNode::Group(LayoutGroup {
+                                panels: vec![PanelRef::Kind("changes".into())],
+                                size: Some(0.6),
+                            }),
+                        ],
+                        size: None,
+                    }),
+                }),
+                title: "Review".into(),
+                reason: String::new(),
             },
         },
         AgentEvent::MemoryChanged {

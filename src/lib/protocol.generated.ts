@@ -1,6 +1,6 @@
 // Generated from crates/muon-core/src/protocol.rs by crates/muon-core/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: d38967f8dfe2
+// Source hash: 438e0239ab94
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -214,6 +214,7 @@ export type AgentEvent =
   | { type: "mcpServerProposed"; proposal: McpServerProposal }
   | { type: "mcpServerProposalResolved"; proposalId: string; addedAs: string | null }
   | { type: "layoutSuggested"; suggestion: LayoutSuggestion }
+  | { type: "layoutShared"; suggestion: LayoutSuggestion }
   | { type: "memoryChanged"; scope: MemoryScope; text?: string; previous?: string }
   | { type: "commented"; comment: Comment }
   | { type: "commentRemoved"; commentId: string }
@@ -2931,11 +2932,12 @@ export type LayoutProfileContribution = {
 };
 
 /**
- * A layout an agent suggested: a contributed profile or its own spec.
+ * A layout an agent suggested, a contributed profile or its own spec; or
+ * one a person shared, always as a spec.
  */
 export type LayoutSuggestion = {
   /**
-   * Unique: the id of the tool call that made it.
+   * Unique: the id of the tool call that made it, or of the share.
    */
   id: string;
   /**
@@ -2947,11 +2949,11 @@ export type LayoutSuggestion = {
    */
   spec: LayoutSpec | null;
   /**
-   * The profile's title, or the agent's name for its own spec.
+   * The profile's title, or the name given to the spec.
    */
   title: string;
   /**
-   * Why, in one short sentence.
+   * Why, in one short sentence; empty for a person's.
    */
   reason: string;
 };

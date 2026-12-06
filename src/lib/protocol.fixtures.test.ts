@@ -93,6 +93,7 @@ const AGENT_EVENT_TAGS: Record<AgentEvent["type"], true> = {
   mcpServerProposed: true,
   mcpServerProposalResolved: true,
   layoutSuggested: true,
+  layoutShared: true,
   memoryChanged: true,
   commented: true,
   commentRemoved: true,

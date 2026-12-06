@@ -90,3 +90,7 @@ muon-runner admit 482913   # or: muon-runner deny 482913
 ```
 
 Runners always pay for turns with their own keys, under a daily budget per person. To let a whole team pick projects from a runner, see [Teams and organizations](/docs/multiplayer/teams#your-teams-servers-in-join).
+
+## Layouts
+
+Each person arranges their own panels; sharing a project never changes anyone's layout. Agents' layout suggestions reach everyone in the project, and each person applies them or not. To pass on a layout you like, apply it and click **Suggest to everyone**: the others get it as a suggestion, kept in the thread. See [Layouts](/docs/workspace/layouts#in-a-shared-project).

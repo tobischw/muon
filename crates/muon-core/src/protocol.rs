@@ -459,6 +459,12 @@ pub enum AgentEvent {
     LayoutSuggested {
         suggestion: LayoutSuggestion,
     },
+    /// A person suggested a layout to everyone in a shared project
+    /// (`shareLayout`); the envelope's `by` says who, absent for the host's
+    /// own user. Layouts are per person: each Muon offers it, nothing more.
+    LayoutShared {
+        suggestion: LayoutSuggestion,
+    },
     /// A project memory entry was saved, updated or removed by this agent
     /// (`remember`, `forget`). `text` is the entry now (`None` when removed),
     /// `previous` what it replaced (`None` when new), so Undo can restore it.
@@ -3701,19 +3707,20 @@ pub struct LayoutProfileContribution {
     pub detect_files: Vec<String>,
 }
 
-/// A layout an agent suggested: a contributed profile or its own spec.
+/// A layout an agent suggested, a contributed profile or its own spec; or
+/// one a person shared, always as a spec.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct LayoutSuggestion {
-    /// Unique: the id of the tool call that made it.
+    /// Unique: the id of the tool call that made it, or of the share.
     pub id: String,
     /// A [`LayoutProfileContribution`] id, when it named one.
     pub profile: Option<String>,
     /// Its own arrangement, when it named no profile.
     pub spec: Option<LayoutSpec>,
-    /// The profile's title, or the agent's name for its own spec.
+    /// The profile's title, or the name given to the spec.
     pub title: String,
-    /// Why, in one short sentence.
+    /// Why, in one short sentence; empty for a person's.
     pub reason: String,
 }
 

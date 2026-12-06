@@ -420,7 +420,7 @@ Each command has one **action**, and each role allows a set of actions. The host
 | Action | Lowest role | Commands |
 |---|---|---|
 | `view` | viewer | `changes`, `fileVersions`, `turnChanges`, `turnFileVersions`, `listFiles`, `readFile`, `searchCode`, `readAsset`, `listArtifacts`, `listProcesses`, `processOutput`, `listThreads`, `listMembers`, `fetchBranch` (needs `git`), `usage` (own) |
-| `comment` | commenter | `addComment`, `removeComment` (own) |
+| `comment` | commenter | `addComment`, `removeComment` (own), `shareLayout` |
 | `send` | collaborator | `createThread`, `sendMessage`, `cancelQueuedMessage`\*, `interruptWith`\*, `retryTurn`, `resumeTurn`, `takeOverTurn`, `claimTurn`°, `turnContext`°, `step`°, `toolCall`°, `pauseTurn`°, `endTurn`°, `configure`†, `cancel`, `rename`\*, `archive`\*, `fork`, `editTasks`, `submitWidget`, `dismissWidget`, `answerQuestion`‡, `scheduleThread`, `updateSchedule`\*, `cancelSchedule`\*, `cancelReminder`\*, `runNow`\*, `stopProcess`, `acquireLease`, `renewLease`, `releaseLease`, `saveFile` |
 | `approve` | approver | `resolvePermission`, `resolveScheduleProposal`, `runWidgetCommand`, `discardFileChanges`, `commit`, `merge`, `deleteArtifact` |
 | (any member of the host) | | `listJoinable` (§2.9): the caller's own view, never another project's contents |
@@ -1151,6 +1151,7 @@ New or changed agent events:
 | `commented` | `comment: { id, target, text }` | `target`: `{ turn }`, `{ toolCallId }` or `{ path, line?, turn? }` |
 | `commentRemoved` | `commentId` | |
 | `fileEdited` | `path, sha` | A person saved a file (§6.2); no content |
+| `layoutShared` | `suggestion: { id, profile, spec, title, reason }` | A person suggested a dock layout to everyone (`shareLayout`); `by` says who. Layouts are per person (§5.1): each client offers it, and only that person's click applies it |
 | `waitingForBudget` | `member` | A turn paused at a `host`-mode budget (§9.11) |
 | `turnPaused` | `turn`, `reason` (`loopGone`, `budget`, `left`), `loop` | §9.7 |
 | `turnResumed` | `turn`, `loop` | The loop owner resumed it |
@@ -1247,6 +1248,7 @@ Items marked "admins only" are filtered out of other members' streams.
 | `auditLog` | `project`, `before?`, `limit?` | entries | admin |
 | `addComment` | `agentId`, `target`, `text` | `{ commentId }` | comment |
 | `removeComment` | `agentId`, `commentId` | | comment (own) / admin |
+| `shareLayout` | `agentId`, `title`, `spec` | | comment; at most one per member and project every 10 seconds (`rate_limited`) |
 | `acquireLease` | `agentId`, `path` | `{ leaseId, until, sha }` | send |
 | `renewLease` / `releaseLease` | `leaseId` | `{ until }` / | send |
 | `saveFile` | `agentId`, `path`, `base`, `content` or `blob`, `leaseId`, `ifAt?` | `{ sha }` | send |

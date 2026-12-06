@@ -4,6 +4,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AgentId,
   AgentOptions,
+  LayoutSpec,
   ArtifactFile,
   AttachmentUpload,
   AutoGroupResult,
@@ -259,6 +260,8 @@ export const api = {
     invoke<void>("run_widget_command", { agentId, widgetId, command }),
   /** Dismisses a pinned widget (emits `widgetDismissed`); its agent hears about it at its next step. */
   dismissWidget: (agentId: AgentId, widgetId: string) => invoke<void>("dismiss_widget", { agentId, widgetId }),
+  /** Suggests a layout to everyone in a shared project, in the thread's transcript. */
+  shareLayout: (agentId: AgentId, title: string, spec: LayoutSpec) => invoke<void>("share_layout", { agentId, title, spec }),
   /** Edits an agent's task list (emits `tasksChanged`); the agent hears about it at its next step. */
   editTasks: (agentId: AgentId, ops: TaskOp[]) => invoke<void>("edit_tasks", { agentId, ops }),
   configureAgent: (agentId: AgentId, options: AgentOptions) =>

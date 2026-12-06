@@ -45,6 +45,7 @@ mod runtimes;
 mod schedule;
 mod scout;
 mod settings;
+mod share_layout;
 mod short_answer;
 mod step_stream;
 mod suggest_layout;

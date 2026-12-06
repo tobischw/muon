@@ -17,8 +17,9 @@ Threads always stay in the sidebar on the left.
 
 - An agent suggests a profile, or a layout of its own, when the work calls for it: it started a dev server, a game loop is running, or it's reviewing changes.
 - A new project tab whose layout you haven't changed gets the first profile whose files the project has.
+- In a shared project, someone who applied a layout can suggest it to everyone with **Suggest to everyone**.
 
-A dot on the panels button at the end of the thread's tab strip shows a suggestion. Open the menu to apply it or pass on it. ⌘K → **Layout profiles…** applies any profile at any time.
+An agent's or a person's suggestion shows as a note with a small picture of the layout, **Apply**, **Preview** and **Dismiss**, and stays as a line in the thread, with **Apply**, for later. Until you answer it, the thread's row and the panels button at the end of its tab strip are marked. A profile the project's files point at shows only on the panels button. Each person applies a suggestion or not for their own window. ⌘K → **Layout profiles…** applies any profile at any time.
 
 Turn suggestions off with the **Layout suggestions** setting.
 

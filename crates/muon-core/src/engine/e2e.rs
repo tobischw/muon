@@ -54,6 +54,7 @@ mod relay;
 mod remote_turns;
 mod runners;
 mod schedule;
+mod shared_layouts;
 mod sharing_setup;
 mod sso;
 mod team_directory;

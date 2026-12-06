@@ -294,6 +294,11 @@ async fn run(engine: &Engine, command: Command) -> Result<Value> {
         } => json(engine.resize_process(&process_id, cols, rows)?),
         OpenTerminal { thread_id } => json(engine.open_terminal(&thread_id)?),
         ShareTerminal { process_id, shared } => json(engine.share_terminal(&process_id, shared)?),
+        ShareLayout {
+            agent_id,
+            title,
+            spec,
+        } => json(engine.share_layout(&agent_id, &title, spec)?),
         ListThreads => json(engine.hosted_threads()),
         // The turn waiting for its offline author goes to the end (§9.7).
         MoveQueuedToEnd { agent_id, .. } => json(engine.move_waiting_turn_to_end(&agent_id)?),

@@ -701,6 +701,34 @@ export const agentEvents = [
     }
   },
   {
+    "type": "layoutShared",
+    "suggestion": {
+      "id": "ls_3f9a1c2d4e5b",
+      "profile": null,
+      "spec": {
+        "sidebar": [],
+        "main": {
+          "split": "row",
+          "children": [
+            {
+              "panels": [
+                "thread"
+              ]
+            },
+            {
+              "panels": [
+                "changes"
+              ],
+              "size": 0.6
+            }
+          ]
+        }
+      },
+      "title": "Review",
+      "reason": ""
+    }
+  },
+  {
     "type": "memoryChanged",
     "scope": "shared",
     "text": "We deploy with fly",

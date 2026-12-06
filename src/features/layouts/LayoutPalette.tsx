@@ -58,7 +58,7 @@ export function LayoutProfilesPage({ close }: { close: () => void }) {
               disabled={!tabId}
               onSelect={() => {
                 close();
-                if (tabId) applyLayoutSpec(tabId, profile.spec, profile.title, profileKey(profile.id));
+                if (tabId) applyLayoutSpec(tabId, profile.spec, profile.title, { offerKey: profileKey(profile.id), shareable: true });
               }}
             >
               <LayoutGlyph spec={profile.spec} />

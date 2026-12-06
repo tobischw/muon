@@ -1,5 +1,6 @@
-// What a layout spec looks like in words and as a tiny picture, for an agent's own spec, which comes
-// without a profile's description. Pure.
+// What a layout spec looks like in words and as a small picture: the wireframe of its panels, and
+// the line that describes an agent's or a person's spec, which comes without a profile's
+// description. Pure.
 import type { LayoutNode, LayoutSpec, PanelRef } from "@/lib/protocol";
 import { shares } from "./resolve";
 
@@ -104,4 +105,24 @@ export function glyphBoxes(spec: LayoutSpec): GlyphBox[] {
   };
   walk(spec.main, SIDEBAR + GAP, 0, 1 - SIDEBAR - GAP, 1);
   return boxes;
+}
+
+/** A box of the picture in pixels: its outline is drawn half a pixel in, so it stays crisp. */
+export interface WireframeRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  thread: boolean;
+}
+
+/** The spec drawn `width` × `height` pixels: one outlined rect per box, none thinner than half a pixel. */
+export function wireframeRects(spec: LayoutSpec, width: number, height: number): WireframeRect[] {
+  return glyphBoxes(spec).map((box) => ({
+    x: box.x * width + 0.5,
+    y: box.y * height + 0.5,
+    width: Math.max(box.w * width - 1, 0.5),
+    height: Math.max(box.h * height - 1, 0.5),
+    thread: box.thread,
+  }));
 }

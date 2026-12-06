@@ -8,9 +8,9 @@ use serde_json::{Map, Value};
 use crate::engine::turns::TurnCommand;
 use crate::protocol::{
     AdmitMode, AgentId, AgentOptions, AttachmentUpload, CommentTarget, DeviceId, EngineEvent,
-    Envelope, InviteId, McpServerAdd, MemberId, MessageMode, Millis, PermissionDecision,
-    ProjectEnvelope, ProjectId, ProjectPolicy, QuestionAnswer, Role, ScheduleEdit, ScheduleRequest,
-    SearchOptions, TaskOp,
+    Envelope, InviteId, LayoutSpec, McpServerAdd, MemberId, MessageMode, Millis,
+    PermissionDecision, ProjectEnvelope, ProjectId, ProjectPolicy, QuestionAnswer, Role,
+    ScheduleEdit, ScheduleRequest, SearchOptions, TaskOp,
 };
 
 /// The version of this protocol; a runner refuses clients of another.
@@ -344,6 +344,13 @@ pub enum Command {
         agent_id: AgentId,
         comment_id: String,
     },
+    /// Suggest a layout to everyone in the thread's project, recorded in
+    /// the thread. Nobody's layout changes until they apply it.
+    ShareLayout {
+        agent_id: AgentId,
+        title: String,
+        spec: LayoutSpec,
+    },
     AcquireLease {
         agent_id: AgentId,
         path: String,
@@ -480,6 +487,7 @@ impl Command {
             | AuditLog { project, .. } => Subject::Project(project),
             AddComment { agent_id, .. }
             | RemoveComment { agent_id, .. }
+            | ShareLayout { agent_id, .. }
             | AcquireLease { agent_id, .. }
             | SaveFile { agent_id, .. }
             | FetchBranch { agent_id, .. }
@@ -532,7 +540,8 @@ impl Command {
             | Usage { .. }
             // Any member may rotate their own device's key.
             | RotateDeviceKey { .. } => Action::View,
-            AddComment { .. } | RemoveComment { .. } => Action::Comment,
+            // A note for people, like a comment: no agent sees it.
+            AddComment { .. } | RemoveComment { .. } | ShareLayout { .. } => Action::Comment,
             ResolvePermission { .. }
             | ResolveScheduleProposal { .. }
             | RunWidgetCommand { .. }

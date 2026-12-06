@@ -20,7 +20,7 @@ pub(crate) const TOOL_NAME: &str = "suggest_layout";
 
 /// The longest reason kept, in characters.
 const MAX_REASON_CHARS: usize = 160;
-const MAX_TITLE_CHARS: usize = 40;
+pub(super) const MAX_TITLE_CHARS: usize = 40;
 
 /// Offered to threads, and to a context agent building a project's document
 /// (not to one updating it), while the setting is on.
@@ -209,7 +209,7 @@ fn already_suggested(inner: &Inner, agent: &Agent, suggestion: &LayoutSuggestion
 }
 
 /// One line, at most `max` characters.
-fn tidy(text: &str, max: usize) -> String {
+pub(super) fn tidy(text: &str, max: usize) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     match line.char_indices().nth(max) {
         Some((cut, _)) => format!("{}…", line[..cut].trim_end()),
