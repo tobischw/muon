@@ -3220,6 +3220,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "muon-relay"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "futures",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+]
+
+[[package]]
 name = "muon-runner"
 version = "0.1.0"
 dependencies = [
