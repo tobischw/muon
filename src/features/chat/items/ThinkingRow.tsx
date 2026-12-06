@@ -19,8 +19,9 @@ export function ThinkingRow({ text, at, live = false }: { text: string; at?: num
         <Expandable
           header={
             <>
-              <Brain className={cn("size-4 shrink-0", live && "text-status-working animate-pulse-dot")} />
-              <span className={cn("min-w-0 truncate italic", live && "shimmer-text")}>{preview}</span>
+              {/* Top-aligned: the preview wraps over a few lines. */}
+              <Brain className={cn("mt-[3px] size-4 shrink-0 self-start", live && "text-status-working animate-pulse-dot")} />
+              <span className={cn("line-clamp-3 min-w-0 py-0.5 break-words italic", live && "shimmer-text")}>{preview}</span>
             </>
           }
           body={

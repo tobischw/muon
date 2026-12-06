@@ -1,16 +1,35 @@
 const FENCE_OR_RULE = /^(?:(?:```|~~~).*|(?:[-*_]\s*){3,})$/;
+/** A markdown table row: unreadable flattened into a sentence, so the preview skips it. */
+const TABLE_ROW = /^\|.*\|$/;
+const ENDS_SENTENCE = /[.!?:;,…]$/;
 
-/** One-line preview for a thinking block: the latest line while streaming, the first line once settled. */
+/** How much of a thinking block its preview holds: a few wrapped lines' worth. */
+const PREVIEW_CHARS = 280;
+
+/**
+ * A short plain-text preview of a thinking block, wrapped over a few lines: its opening once
+ * settled, its latest lines while streaming. Markdown markers, fences and rules are left out.
+ */
 export function thinkingPreview(text: string, live: boolean): string {
-  const lines = text.split(/\r?\n/);
-  const ordered = live ? lines.reverse() : lines;
-  for (const raw of ordered) {
-    const trimmed = raw.trim();
-    if (!trimmed || FENCE_OR_RULE.test(trimmed)) continue;
-    const plain = stripInlineMarkdown(stripBlockPrefix(trimmed));
-    if (plain) return plain;
+  const plain = text
+    .split(/\r?\n/)
+    .map((raw) => raw.trim())
+    .filter((line) => line && !FENCE_OR_RULE.test(line) && !TABLE_ROW.test(line))
+    .map((line) => stripInlineMarkdown(stripBlockPrefix(line)))
+    .filter(Boolean);
+  if (plain.length === 0) return "Thinking";
+  // Streaming, the newest lines matter: take lines from the end until there's enough.
+  const picked: string[] = [];
+  let length = 0;
+  for (const line of live ? [...plain].reverse() : plain) {
+    picked.push(line);
+    length += line.length + 1;
+    if (length >= PREVIEW_CHARS) break;
   }
-  return "Thinking";
+  // Lines are often headings or list items; a full stop keeps them from running together.
+  const joined = (live ? picked.reverse() : picked).map((line, i, all) => (i < all.length - 1 && !ENDS_SENTENCE.test(line) ? `${line}.` : line)).join(" ");
+  if (joined.length <= PREVIEW_CHARS) return joined;
+  return live ? `…${joined.slice(-PREVIEW_CHARS).trimStart()}` : `${joined.slice(0, PREVIEW_CHARS).trimEnd()}…`;
 }
 
 function stripBlockPrefix(line: string): string {
