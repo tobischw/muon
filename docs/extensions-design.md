@@ -488,6 +488,30 @@ interface Team {
 - The engine reads teams only through `Engine::teams()` (command `list_teams`, `api.listTeams`).
 - Capability `team:<id>#…` (group "Can change Muon"): "Adds Acme's relay and servers, and sets defaults for sharing". Its detail covers relays, servers with their keys, presets and policy, so changing any asks again.
 
+#### `runnerProfiles`: RunnerProfile[]
+
+Defaults for setting up `muon-runner` (docs/remote-runners.md §15.2). `muon-runner up` offers them, or takes `--profile <extId>/<id>`.
+
+```ts
+interface RunnerProfile {
+  id: string;              // local id; listed as "<extId>/<id>"
+  title: string;           // 1 to 40 characters
+  description: string;
+  projects?: string;       // "/…" or "~/…": where projects live
+  turns?: "host" | "members";   // whose keys pay; host when left out
+  dailyBudget?: number;    // per person, only with host
+  sandbox?: boolean;       // a container or VM used for nothing else: admins may use terminals
+  listed?: boolean;        // projects listed for the runner's members (a team server)
+  providers?: string[];    // provider ids whose keys `up` asks for
+  relays?: string[];       // wss:// (ws:// only to localhost)
+  sharingPreset?: string;  // this extension's preset id, or "<extId>/<presetId>"
+}
+```
+
+- A profile only applies on a runner whose owner picks it, so it can't change anything by being installed. The bundled `muon.runners` ships Personal server, Team server and CI box.
+- The engine reads profiles through `Engine::runner_profiles()` (command `list_runner_profiles`, `api.listRunnerProfiles`, for Add a runner's command line). The runner's welcome names the picked profile, which Settings → Computers shows.
+- Implied permission (low): "Adds runner profiles: defaults for setting up muon-runner on a server".
+
 ### Tier 2: declarative UI chrome, drawn by Muon
 
 #### `composerActions`: `{command, icon?}[]`

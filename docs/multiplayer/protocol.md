@@ -1076,6 +1076,8 @@ Message 3 (client to host):
 
 `you.status` is `member`, `stranger` (may only `redeem`, `requestJoin` or close) or `waiting` (with `code` and `expires`). A member of the host who is in no project yet is a `member` with no `projects`.
 
+`host` may also carry `profile`, the title of the runner profile the host was set up with ("Team server"), and `"sandboxed": true` when it runs in a container or VM used for nothing else. Both are optional and only shown (the computer indicator's hover, ux.md §2); a client never grants or trusts anything because of them.
+
 ```json
 { "t": "redeem", "id": 1, "invite": "c1.eyJ2Ijox….MEUCIQ….q83mZ…", "name": "Gisela" }
 { "t": "result", "id": 1, "value": { "status": "waiting", "code": "482 913", "expires": 1765000900000 } }

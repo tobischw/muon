@@ -2,6 +2,8 @@
 
 Today every thread runs in the desktop's engine, and stops when Muon quits. Runners let a thread run somewhere else, such as an always-on machine, a VM or (later) a background daemon on the same Mac, while the desktop shows it exactly as it shows a local thread: the same tree, transcript, replay and panels.
 
+Since multiplayer (`docs/multiplayer/`), a runner is also a Chamber host: a host that stays on. It's set up with `muon-runner up` and added in Muon with the owner invite `up` prints, over the same Chamber session as anyone joining a shared project (§15). HTTP v1 (§5), paired with a token, stays for now because it's the only way to run this Mac's projects on a runner (§15.5).
+
 Code: `crates/muon-core/src/runners/` (hub, transports, runner host, auth, journal, git sync), `crates/muon-core/src/engine/hosting.rs` (what a runner needs from the engine), `crates/muon-core/src/git/bundle.rs`, and `crates/muon-runner/` (the headless binary: a command line around `runners::Host`). The host lives in muon-core so the end-to-end tests (`engine/e2e/runners.rs`) can serve a runner with a scripted model in-process.
 
 ## 1. Goals and non-goals
@@ -70,9 +72,9 @@ Cost: the hub keeps its own merged history, so local events are held in memory t
 
 ### 3.2 Remote runners
 
-`muon-runner serve` runs an `Engine` over its own data dir (`~/.muon-runner` by default): its own `config.json` (provider keys), `settings.json`, extensions, threads and worktrees. It listens on `127.0.0.1:7390` by default. Reach it over an SSH tunnel (`ssh -L 7390:127.0.0.1:7390 host`) or Tailscale; binding elsewhere takes `--bind`. The desktop uses plain `http://` only to loopback and Tailscale addresses (§11); anything else needs `https://`, through a TLS proxy.
+`muon-runner up` (or `serve`) runs an `Engine` over its own data dir (`~/.muon-runner` by default): its own `config.json` (provider keys), `settings.json`, extensions, threads and worktrees, and `runner.json`, the setup `up` saved (§15.1). It listens on `127.0.0.1:7390` by default, or on its Tailscale address when `up` was told to. Reach it over an SSH tunnel (`ssh -L 7390:127.0.0.1:7390 host`), Tailscale or a relay; binding elsewhere takes `--bind`. The desktop uses plain `http://` and `ws://` only to loopback and Tailscale addresses (§11); anything else needs TLS, through a relay or a TLS proxy.
 
-It loads the extensions bundled with the app (`--extensions <dir>`, normally the app's `resources/extensions`) and whatever is installed in its data dir. Project extensions come with the repo.
+It loads the extensions bundled with the app and whatever is installed in its data dir. The bundled ones are found at `--extensions <dir>`, else `../share/muon-runner/extensions` from the binary's folder (where the install script and the Docker image put them), else an `extensions` folder beside the binary. Project extensions come with the repo.
 
 ### 3.3 Later: the local runner as a daemon
 
@@ -85,7 +87,9 @@ Tauri commands (typed wrappers in `src/lib/api.ts`):
 | Command | Arguments | Returns |
 |---|---|---|
 | `list_runners` | | `RunnerSummary[]`, the local runner first |
-| `add_runner` | `name`, `url`, `token` | `RunnerSummary`; fails if the runner refuses the token |
+| `add_runner` | `name`, `url`, `token` | `RunnerSummary`; fails if the runner refuses the token. HTTP v1 only ("Older runners") |
+| `join_project` | `invite` (an owner invite from `up` or `pair`), `name` | `JoinStatus`; then `await_admission`. Adds a Chamber runner of kind `own` (§15.3) |
+| `list_runner_profiles` | | `RunnerProfile[]`, for Add a runner's `up --profile` line |
 | `remove_runner` | `runnerId` | `void`. Its mirrored threads disappear from this desktop; they keep running on the runner |
 | `runner_status` | `runnerId` | `RunnerSummary` |
 | `set_default_runner` | `runnerId` (`"local"` for this machine) | `void` |
@@ -105,6 +109,11 @@ type RunnerSummary = {
   isDefault: boolean;  // new threads go here unless told otherwise
   state: RunnerState;
   error?: string;      // why it's unreachable or refused
+  kind: "own" | "shared";  // own: paired with a token or added with an owner invite
+  you?: MemberInfo;    // who you are on a Chamber host
+  projects?: SharedProjectRef[];
+  profile?: string;    // the runner profile's title, as the host's welcome says it
+  sandboxed?: boolean; // the host says it runs in a container or VM used for nothing else
 };
 type RunnerState = "connected" | "connecting" | "unreachable" | "authFailed";
 
@@ -116,7 +125,7 @@ by?: string;           // who caused it, when it was a person on a remote runner
 { type: "runnerStatus"; runner: RunnerSummary }   // transient, whenever a runner's state changes
 ```
 
-Settings (`preferences.rs`): `runners.list` (JSON, `[{ id, name, url }]`, managed by the commands above) and `runners.defaultTarget` (`"local"` or a runner id). Tokens are only in `~/.muon/config.json`, under `runner:<id>`.
+Settings (`preferences.rs`, category Computers): `runners.list` (JSON, `[{ id, name, url, kind?, hostKey? }]`, managed by the commands above; an entry with a `hostKey` is reached over Chamber) and `runners.defaultTarget` (`"local"` or a runner id). Tokens are only in `~/.muon/config.json`, under `runner:<id>`.
 
 What the UI should know:
 - A remote thread's `cwd` is a path on the runner. Opening it in a local editor or terminal won't work.
@@ -186,7 +195,8 @@ A scheduled thread created with a remote `target` is created by the runner's sch
 
 ## 10. Auth, pairing and identities
 
-- `muon-runner pair --name "Laptop"` (also while serving) creates a **client**: an id, a display name, a role, and the SHA-256 of a fresh 256-bit random token. It prints the token once. The runner keeps only the hash, in `<data>/clients.json` (mode 0600).
+- Over Chamber (the default since multiplayer M1), `muon-runner up` and `muon-runner pair` print an **owner invite**: a signed link for another device of the runner's owner. The device redeems it, both sides show a six-digit code, and the owner admits it at `up`'s prompt or with `muon-runner admit <code>` (docs/multiplayer/protocol.md §2.4–2.7). The rest of this section is HTTP v1.
+- `muon-runner pair-token --name "Laptop"` (also while serving) creates a **client**: an id, a display name, a role, and the SHA-256 of a fresh 256-bit random token. It prints the token once. The runner keeps only the hash, in `<data>/clients.json` (mode 0600).
 - `muon-runner clients` lists clients; `muon-runner revoke <id>` revokes one without affecting the others. A running runner reads `clients.json` again when it changes, and a revoked client's open stream closes at its next ping (15 s). Single-user is the case with one client.
 - The desktop stores the token in `~/.muon/config.json` (`runner:<id>`, mode 0600), never in `settings.json`.
 - Each request is checked against every live client in constant time. The connection knows its **identity** (`{ id, name, role }`), and commands run with it.
@@ -230,13 +240,74 @@ Not built now. The pieces that make it possible:
 
 ## 14. Running a runner by hand
 
+From a checkout, without installing:
+
 ```sh
 cargo build -p muon-runner
 R=target/debug/muon-runner
-$R pair --name Laptop                       # prints the token once
-echo "$ANTHROPIC_API_KEY" | $R set-key anthropic
-$R serve --extensions src-tauri/resources/extensions   # 127.0.0.1:7390, data in ~/.muon-runner
-# on another machine: ssh -L 7390:127.0.0.1:7390 runner-host
+$R up --extensions src-tauri/resources/extensions   # asks, then prints the owner invite
+# or, without questions:
+$R up --yes --name dev-box --projects ~/projects --profile muon.runners/personal --extensions src-tauri/resources/extensions
 ```
 
-Then add it in Muon (`add_runner { name, url: "http://127.0.0.1:7390", token }`) and create a thread with `target` set to its id. `curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:7390/v1/hello` checks the token.
+Paste the invite in Muon (Add a runner → A server I control). For HTTP v1: `$R pair-token --name Laptop`, `$R serve --extensions src-tauri/resources/extensions`, then Older runners with `http://127.0.0.1:7390` and the token; `curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:7390/v1/hello` checks the token.
+
+## 15. Setting a runner up
+
+### 15.1 `muon-runner up`
+
+`up` is the one command to get going. The first time (no `<data>/runner.json`, or `--reconfigure`) it asks, in this order:
+1. **A name** (default: the hostname). The host opens under it, and invites and the computer indicator show it.
+2. **A runner profile** (§15.2), from the runner's enabled extensions, or none.
+3. **Where projects live** (default: the profile's, else `~/projects`).
+4. **How it's reached:** Tailscale when `tailscale ip -4` answers (the runner then listens on that address), else a relay address, else nothing for an SSH tunnel.
+5. **Provider keys** the profile names that have none, read without echo and saved with `set-key`'s semantics.
+
+Then it saves `runner.json` and serves:
+- Every git repository directly in the projects folder (or the folder itself, if it's one) is added as a project, and shared under the profile's policy if it isn't shared yet, so the owner's devices see it. The folder is looked at again every minute; cloning into it is how a project is added.
+- Until one of the owner's devices is admitted, it prints an owner invite and a QR code of it (`qrcode`, no image dependencies).
+- With someone at the terminal, each device in the waiting room is printed with its code and admitted on `y`. With `--yes`, it prints the `muon-runner admit <code>` line instead.
+
+Flags: `--yes` (ask nothing: flags, then what's remembered, then the profile, then defaults), `--reconfigure`, `--name`, `--projects`, `--profile`, `--tailscale` / `--no-tailscale`, `--bind`, `--addr`, `--relay`. A listener on every interface (Docker) is named in invites as loopback. `invite`, `pair` and `team-invite` read `runner.json` too: the same name and addresses, and the profile's sharing preset when `invite` isn't given a role, expiry or uses.
+
+`muon-runner service --print [--systemd|--launchd]` prints a user service that runs `up --yes`: a systemd user unit, or a launchd agent logging to `<data>/runner.log`. It's printed, not installed.
+
+Code: `crates/muon-runner/src/{setup,up,ask,service,qr}.rs`. Setup resolution is pure (`setup::resolve`), and `up::start` takes the answers through an `Ask` trait, so tests script them.
+
+### 15.2 Runner profiles
+
+`contributes.runnerProfiles` (schema: `docs/schemas/muon-extension.schema.json`; validation: `extensions/runner_profiles.rs`; `Engine::runner_profiles()`):
+
+| Field | What it sets |
+|---|---|
+| `projects` | The default projects folder (`/…` or `~/…`) |
+| `turns` | Whose keys pay for its shared projects' turns: `host` (default) or `members` |
+| `dailyBudget` | Each person's daily budget on the runner's keys; only with `host` |
+| `sandbox` | The runner is a container or VM used for nothing else: projects allow admins terminals (`shell: admin`), and the host's welcome says `sandboxed`, which the computer indicator shows |
+| `listed` | Projects are `discoverable`: listed for the runner's members, who may ask to join (`listJoinable`) |
+| `providers` | Provider ids whose keys `up` asks for |
+| `relays` | Relays it registers with, after `multiplayer.relays` |
+| `sharingPreset` | A preset (the extension's own, or `<extensionId>/<presetId>`): its floor goes into the policy, and its role, expiry and uses become `invite`'s defaults |
+
+A profile takes effect only when the runner's owner picks it in `up`, so its consent line is low risk. `muon.runners` ships Personal server (host keys), Team server (members' keys, listed, the Small team preset) and CI box (host keys, $20 a day, sandbox). The runner's welcome carries the profile's title (`host.profile`) and `host.sandboxed`; the hub passes them on in `RunnerSummary`, and Settings → Computers shows the profile.
+
+### 15.3 Adding it in Muon
+
+Settings → Computers (or ⌘K) → Add a runner offers:
+- **A server I control:** the install line and `muon-runner up --profile <picked>`, then a field for the link `up` printed. Only an owner invite is accepted there. It goes through `join_project`; the hub notes the host's key, and when the device is admitted saves the runner with `kind: "own"` and the pinned host key. Any entry with a host key is reached over Chamber.
+- **My team's server:** opens Join a project, which lists the team extensions' servers (`listJoinable`, `requestJoin`) and takes pasted links. Being let in to a team's server adds it as a runner of kind `shared`. So joining from the directory and adding a runner are the same thing, in one list.
+- **This Mac:** explains sharing, and opens Share for the open project.
+
+HTTP v1 pairing is under **Older runners**, in the same dialog.
+
+### 15.4 Prebuilt binaries
+
+Every release attaches `muon-runner-<target>.tar.gz` for `aarch64-apple-darwin`, `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` (each with `bin/muon-runner`, `bin/muon-relay` and `share/muon-runner/extensions`), `SHA256SUMS` and `install-runner.sh` (`docs/releasing.md`). The install script picks the tarball for `uname`, checks it against `SHA256SUMS` before unpacking, and installs to `~/.local` or `--prefix`, without `sudo`. It never pipes anything to a shell; the docs download it to a file first. The `Dockerfile` at the root builds a non-root Debian image with `git` that runs `up --yes` with the CI box profile; no image is published.
+
+### 15.5 Next: moving a project to a runner
+
+Not built. Today a Chamber runner serves the projects in its own folder, and only an HTTP v1 runner can take threads of a project that lives on this Mac (§7). To close that gap and then retire HTTP v1 (multiplayer plan §5):
+
+- **Run on a runner** (a thread of this Mac's project, on one of your Chamber runners): carry §7's git sync over Chamber. The hub's `push_bundle` / `pull_bundle` become `SharedTransport` methods that send bundles as blobs (a new `BlobPurpose::Bundle`) with `pushBundle { project, name }` and `pullBundle { thread, have }` messages. They're owner-only (`admin` on the runner's own projects is not enough: the project isn't shared), size-limited and verified exactly as over HTTP. `createThread { base }` stays as it is. The project menu's **Run on…** and the composer's Runs on picker then list your Chamber runners too.
+- **Move to a runner** (the whole project): `importProject { name, from }` on the runner, owner-only, where `from` is a bundle of every branch (`git bundle create --all`) or a remote URL the runner can fetch itself (preferred when there is one, so large repositories don't travel through the desktop). The runner clones into its projects folder, registers the project and shares it under its profile's policy; the desktop then shows the project on the runner and offers to hide this Mac's copy. Threads already on this Mac stay here.
+- Tests: an e2e test over localhost Chamber that runs a thread of a desktop project on a runner and merges its branch back, and one that imports a project and starts a thread in it; the security tests that a member who isn't the owner can't push or import.

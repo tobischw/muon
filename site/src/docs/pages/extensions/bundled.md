@@ -16,6 +16,7 @@ Muon ships with these extensions, all on by default. Each can be turned off, glo
 | **Cost guard** | What your agents spend, per thread and model, with today's total in the title bar and an optional daily budget. |
 | **Ticket board** | Every thread's task list on one kanban board. Drag cards between columns; the agent sees your changes. |
 | **Sharing presets** | Four ways to [share a project](/docs/multiplayer/sharing#presets) in one pick: pairing, a small team, review only, and a demo or class. |
+| **Runner profiles** | Defaults for [setting up a runner](/docs/remote/runners#profiles) with `muon-runner up`: a personal server, a team server and a CI box. |
 
 Their ids start with `muon.`, a prefix only built-in extensions may use, so nothing from a marketplace can pose as one.
 

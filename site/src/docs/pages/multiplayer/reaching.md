@@ -33,8 +33,8 @@ If the other person can log in to the host over SSH, they can forward its port t
 ssh -N -L 7391:127.0.0.1:7391 you@host
 ```
 
-For a runner, forward the runner's port the same way.
+For a runner, forward its port, `7390`, the same way.
 
 ## Keeping your Mac available
 
-People can only reach the project while your Mac is awake, online and running Muon. When it isn't, members see `Tobi's Mac · offline` and can read what they had on screen, but not send. For a project people rely on all day, host it on a [remote runner](/docs/remote/runners) instead.
+People can only reach the project while your Mac is awake, online and running Muon. When it isn't, members see `Tobi's Mac · offline` and can read what they had on screen, but not send. For a project people rely on all day, host it on a [remote runner](/docs/remote/runners) instead: a computer that stays on. `muon-runner up` sets one up with the same three ways in, and asks which.

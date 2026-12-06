@@ -75,7 +75,7 @@ muon-runner members                            # who's waiting, with their codes
 muon-runner admit 482913
 ```
 
-A team invite opens like any other invite link, and lasts a day unless you pass `--expires`. Once let in, people pick projects from the server's list. More on runners in [Remote runners](/docs/remote/runners).
+A team invite opens like any other invite link, and lasts a day unless you pass `--expires`. Once let in, people pick projects from the server's list. A server set up with `muon-runner up --profile muon.runners/team` lists every project in its projects folder this way. More on runners in [Remote runners](/docs/remote/runners).
 
 A project shared from your Mac can be listed too, with **Listed for the team** in its Share dialog and an optional one-line description. Join lists only the servers a team extension names, though, so people see it there only if your team lists this Mac.
 
