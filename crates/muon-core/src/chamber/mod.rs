@@ -21,6 +21,7 @@ pub mod redact;
 pub mod relay;
 pub mod server;
 pub mod session;
+pub mod sso;
 pub mod wire;
 
 use std::collections::BTreeMap;
