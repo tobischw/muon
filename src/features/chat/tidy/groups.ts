@@ -155,6 +155,10 @@ function agentMayHide(item: TranscriptItem): boolean {
     case "reminder":
     case "memory":
     case "mcpServerProposal":
+    case "turnPaused":
+    case "turnTakenOver":
+    case "waitingForBudget":
+    case "scheduleRunMissed":
       return false;
   }
 }

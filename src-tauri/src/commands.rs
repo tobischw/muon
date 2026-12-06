@@ -204,10 +204,11 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
     ]
 }
 
-/// The projects lock is held while projects.json is written (and synced).
+/// This desktop's projects and those shared with it. The projects lock is
+/// held while projects.json is written (and synced).
 #[tauri::command]
-async fn list_projects(engine: State<'_, Engine>) -> Result<Vec<Project>> {
-    off_main(&engine, |engine| Ok(engine.projects())).await
+async fn list_projects(hub: State<'_, Hub>) -> Result<Vec<Project>> {
+    off_main(&hub, |hub| Ok(hub.projects())).await
 }
 
 #[tauri::command]

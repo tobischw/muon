@@ -36,14 +36,19 @@ import {
   type LayoutSuggestion,
   type SharedFile,
   type SkippedFile,
+  type MemberId,
+  type PauseReason,
+  type ProjectEnvelope,
 } from "@/lib/protocol";
 import { normalizeProcess } from "@/lib/normalize";
 import { trackTasks, type TrackedTask } from "./tasks";
 import { dropStreamed, withRetryNotice } from "./retries";
 import { type Citation, withCitation } from "./citations";
+import { applyProjectEvents, NO_SHARED_PROJECTS, type SharedProjects } from "./shared-projects";
 
 type ItemBody =
-  | { kind: "user"; turn: number; text: string; attachments: Attachment[] }
+  /** `by`: who wrote it, in a shared project; absent for the host's own user. */
+  | { kind: "user"; turn: number; text: string; attachments: Attachment[]; by?: MemberId }
   /** A user message that went only to external participants (`to`), not to the agent. */
   | { kind: "mention"; text: string; to: string[]; attachments: Attachment[] }
   /** An external participant's reply; `replying` while it streams (the live text is in the external live store). */
@@ -102,7 +107,15 @@ type ItemBody =
   | ({ kind: "memory" } & Omit<Extract<AgentEvent, { type: "memoryChanged" }>, "type">)
   /** The agent proposed adding an MCP server; `addedAs` is the name it was added under. */
   | { kind: "mcpServerProposal"; proposal: McpServerProposal; state: McpServerProposalState; addedAs: string | null }
-  | { kind: "outcome"; outcome: Outcome };
+  | { kind: "outcome"; outcome: Outcome }
+  /** Shared projects (docs/multiplayer/protocol.md §9.7): a turn running in `loop`'s Muon paused. */
+  | { kind: "turnPaused"; turn: number; reason: PauseReason; loop: MemberId }
+  /** `to` continued `from`'s turn on their own account. */
+  | { kind: "turnTakenOver"; turn: number; from: MemberId; to: MemberId }
+  /** The turn waits at a step because `member`'s budget on the host's keys is used up. */
+  | { kind: "waitingForBudget"; member: MemberId }
+  /** This scheduled thread's run due at `due` was missed: its payer was offline. */
+  | { kind: "scheduleRunMissed"; due: number };
 
 export type QuestionState = "pending" | "answered" | "skipped";
 
@@ -121,6 +134,17 @@ export interface QueuedMessage {
   text: string;
   mode: MessageMode;
   attachments: Attachment[];
+  at: number;
+  /** Who queued it, in a shared project; absent for the host's own user. */
+  by?: MemberId;
+}
+
+/** A turn of a shared project that stopped because its person's Muon went away or ran out of budget. */
+export interface PausedTurn {
+  turn: number;
+  reason: PauseReason;
+  /** Whose Muon was running it. */
+  loop: MemberId;
   at: number;
 }
 
@@ -179,6 +203,12 @@ export interface AgentState {
   reminders: Reminder[];
   /** The layout it suggested last (`suggest_layout`), whether or not the user took it. */
   layoutSuggestion: LayoutSuggestion | null;
+  /** Shared projects: whose Muon ran each turn, by turn; turns the host ran itself aren't here. */
+  loops: Record<number, MemberId>;
+  /** Its paused turn, until someone resumes, takes over or stops it. */
+  paused: PausedTurn | null;
+  /** A queued or scheduled turn waiting for its person to come online. */
+  waitingFor: { turn: number; member: MemberId } | null;
 }
 
 /** Muon asking before sending files to an external agent; `decision` is null while unanswered. */
@@ -202,9 +232,11 @@ export interface AgentsState {
   /** Shell commands agents ran, by id; kept beside agents since a process outlives the call (and agent) that started it. */
   processes: Record<ProcessId, ProcessInfo>;
   lastSeq: number;
+  /** Projects shared with you or by you, from the hosts' project items. */
+  shared: SharedProjects;
 }
 
-export const initialAgentsState: AgentsState = { agents: {}, processes: {}, lastSeq: 0 };
+export const initialAgentsState: AgentsState = { agents: {}, processes: {}, lastSeq: 0, shared: NO_SHARED_PROJECTS };
 
 const EMPTY_USAGE: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
 
@@ -241,7 +273,13 @@ export function applyEvent(state: AgentsState, env: Envelope): AgentsState {
 
   const agent = state.agents[agentId];
   if (!agent) return next;
-  return { ...next, agents: { ...state.agents, [agentId]: reduceAgent(agent, env) } };
+  return { ...next, agents: { ...state.agents, [agentId]: withLoop(reduceAgent(agent, env), env.loop) } };
+}
+
+/** Notes whose Muon ran the current turn, from the first of its events that says. */
+function withLoop(agent: AgentState, loop: MemberId | undefined): AgentState {
+  if (!loop || agent.loops[agent.turn] !== undefined) return agent;
+  return { ...agent, loops: { ...agent.loops, [agent.turn]: loop } };
 }
 
 /** Everything but `thread` and the agents under it. Forks of it stay, as top-level threads. */
@@ -259,7 +297,7 @@ export function applyEvents(state: AgentsState, envs: readonly Envelope[]): Agen
 
 /** The engine's starting history. Its `lastSeq` also covers deltas merged into earlier events. */
 export function applySnapshot(state: AgentsState, snapshot: Snapshot): AgentsState {
-  const next = applyEvents(state, snapshot.events);
+  const next = { ...applyEvents(state, snapshot.events), shared: applyProjectEvents(state.shared, snapshot.projectEvents ?? []) };
   return snapshot.lastSeq > next.lastSeq ? { ...next, lastSeq: snapshot.lastSeq } : next;
 }
 
@@ -295,10 +333,13 @@ function spawn(info: AgentInfo, seq: number, at: number): AgentState {
     schedule: null,
     reminders: [],
     layoutSuggestion: null,
+    loops: {},
+    paused: null,
+    waitingFor: null,
   };
 }
 
-function reduceAgent(agent: AgentState, { event, seq, at }: Envelope): AgentState {
+function reduceAgent(agent: AgentState, { event, seq, at, by }: Envelope): AgentState {
   const meta = { key: String(seq), at };
   switch (event.type) {
     case "spawned":
@@ -320,9 +361,11 @@ function reduceAgent(agent: AgentState, { event, seq, at }: Envelope): AgentStat
     }
     case "configured":
       return { ...agent, info: { ...agent.info, options: event.options } };
-    case "userMessage":
+    case "userMessage": {
       // A new message after an outcome means the agent was resumed: it's running again.
-      return push({ ...agent, turn: event.turn, outcome: null }, { kind: "user", turn: event.turn, text: event.text, attachments: event.attachments ?? [], ...meta });
+      const started = { ...agent, turn: event.turn, outcome: null, waitingFor: null };
+      return push(started, { kind: "user", turn: event.turn, text: event.text, attachments: event.attachments ?? [], ...(by ? { by } : {}), ...meta });
+    }
     case "textDelta":
       return appendDelta(agent, "text", meta, event.text);
     case "thinkingDelta":
@@ -424,7 +467,7 @@ function reduceAgent(agent: AgentState, { event, seq, at }: Envelope): AgentStat
         ...agent,
         queued: [
           ...agent.queued,
-          { id: event.messageId, text: event.text, mode: event.mode, attachments: event.attachments ?? [], at },
+          { id: event.messageId, text: event.text, mode: event.mode, attachments: event.attachments ?? [], at, ...(by ? { by } : {}) },
         ],
       };
     case "messageDelivered":
@@ -518,16 +561,29 @@ function reduceAgent(agent: AgentState, { event, seq, at }: Envelope): AgentStat
       const { type: _type, ...change } = event;
       return push(agent, { kind: "memory", ...change, ...meta });
     }
-    // Shared projects (docs/multiplayer/): folded in by the multiplayer UI work (plan.md WP5).
+    // Shared projects (docs/multiplayer/protocol.md §9.7, §9.9, §9.11).
+    case "turnPaused":
+      return push(
+        { ...agent, paused: { turn: event.turn, reason: event.reason, loop: event.loop, at } },
+        { kind: "turnPaused", turn: event.turn, reason: event.reason, loop: event.loop, ...meta },
+      );
+    case "turnResumed":
+      return { ...agent, paused: null };
+    case "turnTakenOver":
+      return push(
+        { ...agent, paused: null, waitingFor: null },
+        { kind: "turnTakenOver", turn: event.turn, from: event.from, to: event.to, ...meta },
+      );
+    case "turnWaiting":
+      return { ...agent, waitingFor: { turn: event.turn, member: event.for } };
+    case "waitingForBudget":
+      return push(agent, { kind: "waitingForBudget", member: event.member, ...meta });
+    case "scheduleRunMissed":
+      return push(agent, { kind: "scheduleRunMissed", due: event.due, ...meta });
+    // Comments (M2) and people's file edits (M3) aren't shown yet.
     case "commented":
     case "commentRemoved":
     case "fileEdited":
-    case "waitingForBudget":
-    case "turnPaused":
-    case "turnResumed":
-    case "turnTakenOver":
-    case "turnWaiting":
-    case "scheduleRunMissed":
       return agent;
     case "finished":
       return push(
@@ -754,4 +810,9 @@ function carryWorktreeCount(prev: readonly TranscriptItem[], next: readonly Tran
 /** Whether a conversation in the thread is about this file. */
 export function selectIsFocusFile(state: AgentsState, rootId: AgentId, path: string): boolean {
   return state.agents[rootId]?.transcript.some((item) => item.kind === "focus" && item.path === path) ?? false;
+}
+
+/** A shared host's project item, live (the `projectEvent` engine event). */
+export function applyProjectItem(state: AgentsState, envelope: ProjectEnvelope): AgentsState {
+  return { ...state, shared: applyProjectEvents(state.shared, [envelope]) };
 }

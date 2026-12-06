@@ -8,6 +8,7 @@ import { OnboardingGate } from "@/features/onboarding/OnboardingGate";
 import { followProcessOutput } from "@/features/processes/output-store";
 import { followExternalAgents } from "@/features/external/store";
 import { followModelChanges } from "@/features/providers";
+import { followMultiplayer } from "@/features/multiplayer/store";
 import { followRunners } from "@/features/runners/store";
 import { followUpdates } from "@/features/updates/store";
 import { DeleteArtifactDialog } from "@/features/artifacts/DeleteArtifactDialog";
@@ -51,14 +52,16 @@ export function App() {
       followProcessOutput(),
       followExternalAgents(),
       followRunners(),
+      followMultiplayer(),
     ])
-      .then(([, unlistenAgents, unlistenModels, unlistenOutput, unlistenExternal, unlistenRunners]) => {
+      .then(([, unlistenAgents, unlistenModels, unlistenOutput, unlistenExternal, unlistenRunners, unlistenMultiplayer]) => {
         const unlisten = () => {
           unlistenAgents();
           unlistenModels();
           unlistenOutput();
           unlistenExternal();
           unlistenRunners();
+          unlistenMultiplayer();
         };
         if (cancelled) unlisten();
         else stop = unlisten;

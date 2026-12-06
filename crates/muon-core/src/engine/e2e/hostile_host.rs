@@ -434,6 +434,8 @@ async fn a_shared_host_cannot_reach_this_desktops_files_projects_or_threads() {
     let status = desktop.hub.runner_status(&runner).unwrap();
     let projects: Vec<&str> = status.projects.iter().map(|p| p.id.as_str()).collect();
     assert_eq!(projects, ["p_shop"]);
+    let listed: Vec<String> = desktop.hub.projects().into_iter().map(|p| p.id).collect();
+    assert_eq!(listed, [local.id.clone(), "p_shop".to_owned()]);
     assert!(!desktop.shown("../../victim"));
     assert!(!desktop.shown("t_local"));
     let spawned = desktop

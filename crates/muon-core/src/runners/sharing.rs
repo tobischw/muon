@@ -24,8 +24,8 @@ use crate::chamber::{ChamberError, ErrorCode};
 use crate::engine::turns::TurnOffer;
 use crate::protocol::{
     AgentEvent, AgentId, EngineEvent, Envelope, InvitePreview, InviteProblem, JoinStatus, MemberId,
-    Millis, ProjectEnvelope, ProjectEvent, ProjectPolicy, RunnerKind, RunnerState, RunnerSummary,
-    TurnOfferReason, now_ms,
+    Millis, Project, ProjectEnvelope, ProjectEvent, ProjectPolicy, RunnerKind, RunnerState,
+    RunnerSummary, TurnOfferReason, now_ms,
 };
 use crate::store::is_plain_id;
 
@@ -193,6 +193,23 @@ impl Hub {
             reason,
         };
         self.inner.run_shared_turn(offer, Claim::Offer)
+    }
+
+    /// This desktop's projects, then the ones shared with it. A shared
+    /// project has no folder here: its files are on its host.
+    pub fn projects(&self) -> Vec<Project> {
+        let mut projects = self.inner.local.projects();
+        let links = self.inner.links.read().expect("links lock");
+        for link in links.values().filter(|l| l.is_shared()) {
+            projects.extend(link.projects().into_iter().map(|p| Project {
+                id: p.id,
+                name: p.name,
+                path: String::new(),
+                is_git: true,
+                default_model: None,
+            }));
+        }
+        projects
     }
 
     /// A shared project's policy as its host last announced it.
