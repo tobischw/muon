@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { ContextMenuFor } from "@/components/ContextMenuFor";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
-import type { AgentId, ChangedFile } from "@/lib/protocol";
+import type { AgentId } from "@/lib/protocol";
 import { useLoad } from "@/hooks/use-load";
 import { cn } from "@/lib/utils";
 import { CommitPopover } from "./CommitPopover";
@@ -16,9 +16,8 @@ import type { DiffSource } from "@/features/diffs/source";
 import { useDiffLayout } from "@/features/diffs/use-diff-layout";
 import { useDiffVersions } from "@/features/diffs/use-diff-versions";
 import { fileMenu } from "./file-menu";
+import { STATUS_MARK } from "./file-status";
 import { PanelMessage } from "./PanelMessage";
-
-const STATUS_MARK: Record<ChangedFile["status"], string> = { added: "A", modified: "M", deleted: "D", renamed: "R" };
 
 interface ChangesPanelProps {
   agentId: AgentId;
@@ -104,7 +103,7 @@ export function ChangesPanel({ agentId, title, version, turn }: ChangesPanelProp
 }
 
 /** File name first, directory muted after it, so long paths stay scannable. */
-function FileName({ path }: { path: string }) {
+export function FileName({ path }: { path: string }) {
   const slash = path.lastIndexOf("/");
   return (
     <span className="flex min-w-0 items-baseline gap-2">

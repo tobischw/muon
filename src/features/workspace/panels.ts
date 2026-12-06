@@ -28,6 +28,13 @@ export type PanelSpec =
   | { kind: "people"; projectId?: ProjectId }
   /** With `turn`, only what that turn changed (between checkpoints). */
   | { kind: "changes"; rootId?: AgentId; turn?: number }
+  /** A project's branches and history (features/git); the tab's project without an id. */
+  | { kind: "git"; projectId?: ProjectId }
+  /**
+   * One file between two commits of a project, from the Git panel: `from` absent for a file new
+   * in `to`. `label` says which change it is, e.g. a short commit id or "main…feature".
+   */
+  | { kind: "gitDiff"; projectId: ProjectId; path: string; from?: string; to: string; label: string }
   /** `view: "changes"` shows the file's diff instead, for a file a conversation is about. */
   | { kind: "file"; agentId: AgentId; path: string; target?: FileTarget; view?: "changes" }
   | { kind: "diff"; agentId: AgentId; path: string; source?: DiffSource }
@@ -79,6 +86,8 @@ export const PANEL_KINDS: readonly PanelKind[] = [
   "project",
   "people",
   "changes",
+  "git",
+  "gitDiff",
   "file",
   "diff",
   "search",
@@ -92,11 +101,11 @@ export const PANEL_KINDS: readonly PanelKind[] = [
 ];
 
 /** Kinds that need nothing to show: closed, they can be shown again from ⌘K, a group's + menu or the empty dock. */
-export const STANDALONE_KINDS = ["threads", "fileTree", "changes", "artifacts", "processes", "search", "project", "people", "browser", "terminal"] as const satisfies readonly PanelKind[];
+export const STANDALONE_KINDS = ["threads", "fileTree", "changes", "git", "artifacts", "processes", "search", "project", "people", "browser", "terminal"] as const satisfies readonly PanelKind[];
 export type StandaloneKind = (typeof STANDALONE_KINDS)[number];
 
 /** Kinds that open as a reusable preview until kept. */
-export const PREVIEW_KINDS: ReadonlySet<PanelKind> = new Set(["agent", "file", "artifact", "diff", "process"]);
+export const PREVIEW_KINDS: ReadonlySet<PanelKind> = new Set(["agent", "file", "artifact", "diff", "gitDiff", "process"]);
 
 /** Two specs with the same key show the same thing; opening one focuses the other. */
 export function panelKey(spec: PanelSpec): string {
@@ -108,6 +117,8 @@ export function panelKey(spec: PanelSpec): string {
       return `${spec.kind}:${spec.agentId}:${spec.path}`;
     case "diff":
       return `diff:${spec.agentId}:${spec.path}${diffSourceKey(spec.source)}`;
+    case "gitDiff":
+      return `gitDiff:${spec.projectId}:${spec.from ?? ""}..${spec.to}:${spec.path}`;
     case "fileTree":
     case "search":
     case "processes":
@@ -125,6 +136,7 @@ export function panelKey(spec: PanelSpec): string {
       return `${spec.kind}:${spec.rootId ?? "active"}`;
     case "project":
     case "people":
+    case "git":
       return `${spec.kind}:${spec.projectId ?? "active"}`;
     // Opening a page that's already open focuses it; a new blank tab focuses a blank one.
     case "browser":
@@ -141,6 +153,7 @@ const STATIC_TITLES: Partial<Record<PanelKind, string>> = {
   project: "Project",
   people: "Multiplayer",
   changes: "Changes",
+  git: "Git",
   search: "Search",
   artifacts: "Artifacts",
   processes: "Processes",
@@ -158,6 +171,8 @@ export function panelTitle(spec: PanelSpec, agentTitle?: string): string {
       return fileName(spec.path);
     case "diff":
       return `${fileName(spec.path)} (${diffSourceLabel(spec.source)})`;
+    case "gitDiff":
+      return `${fileName(spec.path)} (${spec.label})`;
     case "changes":
       return spec.turn ? `Turn ${spec.turn} changes` : "Changes";
     case "artifact":

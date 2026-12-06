@@ -15,6 +15,7 @@ import { followRunners } from "@/features/runners/store";
 import { followUpdates } from "@/features/updates/store";
 import { DeleteArtifactDialog } from "@/features/artifacts/DeleteArtifactDialog";
 import { DiscardFileDialog } from "@/features/file-chat/DiscardFileDialog";
+import { GitDialogs } from "@/features/git/GitDialogs";
 import { ExtensionDialogs, ExtensionsPage, GuardOffBanner, useExtensionsRuntime } from "@/features/extensions";
 import { ExtensionHost } from "@/features/extensions/host";
 import { CommandPalette } from "@/features/palette/CommandPalette";
@@ -96,6 +97,7 @@ export function App() {
         <ExtensionHost />
         <DeleteArtifactDialog />
         <DiscardFileDialog />
+        <GitDialogs />
         <MultiplayerDialogs />
       </OnboardingGate>
       <Toaster position="bottom-right" />

@@ -25,7 +25,7 @@ export interface DockPanel {
 }
 
 /** Muon's views, in their default order. */
-const BUILT_IN: readonly StandaloneKind[] = ["threads", "fileTree", "search", "changes", "artifacts", "processes", "project", "people"];
+const BUILT_IN: readonly StandaloneKind[] = ["threads", "fileTree", "search", "changes", "git", "artifacts", "processes", "project", "people"];
 
 const SHORTCUTS: Partial<Record<StandaloneKind, string>> = { fileTree: "⌘⇧E", search: "⌘⇧F" };
 

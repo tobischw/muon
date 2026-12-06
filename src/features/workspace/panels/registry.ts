@@ -11,6 +11,7 @@ import { DiffPanel } from "./DiffPanel";
 import { ExtensionPanel } from "./ExtensionPanel";
 import { FilePanel } from "./FilePanel";
 import { FileTreePanel } from "./FileTreePanel";
+import { GitDiffPanel, GitPanel } from "./GitPanels";
 import { NewThreadPanel } from "./NewThreadPanel";
 import { PeoplePanel } from "./PeoplePanel";
 import { ProcessesPanel, ProcessPanel, TerminalPanel } from "./ProcessPanels";
@@ -26,6 +27,8 @@ const COMPONENTS: Record<PanelKind, FunctionComponent<IDockviewPanelProps>> = {
   project: ProjectPanel,
   people: PeoplePanel,
   changes: ChangesPanel,
+  git: GitPanel,
+  gitDiff: GitDiffPanel,
   file: FilePanel,
   diff: DiffPanel,
   search: SearchPanel,

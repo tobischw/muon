@@ -24,6 +24,12 @@ import type {
   AgentContact,
   FileShareDecision,
   FileVersions,
+  CreateBranch,
+  CreateBranchOutcome,
+  GitBranches,
+  GitCommitFiles,
+  GitComparison,
+  GitLog,
   HookOutput,
   InstallPlan,
   InstallRequest,
@@ -326,6 +332,28 @@ export const api = {
   commitThread: (agentId: AgentId, message: string) =>
     invoke<string>("commit_thread", { agentId, message }),
   mergeThread: (agentId: AgentId) => invoke<string>("merge_thread", { agentId }),
+
+  // Git panel: the project's repository on this machine. Everything but `gitFetch` and
+  // `createBranch` only reads what's already fetched.
+  gitBranches: (projectId: ProjectId) => invoke<GitBranches>("git_branches", { projectId }),
+  /** One page of `rev`'s history, newest first; `more` says older commits follow. */
+  gitLog: (projectId: ProjectId, rev: string, skip: number, limit: number) =>
+    invoke<GitLog>("git_log", { projectId, rev, skip, limit }),
+  gitCommitFiles: (projectId: ProjectId, rev: string) => invoke<GitCommitFiles>("git_commit_files", { projectId, rev }),
+  /** `head` against `base`, as a pull request from one into the other. */
+  gitCompare: (projectId: ProjectId, base: string, head: string) =>
+    invoke<GitComparison>("git_compare", { projectId, base, head }),
+  /** A file at two commits; with `from` null, it's new in `to`. */
+  gitFileVersions: (projectId: ProjectId, from: string | null, to: string, path: string) =>
+    invoke<FileVersions>("git_file_versions", { projectId, from, to, path }),
+  /** `git fetch` for the project's remotes. */
+  gitFetch: (projectId: ProjectId) => invoke<void>("git_fetch", { projectId }),
+  /** Names a thread's current commit on origin and/or locally; never checks anything out. Ask before pushing. */
+  createBranch: (threadId: AgentId, request: CreateBranch) =>
+    invoke<CreateBranchOutcome>("create_branch", { threadId, request }),
+  /** Starts a thread whose worktree begins at `base`, any branch or commit, on this machine. */
+  createThreadFrom: (projectId: ProjectId, prompt: string, options: AgentOptions, base: string) =>
+    invoke<AgentId>("create_thread_from", { projectId, prompt, options, base }),
 
   // Session artifacts. readFile, readAsset and fileVersions also accept "artifact:" paths.
   listArtifacts: (agentId: AgentId) => invoke<ArtifactFile[]>("list_artifacts", { agentId }),
