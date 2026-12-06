@@ -33,7 +33,7 @@ use super::session::{NoiseSession, Pipe, SessionClosed, close, websocket_config}
 use super::wire::{self, BlobRef, ClientMessage, HostMessage, WelcomeMember, You};
 use super::{BlobPurpose, Incoming, PublicKey, Role, Session};
 use crate::engine::turns::{StreamDelta, TurnCommand};
-use crate::protocol::{EngineEvent, MemberInfo, ProjectId};
+use crate::protocol::{EngineEvent, MemberInfo, ProjectEnvelope, ProjectId, TeamDirectory};
 use crate::runners::auth::Identity;
 use crate::runners::shared::{Admission, Connector, PinnedHost, SharedTransport, Waiting};
 use crate::runners::transport::{LinkError, Subscription, Transport};
@@ -533,7 +533,22 @@ fn route(
             return;
         }
         HostMessage::Event { n, envelope } => Frame::Event { n, envelope },
-        HostMessage::Project { n, envelope } => Frame::Project { n, envelope },
+        HostMessage::Project {
+            n,
+            project_id,
+            at,
+            by,
+            event,
+        } => Frame::Project {
+            n,
+            envelope: ProjectEnvelope {
+                seq: n,
+                project_id,
+                at,
+                by,
+                event,
+            },
+        },
         HostMessage::Engine { event } => Frame::Engine { event },
         // The hub fills in which runner it came from.
         HostMessage::TurnOffer {
@@ -778,6 +793,16 @@ impl ChamberConnector {
     pub fn new(device: Arc<KeyPair>) -> Self {
         Self { device }
     }
+
+    /// A session with `host`, which must present its pinned key.
+    async fn open_pinned(&self, host: &PinnedHost) -> Result<Connection> {
+        Connection::open(&Target {
+            url: host.url.clone(),
+            expect: Expect::Pinned(host.key),
+            device: self.device.clone(),
+        })
+        .await
+    }
 }
 
 #[async_trait]
@@ -791,8 +816,15 @@ impl Connector for ChamberConnector {
     }
 
     /// A link pins the host key it carries; a code needs `address` and
-    /// trusts the key on first use, the verification code being the check.
-    async fn join(&self, invite: &str, address: Option<&str>, name: &str) -> Result<Waiting> {
+    /// trusts the key on first use, the verification code being the check,
+    /// unless the key is known (`pinned`: a team's server).
+    async fn join(
+        &self,
+        invite: &str,
+        address: Option<&str>,
+        pinned: Option<PublicKey>,
+        name: &str,
+    ) -> Result<Waiting> {
         let presented = invites::parse(invite)?;
         let (expect, addresses, invited_name, project) = match &presented {
             Presented::Link(link) => {
@@ -812,7 +844,8 @@ impl Connector for ChamberConnector {
             }
             Presented::Code(_) => {
                 let address = address.context("Joining with a code needs the host's address")?;
-                (Expect::FirstUse, vec![address.to_owned()], None, None)
+                let expect = pinned.map_or(Expect::FirstUse, Expect::Pinned);
+                (expect, vec![address.to_owned()], None, None)
             }
         };
         if addresses.is_empty() {
@@ -843,10 +876,6 @@ impl Connector for ChamberConnector {
         let redeemed = connection
             .request(json!({ "t": "redeem", "invite": invite.trim(), "name": name }))
             .await?;
-        let lifetime = super::members::WAITING_LIFETIME.as_millis() as u64;
-        let expires = redeemed["expires"]
-            .as_u64()
-            .unwrap_or_else(|| crate::protocol::now_ms() + lifetime);
         let host = PinnedHost {
             url,
             key: connection.host_key,
@@ -854,16 +883,72 @@ impl Connector for ChamberConnector {
                 .or_else(|| connection.host_name.clone())
                 .unwrap_or_else(|| connection.welcome.host.name.clone()),
         };
-        // The code comes from this session's own handshake, never from the
-        // host: a relay in between would show a different one (§2.5).
-        let code = verification_code(&connection.hash);
-        let admission = async move { admitted(connection, project).await }.boxed();
-        Ok(Waiting {
-            host,
-            code,
-            expires,
-            admission,
+        Ok(waiting_room(connection, host, &redeemed, project))
+    }
+
+    /// A member of the host lists what it may ask to join; anyone else
+    /// hears only whether they wait to be let in.
+    async fn directory(&self, host: &PinnedHost) -> Result<TeamDirectory> {
+        let connection = self.open_pinned(host).await?;
+        let (member, waiting) = match &connection.welcome.you {
+            You::Member { .. } => (true, false),
+            You::Waiting { .. } => (false, true),
+            You::Stranger => (false, false),
+        };
+        let projects = match member {
+            true => serde_json::from_value(connection.call(&Command::ListJoinable).await?)
+                .context("The host's list of projects isn't one Muon can read")?,
+            false => Vec::new(),
+        };
+        Ok(TeamDirectory {
+            member,
+            waiting,
+            projects,
         })
+    }
+
+    async fn request_join(
+        &self,
+        host: &PinnedHost,
+        project: Option<&ProjectId>,
+        name: &str,
+    ) -> Result<Waiting> {
+        let connection = self.open_pinned(host).await?;
+        let mut request = json!({ "t": "requestJoin", "name": name });
+        if let Some(project) = project {
+            request["project"] = json!(project);
+        }
+        let answered = connection.request(request).await?;
+        Ok(waiting_room(
+            connection,
+            host.clone(),
+            &answered,
+            project.cloned(),
+        ))
+    }
+}
+
+/// In the waiting room after a redemption or a request: the code to read
+/// out, and the admission to wait for.
+fn waiting_room(
+    connection: Connection,
+    host: PinnedHost,
+    answered: &Value,
+    project: Option<ProjectId>,
+) -> Waiting {
+    let lifetime = super::members::WAITING_LIFETIME.as_millis() as u64;
+    let expires = answered["expires"]
+        .as_u64()
+        .unwrap_or_else(|| crate::protocol::now_ms() + lifetime);
+    // The code comes from this session's own handshake, never from the
+    // host: a relay in between would show a different one (§2.5).
+    let code = verification_code(&connection.hash);
+    let admission = async move { admitted(connection, project).await }.boxed();
+    Waiting {
+        host,
+        code,
+        expires,
+        admission,
     }
 }
 
@@ -1294,7 +1379,10 @@ mod tests {
 
         let device = Arc::new(KeyPair::generate().unwrap());
         let connector = ChamberConnector::new(device.clone());
-        let waiting = connector.join(&invite.link, None, "Gisela").await.unwrap();
+        let waiting = connector
+            .join(&invite.link, None, None, "Gisela")
+            .await
+            .unwrap();
         assert_eq!(waiting.host.key, *key.public());
         assert_eq!(waiting.host.name, "Tobi's Mac");
         assert_eq!(waiting.host.url, url);
@@ -1320,7 +1408,10 @@ mod tests {
             )
             .unwrap();
         let stranger = ChamberConnector::new(Arc::new(KeyPair::generate().unwrap()));
-        let waiting = stranger.join(&invite.link, None, "Eve").await.unwrap();
+        let waiting = stranger
+            .join(&invite.link, None, None, "Eve")
+            .await
+            .unwrap();
         decide.send(false).unwrap();
         let refused = waiting.admission.await.unwrap_err();
         assert!(refused.to_string().contains("weren't let in"), "{refused}");
@@ -1344,7 +1435,7 @@ mod tests {
             )
             .unwrap();
         let connector = ChamberConnector::new(Arc::new(KeyPair::generate().unwrap()));
-        let refused = failed(connector.join(&invite.link, None, "Gisela").await);
+        let refused = failed(connector.join(&invite.link, None, None, "Gisela").await);
         assert!(matches!(
             refused.downcast_ref(),
             Some(LinkError::HostKeyChanged)

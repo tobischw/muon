@@ -168,7 +168,7 @@ describe("protocol fixtures from Rust", () => {
     } satisfies AllKeys<AgentInfo>],
     ["ProjectPolicy", summaries.projectPolicy, {
       turns: true, awayRuns: true, floor: true, selfApprove: true, inviteMaxRole: true, budgets: true,
-      keepCopies: true, allowGitFetch: true, shell: true,
+      keepCopies: true, allowGitFetch: true, shell: true, discoverable: true, description: true,
     } satisfies AllKeys<ProjectPolicy>],
     ["Project", summaries.project, {
       id: true, name: true, path: true, isGit: true, defaultModel: true,

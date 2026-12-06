@@ -12,6 +12,7 @@ const policy: ProjectPolicy = {
   keepCopies: false,
   allowGitFetch: "collaborator",
   shell: "owner",
+  discoverable: false,
 };
 
 const ana: MemberInfo = { id: "m_ana", label: "Ana", name: "Ana Lopes", color: 3, role: "collaborator" };

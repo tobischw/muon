@@ -11,7 +11,7 @@ use serde_json::Value;
 use super::{ChamberError, DeviceId, ErrorCode, HostId, MemberId, Message, ProjectId, Role};
 use crate::engine::turns::LeaseId;
 use crate::protocol::{
-    AgentId, EngineEvent, Envelope, Millis, PresenceEntry, PresencePlace, ProjectEnvelope,
+    AgentId, EngineEvent, Envelope, Millis, PresenceEntry, PresencePlace, ProjectEvent,
     StreamedKind, TurnOfferReason,
 };
 use crate::runners::wire::Command;
@@ -79,10 +79,16 @@ pub enum HostMessage {
         n: u64,
         envelope: Envelope,
     },
+    /// A project item; the stream position `n` is its sequence number,
+    /// so the message carries no `seq` of its own (§12.5).
+    #[serde(rename_all = "camelCase")]
     Project {
         n: u64,
-        #[serde(flatten)]
-        envelope: ProjectEnvelope,
+        project_id: ProjectId,
+        at: Millis,
+        #[serde(default)]
+        by: Option<MemberId>,
+        event: ProjectEvent,
     },
     /// Live only: process output, usage, lease and budget news.
     Engine {

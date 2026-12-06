@@ -40,7 +40,9 @@ export const projectPolicy = {
   },
   "keepCopies": true,
   "allowGitFetch": "approver",
-  "shell": "admin"
+  "shell": "admin",
+  "discoverable": true,
+  "description": "Storefront and checkout"
 } satisfies ProjectPolicy;
 
 export const commentTargets = [

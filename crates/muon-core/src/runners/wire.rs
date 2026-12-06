@@ -263,6 +263,9 @@ pub enum Command {
     ListMembers {
         project: ProjectId,
     },
+    /// The projects the host lists for its members to ask to join, that
+    /// the caller isn't in: name and description, nothing else.
+    ListJoinable,
     CreateInvite {
         project: ProjectId,
         role: Role,
@@ -465,7 +468,7 @@ impl Command {
             | WriteProcessInput { process_id, .. }
             | ResizeProcess { process_id, .. }
             | ShareTerminal { process_id, .. } => Subject::Pending(process_id),
-            ListProcesses { thread_id: None } | ListThreads => Subject::Everyone,
+            ListProcesses { thread_id: None } | ListThreads | ListJoinable => Subject::Everyone,
             ListMembers { project }
             | CreateInvite { project, .. }
             | ListInvites { project }
@@ -522,6 +525,8 @@ impl Command {
             | ProcessOutput { .. }
             | ListThreads
             | ListMembers { .. }
+            // Any member of the host; it lists no project's contents.
+            | ListJoinable
             | FetchBranch { .. }
             // Your own; everyone's needs `Admin` (the caller checks `member`).
             | Usage { .. }

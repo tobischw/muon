@@ -103,6 +103,7 @@ describe("shared threads", () => {
       keepCopies: false,
       allowGitFetch: "collaborator",
       shell: "owner",
+      discoverable: false,
     } as const;
     const snapshot = applySnapshot(initialAgentsState, {
       events: [],

@@ -72,6 +72,11 @@ pub struct MemberRecord {
     #[serde(default)]
     pub projects: BTreeMap<ProjectId, Role>,
     pub joined: Millis,
+    /// Let in to the host itself, by a team invite or by asking: they stay
+    /// a member without any project, and may list the projects listed for
+    /// the team and ask to join them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub team: bool,
     /// Removed from the host: kept so their past work stays attributed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub removed: Option<Millis>,
@@ -159,13 +164,17 @@ impl InviteRecord {
     }
 }
 
-/// Someone who redeemed an invite and waits for an admin (§2.5).
+/// Someone who redeemed an invite, or asked to join, and waits for an
+/// admin (§2.5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WaitingEntry {
     pub device: DeviceId,
     pub key: PublicKey,
-    pub invite: InviteId,
+    /// The invite they redeemed; `None` when they asked (`requestJoin`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invite: Option<InviteId>,
+    /// The project they'd join; `None` with no `member` for the host itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<ProjectId>,
     /// For a new device of an existing member.
@@ -209,7 +218,8 @@ pub struct Admitted {
     pub member: MemberInfo,
     pub device: DeviceId,
     pub project: Option<ProjectId>,
-    pub invite: InviteId,
+    /// `None` for someone who asked to join.
+    pub invite: Option<InviteId>,
     /// Whether the person is new to the host.
     pub new_member: bool,
 }
@@ -311,6 +321,7 @@ impl Members {
             devices: Vec::new(),
             projects: BTreeMap::new(),
             joined: self.now(),
+            team: false,
             removed: None,
         };
         let member = record.member();
@@ -424,7 +435,10 @@ impl Members {
             .ok_or_else(|| coded(ErrorCode::NotFound, "No such invite"))?;
         invite.revoked.get_or_insert(now);
         let invite = invite.clone();
-        loaded.book.waiting.retain(|w| w.invite != id);
+        loaded
+            .book
+            .waiting
+            .retain(|w| w.invite.as_deref() != Some(id));
         self.save(&mut loaded)?;
         Ok(invite)
     }
@@ -475,7 +489,7 @@ impl Members {
         let again = book
             .waiting
             .iter()
-            .position(|w| w.device == device && w.invite == invite.id && !w.denied);
+            .position(|w| w.device == device && w.invite.as_ref() == Some(&invite.id) && !w.denied);
         if again.is_none() && invite.used >= invite.uses {
             return Err(coded(
                 ErrorCode::InviteUsedUp,
@@ -527,7 +541,7 @@ impl Members {
         let entry = WaitingEntry {
             device: device.clone(),
             key: *key,
-            invite: invite.id.clone(),
+            invite: Some(invite.id.clone()),
             project: invite.project.clone(),
             member: invite.member.clone(),
             label,
@@ -550,6 +564,98 @@ impl Members {
         }
         self.save(&mut loaded)?;
         Ok(entry)
+    }
+
+    /// Ask to join (`requestJoin`, protocol §12.6) for the device that
+    /// proved `key`: a member of the host asks for `project`, a stranger
+    /// for the host itself (`None`). Whether the project is listed for the
+    /// team is the host's to check first. Like a redemption, the device
+    /// then waits for an admin, with its verification code; a request
+    /// again from the same device replaces its entry with a new code.
+    pub fn request(
+        &self,
+        key: &PublicKey,
+        project: Option<&str>,
+        name: &str,
+        handshake_hash: &[u8; 32],
+    ) -> Result<WaitingEntry> {
+        let name = name.trim();
+        let count = name.chars().count();
+        if count == 0 || count > invites::MAX_LABEL {
+            return Err(coded(ErrorCode::Invalid, "A name has 1 to 64 characters."));
+        }
+        let mut loaded = self.current();
+        let now = self.now();
+        let book = &loaded.book;
+        let device = key.device_id();
+        let member = member_of_device(book, &device);
+        let label = match (project, member) {
+            (Some(project), Some(member)) if role_in(book, member, project).is_some() => {
+                return Err(coded(
+                    ErrorCode::AlreadyMember,
+                    "This device is already a member.",
+                ));
+            }
+            (Some(_), Some(member)) => member.label.clone(),
+            (None, Some(_)) => {
+                return Err(coded(
+                    ErrorCode::AlreadyMember,
+                    "This device is already a member.",
+                ));
+            }
+            // Only members of the host see projects to ask for (§4.2).
+            (Some(_), None) => return Err(coded(ErrorCode::NotFound, "No such project.")),
+            (None, None) => {
+                check_label_free(book, name, None)?;
+                name.to_owned()
+            }
+        };
+        let project = project.map(str::to_owned);
+        let again = book
+            .waiting
+            .iter()
+            .position(|w| w.device == device && w.invite.is_none() && w.project == project);
+        let waiting = book
+            .waiting
+            .iter()
+            .filter(|w| w.project == project && !w.denied)
+            .count();
+        if again.is_none() && waiting >= MAX_WAITING {
+            let mut refused = ChamberError::new(
+                ErrorCode::RateLimited,
+                "Too many people are waiting to join. Try again in a few minutes.",
+            );
+            refused.details.insert(
+                "retryAfterMs".into(),
+                (WAITING_LIFETIME.as_millis() as u64).into(),
+            );
+            return Err(refused.into());
+        }
+        let entry = WaitingEntry {
+            device,
+            key: *key,
+            invite: None,
+            project,
+            member: None,
+            label,
+            name: name.to_owned(),
+            // The least role (§4.1); an admin raises it once they're in.
+            role: Role::Viewer,
+            code: verification_code(handshake_hash),
+            expires: now + WAITING_LIFETIME.as_millis() as Millis,
+            denied: false,
+        };
+        match again {
+            Some(at) => loaded.book.waiting[at] = entry.clone(),
+            None => loaded.book.waiting.push(entry.clone()),
+        }
+        self.save(&mut loaded)?;
+        Ok(entry)
+    }
+
+    /// Whether `member` was let in to the host itself (see [`MemberRecord::team`]).
+    pub fn on_team(&self, member: &MemberId) -> bool {
+        live_record(&self.current().book, member).is_some_and(|m| m.team)
     }
 
     /// Who waits to join `project`; with `None`, everyone.
@@ -591,25 +697,29 @@ impl Members {
             .ok_or_else(|| coded(ErrorCode::NotFound, "Nobody with that device is waiting."))?;
         let entry = loaded.book.waiting[at].clone();
         let book = &loaded.book;
-        let invite = book
-            .invites
-            .iter()
-            .find(|i| i.id == entry.invite)
-            .ok_or_else(|| coded(ErrorCode::NotFound, "The invite is gone."))?;
-        if invite.revoked.is_some()
-            || !may_grant(
-                book,
-                &invite.created_by,
-                invite.project.as_ref(),
-                invite.role,
-                invite.member.as_ref(),
-            )
-        {
-            return Err(coded(ErrorCode::InviteRevoked, "This invite was revoked."));
+        // Someone who asked has no invite; who may admit them is the host's to check.
+        if let Some(id) = &entry.invite {
+            let invite = book
+                .invites
+                .iter()
+                .find(|i| &i.id == id)
+                .ok_or_else(|| coded(ErrorCode::NotFound, "The invite is gone."))?;
+            if invite.revoked.is_some()
+                || !may_grant(
+                    book,
+                    &invite.created_by,
+                    invite.project.as_ref(),
+                    invite.role,
+                    invite.member.as_ref(),
+                )
+            {
+                return Err(coded(ErrorCode::InviteRevoked, "This invite was revoked."));
+            }
         }
         let existing = member_of_device(book, device).map(|m| m.id.clone());
         let target = entry.member.clone().or(existing);
         let new_member = target.is_none();
+        let to_host = entry.project.is_none() && entry.member.is_none();
         let member_id = match target {
             Some(id) => id,
             None => {
@@ -623,6 +733,7 @@ impl Members {
                     devices: Vec::new(),
                     projects: BTreeMap::new(),
                     joined: now,
+                    team: to_host,
                     removed: None,
                 });
                 id
@@ -646,6 +757,7 @@ impl Members {
         if let Some(project) = &entry.project {
             record.projects.insert(project.clone(), entry.role);
         }
+        record.team |= to_host;
         let role = match &entry.project {
             _ if is_owner => Role::Owner,
             Some(project) => record.projects[project],
@@ -728,6 +840,7 @@ impl Members {
         let record = live_record_mut(&mut loaded.book, member)?;
         record.removed = Some(now);
         record.projects.clear();
+        record.team = false;
         for device in record.devices.iter_mut() {
             device.revoked.get_or_insert(now);
         }
@@ -893,7 +1006,8 @@ fn may_grant(
             Some(Role::Admin) => role <= Role::Approver,
             _ => false,
         },
-        (None, None) => false,
+        // A team invite makes a member of the host: only its owner does that.
+        (None, None) => is_owner,
     }
 }
 

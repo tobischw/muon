@@ -56,7 +56,8 @@ pub(super) struct Link {
     pub pulling: Mutex<HashMap<AgentId, bool>>,
     /// Stops the connection when the runner is removed or Muon quits.
     pub stop: CancellationToken,
-    /// Wakes a connection waiting to retry.
+    /// Connects again now: wakes a connection waiting to retry, or starts a
+    /// live one over from the cursor.
     pub retry: Notify,
     pub people: Mutex<People>,
     /// Set for a host someone shared projects from.

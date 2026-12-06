@@ -73,6 +73,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         take_join_link,
         join_project,
         await_admission,
+        team_directory,
+        request_join,
         leave_project,
         report_presence,
         share_project,
@@ -91,6 +93,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         claim_offer,
         move_queued_to_end,
         set_away_runs,
+        set_project_listed,
         create_thread,
         send_message,
         cancel_queued_message,
@@ -412,6 +415,29 @@ async fn join_project(
         .map_err(ui_error)
 }
 
+/// What a team's server lists for this device to ask to join.
+#[tauri::command]
+async fn team_directory(
+    hub: State<'_, Hub>,
+    server: muon_core::protocol::TeamServer,
+) -> Result<muon_core::protocol::TeamDirectory> {
+    hub.team_directory(&server).await.map_err(ui_error)
+}
+
+/// Ask a team's server to let this device into a listed project, or with
+/// no project into the server itself; answers the code to read out.
+#[tauri::command]
+async fn request_join(
+    hub: State<'_, Hub>,
+    server: muon_core::protocol::TeamServer,
+    project_id: Option<String>,
+    name: String,
+) -> Result<JoinStatus> {
+    hub.request_join(&server, project_id.as_deref(), &name)
+        .await
+        .map_err(ui_error)
+}
+
 /// Resolves once the host lets this device in, or fails with why not.
 #[tauri::command]
 async fn await_admission(hub: State<'_, Hub>, runner_id: String) -> Result<RunnerSummary> {
@@ -649,6 +675,28 @@ async fn set_away_runs(
 ) -> Result<()> {
     let mut policy = hub.project_policy(&project_id).map_err(ui_error)?;
     policy.away_runs = away_runs;
+    let command = Command::SetProjectPolicy {
+        project: project_id,
+        policy,
+    };
+    on_shared(&hub, &desktop, command).await.map(drop)
+}
+
+/// Whether a shared project is listed for the members of its host, who may
+/// then ask to join it, and the line that describes it there.
+#[tauri::command]
+async fn set_project_listed(
+    hub: State<'_, Hub>,
+    desktop: State<'_, DesktopHost>,
+    project_id: String,
+    listed: bool,
+    description: Option<String>,
+) -> Result<()> {
+    let mut policy = hub.project_policy(&project_id).map_err(ui_error)?;
+    policy.discoverable = listed;
+    policy.description = description
+        .map(|d| d.trim().to_owned())
+        .filter(|d| !d.is_empty());
     let command = Command::SetProjectPolicy {
         project: project_id,
         policy,

@@ -25,6 +25,7 @@ use crate::chamber::{ChamberError, PublicKey};
 use crate::engine::turns::StreamDelta;
 use crate::protocol::{
     MemberId, MemberInfo, Millis, ProjectEnvelope, ProjectEvent, ProjectId, ProjectPolicy, Role,
+    TeamDirectory,
 };
 use crate::store::Store;
 
@@ -74,8 +75,29 @@ pub trait Connector: Send + Sync {
     /// presents any key but `host.key` (§2.6).
     fn open(&self, host: &PinnedHost) -> Result<Arc<dyn SharedTransport>>;
     /// Redeem `invite` (a `muon://join` link, or a code with the host's
-    /// `address`) as `name`, and wait to be let in.
-    async fn join(&self, invite: &str, address: Option<&str>, name: &str) -> Result<Waiting>;
+    /// `address`) as `name`, and wait to be let in. A code trusts the key
+    /// the host presents on first use, unless `pinned` says which it must.
+    async fn join(
+        &self,
+        invite: &str,
+        address: Option<&str>,
+        pinned: Option<PublicKey>,
+        name: &str,
+    ) -> Result<Waiting>;
+    /// What `host`, a team server, lists for this device (`listJoinable`).
+    async fn directory(&self, _host: &PinnedHost) -> Result<TeamDirectory> {
+        Err(ChamberError::unsupported("Team servers").into())
+    }
+    /// Ask `host` to let this device into `project`, or with `None` into
+    /// the host itself, as `name`; then wait like an invite (`requestJoin`).
+    async fn request_join(
+        &self,
+        _host: &PinnedHost,
+        _project: Option<&ProjectId>,
+        _name: &str,
+    ) -> Result<Waiting> {
+        Err(ChamberError::unsupported("Team servers").into())
+    }
 }
 
 /// The Chamber client with this install's device key, made on first use:
@@ -116,8 +138,27 @@ impl Connector for DeviceConnector {
         }
     }
 
-    async fn join(&self, invite: &str, address: Option<&str>, name: &str) -> Result<Waiting> {
-        self.chamber()?.join(invite, address, name).await
+    async fn join(
+        &self,
+        invite: &str,
+        address: Option<&str>,
+        pinned: Option<PublicKey>,
+        name: &str,
+    ) -> Result<Waiting> {
+        self.chamber()?.join(invite, address, pinned, name).await
+    }
+
+    async fn directory(&self, host: &PinnedHost) -> Result<TeamDirectory> {
+        self.chamber()?.directory(host).await
+    }
+
+    async fn request_join(
+        &self,
+        host: &PinnedHost,
+        project: Option<&ProjectId>,
+        name: &str,
+    ) -> Result<Waiting> {
+        self.chamber()?.request_join(host, project, name).await
     }
 }
 

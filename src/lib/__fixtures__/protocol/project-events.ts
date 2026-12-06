@@ -29,7 +29,9 @@ export const projectEvents = [
         },
         "keepCopies": true,
         "allowGitFetch": "approver",
-        "shell": "admin"
+        "shell": "admin",
+        "discoverable": true,
+        "description": "Storefront and checkout"
       }
     }
   },
@@ -165,7 +167,9 @@ export const projectEvents = [
         },
         "keepCopies": true,
         "allowGitFetch": "approver",
-        "shell": "admin"
+        "shell": "admin",
+        "discoverable": true,
+        "description": "Storefront and checkout"
       }
     }
   },

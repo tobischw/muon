@@ -3907,6 +3907,13 @@ pub struct ProjectPolicy {
     pub allow_git_fetch: Role,
     /// Who may use terminals: the owner, or admins on sandboxed hosts.
     pub shell: Role,
+    /// Listed for the members of the host, who may ask to join it
+    /// (`listJoinable`): its name and description, never its contents.
+    pub discoverable: bool,
+    /// One line on what the project is, where it's listed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub description: Option<String>,
 }
 
 impl Default for ProjectPolicy {
@@ -3923,6 +3930,8 @@ impl Default for ProjectPolicy {
             keep_copies: false,
             allow_git_fetch: Role::Collaborator,
             shell: Role::Owner,
+            discoverable: false,
+            description: None,
         }
     }
 }
@@ -4169,6 +4178,30 @@ pub struct JoinStatus {
     pub code: String,
     /// When the waiting room gives up.
     pub expires: Millis,
+}
+
+/// What a team server lists for this device (protocol §12.6 `listJoinable`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamDirectory {
+    /// Whether this device is a member of the host. Until it is, the host
+    /// lists nothing; it can ask to be let in, or redeem a team invite.
+    pub member: bool,
+    /// Whether it already asked and waits to be let in.
+    pub waiting: bool,
+    /// The projects listed for the team that this device isn't in.
+    pub projects: Vec<JoinableProject>,
+}
+
+/// A project a host lists for its members to ask to join: what it is, and nothing of what's in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct JoinableProject {
+    pub id: ProjectId,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub description: Option<String>,
 }
 
 /// Who can reach this Mac when it shares a project, as the share dialog's

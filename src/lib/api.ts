@@ -71,6 +71,8 @@ import type {
   PermissionMode,
   PresencePlace,
   Reachability,
+  TeamDirectory,
+  TeamServer,
   Role,
   TeamInfo,
   TurnMode,
@@ -390,6 +392,10 @@ export const api = {
     invoke<JoinStatus>("join_project", { invite, name, address }),
   /** Resolves once the host lets this device in; rejects with why not ("Tobi didn't let you in."). */
   awaitAdmission: (runnerId: RunnerId) => invoke<RunnerSummary>("await_admission", { runnerId }),
+  /** What a team's server lists for this device: the projects listed for the team, once it's a member there. */
+  teamDirectory: (server: TeamServer) => invoke<TeamDirectory>("team_directory", { server }),
+  /** Asks a team's server to let this device into `projectId`, or with null into the server itself; answers the code to read out. */
+  requestJoin: (server: TeamServer, projectId: ProjectId | null, name: string) => invoke<JoinStatus>("request_join", { server, projectId, name }),
   leaveProject: (projectId: ProjectId) => invoke<void>("leave_project", { projectId }),
   /** Where this person is looking, for others in shared projects; no view is idle. */
   reportPresence: (view: PresencePlace | null, typing: AgentId | null) => invoke<void>("report_presence", { view, typing }),
@@ -421,6 +427,9 @@ export const api = {
   moveQueuedToEnd: (agentId: AgentId, messageId: string) => invoke<void>("move_queued_to_end", { agentId, messageId }),
   /** Whether scheduled turns whose person is away run on the host's keys. */
   setAwayRuns: (projectId: ProjectId, awayRuns: AwayRuns) => invoke<void>("set_away_runs", { projectId, awayRuns }),
+  /** Lists a shared project for the members of its host, who may then ask to join it, with a one-line description. */
+  setProjectListed: (projectId: ProjectId, listed: boolean, description: string | null) =>
+    invoke<void>("set_project_listed", { projectId, listed, description }),
 
   // Settings
   models: () => invoke<ModelInfo[]>("models"),

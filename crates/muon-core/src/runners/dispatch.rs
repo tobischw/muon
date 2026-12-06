@@ -300,6 +300,7 @@ async fn run(engine: &Engine, command: Command) -> Result<Value> {
         // Shared projects (docs/multiplayer/plan.md): WP2 routes these to
         // the members directory, the turn commands to `Engine::serve_turn`.
         ListMembers { .. }
+        | ListJoinable
         | CreateInvite { .. }
         | ListInvites { .. }
         | RevokeInvite { .. }

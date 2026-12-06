@@ -448,9 +448,12 @@ impl ChamberHost {
     }
 
     /// A member with no shared project left (removed, or every project
-    /// unshared) can't connect; the owner always can.
+    /// unshared) can't connect, unless they were let in to the host itself
+    /// (a team member); the owner always can.
     fn may_connect(&self, member: &MemberId) -> bool {
-        self.directory.is_owner(member) || !self.directory.projects_of(member).is_empty()
+        self.directory.is_owner(member)
+            || self.members.on_team(member)
+            || !self.directory.projects_of(member).is_empty()
     }
 
     /// The welcome message (§12.4) for a device standing as `standing`.
@@ -915,6 +918,7 @@ impl SessionLoop {
             }
             ("pong", _) => {}
             ("redeem", _) => self.redeem(id, &message).await?,
+            ("requestJoin", _) => self.request_join(id, &message).await?,
             (_, None) => {
                 if let Some(id) = id {
                     let refusal =
@@ -1065,22 +1069,23 @@ impl SessionLoop {
         Ok(None)
     }
 
-    /// `redeem` (§2.4): from a stranger, or a member joining another project.
-    async fn redeem(&mut self, id: Option<u64>, message: &Message) -> Result<()> {
-        let limited = self.ip.is_some_and(|ip| {
+    /// Whether this session's address tried to get in too often (§10.5):
+    /// redemptions and requests to join count together.
+    fn over_redeem_limit(&self) -> bool {
+        self.ip.is_some_and(|ip| {
             self.host
                 .redeems
                 .lock()
                 .expect("redeems lock")
                 .take(&ip)
                 .is_err()
-        });
-        let answer = if limited {
-            Err(ChamberError::new(
-                ErrorCode::RateLimited,
-                "Too many attempts. Try again later.",
-            )
-            .into())
+        })
+    }
+
+    /// `redeem` (§2.4): from a stranger, or a member joining another project.
+    async fn redeem(&mut self, id: Option<u64>, message: &Message) -> Result<()> {
+        let answer = if self.over_redeem_limit() {
+            Err(too_many_attempts())
         } else {
             let invite = message
                 .get("invite")
@@ -1098,7 +1103,40 @@ impl SessionLoop {
                 &self.session.handshake_hash(),
             )
         };
-        let answer = answer.map(|entry| {
+        self.now_waiting(id, answer).await
+    }
+
+    /// `requestJoin` (§12.6): a member of the host asks to join a project
+    /// listed for the team; a stranger, to be let in to the host. Waiting
+    /// devices wait.
+    async fn request_join(&mut self, id: Option<u64>, message: &Message) -> Result<()> {
+        let project = message.get("project").and_then(Value::as_str);
+        let name = match (&self.standing, message.get("name").and_then(Value::as_str)) {
+            (Standing::Member(member), _) => member.label.clone(),
+            (_, name) => name.unwrap_or_default().to_owned(),
+        };
+        let answer = if self.over_redeem_limit() {
+            Err(too_many_attempts())
+        } else {
+            membership::request_join(
+                &self.host,
+                self.session.peer(),
+                project,
+                &name,
+                &self.session.handshake_hash(),
+            )
+        };
+        self.now_waiting(id, answer).await
+    }
+
+    /// Answer a redemption or a request with the waiting room's code; a
+    /// stranger now waits.
+    async fn now_waiting(
+        &mut self,
+        id: Option<u64>,
+        entry: Result<super::members::WaitingEntry>,
+    ) -> Result<()> {
+        let answer = entry.map(|entry| {
             if matches!(self.standing, Standing::Stranger) {
                 self.standing = Standing::Waiting;
             }
@@ -1220,6 +1258,14 @@ fn error_message(id: u64, error: &anyhow::Error) -> Message {
             json!({ "t": "error", "id": id, "code": ErrorCode::Invalid, "message": format!("{error:#}") })
         }
     }
+}
+
+fn too_many_attempts() -> anyhow::Error {
+    ChamberError::new(
+        ErrorCode::RateLimited,
+        "Too many attempts. Try again later.",
+    )
+    .into()
 }
 
 /// Say why, then end a session that may not go on.

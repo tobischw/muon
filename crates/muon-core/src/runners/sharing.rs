@@ -16,7 +16,7 @@ use super::link::{Link, Shared};
 use super::mirror::ProjectItems;
 use super::offers::{self, OfferContext, OfferDecision};
 use super::registry::{self, RunnerEntry};
-use super::shared::{Admission, PinnedHost};
+use super::shared::{Admission, PinnedHost, Waiting};
 use super::turn_link::{Claim, HubTurnLink};
 use super::wire::{Command, Subject};
 use crate::chamber::host::ChamberHost;
@@ -26,7 +26,8 @@ use crate::engine::turns::TurnOffer;
 use crate::protocol::{
     AgentEvent, AgentId, EngineEvent, Envelope, InvitePreview, InviteProblem, JoinStatus,
     LOCAL_RUNNER, MemberId, Millis, Project, ProjectEnvelope, ProjectEvent, ProjectPolicy,
-    RunnerKind, RunnerState, RunnerSummary, TeamPolicy, TurnOfferReason, now_ms,
+    RunnerKind, RunnerState, RunnerSummary, TeamDirectory, TeamPolicy, TeamServer, TurnOfferReason,
+    now_ms,
 };
 use crate::store::is_plain_id;
 
@@ -36,6 +37,17 @@ pub(super) type Joining = watch::Receiver<Option<Result<(), String>>>;
 
 /// How long an own message's offer may wait for the thread it starts to be known.
 const CREATE_WAIT: Duration = Duration::from_secs(5);
+
+/// A team's server as a pinned host: its key is the one the team gave.
+fn pinned(server: &TeamServer) -> Result<PinnedHost> {
+    let key = serde_json::from_value(Value::String(server.host_key.clone()))
+        .with_context(|| format!("{} has a host key that isn't one", server.name))?;
+    Ok(PinnedHost {
+        url: server.url.clone(),
+        key,
+        name: server.name.clone(),
+    })
+}
 
 /// What a pasted invite says, for the join sheet. A link's signature is
 /// checked against the key it names, so edited terms show as invalid.
@@ -89,7 +101,59 @@ impl Hub {
             bail!("Say what to call you");
         }
         registry::turn_on_multiplayer(&self.inner.local)?;
-        let waiting = self.inner.connector.join(invite, address, name).await?;
+        let pinned = address.and_then(|a| self.team_server_at(a)).map(|h| h.key);
+        let waiting = self
+            .inner
+            .connector
+            .join(invite, address, pinned, name)
+            .await?;
+        Ok(self.wait_to_be_let_in(waiting))
+    }
+
+    /// What a team's server lists for this device: the projects listed for
+    /// the team it may ask to join, once it's a member of the host.
+    pub async fn team_directory(&self, server: &TeamServer) -> Result<TeamDirectory> {
+        self.inner.connector.directory(&pinned(server)?).await
+    }
+
+    /// Ask a team's server to let this device into `project`, or, with
+    /// `None`, into the host itself; then wait to be let in, as with an
+    /// invite. The team gave the server's key, so it's pinned up front.
+    pub async fn request_join(
+        &self,
+        server: &TeamServer,
+        project: Option<&str>,
+        name: &str,
+    ) -> Result<JoinStatus> {
+        // A member of the host goes by the name they're known by there.
+        let name = name.trim();
+        if project.is_none() && name.is_empty() {
+            bail!("Say what to call you");
+        }
+        registry::turn_on_multiplayer(&self.inner.local)?;
+        let project = project.map(str::to_owned);
+        let waiting = self
+            .inner
+            .connector
+            .request_join(&pinned(server)?, project.as_ref(), name)
+            .await?;
+        Ok(self.wait_to_be_let_in(waiting))
+    }
+
+    /// The team server at `address`, if a team names one there.
+    fn team_server_at(&self, address: &str) -> Option<PinnedHost> {
+        let address = address.trim().trim_end_matches('/');
+        self.inner
+            .local
+            .teams()
+            .iter()
+            .flat_map(|team| &team.servers)
+            .find(|s| s.url.trim_end_matches('/') == address)
+            .and_then(|s| pinned(s).ok())
+    }
+
+    /// Follow a device in a waiting room until it's let in or turned away.
+    fn wait_to_be_let_in(&self, waiting: Waiting) -> JoinStatus {
         let runner = self
             .inner
             .runner_for_host(&waiting.host)
@@ -116,7 +180,7 @@ impl Hub {
             };
             let _ = decided.send(Some(outcome.map_err(|e| format!("{e:#}"))));
         });
-        Ok(status)
+        status
     }
 
     /// Wait until the host lets this device in (then its runner, connected
@@ -423,7 +487,10 @@ impl HubInner {
         {
             let mut people = link.people.lock().expect("people lock");
             // A remote stream is resumed and replayed; this Mac's items come once, in order.
-            if !link.is_local() && n <= people.items_cursor {
+            // Let in to another project, the stream starts over: what it left out of that
+            // project before comes now, below the cursor, beside items already applied.
+            let replayed = n <= people.items_cursor;
+            if !link.is_local() && replayed && people.items.iter().any(|i| i.seq == n) {
                 return;
             }
             people.items_cursor = people.items_cursor.max(n);

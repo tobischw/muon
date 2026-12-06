@@ -1280,6 +1280,8 @@ fn project_policy() -> ProjectPolicy {
         keep_copies: true,
         allow_git_fetch: Role::Approver,
         shell: Role::Admin,
+        discoverable: true,
+        description: Some("Storefront and checkout".into()),
     }
 }
 

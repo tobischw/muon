@@ -51,7 +51,8 @@ pub(super) fn start(hub: Weak<HubInner>, link: Arc<Link>) {
                         Some(format!("{e:#}")),
                     );
                 }
-                Ok(()) => {
+                Ok(Followed::Again) => continue,
+                Ok(Followed::Ended) => {
                     let lost = "The connection dropped".to_owned();
                     set_state(&hub, &link, RunnerState::Unreachable, Some(lost));
                 }
@@ -101,8 +102,18 @@ fn set_state(hub: &Weak<HubInner>, link: &Link, state: RunnerState, error: Optio
     }
 }
 
+/// How a connection that didn't fail ended.
+enum Followed {
+    /// The stream ended.
+    Ended,
+    /// `retry` woke it while connected: start over at once from the cursor.
+    /// This device was let in to another project of a shared host, whose
+    /// past the stream so far left out.
+    Again,
+}
+
 /// One connection: resume the stream at the cursor and apply it until it ends.
-async fn follow(hub: &Weak<HubInner>, link: &Arc<Link>, wait: &mut Duration) -> Result<()> {
+async fn follow(hub: &Weak<HubInner>, link: &Arc<Link>, wait: &mut Duration) -> Result<Followed> {
     let hello = link.transport.hello().await?;
     if hello.protocol != PROTOCOL {
         bail!(
@@ -119,7 +130,7 @@ async fn follow(hub: &Weak<HubInner>, link: &Arc<Link>, wait: &mut Duration) -> 
     let threads: Vec<HostedThread> = serde_json::from_value(threads)?;
     {
         let Some(hub) = hub.upgrade() else {
-            return Ok(());
+            return Ok(Followed::Ended);
         };
         if link.is_shared() {
             link.welcome(&hello.identity);
@@ -142,14 +153,20 @@ async fn follow(hub: &Weak<HubInner>, link: &Arc<Link>, wait: &mut Duration) -> 
             pull_soon(&hub, link, thread);
         }
     }
-    while let Some(frame) = stream.next().await {
+    loop {
+        let frame = tokio::select! {
+            frame = stream.next() => frame,
+            () = link.retry.notified() => return Ok(Followed::Again),
+        };
+        let Some(frame) = frame else {
+            return Ok(Followed::Ended);
+        };
         let frame = frame?;
         let Some(hub) = hub.upgrade() else {
-            return Ok(());
+            return Ok(Followed::Ended);
         };
         hub.apply(link, frame);
     }
-    Ok(())
 }
 
 /// Drop mirrored threads the runner no longer has (deleted while we were away).

@@ -1,6 +1,6 @@
 // Generated from crates/muon-core/src/protocol.rs by crates/muon-core/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: 69bc3c12ed6a
+// Source hash: 264be4e9e697
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -3090,6 +3090,15 @@ export type ProjectPolicy = {
    * Who may use terminals: the owner, or admins on sandboxed hosts.
    */
   shell: Role;
+  /**
+   * Listed for the members of the host, who may ask to join it
+   * (`listJoinable`): its name and description, never its contents.
+   */
+  discoverable: boolean;
+  /**
+   * One line on what the project is, where it's listed.
+   */
+  description?: string;
 };
 
 /**
@@ -3320,6 +3329,30 @@ export type JoinStatus = {
    */
   expires: number;
 };
+
+/**
+ * What a team server lists for this device (protocol §12.6 `listJoinable`).
+ */
+export type TeamDirectory = {
+  /**
+   * Whether this device is a member of the host. Until it is, the host
+   * lists nothing; it can ask to be let in, or redeem a team invite.
+   */
+  member: boolean;
+  /**
+   * Whether it already asked and waits to be let in.
+   */
+  waiting: boolean;
+  /**
+   * The projects listed for the team that this device isn't in.
+   */
+  projects: Array<JoinableProject>;
+};
+
+/**
+ * A project a host lists for its members to ask to join: what it is, and nothing of what's in it.
+ */
+export type JoinableProject = { id: string; name: string; description?: string };
 
 /**
  * Who can reach this Mac when it shares a project, as the share dialog's

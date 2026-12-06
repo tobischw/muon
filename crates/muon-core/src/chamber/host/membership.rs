@@ -18,7 +18,7 @@ use crate::chamber::{
     ChamberError, DeviceId, Directory, ErrorCode, MemberId, PublicKey, RosterChange,
 };
 use crate::protocol::ProjectPolicy;
-use crate::protocol::{EngineEvent, LOCAL_RUNNER, ProjectEvent, Role};
+use crate::protocol::{EngineEvent, JoinableProject, LOCAL_RUNNER, ProjectEvent, Role};
 use crate::runners::Command;
 use crate::runners::auth::{Caller, authorize, forbidden, may_grant, may_set_policy, not_found};
 use crate::runners::wire::Action;
@@ -40,6 +40,7 @@ pub(super) async fn run(
             authorize(caller, Some(project), command.action())?;
             list_members(host, member, project)
         }
+        ListJoinable => json!(joinable(host, member)),
         CreateInvite {
             project,
             role,
@@ -215,6 +216,79 @@ pub(super) fn redeem(
     Ok(entry)
 }
 
+/// `requestJoin` (§12.6): a member of the host asks to join a project
+/// listed for the team, or a stranger asks to be let in to the host, which
+/// lists at least one. Anything else looks like nothing (`not_found`).
+/// Admins hear that someone waits, with the code to compare, as for an
+/// invite.
+pub(super) fn request_join(
+    host: &ChamberHost,
+    key: &PublicKey,
+    project: Option<&str>,
+    name: &str,
+    handshake_hash: &[u8; 32],
+) -> Result<WaitingEntry> {
+    let listed = match project {
+        Some(project) => is_listed(host, project),
+        None => host.shared.ids().iter().any(|p| is_listed(host, p)),
+    };
+    if !listed {
+        return Err(not_found().into());
+    }
+    let entry = host.members.request(key, project, name, handshake_hash)?;
+    let mut audit = AuditEntry::new("host", "joinRequested")
+        .details(json!({ "device": entry.device, "name": entry.name }));
+    if let Some(project) = project {
+        audit = audit.project(project);
+    }
+    host.audit(audit);
+    host.engine.announce(EngineEvent::Waiting {
+        runner: LOCAL_RUNNER.into(),
+        project_id: entry.project.clone().unwrap_or_default(),
+        device: entry.device.clone(),
+        label: entry.label.clone(),
+        role: entry.role,
+        code: entry.code.clone(),
+        expires: entry.expires,
+    });
+    Ok(entry)
+}
+
+/// Whether `project` is shared and listed for the members of the host.
+fn is_listed(host: &ChamberHost, project: &str) -> bool {
+    host.shared
+        .get(project)
+        .is_some_and(|shared| shared.policy.discoverable)
+}
+
+/// The longest description `listJoinable` passes on, in characters.
+const MAX_DESCRIPTION: usize = 140;
+
+/// `listJoinable`: the projects listed for the team that `member` isn't in,
+/// by name, with only their name and description (protocol §4.4).
+fn joinable(host: &ChamberHost, member: &MemberId) -> Vec<JoinableProject> {
+    let mut listed: Vec<JoinableProject> = host
+        .shared
+        .ids()
+        .into_iter()
+        .filter(|project| host.directory.role(member, project).is_none())
+        .filter_map(|project| {
+            let shared = host.shared.get(&project)?;
+            shared.policy.discoverable.then(|| JoinableProject {
+                description: shared
+                    .policy
+                    .description
+                    .map(|d| d.trim().chars().take(MAX_DESCRIPTION).collect::<String>())
+                    .filter(|d| !d.is_empty()),
+                id: project,
+                name: shared.name,
+            })
+        })
+        .collect();
+    listed.sort_by_key(|p| p.name.to_lowercase());
+    listed
+}
+
 /// `member` leaves `project` themselves (§2.7).
 pub(super) fn leave(host: &ChamberHost, member: &MemberId, project: &str) -> Result<()> {
     visible(&host.directory, member, project)?;
@@ -313,11 +387,14 @@ enum Asked {
     Join(String),
     /// To be another device of a member, which that member decides.
     Device(MemberId),
+    /// To be a member of the host itself (a team invite, or asking), which
+    /// only the owner decides.
+    Host,
 }
 
 /// What waiting `device` asked for, if `caller` may decide it: an admin
-/// of the project it asks to join, or the member (or owner) it would be a
-/// device of.
+/// of the project it asks to join, the member (or owner) it would be a
+/// device of, or the owner for the host itself.
 fn asked(
     host: &ChamberHost,
     caller: &Caller,
@@ -338,6 +415,7 @@ fn asked(
         (None, Some(theirs)) if &theirs == member || host.directory.is_owner(member) => {
             Ok(Asked::Device(theirs))
         }
+        (None, None) if host.directory.is_owner(member) => Ok(Asked::Host),
         _ => Err(not_found().into()),
     }
 }
@@ -355,7 +433,7 @@ fn admit(
         Asked::Join(project) => {
             let event = ProjectEvent::MemberJoined {
                 member: admitted.member.clone(),
-                invite: Some(admitted.invite.clone()),
+                invite: admitted.invite.clone(),
             };
             host.record(project, member, event);
             tell_engine(host, project, RosterChange::Joined(admitted.member.clone()));
@@ -369,6 +447,8 @@ fn admit(
                 host.record(&project, member, event);
             }
         }
+        // In no project yet: nothing to record in any project's stream.
+        Asked::Host => {}
     }
     let mut entry = AuditEntry::new(member, "admitted");
     if let Asked::Join(project) = &asked {
@@ -571,7 +651,7 @@ fn waiting_on(host: &ChamberHost, invite: &str) -> Vec<DeviceId> {
     host.members
         .waiting(None)
         .into_iter()
-        .filter(|w| w.invite == invite)
+        .filter(|w| w.invite.as_deref() == Some(invite))
         .map(|w| w.device)
         .collect()
 }

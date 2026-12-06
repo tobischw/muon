@@ -256,7 +256,7 @@ async fn a_member_joins_and_follows_a_thread_through_a_relay_that_sees_no_plaint
     let connector = ChamberConnector::new(device.clone());
     let name = format!("Ana {CANARY}");
     let waiting = connector
-        .join(&link, Some(&through_relay), &name)
+        .join(&link, Some(&through_relay), None, &name)
         .await
         .unwrap();
     assert_eq!(waiting.host.url, through_relay);
@@ -351,7 +351,7 @@ async fn a_relay_that_routes_to_another_host_is_caught_by_the_key_check() {
 
     let link = sharing.invite().await;
     let connector = ChamberConnector::new(Arc::new(KeyPair::generate().unwrap()));
-    let Err(refused) = connector.join(&link, Some(&swapped), "Ana").await else {
+    let Err(refused) = connector.join(&link, Some(&swapped), None, "Ana").await else {
         panic!("joining another host should fail");
     };
     assert!(

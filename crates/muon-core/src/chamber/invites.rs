@@ -32,7 +32,9 @@ pub struct InviteBody {
     pub id: InviteId,
     pub host: InviteHost,
     /// The project it joins. Absent when it adds a device to an existing
-    /// member (`member`), whose roles stay as they are.
+    /// member (`member`), whose roles stay as they are, and for a team
+    /// invite, which makes a member of the host itself: they may then list
+    /// the projects listed for the team and ask to join them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<InviteProject>,
     pub role: Role,
@@ -217,7 +219,8 @@ fn check_terms(body: &InviteBody) -> Result<()> {
             }
         }
         (None, Some(member)) => check_id(member, 'm')?,
-        _ => bail!("An invite names a project or a member, not both"),
+        (None, None) => {}
+        (Some(_), Some(_)) => bail!("An invite names a project or a member, not both"),
     }
     let label = body.label.chars().count();
     if label == 0 || label > MAX_LABEL {
@@ -490,6 +493,17 @@ mod tests {
             ..terms()
         };
         make(device).unwrap();
+        let team = Terms {
+            project: None,
+            role: Role::Viewer,
+            ..terms()
+        };
+        make(team).unwrap();
+        let both = Terms {
+            member: Some("m_tobixq2w7hpe4nva".into()),
+            ..terms()
+        };
+        assert!(make(both).is_err());
     }
 
     #[test]

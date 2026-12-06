@@ -201,7 +201,13 @@ impl Connector for FakeConnector {
         }))
     }
 
-    async fn join(&self, _: &str, _: Option<&str>, _: &str) -> Result<Waiting> {
+    async fn join(
+        &self,
+        _: &str,
+        _: Option<&str>,
+        _: Option<PublicKey>,
+        _: &str,
+    ) -> Result<Waiting> {
         let you = member(YOU, "Gisela", Role::Collaborator);
         let admission: BoxFuture<'static, Result<Admission>> =
             Box::pin(async move { Ok(Admission { you }) });

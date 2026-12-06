@@ -3,8 +3,11 @@
 //! people it shares projects with (docs/multiplayer/protocol.md).
 //!
 //! ```text
-//! muon-runner serve   [--data DIR] [--bind ADDR] [--extensions DIR] [--share PROJECT]... [--addr URL]... [--relay URL]...
+//! muon-runner up      [--yes] [--reconfigure] [--name NAME] [--projects DIR] [--profile ID] [--tailscale|--no-tailscale] [--bind ADDR] [--addr URL]... [--relay URL]...
+//! muon-runner service --print [--systemd|--launchd]   (a user service that runs `up --yes`)
+//! muon-runner serve   [--data DIR] [--bind ADDR] [--extensions DIR] [--share PROJECT]... [--listed] [--addr URL]... [--relay URL]...
 //! muon-runner invite  --project P --role R --label L [--uses N] [--expires 1d] [--addr URL]... [--relay URL]...
+//! muon-runner team-invite --label L [--uses N] [--expires 7d] [--addr URL]... [--relay URL]...
 //! muon-runner pair    [--name DEVICE] [--addr URL]... [--relay URL]...   (an owner invite for your own device)
 //! muon-runner members                                   (and who's waiting to be let in)
 //! muon-runner admit   DEVICE_OR_CODE
@@ -20,8 +23,15 @@
 //! Every command takes `--data DIR`. `--relay` adds to the relays in the
 //! runner's `multiplayer.relays` setting (docs/multiplayer/relay.md).
 
+mod ask;
+mod qr;
+mod service;
+mod setup;
+mod up;
+
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -32,7 +42,7 @@ use muon_core::chamber::invites::{InviteProject, Terms};
 use muon_core::chamber::keys::{KeyPair, KeyRole};
 use muon_core::chamber::members::{CreatedInvite, Members, WaitingEntry};
 use muon_core::chamber::relay;
-use muon_core::chamber::server::computer_name;
+use muon_core::chamber::server;
 use muon_core::chamber::{HostId, Member, Role};
 use muon_core::protocol::{ProjectPolicy, TurnMode, now_ms};
 use muon_core::runners::Host;
@@ -40,12 +50,18 @@ use muon_core::runners::auth::Clients;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
-/// Loopback only: reach it through an SSH tunnel or Tailscale.
-const DEFAULT_BIND: &str = "127.0.0.1:7390";
+use crate::setup::{Choices, DEFAULT_BIND};
 
 const USAGE: &str = "usage:
-  muon-runner serve   [--bind ADDR] [--extensions DIR] [--share PROJECT]... [--addr URL]... [--relay URL]...
+  muon-runner up      [--yes] [--reconfigure] [--name NAME] [--projects DIR] [--profile ID]
+                      [--tailscale|--no-tailscale] [--bind ADDR] [--addr URL]... [--relay URL]...
+                      (sets the runner up the first time, then serves it and prints the invite for Muon)
+  muon-runner service --print [--systemd|--launchd]   (a user service that runs `up --yes`)
+  muon-runner serve   [--bind ADDR] [--extensions DIR] [--share PROJECT]... [--listed] [--addr URL]... [--relay URL]...
+                      (--listed: members of the runner see the shared projects and may ask to join)
   muon-runner invite  --project P --role R --label L [--uses N] [--expires 1d] [--addr URL]... [--relay URL]...
+  muon-runner team-invite --label L [--uses N] [--expires 7d] [--addr URL]... [--relay URL]...
+                      (makes people members of the runner itself, to pick projects from its list)
   muon-runner pair    [--name DEVICE] [--addr URL]... [--relay URL]...   (an owner invite for your own device)
   muon-runner members
   muon-runner admit   DEVICE_OR_CODE
@@ -76,6 +92,17 @@ struct Args {
     addrs: Vec<String>,
     relays: Vec<String>,
     share: Vec<String>,
+    /// `up`: answer nothing, take the flags and what's remembered.
+    yes: bool,
+    reconfigure: bool,
+    projects: Option<PathBuf>,
+    profile: Option<String>,
+    tailscale: Option<bool>,
+    /// `service`: which kind to print, else this OS's.
+    service: Option<service::Kind>,
+    print: bool,
+    /// `serve --listed`: the shared projects are listed for the runner's members.
+    listed: bool,
 }
 
 fn parse(mut raw: impl Iterator<Item = String>) -> Result<Args> {
@@ -102,6 +129,16 @@ fn parse(mut raw: impl Iterator<Item = String>) -> Result<Args> {
             "--addr" => args.addrs.push(value()?),
             "--relay" => args.relays.push(value()?),
             "--share" => args.share.push(value()?),
+            "--yes" | "-y" => args.yes = true,
+            "--reconfigure" => args.reconfigure = true,
+            "--projects" => args.projects = Some(PathBuf::from(value()?)),
+            "--profile" => args.profile = Some(value()?),
+            "--tailscale" => args.tailscale = Some(true),
+            "--no-tailscale" => args.tailscale = Some(false),
+            "--print" => args.print = true,
+            "--systemd" => args.service = Some(service::Kind::Systemd),
+            "--launchd" => args.service = Some(service::Kind::Launchd),
+            "--listed" => args.listed = true,
             other if other.starts_with("--") => bail!("unknown option {other}\n{USAGE}"),
             other if args.positional.is_none() => args.positional = Some(other.to_owned()),
             other => bail!("unexpected {other}\n{USAGE}"),
@@ -127,15 +164,52 @@ fn parse_duration(text: &str) -> Result<Duration> {
     Ok(Duration::from_secs(number * seconds))
 }
 
-/// The extensions bundled with the app: `--extensions`, or an `extensions`
+/// The extensions bundled with the app: `--extensions`; else
+/// `share/muon-runner/extensions` beside the binary's `bin` folder, as the
+/// install script and the Docker image lay it out; else an `extensions`
 /// folder next to the binary.
 fn bundled_extensions(args: &Args) -> PathBuf {
-    args.extensions.clone().unwrap_or_else(|| {
-        std::env::current_exe()
-            .ok()
-            .and_then(|exe| exe.parent().map(|dir| dir.join("extensions")))
-            .unwrap_or_else(|| PathBuf::from("extensions"))
-    })
+    if let Some(dir) = &args.extensions {
+        return dir.clone();
+    }
+    let exe = std::env::current_exe().and_then(|exe| exe.canonicalize());
+    let Some(bin) = exe.ok().and_then(|exe| exe.parent().map(Path::to_owned)) else {
+        return PathBuf::from("extensions");
+    };
+    let installed = bin.join("../share/muon-runner/extensions");
+    if installed.is_dir() {
+        return installed;
+    }
+    bin.join("extensions")
+}
+
+/// The name invites carry: the one `up` saved, else this machine's.
+static HOST_NAME: OnceLock<String> = OnceLock::new();
+
+fn computer_name() -> String {
+    HOST_NAME.get().cloned().unwrap_or_else(server::computer_name)
+}
+
+/// What `up` saved, under the flags: the name, where the runner listens,
+/// its addresses and relays, and the invite defaults of its profile.
+fn with_setup(mut args: Args) -> Result<Args> {
+    let Some(setup) = setup::load(&args.data)? else {
+        return Ok(args);
+    };
+    let _ = HOST_NAME.set(setup.name.clone());
+    if args.bind == DEFAULT_BIND {
+        args.bind = setup.bind;
+    }
+    if args.addrs.is_empty() {
+        args.addrs = setup.addrs;
+    }
+    args.relays.extend(setup.relays);
+    if let Some(invite) = setup.invite.filter(|_| args.command == "invite") {
+        args.role = args.role.or(serde_json::to_value(invite.role)?.as_str().map(str::to_owned));
+        args.expires = args.expires.or(Some(Duration::from_millis(invite.expires_in_ms)));
+        args.uses = args.uses.or(Some(invite.uses));
+    }
+    Ok(args)
 }
 
 fn main() -> Result<()> {
@@ -145,9 +219,17 @@ fn main() -> Result<()> {
         )
         .init();
     let args = parse(std::env::args().skip(1))?;
+    // `up` decides on its setup itself; the rest follow what it saved.
+    let args = match args.command.as_str() {
+        "up" => args,
+        _ => with_setup(args)?,
+    };
     match args.command.as_str() {
+        "up" => run_up(args),
+        "service" => print_service(&args),
         "serve" => serve(&args),
         "invite" => invite(&args),
+        "team-invite" => team_invite(&args),
         "pair" => pair(&args),
         "members" => members(&args),
         "admit" => admit(&args, true),
@@ -172,7 +254,10 @@ fn addresses(args: &Args, host: &HostId) -> Vec<String> {
         .map(|r| relay::client_address(r, host))
         .collect::<Vec<_>>();
     if args.addrs.is_empty() {
-        let listener = format!("ws://{}/chamber", args.bind);
+        let listener = match args.bind.parse() {
+            Ok(bound) => setup::listener_url(bound),
+            Err(_) => format!("ws://{}/chamber", args.bind),
+        };
         through_relays.into_iter().chain([listener]).collect()
     } else {
         args.addrs.iter().cloned().chain(through_relays).collect()
@@ -195,12 +280,13 @@ fn relays(args: &Args) -> Vec<String> {
 fn serve(args: &Args) -> Result<()> {
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(async {
-        let host = Host::open(args.data.clone(), bundled_extensions(args))?;
+        let host = Host::open_as(args.data.clone(), bundled_extensions(args), &computer_name())?;
         let host_id = host.chamber().key().public().host_id();
         host.chamber().set_addrs(addresses(args, &host_id));
         // A runner pays for its shared projects' turns, under budgets (§9.1).
         let policy = ProjectPolicy {
             turns: TurnMode::Host,
+            discoverable: args.listed,
             ..ProjectPolicy::default()
         };
         for project in &args.share {
@@ -229,6 +315,37 @@ fn serve(args: &Args) -> Result<()> {
         host.engine().shutdown();
         served
     })
+}
+
+fn run_up(args: Args) -> Result<()> {
+    let options = up::UpOptions {
+        extensions: bundled_extensions(&args),
+        yes: args.yes,
+        reconfigure: args.reconfigure,
+        choices: Choices {
+            name: args.name,
+            projects: args.projects,
+            profile: args.profile,
+            bind: (args.bind != DEFAULT_BIND).then_some(args.bind),
+            addrs: args.addrs,
+            relays: args.relays,
+            tailscale: args.tailscale,
+        },
+        machine: up::machine(),
+        data: args.data,
+    };
+    up::run(options, &mut ask::Terminal)
+}
+
+fn print_service(args: &Args) -> Result<()> {
+    if !args.print {
+        bail!("`muon-runner service --print` prints a user service; it doesn't install one");
+    }
+    let exe = std::env::current_exe()?.canonicalize()?;
+    let data = std::path::absolute(&args.data)?;
+    let kind = args.service.unwrap_or_else(service::Kind::for_this_os);
+    print!("{}", service::print(&kind, &exe, &data));
+    Ok(())
 }
 
 /// This runner's public host key, base64url, as a team extension's
@@ -349,6 +466,46 @@ fn print_wait_note(expires: u64) {
     println!("their six-digit code (`muon-runner members`) and `muon-runner admit` them.");
 }
 
+/// A team invite: whoever uses it, once let in, is a member of the runner
+/// itself, and picks the projects listed for the team to ask to join.
+fn team_invite(args: &Args) -> Result<()> {
+    let label = args
+        .label
+        .as_deref()
+        .context("team-invite needs --label, such as your team's name")?;
+    let book = open_book(args)?;
+    let terms = Terms {
+        project: None,
+        role: Role::Viewer,
+        label: label.to_owned(),
+        expires_in: args.expires,
+        uses: args.uses,
+        member: None,
+    };
+    let key = book.host_key()?;
+    let created = book.members.create_invite(
+        &key,
+        &computer_name(),
+        addresses(args, &key.public().host_id()),
+        &book.owner.id,
+        terms,
+    )?;
+    book.record(
+        AuditEntry::new(&book.owner.id, "inviteCreated")
+            .details(json!({ "invite": created.invite.id, "team": true })),
+    );
+    println!(
+        "Team invite for {label}, for {} people:",
+        created.invite.uses
+    );
+    println!();
+    println!("{}", created.link);
+    println!();
+    println!("Projects shared with --listed show in Join for whoever is let in.");
+    print_wait_note(created.invite.expires);
+    Ok(())
+}
+
 /// An owner invite for another of your own devices.
 fn pair(args: &Args) -> Result<()> {
     let book = open_book(args)?;
@@ -410,7 +567,11 @@ fn members(args: &Args) -> Result<()> {
         println!();
         println!("Waiting to be let in (compare the code with them, then admit):");
         for entry in waiting {
-            let wants = entry.project.as_deref().unwrap_or("a new device");
+            let wants = match (&entry.project, &entry.member) {
+                (Some(project), _) => project.as_str(),
+                (None, Some(_)) => "a new device",
+                (None, None) => "the team",
+            };
             println!(
                 "  {}  {:<20} {wants:<16} {}",
                 entry.code, entry.label, entry.device
@@ -581,6 +742,17 @@ mod tests {
         assert_eq!(parsed.uses, Some(2));
         assert_eq!(parsed.addrs.len(), 2);
         assert_eq!(parsed.expires, Some(Duration::from_secs(12 * 3600)));
+    }
+
+    #[test]
+    fn a_team_invite_makes_members_of_the_runner_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        team_invite(&args("team-invite --label Acme --uses 20", dir.path())).unwrap();
+        let book = open_book(&args("members", dir.path())).unwrap();
+        let filed = book.members.invites(None);
+        assert_eq!(filed.len(), 1);
+        assert_eq!((filed[0].uses, filed[0].member.as_ref()), (20, None));
+        assert!(team_invite(&args("team-invite", dir.path())).is_err());
     }
 
     /// The link `invite` prints is signed by the host key the runner serves
