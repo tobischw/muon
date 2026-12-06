@@ -1,63 +1,113 @@
 # Multiplayer: implementation plan
 
-How to build Chamber 0.1 ([`protocol.md`](protocol.md)) and its experience ([`ux.md`](ux.md)) in Muon, in milestones, with work that several agents can do at once without editing the same files.
+How to build Chamber 0.1 ([`protocol.md`](protocol.md)) and the experience in [`ux.md`](ux.md) in Muon: in milestones, split into packages that several agents can work on at once without editing the same files.
 
-Read `CLAUDE.md` ("Working with several agents") first: each package owns its files; shared files take only small additive changes, re-read right before editing; `cargo build --workspace` stays green after every step; each agent uses its own `CARGO_TARGET_DIR`; `rustfmt` only on touched files.
+Read `CLAUDE.md` ("Working with several agents") first. The rules that matter most here:
+- Each package owns its files. Shared files take only small additive changes, re-read right before editing.
+- `cargo build --workspace` stays green after every step.
+- Each agent uses its own `CARGO_TARGET_DIR`.
+- Run `rustfmt` only on the files you touched.
 
 ## 1. Where things live
 
-Multiplayer is core, not an extension: it is identity, permissions, the engine loop and the host itself, which `CLAUDE.md` keeps in core. What extensions get is read access to it (M2): a `members` API so extension panels can show who's here, and later a contribution point for hosted-server directories.
+Multiplayer is core, not an extension. It's identity, permissions, the engine loop and the host itself, which `CLAUDE.md` keeps in core. Extensions get read access to it in M2: a `members` API so extension panels can show who's here, and later a contribution point for directories of hosted servers.
+
+A shared project runs its turns in one of two modes (protocol §9.1):
+- **`members`** (the default when sharing from a desktop): each person's Muon calls the model for their own turns, with their own keys, and sends every tool call to the host.
+- **`host`** (the default for `muon-runner` and hosted servers): the host calls the model with its own keys, under budgets.
+
+Both modes share one loop. The engine's agent loop talks to a `TurnHost`. The local implementation is today's code. The remote one sends tool calls and steps to a Chamber host, and the host serves them through the same local implementation. So a remote loop's tool calls take exactly the code path the host's own loop takes, permission checks included.
 
 New code:
 
 | Path | What |
 |---|---|
 | `crates/muon-core/src/chamber/` | The protocol: keys, invites, members, audit log, the Noise session, framing, the WebSocket server and client, rate limits, redaction |
-| `crates/muon-core/src/engine/multiplayer/` | What the engine does differently in shared projects: fenced authorship, roster notes, the permission floor, budgets |
-| `crates/muon-core/src/engine/e2e/multiplayer.rs`, `e2e/chamber.rs`, `e2e/chamber_security.rs`, `e2e/hostile_host.rs` | End-to-end tests |
-| `src/features/multiplayer/` | Share and join dialogs, waiting room, members panel, computer indicator, authorship in transcripts |
+| `crates/muon-core/src/engine/turns/` | The seam between the agent loop and the project it works on: the local `TurnHost`; serving remote turns on the host (leases, offers, pause and takeover); the remote `TurnHost` a client's loop uses |
+| `crates/muon-core/src/engine/multiplayer/` | What the engine does differently in shared projects: fenced authorship, roster notes, the permission floor, `host`-mode budgets |
+| `crates/muon-core/src/engine/e2e/` | New end-to-end tests: `multiplayer.rs`, `remote_turns.rs`, `chamber.rs`, `chamber_security.rs`, `hostile_host.rs` |
+| `src/features/multiplayer/` | The UI: share and join dialogs, the waiting room, the members panel, the computer indicator, authorship in transcripts, paused turns and takeover |
 | `crates/muon-relay/` (M2) | The self-hostable relay binary |
 
-The UI never speaks Chamber. The Rust hub does, and hands the UI the same Envelope stream plus a few new types, as runners do today.
+The UI never speaks Chamber. The Rust hub does, and hands the UI the same Envelope stream plus a few new types, as it already does for runners.
 
 ## 2. Refactors first
 
-These change existing code and unblock the rest. R0 is done by one agent before anything else starts; R1–R5 are folded into the packages that own those files.
+These change existing code and unblock the rest. One agent does R0 before anything else starts. R1–R6 are folded into the packages that own those files.
 
 | # | Refactor | Why | Done in |
 |---|---|---|---|
-| **R0** | **Interfaces and types.** Add every new wire type to `protocol.rs` (and regenerate `protocol.generated.ts`), the new `Action`s and `Command`s in `runners/wire.rs` (dispatching to a stub that answers `unsupported`), the traits below, and the settings in `preferences.rs`. | So five agents can work against the same types from day one, and shared files are edited once, up front. | R0, alone, first |
-| R1 | **Runner auth becomes a directory of members and devices.** `runners/auth.rs` keeps token `Clients` for HTTP v1, but `Identity` gains a member id, and the role comes from a `Directory`, read fresh per command. | Device keys and per-project roles instead of one shared secret per client. | WP3 |
-| R2 | **Roles into dispatch, and per-member streams.** `authorize` becomes the role table in protocol §4.2 with ownership rules; `Journal::subscribe` takes a filter so a member gets only their projects' frames; `not_found` for what they can't see. | Every command checked; nothing leaks across projects. | WP3 |
-| R3 | **The hub becomes aware of other people.** Projects that exist only on a host (today a remote thread is dropped unless its project exists on the desktop); a member directory per link; presence; resolving `by` to names for the UI. | Joiners don't have the project locally. | WP5 |
-| R4 | **The desktop can host.** The local engine's sink also writes a `Journal` while a project is shared, and a listener serves it, so "Tobi's Mac" can host without `muon-runner`. | The most common case is sharing from your own Mac. | WP3 |
-| R5 | **`by` on everything a person did.** The owner gets a member id in shared projects; delivered messages carry their author, not the actor of whatever step delivered them. | Today `by` is absent for the local user and for agents alike, which is ambiguous with more than one person. | WP4 |
+| **R0** | **Interfaces and types.** Every new wire type in `protocol.rs` (the TypeScript is regenerated), the new `Action`s and `Command`s in `runners/wire.rs` (dispatching to stubs that answer `unsupported`), the traits below, `engine/turns/mod.rs` with stub methods, and the settings in `preferences.rs`. | So five agents can build against the same types from day one, and shared files are edited once, up front. | R0, alone, first |
+| R1 | **Runner auth becomes a directory of members and devices.** `runners/auth.rs` keeps token `Clients` for HTTP v1, but `Identity` gains a member id, and the role comes from a `Directory`, read fresh for each command. | Device keys and per-project roles, instead of one shared secret per client. | WP2 |
+| R2 | **Roles reach dispatch, and streams are filtered per member.** `authorize` becomes the role table in protocol §4.2, with the ownership rules. `Journal::subscribe` takes a filter, so a member gets only their projects' frames, and `not_found` for what they can't see. | Every command checked; nothing leaks across projects. | WP2 |
+| R3 | **The hub becomes aware of other people.** It handles projects that exist only on a host (today a remote thread is dropped unless its project exists on the desktop), keeps a member directory per link, tracks presence, and resolves `by` and `loop` to names for the UI. | Joiners don't have the project locally. | WP5 |
+| R4 | **The desktop can host.** While a project is shared, the local engine's sink also writes to a `Journal`, and a listener serves it, so "Tobi's Mac" can host without `muon-runner`. | Sharing from your own Mac is the common case. | WP2 |
+| R5 | **`by` on everything a person did.** The owner gets a member id in shared projects, and delivered messages carry their author instead of the actor of whatever step delivered them. | Today `by` is absent both for the local user and for agents, which is ambiguous once there's more than one person. | WP3 |
+| **R6** | **The loop gets a seam.** Today `runner.rs` calls the provider, runs tools with permission checks and emits events all in one place. The parts that touch the project move behind `TurnHost`, and `engine/turns/local.rs` holds today's behaviour. The loop keeps model calls, routing, compaction decisions and subagent loops. There's no change in behaviour: every existing e2e test passes unchanged, and a single-person thread's model requests are byte-identical. | A client can then run the loop against a remote host, and the host can serve remote tool calls through its own code path. | WP3, first |
 
 ### R0 contents (the contract the packages build against)
 
-In `protocol.rs` (all with `#[derive(TS)]`, all optional or defaulted so old logs replay):
+In `protocol.rs` (all with `#[derive(TS)]`, all optional or defaulted, so old logs replay):
 
-- `MemberId = String`; `Role { Viewer, Commenter, Collaborator, Approver, Admin, Owner }` (moved from `runners/auth.rs`, which re-exports it); `MemberInfo { id, label, name, color, role }`.
-- `AgentInfo.started_by: Option<MemberId>`; `UserMessage.mentions` and `MessageQueued.mentions: Vec<MemberId>`; `QuestionRequest.to: Vec<MemberId>`.
-- `AgentEvent::Commented`, `CommentRemoved`, `FileEdited`, `WaitingForBudget` (protocol §12.5).
-- `ProjectEvent` (protocol §12.5) and `ProjectEnvelope { seq, project_id, at, by, event }`.
-- `RunnerSummary.kind: own | shared` and `RunnerSummary.you: Option<MemberInfo>`.
-- `EngineEvent::Presence { runner, entries }`, `EngineEvent::ProjectEvent { runner, envelope }`, `EngineEvent::Waiting { runner, device, label, role, code }`.
-- `Snapshot.project_events: Vec<ProjectEnvelope>`.
+- **Members:** `MemberId = String`; `Role { Viewer, Commenter, Collaborator, Approver, Admin, Owner }` (moved from `runners/auth.rs`, which re-exports it); `MemberInfo { id, label, name, color, role }`.
+- **Authorship fields:** `AgentInfo.started_by: Option<MemberId>`; `UserMessage.mentions` and `MessageQueued.mentions: Vec<MemberId>`; `QuestionRequest.to: Vec<MemberId>`.
+- **`Envelope.loop: Option<MemberId>`**: whose Muon called the model for this event (protocol §9.6).
+- **New agent events:** `Commented`, `CommentRemoved`, `FileEdited`, `WaitingForBudget`, `TurnPaused`, `TurnResumed`, `TurnTakenOver`, `TurnWaiting`, `ScheduleRunMissed`, and `payer` on schedule events (protocol §12.5).
+- **Project events:** `ProjectEvent` (protocol §12.5) and `ProjectEnvelope { seq, project_id, at, by, event }`, with `ProjectPolicy` including `turns: Members | Host` and `away_runs: Wait | Host`.
+- **Runner and engine events:** `RunnerSummary.kind: own | shared` and `RunnerSummary.you: Option<MemberInfo>`; `EngineEvent::Presence { runner, entries }`, `EngineEvent::ProjectEvent { runner, envelope }`, `EngineEvent::Waiting { runner, device, label, role, code }`, `EngineEvent::TurnOffer { runner, agent_id, turn, reason }`.
+- **Snapshot:** `Snapshot.project_events: Vec<ProjectEnvelope>`.
 
-In `runners/wire.rs`: `Action::{Comment, Shell}` beside the existing four; `Command` variants for protocol §12.6's new methods; `Frame::Project { n, envelope }`.
+In `runners/wire.rs`: `Action::{Comment, Shell}` beside the existing four; `Command` variants for protocol §12.6's new methods, the turn commands among them; `Frame::Project { n, envelope }`.
 
-Traits, in `chamber/mod.rs` (declared only once the stubs compile):
+The turn seam, in `engine/turns/mod.rs`:
 
 ```rust
-/// Who a device is and what they may do. WP1 implements it; WP3 calls it.
+/// What the agent loop needs from the project a turn works on.
+/// Local (WP3): this engine. Remote (WP4): a Chamber host.
+#[async_trait]
+pub trait TurnHost: Send + Sync {
+    /// System prompt, tool definitions and model history; with `after`, only what's new.
+    async fn context(&self, after: Option<u64>) -> Result<TurnContext>;
+    /// Authorize one tool call, ask approvers if needed, run it, record it.
+    async fn tool_call(&self, call: ToolCallRequest) -> Result<ToolResult>;
+    /// Record a finished step: an assistant message or a compaction marker, with model and usage.
+    async fn step(&self, step: Step) -> Result<()>;
+    /// Live text and thinking, dropped once the step is recorded.
+    fn stream(&self, delta: StreamDelta);
+    async fn pause(&self, reason: PauseReason) -> Result<()>;
+    async fn end(&self, stop: StopReason) -> Result<()>;
+}
+
+/// How a client's remote turns reach their host. WP5 implements it on the hub's connection.
+#[async_trait]
+pub trait TurnLink: Send + Sync {
+    async fn call(&self, cmd: TurnCommand) -> Result<Value>;
+    async fn blob(&self, id: u32) -> Result<Bytes>;
+    fn stream(&self, lease: &str, delta: StreamDelta);
+}
+```
+
+Engine entry points, in `engine/mod.rs` (one line each; owners in brackets):
+
+```rust
+pub async fn run_turn_with(&self, agent: &str, host: Arc<dyn TurnHost>) -> Result<()>;   // [WP3] the loop, against any TurnHost
+pub fn share_project(&self, project: &str, roster: Roster, policy: ProjectPolicy) -> Result<()>; // [WP3]
+pub fn update_roster(&self, project: &str, change: RosterChange);                          // [WP3]
+pub async fn serve_turn(&self, member: &MemberId, cmd: TurnCommand) -> Result<Value>;      // [WP4] host side
+pub async fn claim_remote_turn(&self, link: Arc<dyn TurnLink>, offer: TurnOffer) -> Result<()>; // [WP4] client side
+```
+
+The Chamber traits, in `chamber/mod.rs`:
+
+```rust
+/// Who a device is and what they may do. WP1 implements it; WP2 calls it.
 pub trait Directory: Send + Sync {
     fn member_of(&self, device: &DeviceId) -> Option<Member>;
     fn role(&self, member: &MemberId, project: &str) -> Option<Role>;
     fn projects_of(&self, member: &MemberId) -> Vec<ProjectId>;
 }
 
-/// One authenticated, encrypted connection. WP2 implements it; WP3 and the client use it.
+/// One authenticated, encrypted connection. WP1 implements it; WP2 and the client use it.
 #[async_trait]
 pub trait Session: Send {
     fn peer(&self) -> &PublicKey;          // the Ed25519 identity proven in the handshake
@@ -68,199 +118,404 @@ pub trait Session: Send {
 }
 ```
 
-Engine hooks, in `engine/mod.rs` (one line each, implemented by WP4):
-
-```rust
-pub fn share_project(&self, project: &str, roster: Roster) -> Result<()>;  // turns on §8 behaviour
-pub fn update_roster(&self, project: &str, change: RosterChange);          // joined, left, role
-```
-
 Settings, in `preferences.rs`:
 
 | Key | Default | |
 |---|---|---|
-| `multiplayer.enabled` | `false` | Shows Share and Join; lets the host listen. Experimental until M2 ships. |
+| `multiplayer.enabled` | `false` | Shows Share and Join, and lets the host listen. Experimental until M2 ships. |
 | `multiplayer.listen` | `127.0.0.1:7391` | Where a desktop hosting a project listens (plus its Tailscale address, if it has one). |
 | `multiplayer.relays` | `[]` | Relay URLs (M2). |
 | `multiplayer.defaultFloor` | `autoEdit` | The floor for newly shared projects. |
-| `multiplayer.defaultDailyBudget` | `5` | US dollars per member per day for newly shared projects. |
+| `multiplayer.defaultDailyBudget` | `5` | US dollars per member per day, for newly shared projects that use this Mac's keys. |
+| `multiplayer.runMySchedules` | `true` | Run the scheduled threads you set up in shared projects automatically, when this Mac is on. |
 | `multiplayer.keepAwake` | `true` | Keep the Mac awake while a shared project has running agents. |
 
-Per-project policy itself is shared state on the host (project events), not a setting.
+A project's policy (mode, floor, budgets) is shared state on the host, recorded as project events, not a setting.
 
-R0 acceptance: `cargo build --workspace`, `cargo test -p muon-core`, `pnpm exec tsc --noEmit && pnpm test` pass; every new field round-trips through serde; old event logs replay unchanged (`protocol.fixtures.test.ts` and an engine fixture test).
+R0 acceptance:
+- `cargo build --workspace`, `cargo test -p muon-core`, and `pnpm exec tsc --noEmit && pnpm test` pass.
+- Every new field round-trips through serde.
+- Old event logs replay unchanged (`protocol.fixtures.test.ts` and an engine fixture test).
 
 ## 3. M1 work packages
 
-M1 is a self-hosted host, invites and authorship, with no live file editing. Five packages run at once after R0.
+M1 delivers a self-hosted host, invites, authorship, and turns on each person's account, with no live file editing. Five packages run at once after R0.
 
 ```text
-             R0 (types, traits, settings)
-   ┌────────┬────────┬────────┬────────┐
-  WP1      WP2      WP4      WP5
-identity  session  engine   client+UI
-   └───┬────┘
-      WP3 (host: authorization, serving)   starts at once against fakes of WP1/WP2
+                    R0 (types, traits, stubs, settings)
+   ┌──────────┬───────────┬───────────────┬──────────────┐
+  WP1        WP2         WP3             WP4            WP5
+identity   host:       engine:         remote turns   client:
++ session  authz,      seam (R6) then  (host serve +  hub + UI
+           serving     shared projects  client loop)
+   │          ▲            │               ▲              ▲
+   └──────────┘            └── TurnHost ───┘   TurnLink ──┘
+   (WP2, WP4 and WP5 start against fakes and switch as real parts land)
 ```
 
-### WP1: identity, invites, members, audit
+### WP1: identity and session
 
-**Owns:** `chamber/keys.rs`, `chamber/invites.rs`, `chamber/members.rs`, `chamber/audit.rs`, `crates/muon-runner/src/main.rs`.
+The foundations: new files only, pure library code. It's the largest package by line count but the most mechanical. With a sixth agent, split it at the line below: WP1a takes identity, WP1b the session.
 
-**Builds:**
-- Ed25519 device and host keys (with `aws-lc-rs`, already a dependency), ids and fingerprints (protocol §2.1), domain-separated signing.
-- Invites: create, encode as link and code, parse, verify against the host's record (§2.3, §2.4), with uses, expiry, revocation and the creator's continuing rights.
-- `Members`: `<data>/members.json` (mode 0600, atomic writes, reread when it changes, like `clients.json`): members, devices, roles per project, the waiting room with its expiry, unique labels. Implements `Directory`.
+**Owns:**
+- Identity: `chamber/keys.rs`, `chamber/invites.rs`, `chamber/members.rs`, `chamber/audit.rs`, `crates/muon-runner/src/main.rs`.
+- Session: `chamber/noise.rs`, `chamber/frame.rs`, `chamber/session.rs`, `chamber/wire.rs` (the message types of protocol §12.6), `chamber/server.rs`, `chamber/client.rs`, `chamber/limits.rs`.
+- Also `crates/muon-core/Cargo.toml` (the only package that adds dependencies) and `runners/http.rs` (the URL check only).
+
+**Builds, identity:**
+- Ed25519 device and host keys (with `aws-lc-rs`, already a dependency), ids and fingerprints (protocol §2.1), and domain-separated signing.
+- Invites: create; encode as a link and a code; parse; verify against the host's record (§2.3, §2.4), with uses, expiry, revocation and the creator's continuing rights. `admit` is always `confirm`.
+- `Members`, kept in `<data>/members.json` (mode 0600, written atomically, reread when it changes, like `clients.json`): members, devices, roles per project, the waiting room with its expiry, and unique labels. It implements `Directory`.
 - Verification codes from a handshake hash (§2.5).
 - `audit.jsonl`, hash-chained (§10.4).
-- `muon-runner invite --project P --role R --label L [--uses N] [--expires 1d]`, `members`, `remove`, `revoke-device`; `pair` becomes "an owner invite for your own device", printing a link.
+- CLI: `muon-runner invite --project P --role R --label L [--uses N] [--expires 1d]`, `members`, `remove` and `revoke-device`. `pair` becomes "an owner invite for your own device" and prints a link.
 
-**Depends on:** R0 types only.
+**Builds, session:**
+- Noise `XX_25519_ChaChaPoly_SHA256` with identity payloads (§3.2, §12.3), using `snow`, pinned at a version at least two weeks old.
+- WebSocket: hyper's upgrade on the host, `tokio-tungstenite` (rustls, also pinned) on the client. No redirects. The `wss://` rule is shared with `runners/http.rs`: move its loopback and Tailscale check into `chamber/client.rs` and call it from both.
+- Framing with JSON parts and blob chunks (§3.4), size limits and pings (§3.5).
+- `chamber::client::Chamber`, which implements `runners::transport::Transport`: `hello` from `welcome`, `call`, `subscribe(after)` with `live` and `reset`, blob-based bundle calls, and the one-way `stream` message. Reconnecting is the hub's job, as today.
+- Token-bucket rate limits (§10.5), as a small reusable type.
 
-**Tests (unit, in each module):** sign and verify with each purpose, and a signature for one purpose fails for another; ids always match their pattern; an edited role, project or expiry fails; a wrong secret fails in constant time (no early exit); expired, used up, revoked; the creator demoted or removed kills the invite; two labels differing only in case or accents are refused; a second redemption of a single-use invite fails; the waiting room expires; the audit chain detects a removed or edited line; `members.json` is 0600 and survives a reopen; nothing secret is in `members.json` (only public keys and secret hashes).
+**Tests, identity** (unit tests in each module):
+- Signatures: sign and verify for each purpose; a signature made for one purpose fails for another.
+- Ids always match their pattern.
+- Invites: an edited role, project or expiry fails; a wrong secret fails in constant time (no early exit); expired, used up and revoked invites fail; demoting or removing the creator kills the invite; a second redemption of a single-use invite fails; an `admit` other than `confirm` is refused.
+- Labels that differ only in case or accents are refused.
+- The waiting room expires.
+- The audit chain detects a removed or edited line.
+- `members.json` is 0600, survives a reopen, and holds nothing secret (only public keys and secret hashes).
 
-**Acceptance:** all of the above pass; `muon-runner invite` prints a link that WP3's host accepts in `e2e/chamber.rs`.
+**Tests, session:**
+- A handshake between two in-memory ends.
+- A client that expects a different host key aborts before sending message 3.
+- A replayed handshake fails; a replayed, reordered or flipped transport message ends the session.
+- JSON split across parts reassembles, even interleaved with blobs.
+- Over-size messages close with 1009; text frames are refused.
+- `ws://` to a public address is refused, and to loopback allowed.
+- A server that redirects the upgrade isn't followed.
+- Idle sessions ping, and close on a missing pong.
 
-### WP2: the session layer
+**Acceptance:**
+- A localhost client and server exchange 10 000 messages and a 100 MB blob correctly.
+- `muon-runner invite` prints a link that WP2's host accepts in `e2e/chamber.rs`.
+- Everything is clean under `cargo clippy --workspace --all-targets`.
 
-**Owns:** `chamber/noise.rs`, `chamber/frame.rs`, `chamber/session.rs`, `chamber/wire.rs` (the message types of protocol §12.6), `chamber/server.rs` (WebSocket upgrade on the runner's hyper server), `chamber/client.rs` (connecting, and the `Transport` impl the hub uses), `chamber/limits.rs`, and `crates/muon-core/Cargo.toml` (the only package adding dependencies).
+### WP2: the host (authorization, serving, the desktop as host)
 
-**Builds:**
-- Noise `XX_25519_ChaChaPoly_SHA256` with identity payloads (§3.2, §12.3): `snow`, pinned at a version at least two weeks old.
-- WebSocket over hyper's upgrade on the host and `tokio-tungstenite` (rustls) on the client, also pinned; no redirects; the `wss://` rule shared with `runners/http.rs` (move its loopback and Tailscale check into `chamber/client.rs` and call it from both).
-- Framing with JSON parts and blob chunks (§3.4), size limits, pings (§3.5).
-- `chamber::client::Chamber`, implementing `runners::transport::Transport`: `hello` from `welcome`, `call`, `subscribe(after)` with `live` and `reset`, and the blob-based bundle calls. Reconnects are the hub's job, as today.
-- Token-bucket rate limits (§10.5) as a small reusable type.
-
-**Depends on:** R0's `Session` trait and message types.
-
-**Tests:** a handshake between two in-memory ends; a client that expects a different host key aborts before sending message 3; a replayed handshake fails; a replayed, reordered or flipped transport message ends the session; JSON split across parts reassembles, interleaved with blobs; over-size messages close with 1009; text frames are refused; `ws://` to a public address is refused, to loopback allowed; a server that redirects the upgrade isn't followed; idle sessions ping and close on a missing pong. Benchmarks are not required.
-
-**Acceptance:** a localhost client and server exchange 10 000 messages and a 100 MB blob correctly; all tests pass under `cargo clippy --workspace --all-targets`.
-
-### WP3: the host (authorization, serving, the desktop as host)
-
-**Owns:** `runners/auth.rs`, `runners/dispatch.rs`, `runners/wire.rs` (after R0), `runners/journal.rs`, `runners/host.rs`, `chamber/host.rs` (the session loop: welcome, redeem, waiting room, subscribe, calls, presence fan-out stub), `chamber/redact.rs`, `engine/hosting.rs`, and the tests `e2e/chamber.rs` and `e2e/chamber_security.rs`.
-
-**Builds:**
-- R1 and R2: the role table and ownership rules of protocol §4.2, called from `dispatch::check` with the member from the `Directory`; `not_found` for other projects; the per-member journal filter; project frames in the journal.
-- Membership commands (`createInvite`, `admit`, `setRole`, `removeMember`, …) dispatched to WP1's `Members`, each writing a project event and an audit entry. Removing or revoking closes sessions at once.
-- Redaction of outgoing items for non-owners: literal secret values from the host's config, plus common key formats; secret-file refusals in `readFile`, `searchCode` and `readAsset` (§4.4); project-relative paths.
-- `/chamber` beside `/v1/*` on the same listener in `Host::serve`.
-- R4: hosting from the desktop: `Host::for_engine(engine, journal)` so the desktop's engine can be served; a `Journal` attached to the local engine's fan-out while anything is shared; listening on `multiplayer.listen` only while something is shared.
-
-**Depends on:** WP1's `Directory` and invites, WP2's `Session` and server, through R0's traits. Starts with in-memory fakes of both; switches as they land.
-
-**Tests (`e2e/chamber.rs`, real localhost host, scripted model, two clients):** both clients see the same stream with the same order; the second client joins with an invite, waits, is admitted after the code matches, and sees history; a dropped connection resumes without gaps or repeats; a member of project A never receives a frame of project B, including process output; first-answer-wins with `answeredBy`.
-
-**Security tests (`e2e/chamber_security.rs`):** forged and edited invites; redeem rate limits; a viewer tries every `send` command; a collaborator tries every `approve`, `admin` and `shell` command; an admin grants admin or owner; anyone changes their own role; a collaborator cancels another's queued message; a command naming another project's thread gets `not_found`; a client puts `by` in a payload and it's ignored; a removed member's session is closed within a second and its reconnect refused; the host's provider key printed by a scripted tool call reaches the owner but is `[redacted]` for members; `readFile .env` is refused for a collaborator; a replayed `redeem` after admission gets `invite_used_up`.
-
-**Acceptance:** all pass; HTTP v1 tests (`e2e/runners.rs`, `hostile_runner.rs`) still pass unchanged.
-
-### WP4: the engine in shared projects
-
-**Owns:** `engine/multiplayer/` (`authorship.rs`, `fence.rs`, `roster.rs`, `floor.rs`, `budget.rs`, `mod.rs`), `engine/e2e/multiplayer.rs`, and small, additive edits to `engine/runner.rs`, `engine/emitter.rs`, `engine/mod.rs` and `permissions.rs`.
+**Owns:** `runners/auth.rs`, `runners/dispatch.rs`, `runners/wire.rs` (after R0), `runners/journal.rs`, `runners/host.rs`, `chamber/host.rs` (the session loop: welcome, redeem, waiting room, subscribe, calls, and the presence fan-out stub), `chamber/redact.rs`, `engine/hosting.rs`, and the tests `e2e/chamber.rs` and `e2e/chamber_security.rs`.
 
 **Builds:**
-- R5: `by` set from the actor for every person-caused event, kept on queued messages and carried to `userMessage`, `messageDelivered`, `permissionResolved`, `questionAnswered`; the owner's member id in shared projects; `AgentInfo.started_by`.
-- Fenced messages with host-written headers and random boundaries, only when the project has more than one member (protocol §8.2); several authors at one step as several blocks; answers with who gave them.
-- Roster: the collaborators section of the system prompt at thread start; join, leave and role changes as notes at the next step (append-only history).
-- The floor: shared-input threads never run looser than the project's floor; network tools count as risky there; "Always allow" needs admin; text is never an approval.
-- `ask_user` with `to`; mentions on messages.
-- Budgets: usage attributed to the turn's author (subagents, compaction, titles included); refusing new turns and pausing running ones at the limit, with `waitingForBudget`.
-- On removal: cancel the member's queued messages; stop turns running on their messages.
+- **R1 and R2:**
+  - the role table and ownership rules of protocol §4.2, called from `dispatch::check` with the member from the `Directory`;
+  - `not_found` for other projects;
+  - the per-member journal filter, and project frames in the journal.
+- **Membership commands** (`createInvite`, `admit`, `setRole`, `removeMember`, …) dispatched to WP1's `Members`, each writing a project event and an audit entry. Removing a member or revoking a device closes their sessions at once.
+- **Turn commands:** after the role check (and the lease check, which WP4 does), routes `claimTurn`, `turnContext`, `step`, `toolCall`, `pauseTurn`, `endTurn`, `takeOverTurn` and the one-way `stream` to `Engine::serve_turn` (WP4). It sends `turnOffer` items to the devices the engine names.
+- **Redaction** of what leaves the host for anyone but the owner (`chamber/redact.rs`): stream items and the tool results and turn context of remote turns. It covers literal secret values from the host's config plus common key formats, refusals of secret files in `readFile`, `searchCode` and `readAsset` (§4.4), and project-relative paths. WP4 calls it for turn traffic.
+- **`/chamber`** beside `/v1/*` on the same listener, in `Host::serve`.
+- **R4, hosting from the desktop:**
+  - `Host::for_engine(engine, journal)`, so the desktop's engine can be served;
+  - a `Journal` attached to the local engine's fan-out while anything is shared;
+  - listening on `multiplayer.listen` only while something is shared.
 
-**Depends on:** R0's types and `share_project` and `update_roster` signatures. Uses `as_actor` with member ids; needs no network.
+**Depends on:** WP1's `Directory`, invites and `Session` through R0's traits, and WP4's `serve_turn` through its R0 stub. Starts with in-memory fakes and switches as the real parts land.
 
-**Tests (`e2e/multiplayer.rs`, scripted models, in-process with several identities):** the model request shows each author's fenced block, and a body containing a fake header stays inside its author's fence; boundaries differ per message; a single-member project's requests are byte-identical to today's (snapshot); a collaborator's message in a thread whose owner mode is Auto-allow makes a non-read-only command ask, while an owner-only thread runs it; `fetch` asks in a shared-input thread; a roster change appears as a note and the system prompt is unchanged; usage lands on the turn author, including a subagent's; a member over budget is refused and a running turn pauses; removal stops the member's running turn and cancels their queue; two steering messages from two people are both delivered with authors.
+**Tests** (`e2e/chamber.rs`: a real localhost host, a scripted model, two clients):
+- Both clients see the same stream, in the same order.
+- A second client joins with an invite, waits, is admitted after the codes match, and sees the history.
+- A dropped connection resumes without gaps or repeats.
+- A member of project A never receives a frame of project B, process output included.
+- First answer wins, with `answeredBy`.
 
-**Acceptance:** all pass; every existing e2e test passes unchanged.
+**Security tests** (`e2e/chamber_security.rs`):
+- Invites: forged and edited invites fail; redemptions are rate-limited; a replayed `redeem` after admission gets `invite_used_up`.
+- Roles: a viewer tries every `send` command, including the turn commands; a collaborator tries every `approve`, `admin` and `shell` command; an admin grants admin or owner; anyone changes their own role; a collaborator cancels another's queued message.
+- Visibility: a command naming another project's thread gets `not_found`; a client puts `by` or `loop` in a payload and it's ignored.
+- Removal: a removed member's session closes within a second, and its reconnect is refused.
+- Secrets: the host's provider key, printed by a scripted tool call, reaches the owner but is `[redacted]` for members; `readFile .env` is refused for a collaborator.
+
+**Acceptance:** all of the above pass, and the HTTP v1 tests (`e2e/runners.rs`, `hostile_runner.rs`) still pass unchanged.
+
+### WP3: the engine (the loop seam, then shared projects)
+
+**Owns:**
+- `engine/runner.rs`, `engine/emitter.rs`, `permissions.rs`;
+- `engine/turns/local.rs`;
+- `engine/multiplayer/` (`authorship.rs`, `fence.rs`, `roster.rs`, `floor.rs`, `budget.rs`, `mod.rs`);
+- `engine/e2e/multiplayer.rs`;
+- small, additive edits to `engine/mod.rs` and `engine/compaction/`.
+
+**Builds, in this order:**
+
+1. **R6, the seam.** Move what touches the project out of `runner.rs` into `LocalTurnHost` (`engine/turns/local.rs`):
+   - building the context (system prompt, project context, tools, history);
+   - running a tool call with its permission check, approvals and recording;
+   - recording steps and usage, and emitting deltas.
+
+   `run_turn_with` drives the loop against any `TurnHost`, and the normal path uses `LocalTurnHost`. Compaction and subagents go through the seam too: a compaction marker is a `step`, and `task` spawns a subagent through `tool_call` and then runs its loop against the same kind of host. This lands first, behind no flag, with no change in behaviour, so WP4 can switch from its stub early.
+2. **R5:**
+   - `by` set from the actor for every event a person caused, kept on queued messages, and carried to `userMessage`, `messageDelivered`, `permissionResolved` and `questionAnswered`;
+   - the owner's member id in shared projects;
+   - `AgentInfo.started_by`.
+3. **Fenced messages.** Host-written headers with random boundaries, only when the project has more than one member (protocol §8.2). Several authors at one step become several blocks, and answers say who gave them. `LocalTurnHost::context` writes them, so remote loops receive them already fenced.
+4. **The roster.** The collaborators section of the system prompt at thread start, and join, leave and role changes as notes at the next step (append-only history).
+5. **The floor** (`permissions.rs`):
+   - shared-input threads never run looser than the project's floor;
+   - network tools count as risky there;
+   - "Always allow" needs admin, and text is never an approval;
+   - a tool call is shared-input when its turn's loop owner isn't the owner;
+   - reads of secret-looking files ask an approver in such turns;
+   - `selfApprove` defaults to off, with the owner's own turns exempt.
+6. **`ask_user` with `to`**, and mentions on messages.
+7. **`host`-mode budgets:**
+   - usage attributed to the turn's author (subagents, compaction and titles included);
+   - new turns refused and running ones paused at the limit, with `waitingForBudget`.
+8. **On removal:** cancel the member's queued messages and stop turns running on their messages.
+
+**Depends on:** R0's types and signatures. Uses `as_actor` with member ids, and needs no network.
+
+**Tests** (`e2e/multiplayer.rs`; scripted models; in-process, with several identities):
+- **The seam changes nothing:** every existing e2e test passes unchanged, and a single-member project's model requests are byte-identical to today's (snapshot).
+- **Fences:**
+  - the model request shows each author's fenced block, and a body containing a fake header stays inside its author's fence;
+  - boundaries differ per message;
+  - two steering messages from two people are both delivered, with their authors.
+- **The floor:**
+  - a collaborator's message in a thread whose owner mode is Auto-allow makes a non-read-only command ask, while an owner-only thread runs it;
+  - `fetch` asks in a shared-input thread;
+  - an approver's own turn needs a second approver, and the owner's doesn't.
+- **The roster:** a roster change appears as a note, and the system prompt is unchanged.
+- **`host`-mode budgets:** usage lands on the turn's author, including a subagent's; a member over budget is refused, and a running turn pauses.
+- **Removal:** stops the member's running turn and cancels their queue.
+
+**Acceptance:** all of the above pass, and every existing e2e test passes unchanged.
+
+### WP4: remote turns (new)
+
+Both halves of `members` mode: serving tool calls and steps on the host, and running a loop in a client against a remote host.
+
+**Owns:**
+- `engine/turns/serve.rs`, `engine/turns/remote.rs`, `engine/turns/lease.rs`, `engine/turns/offer.rs`, and `engine/turns/mod.rs` after R0 (WP3 adds its one `mod local;` line);
+- edits to `engine/schedule/` (payer, waiting runs, `awayRuns`);
+- `engine/e2e/remote_turns.rs`.
+
+**Builds, host side** (`Engine::serve_turn`):
+- **Offers and leases.** Offer a turn to its author's online devices; give the lease to the first `claimTurn`; check the lease on every turn command; release it after 2 minutes without the session (protocol §9.4, §9.7).
+- **Context.** `claimTurn` and `turnContext` return what `LocalTurnHost::context` builds, through `chamber/redact.rs` unless the loop owner is the owner. The whole context goes as a blob; after that, only what's new.
+- **Tool calls.** `toolCall` runs through `LocalTurnHost::tool_call`, with the loop owner as the actor. Before that: the tool must be in the thread's set and its input must match the schema. `callId` makes calls idempotent. The request stays open while an approver decides.
+- **Steps.** `step` is checked for shape, size and known tools, then recorded through `LocalTurnHost::step` with `Envelope.loop` and the reported usage; it's idempotent by index. `stream` deltas are forwarded at most 20 a second.
+- **Changes of account.** Pausing, resuming and `takeOverTurn`, with the events of protocol §12.5. The note of §9.6 is appended when a turn runs on a different account from the previous one.
+- **Queued turns** whose author is offline wait at the front of the queue, can be taken over, and can be moved to the end by an approver.
+- **Schedules:**
+  - every schedule has a payer, who becomes whoever confirms or changes it;
+  - when a schedule fires, its turn is offered to the payer;
+  - with the payer offline, the run waits up to 12 hours, then is recorded as missed (several missed runs start once);
+  - `awayRuns: host` runs waiting turns on the host's keys, under WP3's budgets.
+- **Leaving and removal:** turns pause when their loop owner leaves; for a removed member, WP3 stops them.
+
+**Builds, client side** (`Engine::claim_remote_turn`):
+- `RemoteTurnHost`, which implements `TurnHost` over a `TurnLink`. The loop is WP3's `run_turn_with`, unchanged, using the client's own providers, keys, smart-models profile, routing, compaction settings and spending limits.
+- **Claiming offers:** automatic for the client's own messages, and for schedules it holds a local record of (the record is written when its person creates or confirms a schedule, and `multiplayer.runMySchedules` turns it off). Any other offer is surfaced to the UI to ask.
+- **What the model is offered:** only the host's tool definitions plus provider-side tools; never a local tool, the person's own MCP servers or their skills (protocol §9.5).
+- **Provider state** (thinking signatures, reasoning items) is dropped from steps whose `loop` is someone else (protocol §9.10).
+- **Before each model call:** the person's own spending limit, and the context size against the model's window. When the limit is reached, `pauseTurn { reason: "budget" }`.
+- **If the host drops:** hold the lease for 2 minutes and retry, since retries are safe; then stop.
+
+**Depends on:**
+- R0's `TurnHost` and `TurnLink`;
+- WP3's `LocalTurnHost` and `run_turn_with`. Until R6 lands, work against R0's stub and a minimal loop in the tests;
+- WP2 to route commands, and WP5 for the real `TurnLink`. Its own tests connect two engines in one process with an in-memory `TurnLink`.
+
+**Tests** (`e2e/remote_turns.rs`: a host engine and one or two client engines in one process, each with its own scripted provider):
+- **Keys never cross:**
+  - a collaborator's turn runs on the client's scripted model, and the host's scripted provider receives zero requests;
+  - no message from client to host contains the client's provider key or headers;
+  - a host secret printed by a tool is `[redacted]` in what the client's model receives.
+- **The transcript:** tool calls run in the host's worktree, and the host's transcript has the same events as a local turn would, plus `loop`.
+- **Tool calls are authorized every time:**
+  - a tool call that needs an approver waits, then runs or returns `denied`;
+  - a tool not in the set fails;
+  - a replayed `callId` runs once;
+  - a call from a session without the lease gets `no_lease`;
+  - `.env` asks an approver.
+- **Steering:** a message from another member arrives fenced in the loop owner's next context.
+- **Pause and takeover:**
+  - dropping the client's session pauses the turn after the lease time (paused clock);
+  - the loop owner resumes from a second device;
+  - another member takes over, and later steps run on their scripted model and carry their `loop`;
+  - the note at the change of account is in the next request;
+  - nothing ever falls back to the host's provider.
+- **Models and history:**
+  - a subagent's loop runs on the client, and smart-model tiers come from the client's profile;
+  - compaction triggers at the client model's window, and the next turn, by someone on a different provider, reads the marker;
+  - Ana's Anthropic thinking signature is absent from Sam's Anthropic request.
+- **Budget:** a client over its own limit pauses the turn with `budget`.
+- **Queue:** a queued turn of an offline author waits, and can be taken over or moved to the end by an approver.
+- **Schedules:**
+  - a schedule fires with the payer online, is offered and claimed;
+  - with the payer offline it waits, and runs when they reconnect within 12 hours, or is missed after;
+  - with `awayRuns: host` it runs on the host's provider, under the budget;
+  - an offer for a schedule the client has no record of isn't claimed automatically.
+
+**Acceptance:** all of the above pass. A two-machine run over a real localhost Chamber session (WP1 and WP2 in place) runs a collaborator's turn end to end.
 
 ### WP5: the client (hub and UI)
 
-**Owns:** `runners/hub.rs`, `runners/connection.rs`, `runners/registry.rs`, `runners/mirror.rs`, `src-tauri/src/commands.rs` (additive), `src/lib/api.ts` (additive), `src/store/agents.ts` (additive: project events, `by`), `src/features/multiplayer/`, small edits to `src/features/chat/` transcript rows and `src/features/workspace/` panel registration (`panels.ts`, `panels/registry.ts`, `panel-icons.ts`, `STANDALONE_KINDS`), and `e2e/hostile_host.rs`.
+**Owns:**
+- the hub: `runners/hub.rs`, `runners/connection.rs`, `runners/registry.rs`, `runners/mirror.rs`;
+- additive edits to `src-tauri/src/commands.rs`, `src/lib/api.ts` and `src/store/agents.ts` (project events, `by`, `loop`);
+- `src/features/multiplayer/`;
+- small edits to the transcript rows in `src/features/chat/`, and to panel registration in `src/features/workspace/` (`panels.ts`, `panels/registry.ts`, `panel-icons.ts`, `STANDALONE_KINDS`);
+- `e2e/hostile_host.rs`.
 
 **Builds:**
-- R3: a shared host is a runner of kind `shared`, connected with WP2's `Chamber` transport; its projects come from the host (no local project needed); the member directory and `you` per link; project events into the snapshot and the reducer; the pinned host key and accepted name stored in `runners.list` (the device key in `config.json`).
-- Tauri commands and `api.ts` wrappers: `parse_invite`, `join_project`, `leave_project`, `share_project`, `create_invite`, `list_members`, `admit`, `deny`, `set_role`, `remove_member`, `revoke_invite`.
-- UI from `ux.md` §2–5, §7, §9–11, §13: the computer indicator everywhere, share and join dialogs, the waiting room, letting people in, authorship in transcript rows and pending messages, the members panel, leaving and removing, offline state. Pure logic in `.ts` files with vitest tests next to them; components stay thin; `.tsx` files export components only.
+- **R3:**
+  - a shared host is a runner of kind `shared`, connected with WP1's `Chamber` transport;
+  - its projects come from the host, with no local project needed;
+  - the member directory and `you` for each link;
+  - project events in the snapshot and the reducer;
+  - the pinned host key and the accepted name stored in `runners.list`, and the device key in `config.json`.
+- **`TurnLink`** on the hub's connection. `turnOffer` items go to `Engine::claim_remote_turn` (WP4). Offers that need asking go to the UI, as do paused turns.
+- **Tauri commands and `api.ts` wrappers:** `parse_invite`, `join_project`, `leave_project`, `share_project` (with the turn mode), `create_invite`, `list_members`, `admit`, `deny`, `set_role`, `remove_member`, `revoke_invite`, `take_over_turn`, `claim_offer`, `move_queued_to_end`, and `set_away_runs`.
+- **UI from `ux.md` §2–5, §7, §9–12 and §14:**
+  - the computer indicator everywhere;
+  - the share dialog with "Turns use", the join sheet, the waiting room, and letting people in;
+  - authorship in transcript rows and pending messages, and "Ran in Ana's Muon" in stats cards;
+  - the composer's own-account hints, and the no-provider state;
+  - paused turns with Resume and "Continue on my account", queued turns waiting for their author, and schedule payers and waiting runs;
+  - the members panel, leaving and removing, and the offline state.
 
-**Depends on:** R0's types; WP2's `Chamber` transport (uses a fake transport until it lands); WP3 for the e2e path.
+  Pure logic lives in `.ts` files with vitest tests next to them. Components stay thin, and `.tsx` files export components only.
 
-**Tests:** vitest for the pure modules (who's shown as author, "You" vs name, the computer label for each state, invite parsing for display, role lines, which controls a role sees); `e2e/hostile_host.rs`: a host that sends ids with `../` or absolute paths, oversize frames, refs outside `refs/muon/shared/<host>/`, a changed host key, or a rename, and the client ignores, refuses or asks as the protocol says.
+**Depends on:** R0's types, WP1's `Chamber` transport (with a fake transport until it lands), WP4's client entry point (stubbed by R0), and WP2 for the e2e path.
 
-**Acceptance:** tests pass; the running app is checked by hand with two app instances (separate `HOME`s) and a `muon-runner`: share, join with the code, see each other's messages attributed, approvals only enabled for approvers, remove, offline. If it can't be checked in the running app, the report says so.
+**Tests:**
+- **Vitest,** for the pure modules:
+  - who's shown as author, and "You" versus a name;
+  - the computer label in each state, and whose account ran a turn;
+  - which paused-turn actions a role sees (Resume for the loop owner, Continue for others who can send);
+  - invite parsing for display, the role lines, and which controls a role sees.
+- **`e2e/hostile_host.rs`:**
+  - a host sends ids with `../` or absolute paths, oversize frames, refs outside `refs/muon/shared/<host>/`, a changed host key, or a rename, and the client ignores, refuses or asks as the protocol says;
+  - turn offers nobody asked for aren't claimed automatically;
+  - a turn context larger than the model's window is refused before any model call;
+  - a tool result naming a local path runs nothing locally.
 
-**If a sixth agent is available,** split WP5: WP5a (Rust: hub, connection, registry, mirror, commands, hostile host tests) and WP5b (TypeScript: `api.ts`, reducer, `src/features/multiplayer/`, transcript rows).
+**Acceptance:** all tests pass, and the running app is checked by hand with two app instances (separate `HOME`s, each with its own provider) and a `muon-runner`:
+- share, join with the code, and see each other's messages attributed;
+- a collaborator's turn uses their own key: the host's usage stays flat, and their Muon shows the spend;
+- approvals are enabled only for approvers;
+- quit the collaborator's app mid-turn, see it paused, and continue it from the other instance;
+- remove a member, and go offline.
+
+If something can't be checked in the running app, the report says so. With a sixth agent available, split WP5 into WP5a (Rust: hub, connection, registry, mirror, `TurnLink`, commands, hostile-host tests) and WP5b (TypeScript: `api.ts`, the reducer, `src/features/multiplayer/`, transcript rows).
 
 ### File ownership at a glance
 
 | File | Owner in M1 |
 |---|---|
-| `protocol.rs`, `preferences.rs`, `chamber/mod.rs` | R0, then additive edits by anyone |
-| `Cargo.toml` (muon-core) | WP2 |
-| `chamber/keys.rs`, `invites.rs`, `members.rs`, `audit.rs`, `muon-runner/src/main.rs` | WP1 |
-| `chamber/noise.rs`, `frame.rs`, `session.rs`, `wire.rs`, `server.rs`, `client.rs`, `limits.rs`, `runners/http.rs` (URL check only) | WP2 |
-| `runners/auth.rs`, `dispatch.rs`, `wire.rs`, `journal.rs`, `host.rs`, `chamber/host.rs`, `chamber/redact.rs`, `engine/hosting.rs` | WP3 |
-| `engine/multiplayer/*`, `engine/runner.rs`, `engine/emitter.rs`, `permissions.rs` | WP4 |
+| `protocol.rs`, `preferences.rs`, `chamber/mod.rs`, `engine/turns/mod.rs` | R0, then additive edits by anyone (`turns/mod.rs`: WP4) |
+| `Cargo.toml` (muon-core) | WP1 |
+| `chamber/keys.rs`, `invites.rs`, `members.rs`, `audit.rs`, `noise.rs`, `frame.rs`, `session.rs`, `wire.rs`, `server.rs`, `client.rs`, `limits.rs`, `muon-runner/src/main.rs`, `runners/http.rs` (the URL check only) | WP1 |
+| `runners/auth.rs`, `dispatch.rs`, `wire.rs`, `journal.rs`, `host.rs`, `chamber/host.rs`, `chamber/redact.rs`, `engine/hosting.rs` | WP2 |
+| `engine/runner.rs`, `engine/emitter.rs`, `permissions.rs`, `engine/turns/local.rs`, `engine/multiplayer/*`, `engine/compaction/*` (seam edits) | WP3 |
+| `engine/turns/serve.rs`, `remote.rs`, `lease.rs`, `offer.rs`, `engine/schedule/*` | WP4 |
 | `runners/hub.rs`, `connection.rs`, `registry.rs`, `mirror.rs`, `src-tauri/src/commands.rs`, `src/lib/api.ts`, `src/store/agents.ts`, `src/features/multiplayer/*` | WP5 |
+
+No file has two owners. `engine/mod.rs` takes only the one-line entry points R0 declares; each owner fills in its own bodies in its own files.
+
+### With fewer or more agents
+
+| Agents | Split |
+|---|---|
+| 6 | WP1a (identity), WP1b (session), WP2, WP3, WP4, WP5. Or split WP5 into 5a and 5b instead. |
+| 5 | As above: WP1–WP5. |
+| 4 | WP1, WP2, WP3 with WP4 (one agent owns the whole engine side, which also removes the R6 handoff), WP5. |
+| 3 | WP1 with WP2 (all of `chamber/` and the host), WP3 with WP4 (the engine), WP5 (the client). |
+
+Each grouping merges packages that sit next to each other in the dependency graph, so file ownership stays disjoint.
 
 ## 4. Milestones
 
-### M1: a self-hosted host, invites and authorship
+### M1: a self-hosted host, invites, authorship, and turns on each person's account
 
-Scope: R0 and WP1–WP5. Hosts are `muon-runner` or a desktop, reached over Tailscale, an SSH tunnel or a TLS proxy (no relay yet). No presence, no comments, no file editing by people.
+Scope: R0 and WP1–WP5.
+- Hosts are `muon-runner` or a desktop, reached over Tailscale, an SSH tunnel or a TLS proxy. There's no relay yet.
+- `members` mode is the default for a desktop, and `host` mode, with budgets, for a runner.
+- No presence, no comments, and no file editing by people.
 
-Security can't wait for M2, so M1 already enforces roles, the permission floor and redaction on the host, and approval buttons are enabled only for approvers. What M2 adds is the full approvals experience.
+Security can't wait for M2. M1 already enforces roles, the floor, redaction and per-call authorization of remote tool calls on the host, and only approvers get approval buttons. M2 adds the full approvals experience.
 
 Exit criteria:
-- Two people on two machines share a project on a third (or one's Mac), with invites, the waiting room and the verification code.
+- Two people on two machines share a project on a third machine, or on one person's Mac, with invites, the waiting room and the verification code.
+- Each person's turns run on their own keys. The host's provider is never called for a member's turn in `members` mode.
+- A turn whose person goes offline pauses, can be resumed by them, and can be taken over by someone else on their own account.
 - Every message, answer and change shows who did it, in the app and in what the model sees.
 - Every test in §3 passes, including every security test in protocol §10.8 that M1 covers.
-- Behind `multiplayer.enabled`, default off.
+- Everything is behind `multiplayer.enabled`, off by default.
 
 ### M2: presence, approvals, and reaching home machines
 
-- **Presence** (protocol §7, ux §6), in `chamber/presence.rs` (host fan-out, expiry) and `src/features/multiplayer/presence*`.
-- **Approvals experience** (ux §8): whose turn, Needs you routing, notifications, `selfApprove` and the second-approver rule, the shared-input notice.
-- **Mentions and addressed questions** in the composer and notifications; **comments** (`comments` capability).
-- **Budgets UI** and usage in the members panel; **Activity** (audit log view).
-- **`muon-relay`** (protocol §3.7, §12.9), a new crate, plus relay support in WP2's client and the host; `multiplayer.relays`.
-- **Git fetch for members** (`git` capability) into `refs/muon/shared/<host>/…`.
-- Extension API: read-only `members` and presence for extension panels.
-- Turn `multiplayer.enabled` on by default once M2's exit tests pass and the app has been used for a week by two people.
+- **Presence** (protocol §7, ux §6): host fan-out and expiry in `chamber/presence.rs`, and the UI in `src/features/multiplayer/presence*`.
+- **The approvals experience** (ux §8): whose turn it is, Needs you routing, notifications, the second-approver rule, and the shared-input notice.
+- **Mentions and addressed questions** in the composer and notifications. **Comments** (the `comments` capability).
+- **Usage** in the members panel (reported usage in `members` mode; budgets in `host` mode), and **Activity** (the audit log view).
+- **`muon-relay`** (protocol §3.7, §12.9): a new crate, plus relay support in WP1's client and in the host, and `multiplayer.relays`. Self-hosted only; Muon runs no public relay.
+- **Git fetch for members** (the `git` capability) into `refs/muon/shared/<host>/…`.
+- **Extension API:** read-only `members` and presence for extension panels.
+- **On by default.** Turn `multiplayer.enabled` on by default once M2's exit tests pass and two people have used the app for a week.
 
-These split cleanly across four agents: presence (host and UI), approvals and mentions (engine and UI), relay (new crate and client), comments and budgets (engine, host, UI).
+These split across four agents: presence (host and UI); approvals and mentions (engine and UI); the relay (new crate and client); comments and usage (engine, host and UI).
 
 ### M3: live editing, if needed
 
-- An editor for people in the code view, with leases, checked saves, follow mode and the three-way compare (protocol §6.2, ux §12), and agents working around leased files.
-- Then decide on `edit.yjs` (protocol §6.3) with real use: build it only if people regularly want to type in the same file at once, or co-write long documents while an agent edits them. The deciding numbers to watch: how often a lease is refused because someone else holds it, and how often a save hits `stale`.
+- An editor for people in the code view, with leases, checked saves, follow mode and the three-way compare (protocol §6.2, ux §13). Agents work around leased files.
+- Then decide on `edit.yjs` (protocol §6.3) based on real use: build it only if people regularly want to type in the same file at once, or co-write long documents while an agent edits them. The numbers to watch: how often a lease is refused because someone else holds it, and how often a save hits `stale`.
 
 ### M4: hosted servers
 
-- The control plane and sandbox split, with an exec protocol between them (protocol §11.1).
+- The split between control plane and sandbox, with an exec protocol between them (protocol §11.1). In `members` mode, the control plane only authorizes and runs tool calls.
 - A gateway, tenancy, resource limits and abuse handling (§11.2–11.4).
-- Accounts mapped to members; billing.
-- Lent keys (`keys.lend`, protocol §9.3) as Chamber 0.2.
+- Accounts mapped to members, and billing.
+- Lent keys for `host` mode (`keys.lend`, protocol §9.12), as Chamber 0.2.
 
 ## 5. What happens to HTTP v1
 
-Runner HTTP v1 (`remote-runners.md` §5) stays working through M1 and M2, beside `/chamber` on the same port. Once Chamber has carried single-user runners for one release without regressions, the desktop connects to runners over Chamber only, `pair` issues an owner invite, and `/v1/*` is removed a release later. `remote-runners.md` gets a pointer to this folder when M1 lands.
+Runner HTTP v1 (`remote-runners.md` §5) keeps working through M1 and M2, beside `/chamber` on the same port. Once Chamber has carried single-user runners for one release without regressions:
+- the desktop connects to runners over Chamber only;
+- `pair` issues an owner invite;
+- `/v1/*` is removed a release later.
 
-## 6. Open questions for the user
+`remote-runners.md` gets a pointer to this folder when M1 lands.
 
-These need an answer before the parts they affect start:
+## 6. Open questions
 
-1. **The name.** Is "Chamber" fine for the open protocol?
-2. **A public relay.** Should Muon run one (e.g. for people sharing from a home Mac without Tailscale), with the cost, operations and abuse handling that brings, or ship only the self-hostable `muon-relay`? Affects M2.
-3. **Default role for invites.** Viewer (least access, as now) or Collaborator (what most invites are for)?
-4. **The waiting room.** Mandatory for every invite, or allow "let them in without asking" for viewer and commenter links (a public demo)?
-5. **Sharing from the desktop in M1,** or require `muon-runner` first? Desktop hosting is the "Tobi's Mac" case and is more work (R4), and a Mac that sleeps is a poor host.
-6. **Whose key pays.** Host pays with per-member budgets in 0.1 and lent keys in 0.2: agreed? And the default daily budget per person ($5)?
-7. **Self-approval.** May an approver answer prompts from their own turns by default?
-8. **Copies on members' devices.** Allowed by default (offline reading), or memory-only unless the project allows it?
-9. **License for the spec.** The repository has no license yet; an open protocol needs one (for example CC BY 4.0 for the documents, and Apache-2.0 or MIT for reference code).
-10. **Private threads.** Should members ever have threads others in the project can't see? (The owner can always see everything on their machine; 0.1 says so and has none.)
-11. **Accounts.** Stay keypair-only, or plan sign-in (GitHub, OIDC) for hosted servers in M4?
-12. **The terminal.** Is "owner only" right for the embedded terminal in shared projects, with admins allowed only on sandboxed hosts?
+### Answered, provisionally
+
+The coordinator's provisional answers, built into the protocol and UX documents. Each can still change before the work it affects starts.
+
+| # | Question | Provisional answer |
+|---|---|---|
+| 1 | The protocol's name | **Chamber.** |
+| 2 | Should Muon run a public relay? | **Not yet.** Only the self-hostable `muon-relay` (M2). |
+| 3 | Default role for invites | **Viewer.** |
+| 4 | Is the waiting room mandatory? | **Always on.** `admit` is always `confirm` in 0.1; the share dialog has no option to skip it. |
+| 5 | Sharing from the desktop in M1? | **Yes.** R4 is in WP2. |
+| 6 | May approvers answer prompts from their own turns? | **No, by default** (`selfApprove: false`). The owner's own turns are exempt. |
+| 7 | Transcript copies on members' devices | **None by default** (`keepCopies: false`). |
+| 8 | License for the spec | **Permissive, to be decided** (for example CC BY 4.0 for the documents, and Apache-2.0 or MIT for reference code). |
+| 9 | Private threads | **None in 0.1.** |
+| 10 | Accounts | **Keypairs only until M4.** |
+| 11 | The terminal in shared projects | **Owner only.** Admins only on sandboxed hosts. |
+
+**Decided by you:** whose key pays. When sharing from a desktop, each person's turns run on their own keys and budget, with tools on the host (`members` mode). Runners and hosted servers use the host's keys, with per-member and per-project budgets (`host` mode, suggested $5 per person per day). Lent keys are a 0.2 option for `host` mode.
+
+### New, from this revision
+
+12. **Members without a provider.** In `members` mode, a collaborator with no provider can't start turns. Should the owner be able to pay for particular people, for example a family member, by giving them a `host`-mode budget inside a `members`-mode project? Protocol §9.12 leaves room for it, and it isn't specified yet.
+13. **Steering someone else's turn.** A steering message runs on the loop owner's account, the same as with the host's keys. The composer says so and offers Queue instead. Is that enough, or should other people's steering always become a queued turn on the sender's account?
+14. **Missed scheduled runs.** A run that's due while its payer is offline waits up to 12 hours, then is recorded as missed. Several missed runs start once. Are these the right rules?
+15. **Turn text from someone else's Muon.** The host can't check that a loop owner's text came from a model. The design shows whose Muon ran each turn (on hover), and tells the next model at each change of account. Is that enough, or should other people's turns be marked more visibly in the transcript?
+16. **Personal setup in shared turns.** The person's own instructions, MCP servers and skills are left out of shared turns in 0.1, so every turn in a thread sees the same tools and prompt. Agreed?
+17. **The cost of a change of account.** Thinking signatures and other provider state from another person's account are dropped, and the prompt cache starts over. If Anthropic signed thinking turns out to verify across accounts, it could be kept for the same provider. Worth testing before M1, or accept the cost?
