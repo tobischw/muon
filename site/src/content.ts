@@ -19,10 +19,10 @@ import {
   Workflow,
 } from "lucide-react";
 
-export const VERSION = "0.1.0";
+export const VERSION = __MUON_VERSION__;
 
-/** Where the download buttons point. Replace with the release asset once builds are published. */
-export const DOWNLOAD_URL = `/downloads/Muon_${VERSION}_aarch64.dmg`;
+/** Where the download buttons point: that version's disk image on its GitHub release. */
+export const DOWNLOAD_URL = `https://github.com/tobischw/muon/releases/download/v${VERSION}/Muon_${VERSION}_aarch64.dmg`;
 
 export interface Detail {
   icon: LucideIcon;

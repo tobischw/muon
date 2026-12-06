@@ -7,7 +7,7 @@ import { addRunner } from "./store";
 
 const DEFAULT_URL = "http://127.0.0.1:7390";
 
-/** "Add runner": name, URL and the token `muon-runner pair` printed. The engine checks both before saving. */
+/** "Add runner": name, URL and the token `muon-runner pair-token` printed. The engine checks both before saving. */
 export function AddRunner() {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
@@ -61,7 +61,7 @@ export function AddRunner() {
     >
       <div className="flex flex-col gap-1 text-sm text-muted-foreground">
         <p>
-          On the runner machine, run <code className="selectable font-mono text-foreground">muon-runner pair --name &lt;name&gt;</code>{" "}
+          On the runner machine, run <code className="selectable font-mono text-foreground">muon-runner pair-token --name &lt;name&gt;</code>{" "}
           with a name for this Mac, and paste the token it prints.
         </p>
         <p>

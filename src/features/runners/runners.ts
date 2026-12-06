@@ -137,6 +137,6 @@ export function connectionNotice(runner: RunnerSummary | undefined): ConnectionN
 /** What's missing from the Add runner form before it can be sent, or null. */
 export function addFormProblem(url: string, token: string): string | null {
   if (!/^https?:\/\/\S+$/.test(url.trim())) return "Enter the runner's http:// or https:// URL";
-  if (!token.trim()) return "Paste the token `muon-runner pair` printed";
+  if (!token.trim()) return "Paste the token `muon-runner pair-token` printed";
   return null;
 }

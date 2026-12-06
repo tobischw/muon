@@ -9,6 +9,8 @@ import tailwindcss from "@tailwindcss/vite";
 import { PAGES, pathOf } from "./src/docs/routes.ts";
 
 const outDir = fileURLToPath(new URL("./dist", import.meta.url));
+/** The app's version, from the one place it lives, so the download links follow releases. */
+const version: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 
 /**
  * The docs route on the client, so a static host has to answer /docs/multiplayer/relays with the
@@ -35,6 +37,7 @@ function docsPages(): Plugin {
 export default defineConfig({
   root: fileURLToPath(new URL(".", import.meta.url)),
   plugins: [react(), tailwindcss(), docsPages()],
+  define: { __MUON_VERSION__: JSON.stringify(version) },
   resolve: {
     alias: {
       "@site": fileURLToPath(new URL("./src", import.meta.url)),

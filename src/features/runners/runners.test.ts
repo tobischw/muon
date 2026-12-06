@@ -110,7 +110,7 @@ describe("connectionNotice", () => {
 describe("addFormProblem", () => {
   it("wants an http(s) URL and a token", () => {
     expect(addFormProblem("127.0.0.1:7390", "t")).toBe("Enter the runner's http:// or https:// URL");
-    expect(addFormProblem("http://127.0.0.1:7390", " ")).toBe("Paste the token `muon-runner pair` printed");
+    expect(addFormProblem("http://127.0.0.1:7390", " ")).toBe("Paste the token `muon-runner pair-token` printed");
     expect(addFormProblem(" https://studio.tail.ts.net ", "abc")).toBeNull();
   });
 });
