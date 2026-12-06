@@ -4,6 +4,7 @@
 // `?view=mixed` puts a waiting thread and a file in the sidebar and opens Search outside it;
 // `?view=overview`, `diff`, `interactive` and `external` set up the threads the README shows (see
 // scenes.ts). `?settings=Providers` opens Settings at that section instead of the project.
+// `?extensions=1` opens the Extensions tab instead; `?extensions=safe` shows it in safe mode.
 // `?migrate=1` starts with the bar off (today's layout) and turns it on, to see an old layout
 // adopted.
 import { StrictMode } from "react";
@@ -13,17 +14,19 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { useFolders } from "@/features/agents/folders-store";
 import { useApplyThemes } from "@/features/extensions/contributions/color-theme";
 import { useExtensions } from "@/features/extensions/store";
+import { ExtensionsPage } from "@/features/extensions";
 import { PreferencesPage } from "@/features/preferences";
 import { useSettingsSection } from "@/features/preferences/host";
 import { usePreferences } from "@/features/preferences/store";
 import { withDock } from "@/features/workspace/dock-registry";
-import { projectTabId, SETTINGS_TAB_ID, useTabs, type TopTab } from "@/features/workspace/tabs-store";
+import { EXTENSIONS_TAB_ID, projectTabId, SETTINGS_TAB_ID, useTabs, type TopTab } from "@/features/workspace/tabs-store";
 import { Workspace } from "@/features/workspace/Workspace";
 import type { ChangedFile, PanelContribution, ProcessInfo, UiContributions } from "@/lib/protocol";
 import { useAgents } from "@/store/agents-store";
 import { useWorkspace } from "@/store/workspace";
 import "./harness.css";
 import { AGENTS, FOLDERS, MODELS, PROJECT } from "./fixtures";
+import { stubExtensions } from "./extensions";
 import { applyView, viewThread } from "./scenes";
 import { SETTING_SPECS, stubSettings } from "./settings";
 import { responses } from "./tauri-stub";
@@ -83,9 +86,11 @@ if (settings) {
   stubSettings();
   useSettingsSection.setState({ section: settings });
 }
+const extensions = params.get("extensions");
+if (extensions) stubExtensions(extensions === "safe");
 useTabs.setState({
-  tabs: [tab, site, { id: SETTINGS_TAB_ID, kind: "settings" }],
-  activeTabId: settings ? SETTINGS_TAB_ID : tab.id,
+  tabs: [tab, site, { id: SETTINGS_TAB_ID, kind: "settings" }, { id: EXTENSIONS_TAB_ID, kind: "extensions" }],
+  activeTabId: settings ? SETTINGS_TAB_ID : extensions ? EXTENSIONS_TAB_ID : tab.id,
   activeAgent: { [tab.id]: THREAD },
 });
 useWorkspace.setState({
@@ -113,6 +118,8 @@ const contributions: UiContributions = {
 };
 useExtensions.setState({ contributions });
 
+const page = settings ? <PreferencesPage /> : extensions ? <ExtensionsPage /> : <Workspace tab={tab} shown />;
+
 withDock(tab.id, (api) => {
   if (params.get("migrate") === "1") setTimeout(() => setActivityBar(true), 300);
   applyView(api, params.get("view"), THREAD);
@@ -130,7 +137,7 @@ createRoot(document.getElementById("root")!).render(
     <TooltipProvider>
       <div className="flex h-full flex-col">
         <TitleBar />
-        <main className="min-h-0 flex-1">{settings ? <PreferencesPage /> : <Workspace tab={tab} shown />}</main>
+        <main className="min-h-0 flex-1">{page}</main>
       </div>
     </TooltipProvider>
   </StrictMode>,
