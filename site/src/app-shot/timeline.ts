@@ -42,8 +42,6 @@ interface ScriptedAgent {
   id: string;
   title: string;
   kind: AgentKind;
-  /** Index into --agent-0…5. */
-  color: number;
   parentId?: string;
   /** Active time behind it at the loop's first frame, in seconds. */
   baseSeconds: number;
@@ -65,7 +63,6 @@ const SCRIPT: readonly ScriptedAgent[] = [
     id: "apple-pay",
     title: "Add Apple Pay",
     kind: "thread",
-    color: 0,
     baseSeconds: 252,
     waitsOnSubagents: true,
     tasks: [
@@ -80,7 +77,6 @@ const SCRIPT: readonly ScriptedAgent[] = [
     id: "payment-sheet",
     title: "Payment sheet",
     kind: "subagent",
-    color: 1,
     parentId: "apple-pay",
     baseSeconds: 96,
     done: { at: 9, summary: "Added ApplePayButton and the payment sheet" },
@@ -97,7 +93,6 @@ const SCRIPT: readonly ScriptedAgent[] = [
     id: "checkout-tests",
     title: "Checkout tests",
     kind: "subagent",
-    color: 2,
     parentId: "apple-pay",
     baseSeconds: 88,
     steps: [
@@ -119,7 +114,6 @@ const SCRIPT: readonly ScriptedAgent[] = [
     id: "merchant-validation",
     title: "Merchant validation",
     kind: "subagent",
-    color: 5,
     parentId: "apple-pay",
     baseSeconds: 0,
     spawnAt: 11,
@@ -134,7 +128,6 @@ const SCRIPT: readonly ScriptedAgent[] = [
     id: "search",
     title: "Faster product search",
     kind: "thread",
-    color: 3,
     baseSeconds: 512,
     steps: [
       { at: 0, title: "Run pnpm bench search", summary: "exit 0" },
@@ -149,7 +142,6 @@ const SCRIPT: readonly ScriptedAgent[] = [
     id: "search-trigram",
     title: "Trigram index",
     kind: "fork",
-    color: 4,
     parentId: "search",
     baseSeconds: 141,
     steps: [
@@ -160,20 +152,26 @@ const SCRIPT: readonly ScriptedAgent[] = [
     ],
   },
   {
+    id: "cart-rounding",
+    title: "Fix rounding in cart totals",
+    kind: "thread",
+    baseSeconds: 158,
+    done: { at: 0, summary: "Rounded each line before summing" },
+  },
+  {
     id: "orders-migration",
     title: "Migrate orders table",
     kind: "thread",
-    color: 2,
     baseSeconds: 363,
     waitingOn: "Approve: Run pnpm db:migrate",
   },
 ];
 
-/** Threads already in Done, with how long ago. Static. */
-export const DONE_THREADS = [
-  { id: "react-19", title: "Upgrade to React 19", color: 4, since: "2h ago" },
-  { id: "cart-rounding", title: "Fix rounding in cart totals", color: 5, since: "yesterday" },
-] as const;
+/** Threads already moved to Done, which stays folded. */
+export const DONE_COUNT = 3;
+
+/** The dev server the selected thread started, running since before the loop. */
+const DEV_SERVER = { command: "pnpm dev", host: "localhost:5173", baseSeconds: 64 };
 
 /** The thread open in the center panel. */
 export const SELECTED_THREAD = "apple-pay";
@@ -187,7 +185,6 @@ export interface AgentFrame {
   id: string;
   title: string;
   kind: AgentKind;
-  color: number;
   /** Nesting in the tree: 0 for threads. */
   depth: number;
   status: AgentStatus;
@@ -202,10 +199,20 @@ export interface AgentFrame {
   childIds: string[];
 }
 
+export interface ProcessFrame {
+  command: string;
+  host: string;
+  runtimeMs: number;
+}
+
 export interface Frame {
   /** Agents present now, in tree order (parents before their children). */
   agents: AgentFrame[];
   byId: Record<string, AgentFrame>;
+  /** Files the selected thread and its subagents have written or edited so far. */
+  changedFiles: number;
+  /** The selected thread's running process. */
+  process: ProcessFrame;
 }
 
 /** Everything the shot shows `seconds` after the clock started (any value ≥ 0). */
@@ -219,7 +226,8 @@ export function frameAt(seconds: number): Frame {
       agent.activity = waitingOnLine(agents.filter((c) => agent.childIds.includes(c.id) && c.status === "working"));
     }
   }
-  return { agents, byId: Object.fromEntries(agents.map((a) => [a.id, a])) };
+  const process = { command: DEV_SERVER.command, host: DEV_SERVER.host, runtimeMs: Math.round((DEV_SERVER.baseSeconds + seconds) * 1000) };
+  return { agents, byId: Object.fromEntries(agents.map((a) => [a.id, a])), changedFiles: changedFiles(present, t), process };
 }
 
 /** Where `seconds` falls in the loop, in [0, LOOP_SECONDS). */
@@ -257,7 +265,6 @@ function agentFrame(a: ScriptedAgent, seconds: number, t: number, present: reado
     id: a.id,
     title: a.title,
     kind: a.kind,
-    color: a.color,
     depth: depthOf(a),
     status,
     activity: a.waitingOn ?? (finished ? a.done!.summary : (current?.title ?? "Working")),
@@ -289,6 +296,20 @@ function stepsBefore(a: ScriptedAgent, t: number): ScriptedStep[] {
   if (!isCyclic(a)) return thisLoop;
   const previousLoop = steps.filter((s) => s.at > t).map((s) => ({ ...s, at: s.at - LOOP_SECONDS }));
   return [...previousLoop, ...thisLoop];
+}
+
+/** Distinct paths written or edited by the selected thread's agents up to loop second `t`. */
+function changedFiles(present: readonly ScriptedAgent[], t: number): number {
+  const paths = present
+    .filter((a) => rootOf(a).id === SELECTED_THREAD)
+    .flatMap((a) => stepsBefore(a, t))
+    .filter((s) => /^(Write|Edit) /.test(s.title))
+    .map((s) => s.title.slice(s.title.indexOf(" ") + 1));
+  return new Set(paths).size;
+}
+
+function rootOf(a: ScriptedAgent): ScriptedAgent {
+  return a.parentId ? rootOf(scriptOf(a.parentId)) : a;
 }
 
 function taskStatusAt(task: ScriptedTask, t: number): TaskStatus {

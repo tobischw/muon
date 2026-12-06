@@ -4,8 +4,8 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* The app's tokens (src/index.css), trimmed to what the page uses: neutral black and white,
-   with color only for status and agents. Brand color lives in the dithered art. */
+/* The app's tokens (src/styles/tokens.css), trimmed to what the page uses: neutral black and
+   white, with color only for status. Brand color lives in the dithered art. */
 :root {
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
@@ -22,13 +22,11 @@
   --status-waiting: oklch(0.72 0.16 70);
   --status-done: oklch(0.6 0.14 150);
   --status-failed: oklch(0.58 0.2 25);
+  --status-idle: oklch(0.556 0 0);
 
-  --agent-0: oklch(0.6 0.12 255);
-  --agent-1: oklch(0.6 0.12 300);
-  --agent-2: oklch(0.62 0.12 25);
-  --agent-3: oklch(0.7 0.12 75);
-  --agent-4: oklch(0.62 0.11 150);
-  --agent-5: oklch(0.64 0.09 200);
+  /* What the app's floating dock cards sit on (dock-theme.css .muon-floating). */
+  --ground: color-mix(in oklch, var(--foreground) 4%, var(--background));
+
 
   --motion-fast: 120ms;
   --motion-base: 160ms;
@@ -51,13 +49,10 @@
   --status-waiting: oklch(0.8 0.14 75);
   --status-done: oklch(0.72 0.13 150);
   --status-failed: oklch(0.7 0.17 25);
+  --status-idle: oklch(0.708 0 0);
 
-  --agent-0: oklch(0.72 0.11 255);
-  --agent-1: oklch(0.72 0.11 300);
-  --agent-2: oklch(0.72 0.11 25);
-  --agent-3: oklch(0.8 0.11 75);
-  --agent-4: oklch(0.74 0.1 150);
-  --agent-5: oklch(0.76 0.08 200);
+  --ground: color-mix(in oklch, black 30%, var(--background));
+
 }
 
 @theme inline {
@@ -79,6 +74,9 @@
   --color-status-waiting: var(--status-waiting);
   --color-status-done: var(--status-done);
   --color-status-failed: var(--status-failed);
+  --color-status-idle: var(--status-idle);
+  --color-ground: var(--ground);
+  --color-tree-line: color-mix(in oklab, var(--foreground) 12%, var(--background));
 
   --default-transition-duration: var(--motion-fast);
   --default-transition-timing-function: var(--motion-ease);
@@ -127,4 +125,59 @@
 
 @utility animate-pulse-dot {
   animation: pulse-dot 1.4s ease-in-out infinite;
+}
+
+/* The app's running-text shimmer and running-tab sweep (src/styles/motion.css). */
+@keyframes shimmer-text {
+  0% {
+    background-position: 100% 0;
+  }
+  70%,
+  100% {
+    background-position: 0% 0;
+  }
+}
+
+@utility shimmer-text {
+  color: var(--muted-foreground);
+  background-image: linear-gradient(
+    100deg,
+    var(--muted-foreground) 0%,
+    var(--muted-foreground) 38%,
+    var(--foreground) 50%,
+    var(--muted-foreground) 62%,
+    var(--muted-foreground) 100%
+  );
+  background-size: 250% 100%;
+  background-repeat: no-repeat;
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: shimmer-text 2.4s ease-in-out infinite;
+  @media (prefers-reduced-motion: reduce) {
+    background-image: none;
+    -webkit-text-fill-color: currentColor;
+  }
+}
+
+@keyframes activity-glide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(400%);
+  }
+}
+
+@utility activity-bar {
+  overflow: hidden;
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 25%;
+    opacity: 0.55;
+    background: linear-gradient(90deg, transparent 0%, var(--status-working) 50%, transparent 100%);
+    animation: activity-glide 3.2s ease-in-out infinite;
+  }
 }

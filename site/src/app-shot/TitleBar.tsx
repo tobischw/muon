@@ -1,8 +1,9 @@
-import { Plus, Search, Settings, X } from "lucide-react";
+import { Plus, Search, X } from "lucide-react";
 
 /**
  * The window's overlay title bar, as in src/app/TitleBar.tsx: traffic lights, a tab per
- * project (the open one with its waiting dot and running count), search and settings.
+ * project (the open one with its waiting dot and running count) and search. Extensions and
+ * Settings sit at the foot of the activity bar.
  */
 export function TitleBar({ running }: { running: number }) {
   return (
@@ -12,7 +13,10 @@ export function TitleBar({ running }: { running: number }) {
         <div className="flex h-7 shrink-0 items-center gap-2 rounded-md bg-accent pr-1 pl-2.5 text-sm">
           <span className="size-1.5 shrink-0 rounded-full bg-status-waiting" />
           <span className="font-medium">acme-shop</span>
-          <span className="rounded-full bg-status-working/15 px-1.5 text-[11px] text-status-working tabular-nums">{running}</span>
+          <span className="inline-flex items-center gap-1 rounded-full bg-status-working/15 px-1.5 text-[11px] text-status-working tabular-nums">
+            <span className="size-1.5 animate-pulse-dot rounded-full bg-current" />
+            {running}
+          </span>
           <span className="grid size-5 place-items-center opacity-60">
             <X className="size-3" />
           </span>
@@ -30,9 +34,6 @@ export function TitleBar({ running }: { running: number }) {
         Search
         <span className="ml-auto font-mono text-[11px]">⌘K</span>
       </div>
-      <span className="grid size-7 shrink-0 place-items-center text-muted-foreground">
-        <Settings className="size-4" />
-      </span>
     </div>
   );
 }

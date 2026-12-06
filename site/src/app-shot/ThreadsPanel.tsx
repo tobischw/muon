@@ -1,99 +1,151 @@
-import { ChevronRight, FolderTree, GitFork, ListTree, Plus } from "lucide-react";
+import { ChevronRight, Folder, FolderCheck, GitFork, ListTree, PanelsTopLeft, Plus, Search } from "lucide-react";
 import clsx from "clsx";
 import { formatDuration } from "../../../src/features/agents/format.ts";
-import { DockTabs } from "./DockTabs";
+import { DockHeader, HeaderIcon } from "./DockHeader";
 import { StatusGlyph } from "./Glyphs";
-import { DONE_THREADS, SELECTED_THREAD, taskProgress, threadsOf, type AgentFrame, type Frame } from "./timeline";
+import { DONE_COUNT, SELECTED_THREAD, taskProgress, threadsOf, type AgentFrame, type Frame } from "./timeline";
+// The tree's geometry, as in src/features/agents/tree.ts, so guides meet the glyphs.
+const TREE_INDENT = 18;
+/** A top-level row's glyph center from its top (8px padding plus half a line), and a subagent's (6px). */
+const TOP_GLYPH_Y = 19;
+const SUBAGENT_GLYPH_Y = 16;
+/** Where a parent's line starts below its glyph's center: just clear of the 14px glyph. */
+const STEM_GAP = 9;
+/** The guide for a row's children sits under that row's glyph: its 8px padding plus half the glyph. */
+const guideLeft = (level: number) => level * TREE_INDENT + 15;
 
-const DEPTH_INDENT = 18;
+/** A quiet header, a step below thread titles (src/features/agents/tree.ts FOLDER_NAME). */
+const FOLDER_NAME = "text-sm font-medium leading-5 text-foreground/75";
 
-/** The sidebar's Threads panel (src/features/workspace/panels/ThreadsPanel.tsx). */
+/** The sidebar's Threads view (src/features/workspace/panels/ThreadsPanel.tsx). */
 export function ThreadsPanel({ frame }: { frame: Frame }) {
   const waiting = frame.agents.filter((a) => a.status === "waiting");
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <DockTabs
-        tabs={[
-          { label: "Threads", lead: <ListTree className="size-3.5 shrink-0 text-muted-foreground" />, visible: true },
-          { label: "Files", lead: <FolderTree className="size-3.5 shrink-0 text-muted-foreground" /> },
-        ]}
+      <DockHeader
+        sidebar
+        lead={<ListTree className="size-3.5 shrink-0 text-muted-foreground" />}
+        title="Threads"
+        actions={
+          <HeaderIcon>
+            <PanelsTopLeft className="size-3.5" />
+          </HeaderIcon>
+        }
       />
-      <div className="p-2">
-        <div className="flex h-9 items-center gap-2 rounded-md border bg-background px-3 text-sm font-medium shadow-xs dark:bg-white/[0.04]">
-          <Plus className="size-4" />
-          New thread
-          <span className="ml-auto font-mono text-[11px] font-normal opacity-60">⌘N</span>
+      <div className="flex items-center gap-0.5 px-2 pt-2 pb-1">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg bg-foreground/[0.045] py-1.5 pr-2 pl-2">
+          <Plus className="size-3.5 shrink-0" />
+          <span className={clsx("min-w-0 flex-1 truncate text-foreground", FOLDER_NAME)}>New thread</span>
         </div>
+        <span className="grid size-8 shrink-0 place-items-center text-muted-foreground">
+          <Search className="size-4" />
+        </span>
+        <span className="grid size-8 shrink-0 place-items-center text-muted-foreground">
+          <Folder className="size-4" />
+        </span>
       </div>
+      {/* Listed once, up here, while they wait; they leave their place in the tree meanwhile. */}
       {waiting.length > 0 && (
-        <section className="mb-2 border-b pb-2">
-          <h2 className="flex items-center gap-1.5 px-4 pt-1 pb-1 text-xs text-muted-foreground">
+        <section className="mx-2 mb-2 flex flex-col gap-1 border-b pb-2">
+          <h2 className="flex items-center gap-1.5 px-2 py-1 text-xs font-medium text-muted-foreground">
             Waiting on you
             <span className="tabular-nums">{waiting.length}</span>
           </h2>
           {waiting.map((agent) => (
-            <AgentRow key={agent.id} agent={agent} depth={0} />
+            <AgentBranch key={agent.id} agent={agent} frame={frame} />
           ))}
         </section>
       )}
-      <div className="min-h-0 flex-1 px-1.5">
-        {/* Rows that don't fit wrap into a second column, outside the clip, so the window's
-            bottom edge never cuts a row in half as the tree grows. */}
-        <div className="flex h-full flex-col flex-wrap content-start gap-px overflow-hidden *:w-full">
-          {/* The app also lists a waiting thread in the tree; once is clearer in a still picture. */}
+      <div className="min-h-0 flex-1 px-2">
+        {/* Branches that don't fit wrap into a second column, outside the clip, so the window's
+            bottom edge never cuts one in half as the tree grows. */}
+        <div className="flex h-full flex-col flex-wrap content-start gap-1 overflow-hidden *:w-full">
           {threadsOf(frame)
             .filter((thread) => thread.status !== "waiting")
             .map((thread) => (
               <AgentBranch key={thread.id} agent={thread} frame={frame} />
             ))}
-          <DoneSection />
+          <DoneFolder />
         </div>
       </div>
     </div>
   );
 }
 
+/** An agent with its subagents below, each joined by a line that curves into its glyph. */
 function AgentBranch({ agent, frame }: { agent: AgentFrame; frame: Frame }) {
+  const children = agent.childIds.map((id) => frame.byId[id]);
   return (
-    <>
-      <AgentRow agent={agent} depth={agent.depth} expandable={agent.childIds.length > 0} />
-      {agent.childIds.map((id) => (
-        <AgentBranch key={id} agent={frame.byId[id]} frame={frame} />
-      ))}
-    </>
+    <div className="flex flex-col gap-px">
+      <AgentRow agent={agent} expanded={children.length > 0} />
+      {children.length > 0 && (
+        <div className="relative flex flex-col gap-px">
+          {children.map((child, i) => (
+            <div key={child.id} className="relative">
+              {i < children.length - 1 && (
+                <span className="pointer-events-none absolute top-0 -bottom-px w-px bg-tree-line" style={{ left: guideLeft(agent.depth) }} />
+              )}
+              <span
+                className="pointer-events-none absolute top-0 w-[9px] rounded-bl-[6px] border-b border-l border-tree-line"
+                style={{ left: guideLeft(agent.depth), height: SUBAGENT_GLYPH_Y }}
+              />
+              <AgentBranch agent={child} frame={frame} />
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
-/** One agent: status, title, live activity, task progress and elapsed time. A new row fades in. */
-function AgentRow({ agent, depth, expandable }: { agent: AgentFrame; depth: number; expandable?: boolean }) {
+/** One agent: status, title, progress and time, then what it's doing. A new row fades in. */
+function AgentRow({ agent, expanded }: { agent: AgentFrame; expanded: boolean }) {
+  const top = agent.depth === 0;
   const needsYou = agent.status === "waiting";
   const progress = taskProgress(agent.tasks);
   return (
     <div
-      className={clsx("relative flex animate-fade-in items-start rounded-md", agent.id === SELECTED_THREAD && "bg-accent")}
-      style={{ paddingLeft: depth * DEPTH_INDENT }}
+      className={clsx("relative flex animate-fade-in items-start rounded-lg", agent.id === SELECTED_THREAD && "bg-foreground/[0.055]")}
+      style={{ paddingLeft: agent.depth * TREE_INDENT }}
     >
-      {depth > 0 && <TreeConnector depth={depth} />}
-      <div className="flex min-w-0 flex-1 items-start gap-2.5 py-1.5 pr-2 pl-2">
-        <StatusGlyph status={agent.status} color={agent.color} className="mt-[3px]" />
+      {/* Its children's guide line starts right under its glyph. */}
+      {expanded && (
+        <span
+          className="pointer-events-none absolute -bottom-px w-px bg-tree-line"
+          style={{ left: guideLeft(agent.depth), top: (top ? TOP_GLYPH_Y : SUBAGENT_GLYPH_Y) + STEM_GAP }}
+        />
+      )}
+      <div className={clsx("flex min-w-0 flex-1 items-start gap-2.5 px-2", top ? "py-2" : "py-1.5")}>
+        <StatusGlyph status={agent.status} className="mt-[3px]" />
         <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-2">
-            {agent.kind === "fork" && <GitFork className="size-3 shrink-0 text-muted-foreground" />}
-            <span className={clsx("truncate", depth === 0 ? "text-[15px]" : "text-sm", needsYou && "font-semibold")}>
+          <span className="flex items-baseline gap-2">
+            {agent.kind === "fork" && <GitFork className="size-3 shrink-0 self-center text-muted-foreground" />}
+            <span
+              className={clsx(
+                "min-w-0 truncate leading-5",
+                top ? "text-[15px]" : "text-[13px]",
+                needsYou ? "font-semibold" : top ? "font-medium" : "text-foreground/80",
+              )}
+            >
               {agent.title}
             </span>
+            <span className="ml-auto flex shrink-0 items-baseline gap-2 pl-1 text-xs text-muted-foreground tabular-nums">
+              {progress && <span>{progress}</span>}
+              {agent.elapsedMs > 0 && <span>{formatDuration(agent.elapsedMs)}</span>}
+            </span>
           </span>
-          <span className={clsx("mt-0.5 block truncate text-xs", needsYou ? "text-foreground/80" : "text-muted-foreground")}>
+          <span
+            className={clsx(
+              "mt-0.5 block w-fit max-w-full truncate text-xs leading-4",
+              needsYou ? "text-foreground/80" : agent.status === "working" ? "shimmer-text" : "text-muted-foreground",
+            )}
+          >
             {agent.activity}
           </span>
         </span>
-        <span className="mt-0.5 flex shrink-0 gap-2 text-xs text-muted-foreground tabular-nums">
-          {progress && <span>{progress}</span>}
-          {agent.elapsedMs > 0 && <span>{formatDuration(agent.elapsedMs)}</span>}
-        </span>
       </div>
-      {expandable && (
-        <span className="mt-1.5 mr-1 grid size-5 place-items-center text-muted-foreground">
+      {expanded && (
+        <span className={clsx("mr-1 grid size-5 shrink-0 place-items-center text-muted-foreground/70", top ? "mt-2" : "mt-1.5")}>
           <ChevronRight className="size-3.5 rotate-90" />
         </span>
       )}
@@ -101,45 +153,13 @@ function AgentRow({ agent, depth, expandable }: { agent: AgentFrame; depth: numb
   );
 }
 
-/** The "└" hook joining a child row to its parent. */
-function TreeConnector({ depth }: { depth: number }) {
+/** Done, as a folded folder at the end of the tree (src/features/agents/DoneSection.tsx). */
+function DoneFolder() {
   return (
-    <span
-      className="pointer-events-none absolute top-0 h-[15px] w-2 rounded-bl-[5px] border-b border-l border-border"
-      style={{ left: depth * DEPTH_INDENT - 6 }}
-    />
-  );
-}
-
-/** The Done header and its threads, as separate rows of the tree so each one wraps out whole. */
-function DoneSection() {
-  const [first, ...rest] = DONE_THREADS;
-  return (
-    <>
-      {/* The header travels with the first thread, so it never shows without one. */}
-      <div className="mt-3 flex flex-col gap-px">
-        <div className="flex items-center gap-1.5 px-2 py-1 text-xs font-medium text-muted-foreground">
-          <ChevronRight className="size-3.5 rotate-90" />
-          Done
-          <span className="rounded-full bg-muted px-1.5 text-[11px] tabular-nums">{DONE_THREADS.length}</span>
-        </div>
-        <DoneRow thread={first} />
-      </div>
-      {rest.map((thread) => (
-        <DoneRow key={thread.id} thread={thread} />
-      ))}
-    </>
-  );
-}
-
-function DoneRow({ thread }: { thread: (typeof DONE_THREADS)[number] }) {
-  return (
-    <div className="flex items-start gap-2.5 py-1.5 pr-2 pl-2 opacity-70">
-      <StatusGlyph status="done" color={thread.color} className="mt-[3px]" />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[15px]">{thread.title}</span>
-        <span className="mt-0.5 block truncate text-xs text-muted-foreground">Done · {thread.since}</span>
-      </span>
+    <div className="flex items-center gap-2.5 px-2 py-1.5">
+      <FolderCheck className="size-3.5 shrink-0 text-muted-foreground" />
+      <span className={clsx("min-w-0 flex-1 truncate", FOLDER_NAME)}>Done</span>
+      <span className="text-xs text-muted-foreground tabular-nums">{DONE_COUNT}</span>
     </div>
   );
 }

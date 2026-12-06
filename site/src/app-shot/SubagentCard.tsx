@@ -11,23 +11,24 @@ import type { AgentFrame } from "./timeline";
  */
 export function SubagentCard({ agent, open }: { agent: AgentFrame; open: boolean }) {
   return (
-    <div className="animate-fade-in rounded-lg border bg-card/40">
+    <div className="animate-fade-in rounded-lg border">
       <div className="flex h-10 items-center gap-2.5 pr-1.5 pl-3">
-        <StatusGlyph status={agent.status} color={agent.color} />
+        <StatusGlyph status={agent.status} />
         <span className="min-w-0 truncate font-medium">{agent.title}</span>
         <ChevronRight className={clsx("size-3.5 shrink-0 text-muted-foreground", open && "rotate-90")} />
         <span className="ml-auto flex shrink-0 gap-2 text-xs text-muted-foreground tabular-nums">
           {agent.elapsedMs > 0 && <span>{formatDuration(agent.elapsedMs)}</span>}
           <span>{formatTokens(agent.tokens)} tok</span>
         </span>
-        <span className="grid size-7 shrink-0 place-items-center text-muted-foreground">
+        <span className="grid size-7 shrink-0 place-items-center text-muted-foreground/70">
           <ExternalLink className="size-3.5" />
         </span>
       </div>
       {open && (
-        <div className="flex flex-col gap-1.5 border-t px-3 py-2.5">
+        // Indented to the title, under the glyph's column, with no divider: one quiet surface.
+        <div className="flex flex-col gap-1.5 pt-0.5 pr-3 pb-3 pl-9">
           <StepList agent={agent} />
-          <span className="truncate text-sm text-foreground/75">{agent.activity}</span>
+          <span className="block w-fit max-w-full truncate text-sm shimmer-text">{agent.activity}</span>
         </div>
       )}
     </div>

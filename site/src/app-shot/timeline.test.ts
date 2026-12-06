@@ -64,10 +64,28 @@ describe("frameAt", () => {
 
   it("lists threads with their children after them", () => {
     const frame = frameAt(STILL_SECONDS);
-    expect(threadsOf(frame).map((a) => a.id)).toEqual(["apple-pay", "search", "orders-migration"]);
+    expect(threadsOf(frame).map((a) => a.id)).toEqual(["apple-pay", "search", "cart-rounding", "orders-migration"]);
     for (const agent of frame.agents) {
       for (const childId of agent.childIds) expect(frame.byId[childId].depth).toBe(agent.depth + 1);
     }
+  });
+});
+
+describe("the selected thread's changes and process", () => {
+  it("counts files as the subagents write and edit them", () => {
+    expect(frameAt(0).changedFiles).toBe(4);
+    expect(frameAt(4).changedFiles).toBe(6);
+    expect(frameAt(21).changedFiles).toBe(8);
+    expect(frameAt(LOOP_SECONDS).changedFiles).toBe(4);
+  });
+
+  it("keeps the dev server's runtime counting across the restart", () => {
+    const before = frameAt(LOOP_SECONDS - 1).process.runtimeMs;
+    expect(frameAt(LOOP_SECONDS + 1).process.runtimeMs - before).toBe(2000);
+  });
+
+  it("shows a finished thread as done from the start", () => {
+    expect(frameAt(0).byId["cart-rounding"]).toMatchObject({ status: "done", activity: "Rounded each line before summing" });
   });
 });
 

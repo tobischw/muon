@@ -1,17 +1,12 @@
 import { Check } from "lucide-react";
 import clsx from "clsx";
-import { glyphTint, STATUS_TEXT, TASK_GLYPH_TONE } from "./look";
+import { STATUS_TEXT, TASK_GLYPH_TONE } from "./look";
 import type { AgentStatus, TaskStatus } from "./timeline";
 
 /** The app's 14px agent status shape. A new shape fades in, as in the app. */
-export function StatusGlyph({ status, color, className }: { status: AgentStatus; color: number; className?: string }) {
-  const tint = glyphTint(status, color);
+export function StatusGlyph({ status, className }: { status: AgentStatus; className?: string }) {
   return (
-    <span
-      key={status}
-      className={clsx("grid size-3.5 shrink-0 animate-fade-in place-items-center", !tint && STATUS_TEXT[status], className)}
-      style={tint ? { color: tint } : undefined}
-    >
+    <span key={status} className={clsx("grid size-3.5 shrink-0 animate-fade-in place-items-center", STATUS_TEXT[status], className)}>
       {status === "working" && <span className="size-2 animate-pulse-dot rounded-full bg-current" />}
       {status === "waiting" && (
         <span className="size-1.5 rounded-full bg-current ring-[1.5px] ring-current ring-offset-[1.5px] ring-offset-background" />
