@@ -21,6 +21,10 @@ use crate::protocol::{AgentId, Millis, PresenceEntry, PresencePlace};
 /// How long a device may stay silent before it's gone (§7).
 pub const SILENCE: Duration = Duration::from_secs(30);
 
+/// Devices a client keeps of one host's presence: a host is untrusted
+/// (§10.7), and no project has more people than this.
+const MAX_HEARD: usize = 1024;
+
 /// What a device says about itself (`presence`, §7). No view is idle: here,
 /// but not looking at anything.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -175,12 +179,17 @@ pub struct Heard(BTreeMap<DeviceId, PresenceEntry>);
 impl Heard {
     /// `presence`: one device's entry, new or changed.
     pub fn put(&mut self, entry: PresenceEntry) {
-        self.0.insert(entry.device.clone(), entry);
+        if self.0.len() < MAX_HEARD || self.0.contains_key(&entry.device) {
+            self.0.insert(entry.device.clone(), entry);
+        }
     }
 
     /// `presenceAll`: everyone, in place of what was heard before.
     pub fn replace(&mut self, entries: Vec<PresenceEntry>) {
-        self.0 = entries.into_iter().map(|e| (e.device.clone(), e)).collect();
+        self.0.clear();
+        for entry in entries {
+            self.put(entry);
+        }
     }
 
     /// `presenceGone`.
@@ -307,5 +316,9 @@ mod tests {
         heard.put(entry("d_1", 2));
         heard.remove(&"d_2".into());
         assert_eq!(heard.list(), vec![entry("d_1", 2)]);
+
+        // A host can't make it hold more than a project's worth.
+        heard.replace((0..2000).map(|i| entry(&format!("d_{i}"), 1)).collect());
+        assert_eq!(heard.list().len(), MAX_HEARD);
     }
 }
