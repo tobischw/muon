@@ -155,12 +155,11 @@ export function AgentRow({ agent, depth, indent = 0, expanded, onToggle, matchHi
         {renaming ? (
           <div className={rowBody}>{body}</div>
         ) : (
-          // Threads and forks show what they've done so far on hover; subagent rows stay plain.
-          <ThreadHoverCard agentId={agent.info.id} disabled={agent.info.kind === "subagent"}>
+          // Every agent shows what it has done so far on hover. A subagent's card also says which
+          // model smart models chose, which the row doesn't repeat on every subagent.
+          <ThreadHoverCard agentId={agent.info.id} note={routed?.tooltip}>
             <button
               type="button"
-              // Which model smart models chose, in words; the row doesn't repeat it on every subagent.
-              title={routed?.tooltip}
               onClick={() => openAgent(agent.info.id)}
               onDoubleClick={() => openAgent(agent.info.id, { keep: true })}
               draggable

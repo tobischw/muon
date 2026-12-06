@@ -12,13 +12,12 @@ import { threadStats } from "./thread-stats";
 const OPEN_DELAY_MS = 500;
 
 /**
- * Opens a thread's card when its row is hovered or focused. Pressing the row (to open, drag or
+ * Opens an agent's card when its row is hovered or focused. Pressing the row (to open, drag or
  * right-click it) means the user is busy with it, so no card shows until the pointer leaves.
  */
-export function ThreadHoverCard({ agentId, disabled = false, children }: { agentId: AgentId; disabled?: boolean; children: ReactNode }) {
+export function ThreadHoverCard({ agentId, note, children }: { agentId: AgentId; note?: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const pressed = useRef(false);
-  if (disabled) return children;
   return (
     <HoverCard.Root open={open} onOpenChange={(next) => setOpen(next && !pressed.current)} openDelay={OPEN_DELAY_MS} closeDelay={100}>
       <HoverCard.Trigger
@@ -41,15 +40,18 @@ export function ThreadHoverCard({ agentId, disabled = false, children }: { agent
           collisionPadding={12}
           className="z-50 outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-98"
         >
-          <ThreadCard agentId={agentId} />
+          <ThreadCard agentId={agentId} note={note} />
         </HoverCard.Content>
       </HoverCard.Portal>
     </HoverCard.Root>
   );
 }
 
-/** What a thread has done so far, in a few numbers. Mounted only while open, so it's worked out on hover. */
-export function ThreadCard({ agentId }: { agentId: AgentId }) {
+/**
+ * What a thread or subagent has done so far, in a few numbers, with its own subagents rolled in.
+ * Mounted only while open, so it's worked out on hover. `note` is one quiet line at the end.
+ */
+export function ThreadCard({ agentId, note }: { agentId: AgentId; note?: string }) {
   const agents = useAgents((s) => s.agents);
   const models = useWorkspace((s) => s.models);
   const thread = agents[agentId];
@@ -93,6 +95,7 @@ export function ThreadCard({ agentId }: { agentId: AgentId }) {
         </dl>
       )}
       <ThreadParticipants agentId={agentId} />
+      {note && <p className="mt-3 border-t pt-3 text-xs text-muted-foreground">{note}</p>}
     </div>
   );
 }
