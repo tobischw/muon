@@ -10,11 +10,11 @@ import { useActiveProject } from "../tabs-store";
 import { useActiveThreadId, useThreadFor } from "../use-active-thread";
 import type { PanelProps } from "./types";
 
-export function ProcessesPanel({ params }: PanelProps<"processes">) {
+export function ProcessesPanel({ params, api }: PanelProps<"processes">) {
   const threadId = useThreadFor(params.threadId);
   const projectId = useActiveProject();
   if (!threadId && !projectId) return <PanelMessage>Open a project to see its processes.</PanelMessage>;
-  return <ProcessList threadId={threadId} projectId={projectId} />;
+  return <ProcessList listId={api.id} threadId={threadId} projectId={projectId} />;
 }
 
 export function ProcessPanel({ params, api }: PanelProps<"process">) {

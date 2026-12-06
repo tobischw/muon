@@ -56,15 +56,20 @@ export interface ProcessScope {
  * most recently finished. A thread scope wins over a project scope.
  */
 export function selectProcesses(state: AgentsState, scope: ProcessScope): ProcessInfo[] {
-  const inScope = (p: ProcessInfo) =>
-    scope.threadId ? p.threadId === scope.threadId : !!scope.projectId && state.agents[p.threadId]?.info.projectId === scope.projectId;
-  const all = Object.values(state.processes).filter(inScope);
+  const all = selectScopedProcesses(state, scope);
   const running = all.filter(isRunning).sort((a, b) => b.startedAt - a.startedAt);
   const finished = all
     .filter((p) => !isRunning(p))
     .sort((a, b) => (b.endedAt ?? b.startedAt) - (a.endedAt ?? a.startedAt))
     .slice(0, RECENT_FINISHED);
   return [...running, ...finished];
+}
+
+/** Every process of a thread, or of a project's threads, in no particular order. A thread scope wins. */
+export function selectScopedProcesses(state: AgentsState, scope: ProcessScope): ProcessInfo[] {
+  const inScope = (p: ProcessInfo) =>
+    scope.threadId ? p.threadId === scope.threadId : !!scope.projectId && state.agents[p.threadId]?.info.projectId === scope.projectId;
+  return Object.values(state.processes).filter(inScope);
 }
 
 /** Running processes started by `threadId`'s agents. */
