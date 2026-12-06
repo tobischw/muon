@@ -56,7 +56,7 @@ export function CollapsedSteps({ agentId, group, children }: CollapsedStepsProps
               </span>
             )
           }
-          body={<div className="flex flex-col gap-[22px] py-2">{children}</div>}
+          body={<div className="flex flex-col gap-7 py-3">{children}</div>}
         />
       </div>
     </ContextMenuFor>
