@@ -3226,6 +3226,8 @@ dependencies = [
  "anyhow",
  "dirs 6.0.0",
  "muon-core",
+ "serde_json",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",

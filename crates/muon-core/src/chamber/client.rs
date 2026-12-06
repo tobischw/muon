@@ -49,7 +49,7 @@ const KEPT_BLOBS: usize = 8;
 
 /// What this Muon calls itself in handshakes.
 pub fn software() -> String {
-    format!("Muon {}", env!("CARGO_PKG_VERSION"))
+    format!("Muon {}", crate::build_info::VERSION)
 }
 
 /// Plain `http://` and `ws://` carry everything in the clear (Chamber's

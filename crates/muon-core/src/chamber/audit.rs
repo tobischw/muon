@@ -5,7 +5,7 @@
 //! the file, not the host's owner, who can rewrite the whole chain.
 
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -66,33 +66,32 @@ struct Line {
     prev: String,
 }
 
+/// The host and `muon-runner`'s commands both append, from two processes,
+/// so each append locks the file and chains to the line last written there.
 pub struct AuditLog {
     path: PathBuf,
-    /// The hash of the last line, held across each append.
-    last: Mutex<String>,
+    /// Serializes this process's appends and reads.
+    held: Mutex<()>,
 }
 
 impl AuditLog {
     /// Open `path`, checking the chain so appends continue it.
     pub fn open(path: PathBuf) -> Result<Self> {
-        let last = verify(&path)?;
+        verify(&path)?;
         Ok(Self {
             path,
-            last: Mutex::new(last),
+            held: Mutex::new(()),
         })
     }
 
     pub fn append(&self, entry: AuditEntry) -> Result<()> {
-        let mut last = self.last.lock().expect("audit lock");
-        let line = serde_json::to_string(&Line {
-            entry,
-            prev: last.clone(),
-        })?;
+        let _held = self.held.lock().expect("audit lock");
         let mut file = open_append(&self.path)?;
+        let _locked = Locked::exclusive(&file)?;
+        let prev = last_line(&mut file)?.map_or_else(|| GENESIS.to_owned(), |line| hash(&line));
+        let line = serde_json::to_string(&Line { entry, prev })?;
         file.write_all(format!("{line}\n").as_bytes())
-            .with_context(|| format!("cannot write {}", self.path.display()))?;
-        *last = hash(&line);
-        Ok(())
+            .with_context(|| format!("cannot write {}", self.path.display()))
     }
 
     /// Entries for `project`, newest first: the `limit` before `before`
@@ -103,7 +102,7 @@ impl AuditLog {
         before: Option<Millis>,
         limit: usize,
     ) -> Result<Vec<AuditEntry>> {
-        let _held = self.last.lock().expect("audit lock");
+        let _held = self.held.lock().expect("audit lock");
         let mut entries: Vec<AuditEntry> = lines(&self.path)?
             .into_iter()
             .filter_map(|text| serde_json::from_str::<Line>(&text).ok())
@@ -151,9 +150,69 @@ fn lines(path: &Path) -> Result<Vec<String>> {
     Ok(lines)
 }
 
+/// The file's last line, without its newline.
+fn last_line(file: &mut File) -> Result<Option<String>> {
+    let length = file.seek(SeekFrom::End(0))?;
+    let mut tail = Vec::new();
+    let mut at = length;
+    // Read backwards a block at a time until the line before the last newline.
+    while at > 0 {
+        let step = at.min(4096);
+        at -= step;
+        let mut block = vec![0u8; step as usize];
+        file.seek(SeekFrom::Start(at))?;
+        file.read_exact(&mut block)?;
+        block.extend_from_slice(&tail);
+        tail = block;
+        let body = tail.strip_suffix(b"\n").unwrap_or(&tail);
+        if let Some(start) = body.iter().rposition(|b| *b == b'\n') {
+            return Ok(Some(
+                String::from_utf8_lossy(&body[start + 1..]).into_owned(),
+            ));
+        }
+    }
+    let body = tail.strip_suffix(b"\n").unwrap_or(&tail);
+    Ok((!body.is_empty()).then(|| String::from_utf8_lossy(body).into_owned()))
+}
+
+/// An exclusive lock on an open file, released when dropped. Holds the
+/// descriptor, not the file, so the file can be read and written meanwhile.
+struct Locked(#[cfg(unix)] std::os::fd::RawFd);
+
+impl Locked {
+    fn exclusive(file: &File) -> Result<Self> {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            let fd = file.as_raw_fd();
+            // SAFETY: the descriptor is open; the caller keeps `file` alive
+            // for as long as the lock.
+            if unsafe { libc::flock(fd, libc::LOCK_EX) } != 0 {
+                return Err(std::io::Error::last_os_error()).context("cannot lock the audit log");
+            }
+            Ok(Self(fd))
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = file;
+            Ok(Self())
+        }
+    }
+}
+
+impl Drop for Locked {
+    fn drop(&mut self) {
+        // SAFETY: as above; unlocking the lock taken in `exclusive`.
+        #[cfg(unix)]
+        unsafe {
+            libc::flock(self.0, libc::LOCK_UN);
+        }
+    }
+}
+
 fn open_append(path: &Path) -> Result<File> {
     let mut options = OpenOptions::new();
-    options.create(true).append(true);
+    options.create(true).read(true).append(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, OWNER_ONLY);
     options
@@ -206,6 +265,24 @@ mod tests {
         std::fs::write(&path, edited).unwrap();
         assert!(verify(&path).is_err());
         assert!(AuditLog::open(path).is_err());
+    }
+
+    #[test]
+    fn two_writers_on_one_file_keep_one_chain() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("audit.jsonl");
+        let (host, cli) = (
+            AuditLog::open(path.clone()).unwrap(),
+            AuditLog::open(path.clone()).unwrap(),
+        );
+        for i in 0..5 {
+            host.append(AuditEntry::new("host", format!("h{i}")))
+                .unwrap();
+            cli.append(AuditEntry::new("host", format!("c{i}")))
+                .unwrap();
+        }
+        verify(&path).unwrap();
+        assert_eq!(lines(&path).unwrap().len(), 10);
     }
 
     #[test]

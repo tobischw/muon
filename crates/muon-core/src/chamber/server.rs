@@ -31,6 +31,22 @@ pub const SUBPROTOCOL: &str = "chamber.0";
 /// How long a connection has to send its request's headers.
 const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// What a host calls itself until its owner names it: this computer's
+/// name, without `.local`.
+pub fn computer_name() -> String {
+    let mut buffer = [0u8; 256];
+    // SAFETY: `buffer` is writable for its whole length, which is passed.
+    let named = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } == 0;
+    let end = buffer.iter().position(|b| *b == 0).unwrap_or(buffer.len());
+    let name = String::from_utf8_lossy(&buffer[..end]);
+    let name = name.trim_end_matches(".local");
+    if named && !name.is_empty() {
+        name.to_owned()
+    } else {
+        "Muon".into()
+    }
+}
+
 /// Turns `/chamber` requests into sessions: the upgrade, a handshake rate
 /// limit per IP address (§10.5), and the host's side of the handshake.
 pub struct Upgrader {
