@@ -490,6 +490,21 @@ Done after M2, beside teams.md's presets, team profiles and managed settings:
 
 Left for later: a desktop host's window shows requests for a project, not requests to join the host itself (a runner's owner admits those with `muon-runner admit`); the role someone asking gets is always Viewer; and Linux and Windows need the scheme registered by their installers.
 
+### Company sign-in (2026-12-06)
+
+People at a company get into their team's server with the company's identity provider, without invites or codes (`sso.md`, protocol §2.10, ux §4a). One agent, in this order, so the runners agent's work in `muon-runner` and `runners/` lands first:
+
+1. **Design:** `sso.md`, protocol §2.10 and the wire rows, ux §4a.
+2. **Self-contained modules, `chamber/sso/`:** the server config from `multiplayer.sso`; discovery and a JWKS cache that refetches on an unknown `kid` (at most once a minute); ID token verification with `jsonwebtoken` (RS256, ES256; `iss`, `aud`, `azp`, `exp`, `iat`, nonce); the token endpoint (code and refresh grants); rules (who may sign in, what each person may open, reconciling after a check); the client's PKCE flow with a loopback listener and `state`; a fake issuer for tests (discovery, JWKS, authorize, token, signing keys it can rotate, people it can stop vouching for).
+3. **The host:** `chamber/host/sso.rs`: `signIn`, `signOut`, instant joins from `requestJoin`, `listJoinable` with `role`, checks on connect and every `recheckMinutes`, deprovisioning, lapsed device sign-ins; the member book's SSO link (`members.json`), refresh tokens and the client secret in `config.json`; `multiplayer.sso` in `preferences.rs`; `JoinableProject.role` and `TeamInfo.sso` in `protocol.rs`.
+4. **`muon-runner sso test`** and **`sso set-secret`**, once `up` and runner profiles are in.
+5. **The client:** the team profile's `sso` block (`extensions/sharing.rs`), `ChamberConnector::sign_in`, `Hub::sign_in` and `sign_out`, Tauri commands and `api.ts`.
+6. **The UI:** the sign-in row on the start page and in Join, the team section in the sidebar with Open and Ask to join, signed-in state and Sign out in Settings → Multiplayer; state in pure `.ts` with vitest.
+
+Tests, with no live provider: verification failures (bad signature, wrong `aud`, wrong `iss`, expired, wrong nonce, disallowed domain, `alg: none`, HMAC), key rotation, rule mapping and reconciling, PKCE and `state` on the client, and an end-to-end run (`engine/e2e/sso.rs`) where a desktop signs in against the fake issuer, the host enrolls its key, it lists and opens a project at once, and the issuer stops vouching and the next check removes it.
+
+Left for later: SCIM, GitHub organizations, Google groups, an inline team profile in `managed.json` (`sso.md` §10).
+
 ### M3: live editing, if needed
 
 - An editor for people in the code view, with leases, checked saves, follow mode and the three-way compare (protocol §6.2, ux §13). Agents work around leased files.
@@ -528,7 +543,7 @@ The coordinator's provisional answers, built into the protocol and UX documents.
 | 7 | Transcript copies on members' devices | **None by default** (`keepCopies: false`). |
 | 8 | License for the spec | **Permissive, to be decided** (for example CC BY 4.0 for the documents, and Apache-2.0 or MIT for reference code). |
 | 9 | Private threads | **None in 0.1.** |
-| 10 | Accounts | **Keypairs only until M4.** |
+| 10 | Accounts | **Keypairs only until M4**, except company sign-in (`sso.md`): a host may map its company provider's subjects to members. |
 | 11 | The terminal in shared projects | **Owner only.** Admins only on sandboxed hosts. |
 
 **Decided by you:** whose key pays. When sharing from a desktop, each person's turns run on their own keys and budget, with tools on the host (`members` mode). Runners and hosted servers use the host's keys, with per-member and per-project budgets (`host` mode, suggested $5 per person per day). Lent keys are a 0.2 option for `host` mode.
@@ -543,6 +558,16 @@ The coordinator's provisional answers, built into the protocol and UX documents.
 | 15 | Mark other people's turns more visibly? | **Yes.** Each turn that ran in someone else's Muon shows their small avatar at its start, not only on hover (`ux.md` §7). |
 | 16 | Leave the person's own instructions, MCP servers and skills out of shared turns? | **Yes.** Shared turns use only the project's setup in 0.1. |
 | 17 | Keep provider state across a change of account? | **Not tested yet.** For M1, the client drops thinking signatures and other provider state from steps another person's Muon ran, as designed (WP4). The test below is for later. |
+
+### Company sign-in
+
+| # | Question | Answer for now |
+|---|---|---|
+| 18 | Should the host or the client redeem the authorization code? | **The host** (`sso.md` §3.2): confidential clients work with the secret only on the server, devices hold no provider tokens, and the host can re-check people with a refresh token. The nonce is bound to the session either way. |
+| 19 | Loopback redirect or `muon://`? | **Loopback** (`sso.md` §3.1). |
+| 20 | Are rules memberships or entitlements? | **Entitlements:** a rule lets someone open a project at once; it doesn't put it in their sidebar until they do. |
+| 21 | What about an outage at the provider? | **Access stays** until the device's sign-in lapses (`sessionHours`); removals take effect at the first check that reaches the provider. |
+| 22 | Each provider's loopback handling | **To check against real tenants:** whether Okta needs a fixed port (`redirectPort`), and that Entra takes `http://127.0.0.1/callback` under Mobile and desktop applications. No automated test can, since tests use the fake issuer. |
 
 **Question 17, the test to run.** It needs two Anthropic accounts in different organizations (A and B) and live calls, so no automated test does it. For each model a shared thread is likely to run on (at least Claude Opus 5.5 and Claude Sonnet 5.5):
 

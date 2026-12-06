@@ -55,8 +55,9 @@ What it does:
 - **Servers** are hosts the organization runs, such as a build server, with the key each must present. Join lists them (see the team directory, built on `listTeams`).
 - **Presets** name the extension's own `sharingPresets`. They're listed first in Share.
 - **Policy** is the default for newly shared projects, field by field: what you pick in the dialog wins, then the team's value, then the setting. With several teams, each field comes from the first team that sets it.
+- **Sign-in** (`sso`, optional): the company's identity provider, `{ "issuer", "clientId", "scopes"?, "params"?, "redirectPort"? }`. With it, the team's servers show **Sign in with Acme** instead of Ask to join, and the projects their rules cover open without waiting. The server side and examples for Okta, Google and Entra are in `sso.md`.
 
-Checks: relays and server URLs are `wss://` (`ws://` only to localhost), host keys are 32 bytes of base64url without padding, `presets` must be the extension's own, and `policy.floor` can't be `fullAuto`. The consent dialog says plainly what a team does, under "Can change Muon", e.g. "Adds Acme's relay and servers, and sets defaults for sharing". Changing a relay, a server or its key, the presets or the policy asks again.
+Checks: relays and server URLs are `wss://` (`ws://` only to localhost), host keys are 32 bytes of base64url without padding, `presets` must be the extension's own, `policy.floor` can't be `fullAuto`, and `sso.issuer` is `https://` (`http://` only to localhost), with `params` leaving alone what the sign-in sets itself. The consent dialog says plainly what a team does, under "Can change Muon", e.g. "Adds Acme's relay and servers, and sets defaults for sharing". Changing a relay, a server or its key, the presets or the policy asks again.
 
 ### For the rest of Muon
 
@@ -71,6 +72,7 @@ interface TeamInfo {
   servers: { name: string; url: string; hostKey: string }[];
   presets: string[];     // SharingPreset ids, "<extensionId>/<presetId>"
   policy: { turns?: "members" | "host"; floor?: "ask" | "autoEdit"; dailyBudget?: number };
+  sso?: { issuer: string; clientId: string; scopes: string[]; params: Record<string, string>; redirectPort?: number };
 }
 ```
 

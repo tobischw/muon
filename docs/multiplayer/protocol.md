@@ -235,7 +235,7 @@ Every one of these is a project event in the log (§12.5) and an entry in the au
 
 ### 2.9 Asking to join, from a team's directory
 
-A host that lists projects for the team (policy `discoverable`, §4.5) is a team server. Its members find those projects without an invite:
+People who sign in with their company's provider skip the waiting room for what the host's rules cover (§2.10). A host that lists projects for the team (policy `discoverable`, §4.5) is a team server. Its members find those projects without an invite:
 
 1. **Becoming a member of the host.** Once, with a team invite (§2.3), or by asking: a stranger sends `requestJoin` with no project. Either way they wait (§2.5) until the **owner** admits them, after comparing codes. A host that lists nothing answers `not_found`. The client knows the host's key in advance from the team's profile (teams.md), so it pins it before the first connection, as with a link: nothing is trusted on first use.
 2. **Listing.** A member of the host calls `listJoinable` and gets the listed projects they aren't in: `id`, `name` and `description`, nothing else.
@@ -245,7 +245,26 @@ The visibility rule: only members of the host see that a listed project exists, 
 
 ### 2.8 Accounts, later
 
-Chamber 0.1 has no account server: identity is a device key plus membership on a host. Hosted servers (§11) can map an account (OIDC sign-in) to a member, so a person's devices and memberships follow them. That changes how a member is created, not the session or the commands.
+Chamber 0.1 has no account server: identity is a device key plus membership on a host. A host may instead let people in through their company's identity provider (§2.10), which maps a provider's subject to a member, so a person's devices follow them on that host. Hosted servers (§11) can do the same across their projects. That changes how a member is created, not the session or the commands.
+
+### 2.10 Company sign-in
+
+A host configured with an OpenID Connect provider (`multiplayer.sso`) may let people in without invites, the waiting room or a code. `sso.md` has the design; the protocol is:
+
+1. **Only with a pinned key.** A client offers sign-in only for a host whose key it knows in advance from a team profile, which also names the provider's issuer and client id. The host's `welcome` carries `host.sso: { issuer }`; a client whose profile names another issuer doesn't sign in there.
+2. **The browser, then the host.** The client runs the authorization code flow with PKCE (S256) in the system browser, with a loopback redirect, and a nonce both ends derive from the session (below). It sends `signIn { code, verifier, redirectUri }` inside the session. The host redeems the code at the provider's token endpoint and verifies the ID token itself: the signature against the issuer's JWKS (RS256 or ES256 only), `iss`, `aud` and `azp`, `exp`, `iat`, the nonce, then its own domain and group checks. Nothing the client says about the person is read.
+3. **Enrolled.** The device's key, as proven in the handshake, becomes a device of the member for that subject (`iss`, `sub`), made on first sign-in as a member of the host (like a team invite, §2.9). The session is a member's from then on. The answer is `result { status: "member", member, email }`.
+4. **Rules.** The host's rules map groups, domains or emails to a role in listed projects. `listJoinable` marks each project a rule covers with `role`, and `requestJoin { project }` for one answers `{ status: "member", member }` at once instead of waiting. Rules never give `owner`.
+5. **Checks.** The host refreshes each signed-in person's token with the provider every `recheckMinutes` while they're connected, and when they connect after that, and reconciles their projects with the rules. A refused refresh, or a person now outside the host's domains or groups, removes the member from the host (§2.7) and closes their sessions with 4003. A device's sign-in lasts `sessionHours`; after that the host sends notice `signInAgain`, closes with 4001, and treats the device as a stranger until it signs in again.
+6. **Signing out.** `signOut` revokes the session's device.
+
+**The nonce** binds the ID token to one session, so neither a captured token nor a host relaying someone's sign-in to another host can use it:
+
+```text
+nonce = base64url(HKDF-SHA256(ikm = Noise handshake hash, salt = empty, info = "chamber-sso-nonce", length = 32))
+```
+
+Sign-in replaces the verification code only because the key is pinned and the provider vouches; invites and the waiting room stay for everyone else.
 
 ---
 
@@ -868,6 +887,9 @@ Whatever the mode:
 | **A malicious relay** | Read or change traffic; impersonate the host; replay sessions | Noise end to end with pinned host keys (§3.2); relay registration needs the host key (§3.7); per-message nonces stop replay and reordering; it learns only metadata |
 | **A network attacker** | Read or change traffic; downgrade to plain transport | `wss://` required except loopback and Tailscale; Noise inside regardless; no redirects followed; versions negotiated inside the encrypted handshake |
 | **A stolen device** | Use the device's key to join the projects it's in | Revoke the device from another device or by an admin; sessions close at once (§2.7); the key is in an owner-only file (and later the OS keychain, with an optional unlock); the audit log shows what it did |
+| **A replayed or relayed sign-in** (§2.10) | Use an ID token or code captured elsewhere, or relay someone's sign-in to another host | The nonce is derived from the session's handshake hash; the PKCE verifier only travels inside the session; codes are single-use at the provider |
+| **Issuer mix-up** (§2.10) | Get a token from another provider accepted, or steer a client to a provider the host controls | One issuer per host, checked against `iss` and the discovery document; `aud` and `azp` checked; the client takes the issuer from its team profile, never from the host; RS256 and ES256 only |
+| **Someone removed at the company's provider** | Keep using a device enrolled by sign-in | The host re-checks with the provider every `recheckMinutes` and on connect, and removes the member when the provider refuses; a device's sign-in lapses after `sessionHours` |
 | **A leaked invite link** | Join with it | Confirm-to-admit with a verification code by default (§2.5); single use and 24 h expiry by default; the uses are listed with who redeemed them; revocable; an invite dies if its creator loses the right to grant it |
 | **A forged or edited invite** | Change the role to admin, extend the expiry, point at another project | Host signature over the exact body; the host compares the body with its record byte for byte; secret checked in constant time (§2.4) |
 | **Replay** | Reuse a captured handshake, `redeem` or command | Fresh ephemeral keys per handshake; nonces per message; invites used up on redemption; command ids are per session |
@@ -892,7 +914,7 @@ Whatever the mode:
 The host keeps `audit.jsonl` (owner-only), one JSON object per line, readable by admins (`auditLog`):
 
 - sessions: connected, closed, with device, member, IP address and close code;
-- identity: invites created, redeemed, admitted, denied, revoked; members added, removed, left; roles changed; devices added, revoked, rotated; host key rotated;
+- identity: invites created, redeemed, admitted, denied, revoked; members added, removed, left; roles changed; devices added, revoked, rotated; host key rotated; company sign-ins (`ssoSignedIn`, `ssoRefused`, `ssoJoined`, `ssoRechecked`, `ssoDeprovisioned`, `ssoSignedOut`), with the provider's subject and email but never a token;
 - authority: permission decisions, merges, commits, discards, deletes, policy and budget changes, refused commands (`forbidden`, `rate_limited`, `quota_exceeded`);
 - each entry has `at`, `by` (member or `host`), `action`, `project` and details without secrets or content.
 
@@ -905,7 +927,7 @@ Defaults; hosts may set stricter ones. Exceeding a limit answers `rate_limited {
 | What | Limit |
 |---|---|
 | Handshakes per IP address, before authentication | 20 per minute |
-| `redeem` attempts per IP address | 5 per minute, 30 per day |
+| `redeem`, `requestJoin` and `signIn` attempts per IP address | 5 per minute, 30 per day |
 | Failed redemptions of one invite | 10, then the invite is revoked and admins are told |
 | Waiting entries per project | 10 at once |
 | Commands per session | 50 per second, bursts of 200 |
@@ -946,7 +968,7 @@ A client MUST:
 
 ### 10.8 Security tests every implementation should pass
 
-Forged invite signature; edited role, project or expiry in a link; expired, used-up and revoked invites; an invite whose creator was demoted; a wrong secret, then rate limiting; a host presenting the wrong key; a rotation not signed by the old key; a viewer sending each `send` command; a collaborator sending each `approve` and `admin` command; an admin granting owner or admin; changing one's own role; acting on another person's queued message; probing another project's thread (must be `not_found`); a member receiving any frame of a project they're not in; a removed member's session still open after one second; a message impersonating another member; a host's secret appearing in a member's stream; a replayed handshake and a replayed redeem. For `members` mode: a tool call not in the thread's tool set; a tool call that needs an approver run without one; a tool call or step from a session without the lease; a replayed `callId` (must return the recorded result, not run twice); a loop owner reading `.env` without an approver; a host secret in a tool result returned to a loop owner; an offer for a turn the client didn't ask for, claimed without asking; a turn moving to another account without `takeOverTurn`. `plan.md` lists where each lives.
+Forged invite signature; edited role, project or expiry in a link; expired, used-up and revoked invites; an invite whose creator was demoted; a wrong secret, then rate limiting; a host presenting the wrong key; a rotation not signed by the old key; a viewer sending each `send` command; a collaborator sending each `approve` and `admin` command; an admin granting owner or admin; changing one's own role; acting on another person's queued message; probing another project's thread (must be `not_found`); a member receiving any frame of a project they're not in; a removed member's session still open after one second; a message impersonating another member; a host's secret appearing in a member's stream; a replayed handshake and a replayed redeem. For `members` mode: a tool call not in the thread's tool set; a tool call that needs an approver run without one; a tool call or step from a session without the lease; a replayed `callId` (must return the recorded result, not run twice); a loop owner reading `.env` without an approver; a host secret in a tool result returned to a loop owner; an offer for a turn the client didn't ask for, claimed without asking; a turn moving to another account without `takeOverTurn`. For company sign-in (§2.10): an ID token with a bad signature, another `aud` or `iss`, expired, or without this session's nonce; a token signed with a key the JWKS no longer has, and one signed with a key it just added; `alg: none` and HMAC tokens; a person outside the host's domains or groups; a refresh the provider refuses, which must remove the member; a sign-in from a device that's someone else's. `plan.md` lists where each lives.
 
 ---
 
@@ -1074,7 +1096,7 @@ Message 3 (client to host):
   "streamEnd": 18233 }
 ```
 
-`you.status` is `member`, `stranger` (may only `redeem`, `requestJoin` or close) or `waiting` (with `code` and `expires`). A member of the host who is in no project yet is a `member` with no `projects`.
+`you.status` is `member`, `stranger` (may only `redeem`, `requestJoin`, `signIn` or close) or `waiting` (with `code` and `expires`). A member of the host who is in no project yet is a `member` with no `projects`. A host that accepts company sign-in (§2.10) adds `"sso": { "issuer": "https://acme.okta.com" }` to `host`.
 
 `host` may also carry `profile`, the title of the runner profile the host was set up with ("Team server"), and `"sandboxed": true` when it runs in a container or VM used for nothing else. Both are optional and only shown (the computer indicator's hover, ux.md §2); a client never grants or trusts anything because of them.
 
@@ -1091,6 +1113,21 @@ Asking to join instead (§2.9): a stranger asks for the host, a member of the ho
 { "t": "requestJoin", "id": 1, "name": "Gisela" }
 { "t": "requestJoin", "id": 2, "project": "p_shop" }
 { "t": "result", "id": 2, "value": { "status": "waiting", "code": "271 044", "expires": 1765000900000 } }
+```
+
+Company sign-in instead (§2.10), and opening a project a rule covers:
+
+```json
+{ "t": "signIn", "id": 1, "code": "c9Lr…", "verifier": "dBjftJeZ4CVP…", "redirectUri": "http://127.0.0.1:53682/callback" }
+{ "t": "result", "id": 1, "value": { "status": "member", "email": "ana@acme.com",
+                                     "member": { "id": "m_4kqzv7hx2w6pe3na", "label": "Ana Lopes", "name": "Ana Lopes",
+                                                 "color": 3, "projects": [] } } }
+{ "t": "call", "id": 2, "cmd": { "method": "listJoinable" } }
+{ "t": "result", "id": 2, "value": [{ "id": "p_shop", "name": "shop-app", "role": "collaborator" },
+                                     { "id": "p_docs", "name": "docs-site", "description": "The public docs" }] }
+{ "t": "requestJoin", "id": 3, "project": "p_shop" }
+{ "t": "result", "id": 3, "value": { "status": "member", "member": { "id": "m_4kqzv7hx2w6pe3na", …,
+                                     "projects": [{ "id": "p_shop", "name": "shop-app", "role": "collaborator" }] } } }
 ```
 
 ### 12.5 Items the host records
@@ -1153,7 +1190,9 @@ Items marked "admins only" are filtered out of other members' streams.
 | `t` | Fields | Answer |
 |---|---|---|
 | `redeem` | `id`, `invite` (link or code), `name` | `result { status, code?, expires? }` |
-| `requestJoin` | `id`, `project?`, `name` (a stranger's; a member keeps theirs) | `result { status, code, expires }`; `not_found` for anything not listed, `already_member` |
+| `requestJoin` | `id`, `project?`, `name` (a stranger's; a member keeps theirs) | `result { status, code, expires }`; `result { status: "member", member }` when a sign-in rule covers the project (§2.10); `not_found` for anything not listed, `already_member` |
+| `signIn` | `id`, `code`, `verifier`, `redirectUri` (§2.10) | `result { status: "member", member, email }`; `unsupported` without SSO, `invalid` when the code or token doesn't check out, `not_admitted` outside the host's domains or groups, `already_member` for someone else's device |
+| `signOut` | `id` | `result {}`; this device is revoked |
 | `subscribe` | `id`, `after` | `result {}` then items, then `live { n }`; or `reset { end }` |
 | `unsubscribe` | `id` | `result {}` |
 | `call` | `id`, `cmd` | `result { value }` or `error` |
@@ -1185,7 +1224,7 @@ Items marked "admins only" are filtered out of other members' streams.
 | `blobStart` | as above; for `fetchBranch`, `readAsset` and turn context answers |
 | `turnOffer` | `agentId`, `turn`, `reason` (`message`, `schedule`, `queued`) |
 | `turnOfferGone` | `agentId`, `turn`, `claimedBy?` |
-| `notice` | `code`, `message`; e.g. `roleChanged`, `removed`, `hostShuttingDown` |
+| `notice` | `code`, `message`; e.g. `roleChanged`, `removed`, `hostShuttingDown`, `signInAgain` (§2.10) |
 | `ping` / `pong` | `at` |
 
 **New commands** (`call.cmd.method`), beside the runner's thread commands:
@@ -1193,7 +1232,7 @@ Items marked "admins only" are filtered out of other members' streams.
 | Method | Arguments | Result | Action |
 |---|---|---|---|
 | `listMembers` | `project` | `Member[]` with `role`, `online`, devices for admins | view |
-| `listJoinable` | | `[{ id, name, description? }]`: the listed projects the caller isn't in (§2.9) | any member of the host |
+| `listJoinable` | | `[{ id, name, description?, role? }]`: the listed projects the caller isn't in, and those a sign-in rule covers; `role` when a rule covers it (§2.9, §2.10) | any member of the host |
 | `createInvite` | `project`, `role`, `label`, `expiresIn?`, `uses?`, `admit?`, `member?` | `{ link, code, invite }` | admin (own devices: send) |
 | `listInvites` | `project` | invites with uses and redeemers | admin |
 | `revokeInvite` | `invite` | | admin |
@@ -1275,7 +1314,7 @@ Attachments by blob:
 |---|---|---|
 | 1000 | Normal | Reconnect if it still wants to |
 | 1009 | Message too large | Report a bug |
-| 4001 | Authentication failed (bad handshake signature, unknown device after admission) | Stop; ask the person |
+| 4001 | Authentication failed (bad handshake signature, unknown device after admission, a company sign-in that lapsed) | Stop; ask the person (for a lapsed sign-in: "Sign in again") |
 | 4003 | Revoked or removed | Stop; tell the person |
 | 4004 | Denied at the waiting room | Stop; tell the person |
 | 4008 | Rate limited too often | Back off for at least a minute |
@@ -1315,6 +1354,8 @@ All over `wss://` (or `ws://` on loopback and Tailscale, §3.2). Paths are under
 | Presence timeout | 30 s |
 | Lease length / longest without a save | 60 s / 15 min |
 | Waiting room entry lifetime | 15 min |
+| Company sign-in: device sign-in / provider re-check (defaults) | 168 h / 60 min |
+| Company sign-in: nonce info / JWKS refetch at most | `chamber-sso-nonce` / once a minute |
 | Invite expiry default / maximum | 24 h / 30 days |
 | Reconnect backoff | 0.5 s doubling to 30 s |
 | Turn lease after the loop owner's or host's connection drops | 2 min |

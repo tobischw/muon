@@ -122,7 +122,7 @@ Three ways in, one sheet:
     docs-site    The public docs                   [ Join ]
 ```
 
-  Joining from the list goes to the waiting room like an invite, and an admin of the project lets you in. The server's key comes from the team, so nothing is trusted on first use. Until this Mac is a member of the server, the row says "Ask to join to see its projects." with **Ask to join**, which waits for the server's owner to let you in; a team invite (`muon-runner team-invite`), opened like any link, does the same. A server that can't be reached says so in one line.
+  With company sign-in (§4a), the server's projects show in the sidebar instead, and those the server's rules cover open at once. Without it, joining from the list goes to the waiting room like an invite, and an admin of the project lets you in. The server's key comes from the team, so nothing is trusted on first use. Until this Mac is a member of the server, the row says "Ask to join to see its projects." with **Ask to join**, which waits for the server's owner to let you in; a team invite (`muon-runner team-invite`), opened like any link, does the same. A server that can't be reached says so in one line.
 
 The sheet for an invite:
 
@@ -161,6 +161,44 @@ After **Join**, the waiting screen, with the code large:
 Asking a team's server, it reads "Read this code to whoever runs Acme build server". Let in to the server itself, the sheet goes back to the list, now with its projects.
 
 When admitted, the sheet closes and the project appears in the sidebar under a group for that computer, with its threads. The first thread view shows one muted line at the top of the transcript, once: "Everyone in shop-app sees what's in its threads."
+
+## 4a. Signing in with your company
+
+When a team profile names the company's identity provider (sso.md), its servers don't need invites for the people the provider vouches for.
+
+**Before signing in.** The start page shows one row per team with sign-in, above the recent projects, and the Join sheet shows it above the team's servers:
+
+```text
+  Acme                                         [ Sign in with Acme ]
+```
+
+On a fresh install with such a team (IT installed it with managed settings), onboarding ends on this row. Clicking it opens the system browser at the company's sign-in page; Muon shows "Finish signing in in your browser." with **Cancel**. Most people are already signed in there, so the browser comes back at once and says "Signed in. You can close this tab."
+
+**After signing in.** The sidebar has a section for each of the team's servers, under its name in muted text, after your own projects:
+
+```text
+  ACME BUILD SERVER
+    shop-app                                   ← in it: a project row like any other
+    docs-site            Open                  ← a rule covers it: opens at once
+    infra                Ask to join           ← no rule: an admin lets you in
+```
+
+- Projects you're in are ordinary project rows, with their threads, and the computer label (§2) as always.
+- Projects you can open are muted, one line each, with the action on hover. **Open** joins at once and the row becomes a project. **Ask to join** shows "Asked · waiting for an admin" in place, with the code, and the admin sees the request as in §5.
+- A project's one-line description shows on hover.
+- The section shows nothing else: no counts, no badges. A server that can't be reached shows its name and "offline".
+
+**Signed in, in Settings → Multiplayer**, one row per team server:
+
+```text
+  Acme build server    ana@acme.com                       Sign out
+```
+
+**Sign out** asks once ("Sign out of Acme build server? Its projects leave your sidebar. Your threads there stay.") and forgets the server on this Mac. The server keeps the person's other devices.
+
+**When it ends.** After a week (the server's choice), or when the server says so, the section shows the server's name with **Sign in again**; one click, usually no typing. If the company removed the person, the projects leave the sidebar with one line: "Your Acme account no longer has access to Acme build server." If the person's account isn't allowed on the server at all, the sign-in ends with "Your Acme account can't use Acme build server." and nothing changes.
+
+**What doesn't change.** Whose keys pay is the project's policy (§9): in a project where each person's turns use their own account, Muon asks for a provider the first time they message an agent ("Add a provider to message agents. Your turns use your own keys."). Invites, codes and the waiting room stay for everyone outside the company.
 
 ## 5. Letting someone in
 
@@ -344,6 +382,10 @@ Short, plain, and the same everywhere:
 | Rate limited | "Too many messages. Try again in a few seconds." |
 | Invite problems | "This invite isn't valid." / "has expired." / "has been used." / "was withdrawn." |
 | Plain http to a public address | "Tobi's Mac isn't reachable securely at this address." |
+| Company sign-in | "Sign in with Acme" / "Finish signing in in your browser." / "Signed in. You can close this tab." |
+| Sign-in refused | "Your Acme account can't use Acme build server." |
+| Sign-in lapsed | "Sign in again" |
+| Removed at the company | "Your Acme account no longer has access to Acme build server." |
 
 ## 15. Not shown
 
