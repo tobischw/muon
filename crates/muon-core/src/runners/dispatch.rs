@@ -294,6 +294,8 @@ async fn run(engine: &Engine, command: Command) -> Result<Value> {
         } => json(engine.resize_process(&process_id, cols, rows)?),
         OpenTerminal { thread_id } => json(engine.open_terminal(&thread_id)?),
         ListThreads => json(engine.hosted_threads()),
+        // The turn waiting for its offline author goes to the end (§9.7).
+        MoveQueuedToEnd { agent_id, .. } => json(engine.move_waiting_turn_to_end(&agent_id)?),
         // Shared projects (docs/multiplayer/plan.md): WP2 routes these to
         // the members directory, the turn commands to `Engine::serve_turn`.
         ListMembers { .. }
@@ -317,7 +319,6 @@ async fn run(engine: &Engine, command: Command) -> Result<Value> {
         | ReleaseLease { .. }
         | SaveFile { .. }
         | FetchBranch { .. }
-        | MoveQueuedToEnd { .. }
         | Turn(_) => Err(ChamberError::unsupported("Shared projects").into()),
     }
 }

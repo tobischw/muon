@@ -483,3 +483,49 @@ async fn messages_to_agents_are_rate_limited_per_member() {
     assert_eq!(refused["code"], "rate_limited");
     assert!(refused["details"]["retryAfterMs"].as_u64().unwrap() > 0);
 }
+
+#[tokio::test]
+async fn a_turn_is_offered_to_its_author_and_their_lease_is_checked_against_their_role() {
+    let setup = Setup::new(Arc::new(Echoes)).await;
+    // Turns in the shop run in members' own Muons.
+    setup
+        .chamber
+        .share(&setup.shop.id, crate::protocol::ProjectPolicy::default())
+        .unwrap();
+    let mut ana = setup
+        .join(&setup.shop, Role::Collaborator, "Ana", ip(1))
+        .await;
+    // The owner's turns run on the host; Ana's message is offered to her.
+    let thread = setup
+        .start(&setup.shop, "owners-turn", PermissionMode::AutoEdit)
+        .await;
+    setup.wait_idle(&thread).await;
+    let message = json!({ "method": "sendMessage", "agentId": thread, "text": "mine to run", "mode": "queue" });
+    ana.call(message).await.unwrap();
+    let offer = ana
+        .wait_for("a turn offer", |m| {
+            m["t"] == "turnOffer" && m["agentId"] == thread
+        })
+        .await;
+    let claim = json!({ "method": "claimTurn", "agentId": thread, "turn": offer["turn"] });
+    let claimed = ana.call(claim).await.unwrap();
+    let lease = claimed["lease"].as_str().unwrap().to_owned();
+    assert!(
+        claimed["context"].is_u64(),
+        "the context comes as a blob: {claimed}"
+    );
+    let context = json!({ "method": "turnContext", "lease": lease, "after": 0 });
+    ana.call(context.clone()).await.unwrap();
+
+    // Made a viewer, the lease she holds no longer lets her act.
+    setup
+        .chamber
+        .call_as_owner(Command::SetRole {
+            project: setup.shop.id.clone(),
+            member: ana.member(),
+            role: Role::Viewer,
+        })
+        .await
+        .unwrap();
+    assert_eq!(ana.refused(context).await, "forbidden");
+}

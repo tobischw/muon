@@ -99,8 +99,15 @@ impl Engine {
                 };
                 (introduced == id).then(|| e.agent_id.clone())
             })
-        })?;
+        });
+        // A remote turn's lease, whoever holds it.
+        let agent = agent.or_else(|| self.inner.turns.server.lease_thread(id))?;
         self.project_of(&agent)
+    }
+
+    /// Stop treating `project` as shared: its turns run here, as before.
+    pub fn unshare_project(&self, project: &str) {
+        self.inner.unshare_project(project);
     }
 
     /// Who started the thread `agent` belongs to, in a shared project: the

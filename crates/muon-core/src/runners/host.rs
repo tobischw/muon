@@ -28,7 +28,7 @@ use super::transport::LinkError;
 use super::wire::{Action, Command, Frame, Hello, PROTOCOL};
 use crate::chamber::host::ChamberHost;
 use crate::chamber::noise::LocalIdentity;
-use crate::chamber::server::Upgrader;
+use crate::chamber::server::{Upgrader, computer_name};
 use crate::engine::Engine;
 
 type Body = UnsyncBoxBody<Bytes, Infallible>;
@@ -370,20 +370,8 @@ fn upgrader(chamber: &ChamberHost) -> Arc<Upgrader> {
 /// This computer's name and its user's, until people name them: what
 /// members see the host and its owner as.
 fn names() -> (String, String) {
-    let mut buffer = [0u8; 256];
-    // SAFETY: `buffer` is writable for its whole length, which is passed.
-    let named = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } == 0;
-    let host = named
-        .then(|| {
-            let end = buffer.iter().position(|b| *b == 0).unwrap_or(buffer.len());
-            String::from_utf8_lossy(&buffer[..end])
-                .trim_end_matches(".local")
-                .to_owned()
-        })
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| "Muon".into());
     let owner = std::env::var("USER").unwrap_or_else(|_| "Owner".into());
-    (host, owner)
+    (computer_name(), owner)
 }
 
 fn bearer(request: &Request<Incoming>) -> Option<String> {

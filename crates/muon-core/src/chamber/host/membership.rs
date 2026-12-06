@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::Result;
 use serde_json::{Value, json};
 
-use super::{ChamberHost, Out, visible};
+use super::{ChamberHost, visible};
 use crate::chamber::audit::AuditEntry;
 use crate::chamber::invites::{InviteProject, Terms};
 use crate::chamber::keys::Signature;
@@ -228,6 +228,7 @@ pub(super) fn leave(host: &ChamberHost, member: &MemberId, project: &str) -> Res
     );
     host.audit(AuditEntry::new(member, "left").project(project));
     tell_engine(host, project, RosterChange::Left(member.clone()));
+    host.engine.turn_member_left(member);
     host.left_project(member, project, "left");
     Ok(())
 }
@@ -375,7 +376,7 @@ fn admit(
     }
     host.audit(entry.details(json!({ "member": admitted.member.id, "device": device })));
     if let Some(joined) = host.members.member_of(device) {
-        host.each_session(|s| &s.device == device, || Out::Admitted(joined.clone()));
+        host.let_in(device, &joined);
     }
     Ok(json!({ "member": admitted.member }))
 }

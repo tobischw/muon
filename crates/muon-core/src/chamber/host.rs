@@ -21,12 +21,12 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{broadcast, mpsc};
 
 pub use shared::{SharedProject, SharedProjects};
 pub use visibility::SharedDirectory;
@@ -39,10 +39,10 @@ use super::redact::{Redactor, refuse_secret_file, skip_secret_files};
 use super::session::{NoiseSession, close};
 use super::{
     BlobPurpose, ChamberError, DeviceId, Directory, ErrorCode, Incoming, Member, MemberId, Message,
-    Roster, Session,
+    Roster, RosterChange, Session,
 };
 use crate::engine::Engine;
-use crate::engine::turns::{TurnCommand, TurnOffer};
+use crate::engine::turns::{TurnCommand, TurnNews, TurnOffer};
 use crate::protocol::{
     AgentId, EngineEvent, LOCAL_RUNNER, MemberInfo, ProjectEvent, ProjectPolicy, Role,
 };
@@ -58,6 +58,10 @@ pub const PROTOCOL: &str = "0.1";
 /// What this host offers (§3.3). M1 has none of the optional features but
 /// remote turns.
 const CAPS: &[&str] = &["turns.remote"];
+
+/// How often open sessions are checked against the member book, which
+/// another process (`muon-runner admit`, `revoke-device`) may change.
+const BOOK_EVERY: Duration = Duration::from_secs(1);
 
 /// Sessions one member may have open at once (§10.5).
 const MAX_SESSIONS: usize = 10;
@@ -160,7 +164,8 @@ impl ChamberHost {
         let members = Arc::new(Members::open(dir.join("members.json"))?);
         members.ensure_owner(owner)?;
         let shared = Arc::new(SharedProjects::open(dir.join("shared.json"))?);
-        Ok(Arc::new(Self {
+        let news = engine.turn_news();
+        let host = Arc::new(Self {
             directory: Arc::new(SharedDirectory {
                 members: members.clone(),
                 shared: shared.clone(),
@@ -181,7 +186,10 @@ impl ChamberHost {
             answered: Mutex::default(),
             redactor: Mutex::default(),
             window,
-        }))
+        });
+        tokio::spawn(tell_turn_news(Arc::downgrade(&host), news));
+        tokio::spawn(follow_book(Arc::downgrade(&host)));
+        Ok(host)
     }
 
     pub fn members(&self) -> &Arc<Members> {
@@ -276,6 +284,7 @@ impl ChamberHost {
         }
         let owner = self.owner();
         self.record(project, &owner.id, ProjectEvent::Unshared);
+        self.engine.unshare_project(project);
         self.audit(AuditEntry::new(&owner.id, "unshared").project(project));
         for listed in self.members.list(project) {
             self.left_project(&listed.info.id, project, "unshared");
@@ -369,6 +378,9 @@ impl ChamberHost {
                 out: out.clone(),
             },
         );
+        if let Some(member) = member_id(&standing) {
+            self.engine.turn_device_connected(&member, &device);
+        }
         let by = member_id(&standing).unwrap_or_else(|| "host".into());
         self.audit(AuditEntry::new(&by, "sessionOpened").details(json!({
             "device": device, "ip": ip.map(|ip| ip.to_string()),
@@ -388,6 +400,11 @@ impl ChamberHost {
         };
         let code = loop_.run(&mut outbox).await;
         self.sessions.lock().expect("sessions lock").remove(&id);
+        // A member admitted during the session counts too.
+        if let Some(member) = loop_.member() {
+            self.engine
+                .turn_device_disconnected(&member.id, &loop_.device);
+        }
         let _ = loop_.session.close(code).await;
         self.audit(AuditEntry::new(&by, "sessionClosed").details(json!({
             "device": loop_.device, "code": code,
@@ -554,10 +571,11 @@ impl ChamberHost {
                 | TurnCommand::ResumeTurn { .. }
         );
         let command = Command::Turn(turn);
-        // Claims name their thread. The other commands name only a lease,
-        // which the engine checks is this member's; someone who may send in
-        // none of their projects can't hold one.
-        if claim {
+        // Claims name their thread, and a live lease names its thread too:
+        // the role check is in that thread's project. A lease that names
+        // nothing is the engine's to refuse (`no_lease`), but someone who
+        // may send in none of their projects is refused first.
+        if claim || project_of(&self.engine, &command).is_some() {
             check(&self.engine, caller, &command)?;
         } else if !self
             .directory
@@ -709,6 +727,75 @@ impl ChamberHost {
                 why,
                 "You're no longer in any project here.",
             );
+        }
+    }
+
+    /// `device` was admitted as `member`: its waiting sessions become theirs.
+    /// Marked here at once, so the book's watcher doesn't admit it twice.
+    fn let_in(&self, device: &DeviceId, member: &Member) {
+        let mut sessions = self.sessions.lock().expect("sessions lock");
+        for live in sessions.values_mut().filter(|s| &s.device == device) {
+            live.member = Some(member.id.clone());
+            let _ = live.out.send(Out::Admitted(member.clone()));
+        }
+    }
+
+    /// Bring open sessions in line with the member book, which `muon-runner
+    /// admit`, `remove` and `revoke-device` change from another process:
+    /// admit who was let in, close who was denied, removed or revoked.
+    fn follow_book(&self) {
+        let sessions: Vec<(DeviceId, Option<MemberId>)> = {
+            let sessions = self.sessions.lock().expect("sessions lock");
+            sessions
+                .values()
+                .map(|s| (s.device.clone(), s.member.clone()))
+                .collect()
+        };
+        for (device, member) in sessions {
+            match (self.members.status(&device), member) {
+                (DeviceStatus::Member(joined), None) => {
+                    for project in self.directory.projects_of(&joined.id) {
+                        let Some(role) = self.directory.role(&joined.id, &project) else {
+                            continue;
+                        };
+                        let info = info(&joined, role);
+                        let event = ProjectEvent::MemberJoined {
+                            member: info.clone(),
+                            invite: None,
+                        };
+                        // Admitted from the command line: by the owner.
+                        self.record(&project, &self.owner().id, event);
+                        if let Err(e) = self
+                            .engine
+                            .update_roster(&project, RosterChange::Joined(info))
+                        {
+                            tracing::debug!("the engine didn't take a roster change: {e:#}");
+                        }
+                    }
+                    self.let_in(&device, &joined);
+                }
+                (DeviceStatus::Member(member), Some(_)) if !self.may_connect(&member.id) => {
+                    self.close_device(
+                        &device,
+                        close::REVOKED,
+                        "removed",
+                        "You're no longer in any project here.",
+                    );
+                }
+                (DeviceStatus::Member(_) | DeviceStatus::Waiting(_), _) => {}
+                (DeviceStatus::Denied, _) => {
+                    self.close_device(&device, close::DENIED, "denied", "You weren't let in.");
+                }
+                (DeviceStatus::Stranger, Some(_)) => {
+                    self.close_device(
+                        &device,
+                        close::REVOKED,
+                        "revoked",
+                        "This device was revoked.",
+                    );
+                }
+                (DeviceStatus::Stranger, None) => {}
+            }
         }
     }
 
@@ -943,8 +1030,11 @@ impl SessionLoop {
                     .expect("sessions lock")
                     .get_mut(&self.id)
                 {
-                    live.member = Some(member.id);
+                    live.member = Some(member.id.clone());
                 }
+                self.host
+                    .engine
+                    .turn_device_connected(&member.id, &self.device);
                 self.send(json!({ "t": "admitted", "member": card }))
                     .await?;
             }
@@ -1059,6 +1149,38 @@ impl SessionLoop {
             Frame::Engine { event } => json!({ "t": "engine", "event": event }),
         };
         self.send(message).await
+    }
+}
+
+/// Follow the member book while the host is open ([`ChamberHost::follow_book`]).
+async fn follow_book(host: Weak<ChamberHost>) {
+    let mut every = tokio::time::interval(BOOK_EVERY);
+    loop {
+        every.tick().await;
+        let Some(host) = host.upgrade() else { return };
+        host.follow_book();
+    }
+}
+
+/// Tell people's devices about turns waiting for them (protocol §9.4),
+/// as the engine's turn server decides, until the host is gone.
+async fn tell_turn_news(host: Weak<ChamberHost>, mut news: broadcast::Receiver<TurnNews>) {
+    loop {
+        let item = match news.recv().await {
+            Ok(item) => item,
+            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(broadcast::error::RecvError::Closed) => return,
+        };
+        let Some(host) = host.upgrade() else { return };
+        match item {
+            TurnNews::Offer { member, offer } => host.offer_turn(&member, &offer),
+            TurnNews::OfferGone {
+                member,
+                agent_id,
+                turn,
+                claimed_by,
+            } => host.withdraw_offer(&member, &agent_id, turn, claimed_by.as_ref()),
+        }
     }
 }
 

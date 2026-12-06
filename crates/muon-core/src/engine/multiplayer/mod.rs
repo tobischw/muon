@@ -131,6 +131,14 @@ impl Inner {
         Ok(())
     }
 
+    /// `project` isn't shared any more: its turns run as a single person's again.
+    pub(crate) fn unshare_project(&self, project: &str) {
+        let mut projects = self.shared.projects.lock().expect("shared lock");
+        projects.remove(project);
+        drop(projects);
+        self.shared.policy_changed.notify_waiters();
+    }
+
     pub(crate) fn shared_project(&self, project: &str) -> Option<SharedProject> {
         let projects = self.shared.projects.lock().expect("shared lock");
         projects.get(project).cloned()

@@ -50,6 +50,12 @@ impl Leases {
         id
     }
 
+    /// The thread lease `id` is for, whoever holds it: for the host's role
+    /// check, which comes before the lease check (WP2).
+    pub fn thread_of(&self, id: &str) -> Option<AgentId> {
+        self.by_id.get(id).map(|lease| lease.agent_id.clone())
+    }
+
     /// The lease `id`, if `member` holds it. A lapsed, revoked or someone
     /// else's lease is `no_lease`, the same answer for each, so a guess
     /// learns nothing.

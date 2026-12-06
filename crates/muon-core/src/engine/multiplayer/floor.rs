@@ -6,6 +6,8 @@
 
 use serde_json::Value;
 
+use crate::chamber::redact::is_secret_file;
+
 /// Words in an MCP server's or tool's name that say it reaches the network.
 const NETWORK_WORDS: &[&str] = &[
     "fetch", "http", "web", "url", "browse", "browser", "download", "request", "curl",
@@ -28,22 +30,6 @@ pub(crate) fn reads_secret_file(input: &Value) -> bool {
         .iter()
         .filter_map(|key| input[key].as_str())
         .any(is_secret_file)
-}
-
-/// Whether `path` looks like a file of secrets (protocol §4.4).
-pub(crate) fn is_secret_file(path: &str) -> bool {
-    let name = path
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(path)
-        .to_lowercase();
-    name.starts_with(".env")
-        || name.ends_with(".pem")
-        || name.ends_with(".key")
-        || name.starts_with("id_rsa")
-        || name.starts_with("id_ed25519")
-        || name == ".npmrc"
-        || name == ".netrc"
 }
 
 #[cfg(test)]

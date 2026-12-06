@@ -22,8 +22,10 @@ use tokio_util::sync::CancellationToken;
 use super::{git, reply, tool_use, use_model};
 use crate::chamber::client::{Target, connect};
 use crate::chamber::host::ChamberHost;
+use crate::chamber::invites::{InviteProject, Terms};
 use crate::chamber::keys::KeyPair;
-use crate::chamber::members::verification_code;
+use crate::chamber::keys::KeyRole;
+use crate::chamber::members::{Members, verification_code};
 use crate::chamber::noise::Expect;
 use crate::chamber::session::{NoiseSession, SessionClosed, close};
 use crate::chamber::{BlobPurpose, Directory, Incoming, Message, PublicKey, Session};
@@ -32,6 +34,7 @@ use crate::provider::{
     ModelRequest, ModelResponse, Provider, ProviderError, StopReason, StreamEvent,
 };
 use crate::runners::{Command, Host};
+use crate::store::Store;
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -249,7 +252,7 @@ impl Client {
 
 /// A host on a scripted model, with two projects shared in `host` mode.
 pub(super) struct Setup {
-    _home: tempfile::TempDir,
+    pub home: tempfile::TempDir,
     _repos: Vec<tempfile::TempDir>,
     pub host: Arc<Host>,
     pub chamber: Arc<ChamberHost>,
@@ -279,7 +282,7 @@ impl Setup {
         chamber.share(&shop.id, policy.clone()).unwrap();
         chamber.share(&blog.id, policy).unwrap();
         Self {
-            _home: home,
+            home,
             _repos: vec![shop_repo, blog_repo],
             host,
             chamber,
@@ -405,15 +408,32 @@ pub(super) struct Echoes;
 
 fn prompt_of(request: &ModelRequest) -> String {
     let first = &request.messages[0]["content"];
-    match first {
+    let text = match first {
         Value::String(text) => text.clone(),
         Value::Array(blocks) => blocks
             .iter()
             .filter_map(|b| b["text"].as_str())
             .collect::<Vec<_>>()
-            .join(" "),
+            .join("\n"),
         _ => String::new(),
-    }
+    };
+    fenced(&text).unwrap_or(text)
+}
+
+/// The text of the last fenced message in `text`: what's between the two
+/// lines its header names (`engine/multiplayer/fence.rs`). A project with
+/// more than one member fences every message and adds a roster note.
+fn fenced(text: &str) -> Option<String> {
+    const MARKED: &str = "between the two lines marked ";
+    let start = text.rfind(MARKED)? + MARKED.len();
+    let rest = &text[start..];
+    let boundary = rest.split(['.', '\n']).next()?;
+    let mut lines = rest.lines().skip_while(|line| *line != boundary).skip(1);
+    let inside: Vec<&str> = lines
+        .by_ref()
+        .take_while(|line| *line != boundary)
+        .collect();
+    Some(inside.join("\n"))
 }
 
 #[async_trait]
@@ -882,4 +902,66 @@ async fn a_desktop_serves_what_it_shares_and_stops_listening_when_nothing_is() {
     let closed = ended.downcast_ref::<SessionClosed>().expect("a close");
     assert_eq!(closed.code, close::REVOKED);
     hub.shutdown();
+}
+
+#[tokio::test]
+async fn a_runner_host_follows_invites_admissions_and_revocations_from_the_command_line() {
+    let setup = Setup::new(Arc::new(Echoes)).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/chamber", listener.local_addr().unwrap());
+    tokio::spawn(setup.host.clone().serve(listener));
+
+    // What `muon-runner invite` does, in its own process: the same files,
+    // opened separately from the running host.
+    let data = setup.home.path().to_path_buf();
+    let book = Members::open(data.join("members.json")).unwrap();
+    let owner = book.owner().unwrap();
+    let key = KeyPair::load_or_create(&Store::open(data).unwrap(), KeyRole::Host).unwrap();
+    let terms = Terms {
+        project: Some(InviteProject {
+            id: setup.shop.id.clone(),
+            name: setup.shop.name.clone(),
+        }),
+        role: Role::Collaborator,
+        label: "Mom".into(),
+        expires_in: None,
+        uses: None,
+        member: None,
+    };
+    let invite = book
+        .create_invite(&key, "Runner", vec![url.clone()], &owner.id, terms)
+        .unwrap();
+
+    let target = Target {
+        url,
+        expect: Expect::Pinned(*key.public()),
+        device: Arc::new(KeyPair::generate().unwrap()),
+    };
+    let device = target.device.public().device_id();
+    let mut session = connect(&target).await.unwrap();
+    next_message(&mut session).await;
+    let redeem = json!({ "t": "redeem", "id": 1, "invite": invite.link, "name": "Gisela" });
+    Session::send(&mut session, &redeem).await.unwrap();
+    let waiting = next_matching(&mut session, |m| m["id"] == 1).await;
+    assert_eq!(waiting["value"]["status"], "waiting");
+
+    // `muon-runner admit`: the open session is let in.
+    book.admit(&device).unwrap();
+    let admitted = next_matching(&mut session, |m| m["t"] == "admitted").await;
+    assert_eq!(admitted["member"]["label"], "Mom");
+    let subscribe = json!({ "t": "subscribe", "id": 2, "after": 0 });
+    Session::send(&mut session, &subscribe).await.unwrap();
+    next_matching(&mut session, |m| m["t"] == "live").await;
+
+    // `muon-runner revoke-device`: the session closes.
+    book.revoke_device(&device).unwrap();
+    let ended = loop {
+        match tokio::time::timeout(PATIENCE, Session::recv(&mut session)).await {
+            Ok(Ok(_)) => continue,
+            Ok(Err(e)) => break e,
+            Err(_) => panic!("the session stayed open"),
+        }
+    };
+    let closed = ended.downcast_ref::<SessionClosed>().expect("a close");
+    assert_eq!(closed.code, close::REVOKED);
 }
