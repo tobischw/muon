@@ -192,7 +192,8 @@ impl TurnServer {
         self.lock().online.is_online(member)
     }
 
-    /// The thread lease `id` is for, whoever holds it.
+    /// The thread lease `id` is for, whoever holds it: for the host's role
+    /// check, which comes before the lease check (WP2).
     pub fn lease_thread(&self, id: &str) -> Option<AgentId> {
         self.lock().leases.thread_of(id)
     }

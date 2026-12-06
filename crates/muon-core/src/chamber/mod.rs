@@ -8,15 +8,15 @@
 //! submodules here.
 
 pub mod audit;
-pub mod host;
+pub mod client;
 pub mod frame;
+pub mod host;
 pub mod invites;
 pub mod keys;
 pub mod limits;
 pub mod members;
-pub mod redact;
 pub mod noise;
-pub mod client;
+pub mod redact;
 pub mod server;
 pub mod session;
 pub mod wire;
@@ -127,8 +127,11 @@ pub trait Session: Send {
     async fn send(&mut self, message: &Message) -> Result<()>;
     /// Send `bytes` as blob `id`: its `blobStart`, then its chunks.
     async fn send_blob(&mut self, id: u32, purpose: BlobPurpose, bytes: &[u8]) -> Result<()>;
-    /// The next message, or the next finished blob.
+    /// The next message, or the next finished blob. Cancel-safe: a host
+    /// waits on it beside other work.
     async fn recv(&mut self) -> Result<Incoming>;
+    /// End the session with a close code (§12.8): 4003 for a removed member
+    /// or revoked device, 4004 for someone denied at the waiting room.
     async fn close(&mut self, code: u16) -> Result<()> {
         let _ = code;
         Ok(())
