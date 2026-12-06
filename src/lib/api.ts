@@ -74,6 +74,7 @@ import type {
   Reachability,
   TeamDirectory,
   TeamServer,
+  TeamSso,
   Role,
   TeamInfo,
   TurnMode,
@@ -406,6 +407,12 @@ export const api = {
   teamDirectory: (server: TeamServer) => invoke<TeamDirectory>("team_directory", { server }),
   /** Asks a team's server to let this device into `projectId`, or with null into the server itself; answers the code to read out. */
   requestJoin: (server: TeamServer, projectId: ProjectId | null, name: string) => invoke<JoinStatus>("request_join", { server, projectId, name }),
+  /** Signs in to a team's server with the team's identity provider, in the system browser; resolves with the server once it has checked who this is. */
+  signInToTeam: (server: TeamServer, sso: TeamSso) => invoke<RunnerSummary>("sign_in_to_team", { server, sso }),
+  /** Opens a project on a team's server that a sign-in rule lets this device into at once. */
+  openTeamProject: (server: TeamServer, projectId: ProjectId) => invoke<RunnerSummary>("open_team_project", { server, projectId }),
+  /** Signs out of a team's server: it forgets this device, and so does this Mac. */
+  signOutOfTeam: (runnerId: RunnerId) => invoke<void>("sign_out_of_team", { runnerId }),
   leaveProject: (projectId: ProjectId) => invoke<void>("leave_project", { projectId }),
   /** Where this person is looking, for others in shared projects; no view is idle. */
   reportPresence: (view: PresencePlace | null, typing: AgentId | null) => invoke<void>("report_presence", { view, typing }),

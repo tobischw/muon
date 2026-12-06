@@ -199,7 +199,7 @@ Redirect URI to register everywhere: `http://127.0.0.1/callback` (any port), or 
 
 | What | How long | Then |
 |---|---|---|
-| A device's sign-in | `sessionHours`, 168 (a week) by default | The device must sign in again: it connects as a stranger (`welcome` says `signInAgain: true`), and Muon shows **Sign in again**. The provider usually remembers the person, so it's one click. Its open sessions close with notice `signInAgain`. |
+| A device's sign-in | `sessionHours`, 168 (a week) by default | The device must sign in again: it connects as a stranger (`welcome` says `signInAgain: true`), and Muon shows **Sign in again**. The provider usually remembers the person, so it's one click. Its open sessions end with notice `signInAgain`. |
 | A person's standing with the provider | checked every `recheckMinutes` (60) while they're connected, and when they connect if the last check is older | The server refreshes the person's token at the provider and verifies the new ID token like the first (except the nonce, which refreshed tokens don't carry). Their groups are read again and the rules reconciled (§5). |
 | The refresh token | The provider's policy | Kept in the server's `config.json`, one per person, replaced whenever the provider rotates it. Without one (the provider didn't issue it), there's no check in between, and `sessionHours` is the only limit: set it short. |
 
@@ -218,7 +218,7 @@ Summarized in protocol §2.10 and the catalogue (§12.6):
 - **`signOut { id }`**, from a signed-in device: the host revokes this device and answers `{}`. The person's other devices and memberships stay.
 - **`listJoinable`** entries gain `role?`: the role a rule gives, joining at once.
 - **`requestJoin { project }`** answers `{ status: "member", member }` when a rule covers the project.
-- **Notice `signInAgain`** before the host closes a session whose sign-in lapsed (close 4001).
+- **Notice `signInAgain`** before the host ends a session whose sign-in lapsed (close 1000). The device reconnects, its `welcome` says `signInAgain: true`, and it keeps trying until the person signs in.
 - **Audit entries:** `ssoSignedIn` (member, device, issuer, subject, email), `ssoRefused` (why, without the token), `ssoJoined` (project, role, rule), `ssoRechecked` (changes), `ssoDeprovisioned`, `ssoSignedOut`.
 
 ## 8. What people see

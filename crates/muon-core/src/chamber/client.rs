@@ -30,12 +30,16 @@ use super::noise::{Expect, LocalIdentity, initiate};
 use super::presence::{Heard, Report};
 use super::server::SUBPROTOCOL;
 use super::session::{NoiseSession, Pipe, SessionClosed, close, websocket_config};
+use super::sso::browser::{self, Authorize};
+use super::sso::provider::Provider;
 use super::wire::{self, BlobRef, ClientMessage, HostAbout, HostMessage, WelcomeMember, You};
 use super::{BlobPurpose, Incoming, PublicKey, Role, Session};
 use crate::engine::turns::{StreamDelta, TurnCommand};
-use crate::protocol::{EngineEvent, MemberInfo, ProjectEnvelope, ProjectId, TeamDirectory};
+use crate::protocol::{
+    EngineEvent, MemberInfo, ProjectEnvelope, ProjectId, TeamDirectory, TeamSso,
+};
 use crate::runners::auth::Identity;
-use crate::runners::shared::{Admission, Connector, PinnedHost, SharedTransport, Waiting};
+use crate::runners::shared::{Admission, Connector, OpenUrl, PinnedHost, SharedTransport, Waiting};
 use crate::runners::transport::{LinkError, Subscription, Transport};
 use crate::runners::wire::{Command, Frame, Hello, PROTOCOL};
 
@@ -498,6 +502,7 @@ fn copy(error: &anyhow::Error) -> anyhow::Error {
         Some(LinkError::Refused) => LinkError::Refused.into(),
         Some(LinkError::HostKeyChanged) => LinkError::HostKeyChanged.into(),
         Some(LinkError::Removed) => LinkError::Removed.into(),
+        Some(LinkError::SignInAgain) => LinkError::SignInAgain.into(),
         Some(LinkError::MissingPrerequisites) => LinkError::MissingPrerequisites.into(),
         Some(LinkError::Unreachable(why)) => LinkError::Unreachable(why.clone()).into(),
         None => anyhow!("{error:#}"),
@@ -695,7 +700,10 @@ impl Transport for Chamber {
         let connection = self.reopen().await?;
         let member = match &connection.welcome.you {
             You::Member { member, .. } => member,
-            You::Stranger => bail!(LinkError::Removed),
+            You::Stranger {
+                sign_in_again: true,
+            } => bail!(LinkError::SignInAgain),
+            You::Stranger { .. } => bail!(LinkError::Removed),
             You::Waiting { .. } => {
                 bail!(LinkError::Unreachable("Still waiting to be let in".into()))
             }
@@ -776,6 +784,14 @@ impl SharedTransport for Chamber {
         self.current()
             .map(|connection| connection.welcome.host.about.clone())
             .unwrap_or_default()
+    }
+
+    async fn sign_out(&self) -> Result<()> {
+        let connection = self.connection().await?;
+        connection
+            .request(json!({ "t": "signOut" }))
+            .await
+            .map(drop)
     }
 
     fn stream(&self, lease: &str, delta: StreamDelta) {
@@ -899,7 +915,7 @@ impl Connector for ChamberConnector {
         let (member, waiting) = match &connection.welcome.you {
             You::Member { .. } => (true, false),
             You::Waiting { .. } => (false, true),
-            You::Stranger => (false, false),
+            You::Stranger { .. } => (false, false),
         };
         let projects = match member {
             true => serde_json::from_value(connection.call(&Command::ListJoinable).await?)
@@ -931,6 +947,60 @@ impl Connector for ChamberConnector {
             &answered,
             project.cloned(),
         ))
+    }
+
+    /// Sign in with the team's provider (docs/multiplayer/sso.md §3): only
+    /// where the host takes the same issuer as the team's profile, which is
+    /// where the browser goes, never where the host says. The nonce is this
+    /// session's, so the code is good for this session only.
+    async fn sign_in(&self, host: &PinnedHost, sso: &TeamSso, open: OpenUrl) -> Result<Admission> {
+        let connection = self.open_pinned(host).await?;
+        if let You::Member { member, .. } = &connection.welcome.you {
+            return Ok(admission(member.clone(), None));
+        }
+        match &connection.welcome.host.sso {
+            Some(offered) if offered.issuer == sso.issuer => {}
+            Some(_) => bail!(
+                "{} signs people in with another provider than your team's",
+                host.name
+            ),
+            None => bail!("{} doesn't take company sign-in", host.name),
+        }
+        let provider = Provider::new(&sso.issuer);
+        let authorize = Authorize {
+            client_id: &sso.client_id,
+            scopes: &sso.scopes,
+            params: &sso.params,
+            redirect_port: sso.redirect_port,
+        };
+        let nonce = super::sso::nonce(&connection.hash);
+        let pending = browser::start(&provider, &authorize, &nonce).await?;
+        open(pending.url())?;
+        let authorized = pending.finish(browser::SIGN_IN_TIME).await?;
+        let answered = connection
+            .request(json!({
+                "t": "signIn",
+                "code": authorized.code,
+                "verifier": authorized.verifier,
+                "redirectUri": authorized.redirect_uri,
+            }))
+            .await?;
+        let member: WelcomeMember = serde_json::from_value(answered["member"].clone())
+            .context("The host's answer to signing in isn't one Muon can read")?;
+        Ok(admission(member, None))
+    }
+
+    async fn open_project(&self, host: &PinnedHost, project: &ProjectId) -> Result<Admission> {
+        let connection = self.open_pinned(host).await?;
+        let answered = connection
+            .request(json!({ "t": "requestJoin", "project": project }))
+            .await?;
+        if answered["status"] != "member" {
+            bail!("Opening this project needs an admin to let you in");
+        }
+        let member: WelcomeMember = serde_json::from_value(answered["member"].clone())
+            .context("The host's answer to opening a project isn't one Muon can read")?;
+        Ok(admission(member, Some(project)))
     }
 }
 
@@ -988,13 +1058,18 @@ async fn admitted(connection: Connection, project: Option<ProjectId>) -> Result<
     let member = tokio::time::timeout(lifetime, waiting)
         .await
         .map_err(|_| anyhow!("Nobody let you in within 15 minutes. Ask for a new invite."))??;
+    Ok(admission(member, project.as_ref()))
+}
+
+/// Who this device is on the host, with its role in `project`, else its
+/// highest role.
+fn admission(member: WelcomeMember, project: Option<&ProjectId>) -> Admission {
     let role = project
-        .as_ref()
         .and_then(|id| member.projects.iter().find(|p| &p.id == id))
         .map(|p| p.role)
         .or_else(|| member.projects.iter().map(|p| p.role).max())
         .unwrap_or(Role::Viewer);
-    Ok(Admission {
+    Admission {
         you: MemberInfo {
             id: member.id,
             label: member.label,
@@ -1002,7 +1077,7 @@ async fn admitted(connection: Connection, project: Option<ProjectId>) -> Result<
             color: member.color,
             role,
         },
-    })
+    }
 }
 
 #[cfg(test)]

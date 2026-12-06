@@ -12,8 +12,9 @@ use crate::chamber::host::Checked;
 use crate::chamber::keys::KeyPair;
 use crate::chamber::sso::fake_issuer::{FakeIssuer, Person};
 use crate::chamber::sso::nonce;
-use crate::protocol::{Project, ProjectPolicy, TurnMode};
+use crate::protocol::{Project, ProjectPolicy, Role, RunnerState, TeamServer, TeamSso, TurnMode};
 use crate::runners::Command;
+use crate::runners::shared::OpenUrl;
 
 const CLIENT: &str = "muon-desktop";
 
@@ -212,9 +213,7 @@ async fn the_provider_decides_and_only_for_this_session() {
     assert!(setup.chamber.members().sso_members().is_empty());
 
     // A device that's already someone else's (an invite) isn't taken over.
-    let mut invited = setup
-        .join(&setup.shop, crate::protocol::Role::Viewer, "Gisela", ip(4))
-        .await;
+    let mut invited = setup.join(&setup.shop, Role::Viewer, "Gisela", ip(4)).await;
     assert_eq!(
         code(sign_in(&mut invited, &issuer, "00u1ana").await),
         "already_member"
@@ -313,4 +312,134 @@ async fn a_lapsed_sign_in_signs_in_again_to_the_same_member() {
     assert_eq!(again.welcome["you"]["signInAgain"], true);
     let signed_in = sign_in(&mut again, &issuer, "00u1ana").await.unwrap();
     assert_eq!(member_id(&signed_in), ana_id);
+}
+
+/// A desktop's hub and the team server's address and key, as a team
+/// profile gives them, with the server serving on a local port.
+async fn desktop(setup: &Setup) -> (crate::runners::Hub, tempfile::TempDir, TeamServer) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/chamber", listener.local_addr().unwrap());
+    tokio::spawn(setup.host.clone().serve(listener));
+    let host_key = serde_json::to_value(setup.chamber.key().public()).unwrap();
+    let server = TeamServer {
+        name: "Acme build server".into(),
+        url,
+        host_key: host_key.as_str().unwrap().to_owned(),
+    };
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join("settings.json"), "{}").unwrap();
+    let hub = crate::runners::Hub::open(
+        home.path().to_path_buf(),
+        super::bundled_extensions(),
+        Arc::new(super::Recorder::default()),
+    )
+    .unwrap();
+    (hub, home, server)
+}
+
+fn team_sso(issuer: &FakeIssuer) -> TeamSso {
+    TeamSso {
+        issuer: issuer.issuer.clone(),
+        client_id: CLIENT.into(),
+        scopes: vec!["groups".into()],
+        params: std::collections::BTreeMap::new(),
+        redirect_port: None,
+    }
+}
+
+/// The system browser, as far as sign-in goes: the provider signs the
+/// person in and sends them back to Muon's listener.
+fn browser(issuer: &FakeIssuer) -> OpenUrl {
+    let issuer = issuer.clone();
+    Box::new(move |url: &str| {
+        let url = url.to_owned();
+        tokio::spawn(async move { issuer.browse(&url).await });
+        Ok(())
+    })
+}
+
+async fn eventually(what: &str, done: impl Fn() -> bool) {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !done() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "{what} never happened"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_desktop_signs_in_and_opens_a_project_with_no_code() {
+    let setup = Setup::new(Arc::new(Echoes)).await;
+    let issuer = issuer().await;
+    signing_in(&setup, &issuer).await;
+    let (hub, _home, server) = desktop(&setup).await;
+
+    issuer.signs_in("00u1ana");
+    let runner = hub
+        .sign_in(&server, &team_sso(&issuer), browser(&issuer))
+        .await
+        .unwrap();
+    assert_eq!(runner.you.as_ref().unwrap().label, "Ana Lopes");
+    let directory = hub.team_directory(&server).await.unwrap();
+    assert!(directory.member);
+    let shop = directory
+        .projects
+        .iter()
+        .find(|p| p.id == setup.shop.id)
+        .unwrap();
+    assert_eq!(shop.role, Some(Role::Collaborator));
+
+    // Opening shop joins it at once, and it shows like any shared project.
+    hub.open_team_project(&server, &setup.shop.id)
+        .await
+        .unwrap();
+    eventually("shop showing", || {
+        hub.projects().iter().any(|p| p.id == setup.shop.id)
+    })
+    .await;
+
+    // The company removes Ana: the next check takes her off the server,
+    // and her Mac says so.
+    issuer.stop_vouching("00u1ana");
+    setup.chamber.check_signed_in_now().await;
+    eventually("the link refused", || {
+        hub.runner_status(&runner.id)
+            .is_ok_and(|r| r.state == RunnerState::AuthFailed)
+    })
+    .await;
+    hub.shutdown();
+}
+
+#[tokio::test]
+async fn a_desktop_signs_in_only_where_its_team_says_and_signs_out() {
+    let setup = Setup::new(Arc::new(Echoes)).await;
+    let issuer = issuer().await;
+    signing_in(&setup, &issuer).await;
+    let (hub, _home, server) = desktop(&setup).await;
+
+    // A profile naming another provider never opens the browser.
+    let other = TeamSso {
+        issuer: "https://other.example".into(),
+        ..team_sso(&issuer)
+    };
+    let never: OpenUrl = Box::new(|_| panic!("the browser opened"));
+    let refused = hub.sign_in(&server, &other, never).await.unwrap_err();
+    assert!(
+        refused.to_string().contains("another provider"),
+        "{refused}"
+    );
+
+    issuer.signs_in("00u3cy");
+    let runner = hub
+        .sign_in(&server, &team_sso(&issuer), browser(&issuer))
+        .await
+        .unwrap();
+    let cy = runner.you.unwrap().id;
+    assert_eq!(setup.chamber.members().devices_of(&cy).len(), 1);
+    hub.sign_out(&runner.id).await.unwrap();
+    assert!(setup.chamber.members().devices_of(&cy).is_empty());
+    assert!(hub.runner_status(&runner.id).is_err());
+    hub.shutdown();
 }

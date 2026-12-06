@@ -26,7 +26,7 @@ use crate::chamber::{ChamberError, PublicKey};
 use crate::engine::turns::StreamDelta;
 use crate::protocol::{
     MemberId, MemberInfo, Millis, ProjectEnvelope, ProjectEvent, ProjectId, ProjectPolicy, Role,
-    TeamDirectory,
+    TeamDirectory, TeamSso,
 };
 use crate::store::Store;
 
@@ -45,7 +45,15 @@ pub trait SharedTransport: Transport {
     fn about(&self) -> HostAbout {
         HostAbout::default()
     }
+    /// Sign this device out of a host it signed in to with the company's
+    /// provider (`signOut`, docs/multiplayer/sso.md).
+    async fn sign_out(&self) -> Result<()> {
+        Err(ChamberError::unsupported("Signing out").into())
+    }
 }
+
+/// Shows a URL in the system browser: the provider's sign-in page.
+pub type OpenUrl = Box<dyn FnOnce(&str) -> Result<()> + Send>;
 
 /// The host a device joined, as the desktop keeps it: where it is, the key
 /// it must present every time, and the name the person accepted (§2.6).
@@ -102,6 +110,22 @@ pub trait Connector: Send + Sync {
         _name: &str,
     ) -> Result<Waiting> {
         Err(ChamberError::unsupported("Team servers").into())
+    }
+    /// Sign in to `host`, a team server, with the team's provider `sso`:
+    /// `open` shows the provider's page in the browser. Answers who this
+    /// device is on the host once it has checked (docs/multiplayer/sso.md).
+    async fn sign_in(
+        &self,
+        _host: &PinnedHost,
+        _sso: &TeamSso,
+        _open: OpenUrl,
+    ) -> Result<Admission> {
+        Err(ChamberError::unsupported("Company sign-in").into())
+    }
+    /// Open `project` on `host`, which a sign-in rule lets this device into
+    /// at once (`requestJoin` answered `member`).
+    async fn open_project(&self, _host: &PinnedHost, _project: &ProjectId) -> Result<Admission> {
+        Err(ChamberError::unsupported("Company sign-in").into())
     }
 }
 
@@ -164,6 +188,14 @@ impl Connector for DeviceConnector {
         name: &str,
     ) -> Result<Waiting> {
         self.chamber()?.request_join(host, project, name).await
+    }
+
+    async fn sign_in(&self, host: &PinnedHost, sso: &TeamSso, open: OpenUrl) -> Result<Admission> {
+        self.chamber()?.sign_in(host, sso, open).await
+    }
+
+    async fn open_project(&self, host: &PinnedHost, project: &ProjectId) -> Result<Admission> {
+        self.chamber()?.open_project(host, project).await
     }
 }
 

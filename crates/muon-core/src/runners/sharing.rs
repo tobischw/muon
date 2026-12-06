@@ -16,7 +16,7 @@ use super::link::{Link, Shared};
 use super::mirror::ProjectItems;
 use super::offers::{self, OfferContext, OfferDecision};
 use super::registry::{self, RunnerEntry};
-use super::shared::{Admission, PinnedHost, Waiting};
+use super::shared::{Admission, OpenUrl, PinnedHost, Waiting};
 use super::turn_link::{Claim, HubTurnLink};
 use super::wire::{Command, Subject};
 use crate::chamber::host::ChamberHost;
@@ -26,8 +26,8 @@ use crate::engine::turns::TurnOffer;
 use crate::protocol::{
     AgentEvent, AgentId, EngineEvent, Envelope, InvitePreview, InviteProblem, JoinStatus,
     LOCAL_RUNNER, MemberId, Millis, Project, ProjectEnvelope, ProjectEvent, ProjectPolicy,
-    RunnerKind, RunnerState, RunnerSummary, TeamDirectory, TeamPolicy, TeamServer, TurnOfferReason,
-    now_ms,
+    RunnerKind, RunnerState, RunnerSummary, TeamDirectory, TeamPolicy, TeamServer, TeamSso,
+    TurnOfferReason, now_ms,
 };
 use crate::store::is_plain_id;
 
@@ -156,6 +156,68 @@ impl Hub {
             .request_join(&pinned(server)?, project.as_ref(), name)
             .await?;
         Ok(self.wait_to_be_let_in(waiting))
+    }
+
+    /// Sign in to a team's server with the team's identity provider
+    /// (docs/multiplayer/sso.md): `open` shows the provider's page in the
+    /// system browser. Once the server has checked who this is, it's this
+    /// device's like after an invite, with nothing to wait for.
+    pub async fn sign_in(
+        &self,
+        server: &TeamServer,
+        sso: &TeamSso,
+        open: OpenUrl,
+    ) -> Result<RunnerSummary> {
+        registry::turn_on_multiplayer(&self.inner.local)?;
+        let host = pinned(server)?;
+        let admission = self.inner.connector.sign_in(&host, sso, open).await?;
+        if let Some(runner) = self.inner.runner_for_host(&host) {
+            // Signed in again: its link has been trying until now.
+            let link = self.inner.link(&runner)?;
+            link.people.lock().expect("people lock").you = Some(admission.you);
+            link.retry.notify_one();
+            self.inner.announce(&link);
+            return self.runner_status(&runner);
+        }
+        let runner = new_runner_id();
+        self.inner.admitted(&runner, host, admission)?;
+        self.runner_status(&runner)
+    }
+
+    /// Open a project on a team's server that a sign-in rule lets this
+    /// device into at once; its threads follow.
+    pub async fn open_team_project(
+        &self,
+        server: &TeamServer,
+        project: &str,
+    ) -> Result<RunnerSummary> {
+        let host = pinned(server)?;
+        let admission = self
+            .inner
+            .connector
+            .open_project(&host, &project.to_owned())
+            .await?;
+        let runner = self
+            .inner
+            .runner_for_host(&host)
+            .unwrap_or_else(new_runner_id);
+        self.inner.admitted(&runner, host, admission)?;
+        self.runner_status(&runner)
+    }
+
+    /// Sign out of a team's server: it forgets this device, and this Mac
+    /// forgets it. Its projects leave the sidebar; threads there stay.
+    pub async fn sign_out(&self, runner: &str) -> Result<()> {
+        let link = self.inner.link(runner)?;
+        let shared = link
+            .shared
+            .as_ref()
+            .ok_or_else(|| anyhow!("{runner} isn't a team's server"))?;
+        if let Err(e) = shared.transport.sign_out().await {
+            // Unreachable, or joined by invite: forgetting it here still signs out.
+            tracing::info!("the server didn't take signing out: {e:#}");
+        }
+        self.remove_runner(runner).await
     }
 
     /// The team server at `address`, if a team names one there.

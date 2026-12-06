@@ -145,6 +145,16 @@ pub struct WelcomeHost {
     pub name: String,
     #[serde(default, flatten)]
     pub about: HostAbout,
+    /// The provider the host signs people in with (§2.10), when it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sso: Option<HostSso>,
+}
+
+/// Which company provider a host takes sign-ins from. A client only
+/// compares it with its team profile's; it never signs in where a host says.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostSso {
+    pub issuer: String,
 }
 
 /// What a host says about itself in `welcome` (§12.4), for the computer
@@ -168,8 +178,16 @@ pub enum You {
         device: DeviceId,
         member: WelcomeMember,
     },
-    /// It may only `redeem` or close.
-    Stranger,
+    /// It may only `redeem`, `requestJoin`, `signIn` or close.
+    Stranger {
+        /// It signed in with the company's provider, and that ran out.
+        #[serde(
+            default,
+            rename = "signInAgain",
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        sign_in_again: bool,
+    },
     Waiting {
         code: String,
         expires: Millis,

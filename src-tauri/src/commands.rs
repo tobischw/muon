@@ -76,6 +76,9 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         await_admission,
         team_directory,
         request_join,
+        sign_in_to_team,
+        open_team_project,
+        sign_out_of_team,
         leave_project,
         report_presence,
         share_project,
@@ -444,6 +447,44 @@ async fn request_join(
     hub.request_join(&server, project_id.as_deref(), &name)
         .await
         .map_err(ui_error)
+}
+
+/// Sign in to a team's server with the team's identity provider: its page
+/// opens in the system browser, and once the server has checked who this
+/// is, the server is this device's (docs/multiplayer/sso.md).
+#[tauri::command]
+async fn sign_in_to_team(
+    app: tauri::AppHandle,
+    hub: State<'_, Hub>,
+    server: muon_core::protocol::TeamServer,
+    sso: muon_core::protocol::TeamSso,
+) -> Result<RunnerSummary> {
+    use tauri_plugin_opener::OpenerExt;
+    let open = Box::new(move |url: &str| {
+        app.opener()
+            .open_url(url, None::<&str>)
+            .map_err(|e| anyhow::anyhow!("Couldn't open the browser: {e}"))
+    });
+    hub.sign_in(&server, &sso, open).await.map_err(ui_error)
+}
+
+/// Open a project on a team's server that a sign-in rule lets this device
+/// into at once.
+#[tauri::command]
+async fn open_team_project(
+    hub: State<'_, Hub>,
+    server: muon_core::protocol::TeamServer,
+    project_id: String,
+) -> Result<RunnerSummary> {
+    hub.open_team_project(&server, &project_id)
+        .await
+        .map_err(ui_error)
+}
+
+/// Sign out of a team's server: it forgets this device, and so does this Mac.
+#[tauri::command]
+async fn sign_out_of_team(hub: State<'_, Hub>, runner_id: String) -> Result<()> {
+    hub.sign_out(&runner_id).await.map_err(ui_error)
 }
 
 /// Resolves once the host lets this device in, or fails with why not.

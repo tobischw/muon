@@ -528,7 +528,9 @@ impl ChamberHost {
             let Some(member) = member else { continue };
             if self.sign_in_lapsed(&device) {
                 let message = format!("Sign in again to keep using {}.", self.name);
-                self.close_device(&device, close::AUTH_FAILED, "signInAgain", &message);
+                // Ended, not refused: the device reconnects, hears it should
+                // sign in again, and is back once it has.
+                self.close_device(&device, close::NORMAL, "signInAgain", &message);
             } else if !due.contains(&member) && self.check_due(&member) {
                 due.push(member);
             }
