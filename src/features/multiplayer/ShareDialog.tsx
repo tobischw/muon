@@ -22,7 +22,8 @@ const NO_PRESETS: SharingPreset[] = [];
 export function ShareDialog({ projectId, onClose }: { projectId: ProjectId; onClose: () => void }) {
   const name = useWorkspace((s) => s.projects.find((p) => p.id === projectId)?.name ?? "this project");
   // A project nobody shares yet is shared from this Mac first; one already shared just gets an invite.
-  const alreadyShared = useComputer(projectId) !== null;
+  const computer = useComputer(projectId);
+  const alreadyShared = computer !== null;
   const [label, setLabel] = useState("");
   const presets = useExtensions((s) => s.contributions?.sharingPresets ?? NO_PRESETS);
   const settings = shareSettings(usePreferences((s) => s.prefs?.values));
@@ -114,7 +115,8 @@ export function ShareDialog({ projectId, onClose }: { projectId: ProjectId; onCl
               </div>
             )}
             {showFields && <AdjustFields form={form} onChange={adjust} firstShare={!alreadyShared} />}
-            {alreadyShared && <ReachableThroughRow addresses={addresses} onSetUpRelay={setUpRelay} />}
+            {/* This Mac's addresses; a runner's invites carry its own. */}
+            {computer?.mine && <ReachableThroughRow addresses={addresses} onSetUpRelay={setUpRelay} />}
             {alreadyShared && <ListedForTeam projectId={projectId} />}
           </div>
         )}
