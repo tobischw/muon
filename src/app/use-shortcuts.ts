@@ -14,6 +14,7 @@ import { checkFromMenu } from "@/features/updates/store";
 import { openTerminal } from "@/features/processes/actions";
 import { inTerminal, isNewTerminalKey } from "@/features/processes/terminal/keys";
 import { browserMenuCommand } from "@/features/browser/shortcuts";
+import { stopFollowing } from "@/features/multiplayer/follow-store";
 
 /** Must match MENU_COMMAND in src-tauri/src/menu.rs. */
 const MENU_COMMAND = "muon://menu-command";
@@ -52,7 +53,8 @@ export function useShortcuts() {
           action();
         }
       } else if (e.key === "Escape" && !e.defaultPrevented && !isTyping(e.target) && !document.querySelector('[role="dialog"]')) {
-        stopFocusedAgent();
+        // Following someone, Esc stops that first, never the agent too.
+        if (!stopFollowing()) stopFocusedAgent();
       }
     };
     window.addEventListener("keydown", onKeyDown, { capture: true });

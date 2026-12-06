@@ -903,26 +903,53 @@ fn engine_event_samples() -> Vec<EngineEvent> {
         },
         EngineEvent::Presence {
             runner: "r_1".into(),
-            entries: vec![PresenceEntry {
-                member: MEMBER.into(),
-                device: DEVICE.into(),
-                view: Some(PresencePlace {
-                    kind: PresenceKind::Thread,
-                    project: Some("project-1".into()),
-                    thread: Some("agent-1".into()),
-                    path: None,
-                    selection: Vec::new(),
-                }),
-                focus: Some(PresencePlace {
-                    kind: PresenceKind::File,
-                    project: Some("project-1".into()),
-                    thread: Some("agent-1".into()),
-                    path: Some("src/cart.ts".into()),
-                    selection: vec![[42, 4, 42, 19]],
-                }),
-                typing: Some("agent-1".into()),
-                at: 1_700_000_000_000,
-            }],
+            entries: vec![
+                PresenceEntry {
+                    member: MEMBER.into(),
+                    device: DEVICE.into(),
+                    view: Some(PresencePlace {
+                        kind: PresenceKind::Thread,
+                        project: Some("project-1".into()),
+                        thread: Some("agent-1".into()),
+                        path: None,
+                        selection: Vec::new(),
+                        item_at: None,
+                    }),
+                    focus: Some(PresencePlace {
+                        kind: PresenceKind::File,
+                        project: Some("project-1".into()),
+                        thread: Some("agent-1".into()),
+                        path: Some("src/cart.ts".into()),
+                        selection: vec![[42, 4, 42, 19]],
+                        item_at: None,
+                    }),
+                    typing: Some("agent-1".into()),
+                    at: 1_700_000_000_000,
+                },
+                // Another device, scrolled to a row of the thread's transcript.
+                PresenceEntry {
+                    member: MEMBER.into(),
+                    device: "d_other".into(),
+                    view: Some(PresencePlace {
+                        kind: PresenceKind::Thread,
+                        project: Some("project-1".into()),
+                        thread: Some("agent-1".into()),
+                        path: None,
+                        selection: Vec::new(),
+                        item_at: None,
+                    }),
+                    focus: Some(PresencePlace {
+                        kind: PresenceKind::Thread,
+                        project: Some("project-1".into()),
+                        thread: Some("agent-1".into()),
+                        path: None,
+                        selection: Vec::new(),
+                        item_at: Some(1_700_000_000_000),
+                    }),
+                    typing: None,
+                    at: 1_700_000_000_000,
+                },
+            ],
         },
         EngineEvent::ProjectEvent {
             runner: "r_1".into(),

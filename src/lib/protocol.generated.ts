@@ -1,6 +1,6 @@
 // Generated from crates/muon-core/src/protocol.rs by crates/muon-core/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: a69276165a01
+// Source hash: 04d5ef48f96d
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -3396,6 +3396,12 @@ export type PresencePlace = {
    * `[startLine, startColumn, endLine, endColumn]` ranges, 1-based.
    */
   selection?: Array<[number, number, number, number]>;
+  /**
+   * Where a transcript is scrolled to: the time of the row at the middle
+   * of the view (its event's `at`), which every device has alike. In a
+   * `focus`, whose `thread` is the agent the transcript is of.
+   */
+  itemAt?: number;
 };
 
 export type PresenceKind = "project" | "thread" | "file" | "diff" | "page";

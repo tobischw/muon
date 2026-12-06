@@ -423,8 +423,9 @@ export const api = {
   /** Makes an image file (base64) your picture: cropped square, made small, and sent to the hosts you're in. */
   setProfilePicture: (data: string) => invoke<Profile>("set_profile_picture", { data }),
   removeProfilePicture: () => invoke<Profile>("remove_profile_picture"),
-  /** Where this person is looking, for others in shared projects; no view is idle. */
-  reportPresence: (view: PresencePlace | null, typing: AgentId | null) => invoke<void>("report_presence", { view, typing }),
+  /** Where this person is looking, for others in shared projects; no view is idle. `focus` is where their transcript is scrolled to. */
+  reportPresence: (view: PresencePlace | null, focus: PresencePlace | null, typing: AgentId | null) =>
+    invoke<void>("report_presence", { view, focus, typing }),
   /** Shares one of this Mac's projects; this Mac starts listening if nothing was shared yet. */
   shareProject: (projectId: ProjectId, turns: TurnMode, floor: PermissionMode | null = null, dailyBudget: number | null = null) =>
     invoke<void>("share_project", { projectId, turns, floor, dailyBudget }),

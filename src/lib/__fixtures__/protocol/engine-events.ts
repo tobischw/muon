@@ -224,6 +224,22 @@ export const engineEvents = [
         },
         "typing": "agent-1",
         "at": 1700000000000
+      },
+      {
+        "member": "m_4kqzv7hx2w6pe3na",
+        "device": "d_other",
+        "view": {
+          "kind": "thread",
+          "project": "project-1",
+          "thread": "agent-1"
+        },
+        "focus": {
+          "kind": "thread",
+          "project": "project-1",
+          "thread": "agent-1",
+          "itemAt": 1700000000000
+        },
+        "at": 1700000000000
       }
     ]
   },

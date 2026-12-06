@@ -23,6 +23,7 @@ import { FocusRow } from "@/features/file-chat/FocusRow";
 import { isShownAsLayoutLine } from "@/features/layouts/item";
 import { LayoutSuggestionRow } from "@/features/layouts/LayoutSuggestionRow";
 import { MessageAuthor, SharedNotice, TurnLoopAvatar } from "@/features/multiplayer/TranscriptPeople";
+import { TranscriptPresence } from "@/features/multiplayer/TranscriptPresence";
 import { TypingLine } from "@/features/multiplayer/TypingLine";
 import { useWrittenByOthers } from "@/features/multiplayer/use-people";
 import { forkAt, resumeTurn, retryTurn, stopAgent } from "./actions";
@@ -53,6 +54,7 @@ import { ToolRow } from "./items/ToolRow";
 import { UserMessage } from "./items/UserMessage";
 import { LiveLine } from "./LiveLine";
 import { PendingMessages } from "./PendingMessages";
+import { transcriptPlaces } from "./sideline/peers";
 import { SidelineFrame } from "./sideline/SidelineFrame";
 import { entryRuns, runKey } from "./step-runs";
 import { CollapsedSteps } from "./tidy/CollapsedSteps";
@@ -75,6 +77,7 @@ export function Transcript({ agent }: { agent: AgentState }) {
   );
   const facts = useMemo(() => transcriptFacts(agent), [agent]);
   const entries = useTidyTranscript(agent);
+  const places = useMemo(() => transcriptPlaces(entries), [entries]);
   const shown = entries.filter((e) => e.kind === "group" || isShown(e.item));
   useScrollToFocusedItem(scrollRef, agent.info.id, entries);
   const arrivalFor = useArrivals(agent, entries);
@@ -123,6 +126,7 @@ export function Transcript({ agent }: { agent: AgentState }) {
           </div>
         </div>
       </div>
+      <TranscriptPresence agentId={agent.info.id} scrollRef={scrollRef} places={places} />
     </SidelineFrame>
   );
 }

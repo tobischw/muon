@@ -241,6 +241,7 @@ mod tests {
                 thread: Some("t_1".into()),
                 path: None,
                 selection: Vec::new(),
+                item_at: None,
             }),
             focus: None,
             typing: Some("t_1".into()),

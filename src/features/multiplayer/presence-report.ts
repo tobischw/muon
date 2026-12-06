@@ -1,5 +1,6 @@
 // What this person reports about where they're looking (docs/multiplayer/protocol.md §7): the
-// project, thread and panel in front of them, and the thread they're typing in. Pure.
+// project, thread and panel in front of them, the row their transcript is scrolled to, and the
+// thread they're typing in. Pure.
 import type { AgentId, PresencePlace, ProjectId } from "@/lib/protocol";
 import type { PanelSpec } from "@/features/workspace/panels";
 
@@ -20,14 +21,24 @@ export interface Looking {
   panel: PanelSpec | null;
   /** A thread's root, from any of its agents. */
   rootOf: (agentId: AgentId) => AgentId;
+  /** Where the transcript they last scrolled is. */
+  spot: TranscriptSpot | null;
+}
+
+/** A transcript's place: the agent it's of, and the time of the row at the middle of its view. */
+export interface TranscriptSpot {
+  agentId: AgentId;
+  itemAt: number;
 }
 
 export interface Report {
   view: PresencePlace | null;
+  /** Where their transcript is scrolled to, while they look at its thread. */
+  focus: PresencePlace | null;
   typing: AgentId | null;
 }
 
-export const IDLE: Report = { view: null, typing: null };
+export const IDLE: Report = { view: null, focus: null, typing: null };
 
 /** The view to report: the panel in focus when it shows a diff, a file or a page, else the thread, else the project. */
 export function presenceView({ project, thread, panel, rootOf }: Looking): PresencePlace | null {
@@ -64,10 +75,16 @@ export function pagePath(url: string): string | undefined {
   }
 }
 
-/** The report: nothing while the window is unfocused (idle), and typing only where the view is. */
+/** The transcript place to report: the spot of a transcript of the thread in view. */
+export function transcriptFocus(view: PresencePlace | null, spot: TranscriptSpot | null, rootOf: (agentId: AgentId) => AgentId): PresencePlace | null {
+  if (view?.kind !== "thread" || !spot || rootOf(spot.agentId) !== view.thread) return null;
+  return { kind: "thread", project: view.project, thread: spot.agentId, selection: [], itemAt: spot.itemAt };
+}
+
+/** The report: nothing while the window is unfocused (idle), and focus and typing only where the view is. */
 export function presenceReport(looking: Looking, focused: boolean, typing: AgentId | null): Report {
   const view = focused ? presenceView(looking) : null;
-  return { view, typing: view && typing === view.thread ? typing : null };
+  return { view, focus: transcriptFocus(view, looking.spot, looking.rootOf), typing: view && typing === view.thread ? typing : null };
 }
 
 export function sameReport(a: Report, b: Report): boolean {

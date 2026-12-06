@@ -230,6 +230,8 @@ Once a request is let in or denied, on any of your devices or by another admin, 
 - **Sidebar.** A thread row shows up to three small avatars on the right when people are looking at it; more is `+2`. The project row shows how many people are in the project now.
 - **Thread header.** The same avatars, larger, beside the computer name. Hover an avatar: name, role, and what they're looking at ("Viewing the diff").
 - **Transcript.** When someone types in this thread's composer, one muted line at the bottom: "Ana is typing". Never more than one line; with several, "Ana and Sam are typing".
+- **Timeline.** Where each other person in this transcript is scrolled to, as a small dot in their color on the rail's inner edge, beside the steps; idle people's dots fade where they last were, and several at one spot stack. Hover: "Ana is here". Click: scroll there.
+- **Following.** **Follow** in a person's hover card in the thread header: your transcript goes where theirs is, and into the thread they move to, until you scroll yourself or press Esc. One quiet line says "Following Ana · Esc to stop". Esc stops following before it would stop an agent.
 - **Files and diffs.** Another person's selection shows as a thin cursor in their color with their initials on hover, the way an agent's focus already shows. No name tags floating over code.
 - **Browser panel.** People on the same page show as avatars in the panel's address bar. No shared cursor on pages in M2.
 

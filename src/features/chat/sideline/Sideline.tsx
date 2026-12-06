@@ -14,6 +14,7 @@ import { openKey, useTidy } from "../tidy/store";
 import { useTidyTranscript } from "../tidy/use-tidy-transcript";
 import { deriveEntryMarkers, type ChildSummary, type SidelineMarker } from "./markers";
 import { MarkerCard } from "./MarkerCard";
+import { PeerMarks } from "./PeerMarks";
 import { Track } from "./Track";
 import { useScrollTop, useTranscriptGeometry } from "./use-transcript-geometry";
 import { useRailDrag } from "./use-rail-drag";
@@ -97,6 +98,8 @@ export function Sideline({ agent, scrollRef, onHide }: SidelineProps) {
           onSelect={select}
         />
         {hoveredMarker && hovered !== null && !rail.dragging && <MarkerCard marker={hoveredMarker} y={ys[hovered]} trackHeight={trackHeight} />}
+        {/* Other people in this transcript, on the rail's inner edge. */}
+        <PeerMarks agent={agent} geometry={geometry} trackHeight={trackHeight} />
       </div>
     </aside>
   );

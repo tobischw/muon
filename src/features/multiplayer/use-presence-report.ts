@@ -16,7 +16,7 @@ import { useWindowFocused } from "./use-presence";
 const rootOf = (agentId: AgentId) => useAgents.getState().agents[agentId]?.info.rootId ?? agentId;
 
 function send(report: Report): void {
-  void api.reportPresence(report.view, report.typing).catch(() => {});
+  void api.reportPresence(report.view, report.focus, report.typing).catch(() => {});
 }
 
 export function usePresenceReport(): void {
@@ -28,10 +28,11 @@ export function usePresenceReport(): void {
   const tabId = useTabs((s) => s.activeTabId);
   const panel = useActivity((s) => (tabId ? s.panels[tabId] : undefined));
   const typing = useActivity((s) => s.typing);
+  const spot = useActivity((s) => s.spot);
   const focused = useWindowFocused();
   const on = enabled && anyShared;
 
-  const looking = { project: shared ? activeProject : null, thread: selected ? rootOf(selected) : null, panel: panel ?? null, rootOf };
+  const looking = { project: shared ? activeProject : null, thread: selected ? rootOf(selected) : null, panel: panel ?? null, rootOf, spot };
   const key = JSON.stringify(presenceReport(looking, focused, typing));
   const sent = useRef(JSON.stringify(IDLE));
 

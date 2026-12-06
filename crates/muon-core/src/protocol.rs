@@ -4251,6 +4251,12 @@ pub struct PresencePlace {
     /// `[startLine, startColumn, endLine, endColumn]` ranges, 1-based.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub selection: Vec<[u32; 4]>,
+    /// Where a transcript is scrolled to: the time of the row at the middle
+    /// of the view (its event's `at`), which every device has alike. In a
+    /// `focus`, whose `thread` is the agent the transcript is of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub item_at: Option<Millis>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

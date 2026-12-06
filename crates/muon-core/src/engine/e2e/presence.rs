@@ -64,6 +64,7 @@ fn owner_marks(setup: &Setup, project: &str) {
             thread: None,
             path: None,
             selection: Vec::new(),
+            item_at: None,
         }),
         ..Report::default()
     });
@@ -336,8 +337,9 @@ async fn until(what: &str, holds: impl Fn() -> bool) {
 }
 
 /// A desktop that shares a project, with its own window, and another
-/// desktop let in to it: the owner's window shows where the member is, and
-/// keeps them as here, idle, while they look elsewhere.
+/// desktop let in to it: the owner's window shows where the member is, down
+/// to the row of the transcript, and keeps them as here, idle, while they
+/// look elsewhere.
 #[tokio::test]
 async fn the_owners_window_follows_a_member_of_a_project_it_shares() {
     let home = tempfile::tempdir().unwrap();
@@ -420,15 +422,22 @@ async fn the_owners_window_follows_a_member_of_a_project_it_shares() {
     })
     .await;
 
+    // In the thread, scrolled to the row from 1234.
+    let place = |item_at| PresencePlace {
+        kind: PresenceKind::Thread,
+        project: Some(project.id.clone()),
+        thread: Some(thread.clone()),
+        path: None,
+        selection: Vec::new(),
+        item_at,
+    };
     ana.report_presence(&Report {
-        view: Some(PresencePlace {
-            kind: PresenceKind::Thread,
-            project: Some(project.id.clone()),
-            thread: Some(thread.clone()),
-            path: None,
-            selection: Vec::new(),
+        view: Some(place(None)),
+        focus: Some(PresencePlace {
+            project: None,
+            ..place(Some(1234))
         }),
-        ..Report::default()
+        typing: None,
     });
     let seen = window
         .presence("Ana's view", |e| e.member == member && e.view.is_some())
@@ -436,6 +445,10 @@ async fn the_owners_window_follows_a_member_of_a_project_it_shares() {
     let view = seen.view.unwrap();
     assert_eq!(view.thread.as_deref(), Some(thread.as_str()));
     assert_eq!(view.project.as_deref(), Some(project.id.as_str()));
+    // Where she is in its transcript, placed in the project too.
+    let focus = seen.focus.unwrap();
+    assert_eq!(focus.item_at, Some(1234));
+    assert_eq!(focus.project.as_deref(), Some(project.id.as_str()));
 
     // Away from her window she's idle, and each heartbeat keeps her here.
     ana.report_presence(&Report::default());
