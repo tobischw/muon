@@ -1,6 +1,6 @@
 # Model providers
 
-Muon talks to model providers through small JSON files. Anthropic, OpenAI, Google Gemini, OpenRouter and Amazon Bedrock come built in, as files in exactly this format, contributed by the bundled `muon.providers` extension (`src-tauri/resources/extensions/muon.providers/providers/`). Any extension can contribute providers the same way. To add a provider, drop `<id>.json` into `~/.muon/providers/` or paste it into Settings → Providers → Add provider. A file with the same `id` as a built-in provider replaces it, for example to point Anthropic at a proxy. Deleting the file brings the built-in back.
+Muon talks to model providers through small JSON files. Anthropic, OpenAI, Google Gemini, Inception, OpenRouter and Amazon Bedrock come built in, as files in exactly this format, contributed by the bundled `muon.providers` extension (`src-tauri/resources/extensions/muon.providers/providers/`). Any extension can contribute providers the same way. To add a provider, drop `<id>.json` into `~/.muon/providers/` or paste it into Settings → Providers → Add provider. A file with the same `id` as a built-in provider replaces it, for example to point Anthropic at a proxy. Deleting the file brings the built-in back.
 
 A file that doesn't parse never breaks anything: Settings shows the error, naming the field, and the provider is skipped. A broken override leaves the built-in provider in use.
 
@@ -67,6 +67,7 @@ What the list reports is used first, then the hints:
 - **Gemini** reports display names and token limits. Which thinking settings a model takes isn't reported, so the built-in file hints `reasoning` for Gemini 3 and 4.
 - **OpenAI** reports only ids, so reasoning, context windows and prices come from hints.
 - **OpenRouter** reports names, context lengths, prices, reasoning, input types and tool support. Models without tool support are hidden, because Muon's agents need tools.
+- **Inception** reports names, context and output limits, prices, input types, tool support and the endpoints of each model. Models without the `chat.completions` endpoint are hidden. Reasoning comes from the built-in file's hints.
 - **Bedrock** reports names, image input, and how each model can be called. Context windows, thinking and PDF support come from the built-in file's hints.
 - Every list is filtered of models that aren't for chat (embeddings, speech, images, moderation) and of dated snapshots.
 
@@ -128,7 +129,7 @@ The names are `webSearch` and `webFetch`. The built-in files map them like this:
 | Anthropic | `web_search_20260318` on Claude 4.6 and later (dynamic filtering), `web_search_20250305` before | `web_fetch_20260318`, `web_fetch_20250910` before |
 | OpenAI | `web_search`, with `filters` for the domains and the consulted sources included | none |
 | Gemini 3 and later | `google_search` | `url_context` |
-| Bedrock, OpenRouter | none (Bedrock has no server tools) | none |
+| Bedrock, Inception, OpenRouter | none (Bedrock and Inception have no server tools) | none |
 
 What they do shows in the transcript as tool rows ("Searched: … · 5 results", with the pages as links), and the pages an answer cites are linked under it. Their results stay in the history in the provider's own format (Claude's `server_tool_use` and `web_search_tool_result` blocks and citations, OpenAI's `web_search_call` items, Gemini's tool call parts) and go back to that provider only; other providers never see them. A turn the server pauses during a long search (`pause_turn`) is resumed by sending the paused reply back as it is.
 
@@ -191,6 +192,16 @@ Most current models can only be called through a cross-region inference profile,
 - Claude's tool calls arrive whole rather than streamed, since some Claude deployments on Bedrock reject eager tool input streaming.
 - Converse requests leave the output limit to the model unless a hint sets `maxOutputTokens`, because limits differ widely between models and asking for more fails.
 - Server tools (web search, web fetch, code execution) and Message Batches aren't on Bedrock: Claude there gets no web search, and search results from Claude on Anthropic are left out of what Bedrock is sent.
+
+## Inception
+
+Inception serves the Mercury models through Chat Completions at `https://api.inceptionlabs.ai/v1`. Mercury is a diffusion model: it refines a whole block of text at a time, so a reply streams in large pieces. Get a key at [platform.inceptionlabs.ai](https://platform.inceptionlabs.ai/dashboard/api-keys), or set `INCEPTION_API_KEY`.
+
+- Mercury 3, 2.5 and 2 are offered, best first. Mercury Decide and Mercury Edit are for other endpoints and are hidden.
+- Muon sends the effort as `reasoning_effort` (`low`, `medium` or `high`). Inception's `instant` effort has no Muon equivalent. Without an effort, Mercury 3 uses `low` and the older models use `medium`.
+- Mercury reads text only. Images and PDFs are replaced by a short note.
+- Inception does not send its reasoning by default, so no thinking shows in the transcript.
+- Inception stops its API after 28 December 2026. See [the wind-down notice](https://docs.inceptionlabs.ai/support/wind-down).
 
 ## Example: Ollama
 
