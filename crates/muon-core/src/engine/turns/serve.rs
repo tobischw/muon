@@ -64,8 +64,11 @@ pub(crate) trait Backend: Send + Sync {
     fn record(&self, agent: &str, event: AgentEvent, by: Option<&MemberId>);
     /// Rewrite what leaves the host for a member: secrets and host paths.
     fn redact(&self, value: &mut Value);
-    /// A member's name, for notes the model reads.
-    fn name_of(&self, member: &MemberId) -> String;
+    /// A member's name in `agent`'s project, for notes the model reads.
+    fn name_of(&self, agent: &str, member: &MemberId) -> String;
+    /// `member`'s Muon runs `agent`'s turn from now on: it's shared-input
+    /// for the permission floor.
+    fn loop_owner(&self, agent: &str, member: &MemberId);
     /// A note `agent`'s model reads with the turn's next context.
     fn note(&self, agent: &str, text: String);
 }
@@ -172,6 +175,12 @@ impl TurnServer {
     /// What to tell people's devices about turns waiting for them.
     pub fn news(&self) -> broadcast::Receiver<TurnNews> {
         self.news.subscribe()
+    }
+
+    /// Whether anyone relays offers to people's devices: a Chamber host
+    /// subscribed to [`Self::news`]. Without one nothing could claim a turn.
+    pub fn relayed(&self) -> bool {
+        self.news.receiver_count() > 0
     }
 
     fn tell(&self, news: TurnNews) {
@@ -574,6 +583,7 @@ impl TurnServer {
             };
             served.host = Some(host.clone());
             let lease = state.leases.grant(agent, served.turn, member);
+            backend.loop_owner(agent, member);
             let was_offered = served.phase == Phase::Offered;
             served.phase = Phase::Running {
                 lease: lease.clone(),
@@ -635,7 +645,7 @@ impl TurnServer {
             return Err(ChamberError::new(ErrorCode::Unreachable, message).into());
         }
         let mut context = in_loop(member, host.context(None)).await?;
-        let name = |id: &str| backend.name_of(&id.to_owned());
+        let name = |id: &str| backend.name_of(agent, &id.to_owned());
         if let Some(note) = account_change_note(&context.history, Some(member), name) {
             backend.note(agent, note);
             context = in_loop(member, host.context(None)).await?;

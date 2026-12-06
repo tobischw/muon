@@ -47,6 +47,7 @@ mod old_logs;
 mod processes;
 mod project_model;
 mod provider_limits;
+mod remote_turns;
 mod runners;
 mod schedule;
 mod smart_models;

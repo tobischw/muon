@@ -23,8 +23,8 @@ use crate::engine::runner::{self, LoopError};
 use crate::engine::{Engine, Inner, new_id, settings};
 use crate::preferences::keys;
 use crate::protocol::{
-    AgentEvent, AgentInfo, AgentKind, AgentStatus, AwayRuns, DeviceId, MemberId, ProjectId,
-    ProjectPolicy, ScheduleState, TurnMode, now_ms,
+    AgentEvent, AgentInfo, AgentKind, AgentStatus, AwayRuns, DeviceId, MemberId, ScheduleState,
+    TurnMode, now_ms,
 };
 use crate::store::Store;
 use crate::tools::ToolSet;
@@ -39,21 +39,11 @@ pub(crate) struct Turns {
     pub server: Arc<TurnServer>,
     /// This engine as a client: the shared schedules its person pays for.
     pub schedules: ScheduleRecords,
-    /// Shared projects, as the engine's sharing (WP3) sets them.
-    shared: Mutex<HashMap<ProjectId, Shared>>,
     /// Turns opened while their author was offline, for the run that follows.
     opened: Mutex<HashMap<String, Opened>>,
     scheduled_run_waits: Mutex<Duration>,
     /// How this engine as a client retries a host that stopped answering.
     retry: Mutex<Retry>,
-}
-
-/// A shared project, as remote turns need it.
-#[derive(Debug, Clone)]
-struct Shared {
-    /// The host's operator: their turns run here, on its keys.
-    owner: MemberId,
-    policy: ProjectPolicy,
 }
 
 impl Turns {
@@ -64,35 +54,10 @@ impl Turns {
         Self {
             server: Arc::new(TurnServer::new()),
             schedules: ScheduleRecords::open(records),
-            shared: Mutex::default(),
             opened: Mutex::default(),
             scheduled_run_waits: Mutex::new(SCHEDULED_RUN_WAITS),
             retry: Mutex::new(Retry::default()),
         }
-    }
-
-    /// `project` is shared under `policy`, with `owner` as the host's
-    /// operator: called when it's shared and whenever its policy changes.
-    pub fn set_shared(&self, project: &str, owner: &MemberId, policy: ProjectPolicy) {
-        let shared = Shared {
-            owner: owner.clone(),
-            policy,
-        };
-        let mut projects = self.shared.lock().expect("shared lock");
-        projects.insert(project.to_owned(), shared);
-    }
-
-    /// `project` isn't shared any more.
-    pub fn unshare(&self, project: &str) {
-        self.shared.lock().expect("shared lock").remove(project);
-    }
-
-    fn shared(&self, project: &str) -> Option<Shared> {
-        self.shared
-            .lock()
-            .expect("shared lock")
-            .get(project)
-            .cloned()
     }
 
     /// Wait this long for a scheduled run's payer, in place of 12 hours.
@@ -142,9 +107,22 @@ impl Backend for EngineBackend {
         }
     }
 
-    fn name_of(&self, member: &MemberId) -> String {
-        // [WP3] The project's roster names its members.
-        member.clone()
+    fn name_of(&self, agent: &str, member: &MemberId) -> String {
+        let shared = self.inner().ok().and_then(|inner| {
+            let project = inner.emitter.info_of(agent)?.project_id;
+            inner.shared_project(&project)
+        });
+        let known = shared.as_ref().and_then(|s| {
+            let found = s.roster.members.iter().find(|m| &m.id == member);
+            found.map(|m| m.label.clone())
+        });
+        known.unwrap_or_else(|| member.clone())
+    }
+
+    fn loop_owner(&self, agent: &str, member: &MemberId) {
+        if let Ok(inner) = self.inner() {
+            inner.set_loop_owner(agent, member);
+        }
     }
 
     fn note(&self, agent: &str, text: String) {
@@ -164,6 +142,8 @@ fn backend(inner: &Arc<Inner>) -> Arc<dyn Backend> {
 /// a project shared with turns on each person's account, a member's own,
 /// unless they're the owner (whose turns run here). A scheduled run whose
 /// payer is away runs here too when the policy says so (`awayRuns: host`).
+/// Only while a Chamber host relays offers ([`Engine::turn_news`]): an
+/// engine nobody reaches runs its turns itself.
 pub(crate) async fn remote_author(
     inner: &Inner,
     agent: &Agent,
@@ -172,14 +152,17 @@ pub(crate) async fn remote_author(
     let by = by?;
     // Only threads take messages; subagents run as part of a turn.
     agent.inbox()?;
-    let shared = inner.turns.shared(&agent.info.project_id)?;
+    if !inner.turns.server.relayed() {
+        return None;
+    }
+    let shared = inner.shared_project(&agent.info.project_id)?;
     let uses_host_keys = shared
         .policy
         .budgets
         .members
         .get(by)
         .is_some_and(|b| b.uses_host_keys);
-    if shared.policy.turns != TurnMode::Members || by == &shared.owner || uses_host_keys {
+    if shared.policy.turns != TurnMode::Members || by == &shared.roster.owner || uses_host_keys {
         return None;
     }
     let away = !inner.turns.server.is_online(by);
@@ -237,7 +220,7 @@ pub(crate) async fn wait_for_author(
     };
     let id = agent.info.id.clone();
     let mut opened = server.open(&*backend(inner), &id, turn, author, reason, false);
-    let activity = format!("Waiting for {}", backend(inner).name_of(author));
+    let activity = format!("Waiting for {}", backend(inner).name_of(&id, author));
     agent.set_status(&inner.emitter, AgentStatus::Waiting, Some(activity));
     let cancel = agent.side_token();
     let missed_after = *inner.turns.scheduled_run_waits.lock().expect("waits lock");
@@ -299,7 +282,7 @@ pub(crate) async fn run_remote(
             server.open(&*backend(inner), &id, turn, author, reason, true)
         }
     };
-    let activity = format!("In {}'s Muon", backend(inner).name_of(author));
+    let activity = format!("In {}'s Muon", backend(inner).name_of(&id, author));
     agent.set_status(&inner.emitter, AgentStatus::Thinking, Some(activity));
     match server.until_ended(&id, &mut opened, cancel).await {
         Some(TurnEnd::Done) => Ok(()),
@@ -315,18 +298,6 @@ impl Engine {
 
     // ---- As a host (WP2 calls these) -------------------------------------
 
-    /// Where `project`'s turns run: whenever it's shared or its policy
-    /// changes, sharing (WP3) says so here, with the host's operator as
-    /// `owner`. Turns that already started keep the mode they started in.
-    pub fn set_turn_policy(&self, project: &str, owner: &MemberId, policy: ProjectPolicy) {
-        self.inner.turns.set_shared(project, owner, policy);
-    }
-
-    /// `project` isn't shared any more: its turns run here again.
-    pub fn clear_turn_policy(&self, project: &str) {
-        self.inner.turns.unshare(project);
-    }
-
     /// One turn command from `member`'s Muon, after the role check.
     pub(crate) async fn serve_remote_turn(
         &self,
@@ -339,6 +310,8 @@ impl Engine {
 
     /// What to tell people's devices about turns waiting for them: send
     /// each `turnOffer` and `turnOfferGone` to the member's online devices.
+    /// Members' turns run in their Muons only while someone holds one of
+    /// these, so a Chamber host subscribes before it serves anyone.
     pub fn turn_news(&self) -> broadcast::Receiver<TurnNews> {
         self.inner.turns.server.news()
     }

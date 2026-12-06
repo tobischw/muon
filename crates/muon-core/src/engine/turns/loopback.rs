@@ -99,7 +99,9 @@ impl Backend for HostEngine {
         *value = serde_json::from_str(&text).unwrap();
     }
 
-    fn name_of(&self, member: &MemberId) -> String {
+    fn loop_owner(&self, _agent: &str, _member: &MemberId) {}
+
+    fn name_of(&self, _agent: &str, member: &MemberId) -> String {
         member.trim_start_matches("m_").to_owned()
     }
 
