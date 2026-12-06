@@ -81,7 +81,7 @@ fn use_model_with_titles(engine: &Engine, model: Arc<dyn Provider>) {
     *providers = Arc::new(providers.with_provider("anthropic", model));
 }
 
-/// Answers the background side calls (thread titles and auto-grouping into folders) with
+/// Answers the side calls (thread titles, auto-grouping into folders, new projects' folder names) with
 /// nothing, which keeps the fallback title and leaves threads where they are; passes the rest on.
 /// Both are on by default, so scripted models would otherwise see them.
 struct SkipsTitles(Arc<dyn Provider>);
@@ -94,7 +94,10 @@ impl Provider for SkipsTitles {
         on_event: &mut (dyn FnMut(StreamEvent) + Send),
         cancel: &CancellationToken,
     ) -> Result<ModelResponse, ProviderError> {
-        if request.system == super::titles::SYSTEM || request.system == super::auto_group::SYSTEM {
+        if request.system == super::titles::SYSTEM
+            || request.system == super::auto_group::SYSTEM
+            || request.system == super::new_project::NAME_SYSTEM
+        {
             return Ok(ModelResponse {
                 content: Vec::new(),
                 stop_reason: StopReason::EndTurn,
@@ -587,7 +590,7 @@ async fn project_from_a_prompt_gets_a_folder_a_thread_and_context() {
         .unwrap();
 
     let folder = std::path::Path::new(&created.project.path);
-    assert!(folder.ends_with("build-a-habit-tracker"));
+    assert!(folder.ends_with("habit-tracker"), "{}", folder.display());
     assert!(created.project.is_git);
     let seed = engine.project_context(&created.project.id).unwrap();
     assert!(

@@ -1153,7 +1153,7 @@ async fn a_new_project_can_start_by_asking_an_external_agent() {
         .create_project(ask, test_options(), None, &[RIVER.into()], &[])
         .await
         .unwrap();
-    assert!(Path::new(&created.project.path).ends_with("what-should-we-call-this"));
+    assert!(Path::new(&created.project.path).ends_with("what-call"));
     sink.wait_for("River's reply", 1, external_message).await;
     let thread = created.thread_id;
     let on_thread = |pred: &dyn Fn(&AgentEvent) -> bool| {
@@ -1212,7 +1212,7 @@ async fn a_new_project_mentioning_an_agent_and_external_does_both() {
     sink.wait_for("River's reply", 1, external_message).await;
     wait_for_requests(&model, 1).await;
     assert_eq!(received.lock().unwrap().len(), 1);
-    assert!(Path::new(&created.project.path).ends_with("build-a-todo-app"));
+    assert!(Path::new(&created.project.path).ends_with("todo-app"));
     // River answered first, so the thread's agent saw its reply.
     let history = user_text(&model.0.lock().unwrap()[0]);
     assert!(history.contains("Use a fake clock (1)."), "{history}");

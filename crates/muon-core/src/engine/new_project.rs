@@ -2,10 +2,12 @@
 //! seed context, and a first thread working directly in the new folder.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
-use super::{Engine, FirstMessage, InPlace, Workspace, new_id, slugify, title_from};
+use super::short_answer::ShortQuestion;
+use super::{Engine, FirstMessage, InPlace, Inner, Workspace, new_id, title_from};
 use crate::git;
 use crate::preferences::{Prefs, keys};
 use crate::protocol::{AgentOptions, AttachmentUpload, NewProject, ProjectContext, now_ms};
@@ -47,7 +49,7 @@ impl Engine {
         };
         let folder = match name.map(str::trim).filter(|n| !n.is_empty()) {
             Some(name) => checked_folder_name(name)?,
-            None => slugify(&title_from(&without_mentions(prompt))),
+            None => self.inner.name_new_project(prompt, &options.model).await,
         };
         let path = create_unique_dir(&projects_root(&self.inner.prefs()), &folder)?;
 
@@ -89,6 +91,110 @@ impl Engine {
             .await?;
         Ok(NewProject { project, thread_id })
     }
+}
+
+/// The system prompt of the call that names a new project's folder. Tests
+/// recognize the call by it.
+pub(crate) const NAME_SYSTEM: &str = "You name the folder of a new software project from the \
+request that starts it. Reply with only the name: 1 to 3 lowercase words joined by hyphens that \
+name what is being built, like habit-tracker, recipe-api or pixel-editor. No filler such as \
+lets, create, build, new or my.";
+
+/// A name takes a moment; past this, the folder is named from the prompt's own words.
+const NAME_TIMEOUT: Duration = Duration::from_secs(8);
+/// Room for a short reasoning pass on models that always reason; a name is a few tokens.
+const NAME_MAX_TOKENS: u32 = 512;
+
+impl Inner {
+    /// A folder name for a project started from `prompt`: a cheap model's
+    /// short name for what's being built, else the prompt's subject words.
+    /// The cheap model is the title model, and it's asked only while
+    /// automatic titles are on.
+    async fn name_new_project(&self, prompt: &str, model: &str) -> String {
+        let request = without_mentions(prompt);
+        let fallback = folder_name_from(&request);
+        if !self.prefs().bool(keys::AUTO_TITLE) || request.trim().is_empty() {
+            return fallback;
+        }
+        let chosen = self.prefs().str(keys::TITLE_MODEL).trim().to_owned();
+        let model = if chosen.is_empty() {
+            self.providers()
+                .title_model(model)
+                .unwrap_or_else(|| model.to_owned())
+        } else {
+            chosen
+        };
+        let question = ShortQuestion {
+            model: &model,
+            system: NAME_SYSTEM,
+            prompt: &crate::tools::truncate_middle(&request, 2_000),
+            max_tokens: NAME_MAX_TOKENS,
+            charge_to: None,
+        };
+        match tokio::time::timeout(NAME_TIMEOUT, self.ask_short(question)).await {
+            Ok(Ok(reply)) => clean_folder_name(&reply).unwrap_or(fallback),
+            Ok(Err(e)) => {
+                tracing::info!("naming a new project with {model}: {e}");
+                fallback
+            }
+            Err(_) => fallback,
+        }
+    }
+}
+
+/// Words that say how a request is phrased, not what it's about.
+const FILLER: &[&str] = &[
+    "a", "an", "the", "lets", "let", "us", "please", "can", "could", "would", "will", "you", "i",
+    "im", "id", "we", "want", "wanna", "need", "like", "to", "create", "build", "make", "write",
+    "start", "set", "setup", "up", "spin", "kick", "off", "help", "me", "my", "our", "new",
+    "simple", "small", "quick", "basic", "some", "just", "that", "which", "this", "for", "of",
+    "with", "in", "on", "and", "is", "it", "be", "should", "project",
+];
+
+/// The request's subject as a folder name: its first line's words without
+/// filler, up to three, e.g. "Let's create a habit tracker" → `habit-tracker`.
+fn folder_name_from(request: &str) -> String {
+    let line = request
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or_default()
+        .replace(['\'', '’'], "")
+        .to_ascii_lowercase();
+    let words: Vec<&str> = line
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let subject: Vec<&str> = words
+        .iter()
+        .copied()
+        .filter(|w| !FILLER.contains(w))
+        .take(3)
+        .collect();
+    let chosen = if subject.is_empty() {
+        words.into_iter().take(3).collect::<Vec<_>>()
+    } else {
+        subject
+    };
+    if chosen.is_empty() {
+        "new-project".into()
+    } else {
+        chosen.join("-")
+    }
+}
+
+/// A model's reply as a folder name, if it is one: lowercase words joined by
+/// hyphens, at most four and 40 characters, with quotes and stray text gone.
+fn clean_folder_name(reply: &str) -> Option<String> {
+    let line = reply.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let words: Vec<String> = line
+        .to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let name = words.join("-");
+    (!words.is_empty() && words.len() <= 4 && name.len() <= 40).then_some(name)
 }
 
 /// The projects root from settings, with `~` expanded.
@@ -181,15 +287,47 @@ mod tests {
 
     #[test]
     fn mentions_stay_out_of_folder_names() {
-        let prompt = "@Mika what should we call this?\nA habit tracker";
         assert_eq!(
-            slugify(&title_from(&without_mentions(prompt))),
-            "what-should-we-call-this"
+            folder_name_from(&without_mentions("@Mika @agent build a todo app")),
+            "todo-app"
+        );
+        assert_eq!(folder_name_from(&without_mentions("@Mika")), "new-project");
+    }
+
+    #[test]
+    fn folder_names_keep_the_subject_and_drop_the_filler() {
+        assert_eq!(
+            folder_name_from("Let's create a habit tracker"),
+            "habit-tracker"
         );
         assert_eq!(
-            slugify(&title_from(&without_mentions("@Mika"))),
-            "new-thread"
+            folder_name_from("Build me a simple recipe API with auth"),
+            "recipe-api-auth"
         );
+        assert_eq!(
+            folder_name_from("Can you write a CLI that renames photos?"),
+            "cli-renames-photos"
+        );
+        assert_eq!(
+            folder_name_from("Build a habit tracker\nwith streaks"),
+            "habit-tracker"
+        );
+        // Nothing but filler: its own words, rather than an empty name.
+        assert_eq!(folder_name_from("Let's build this"), "lets-build-this");
+    }
+
+    #[test]
+    fn model_names_are_cleaned_or_refused() {
+        assert_eq!(
+            clean_folder_name("habit-tracker").as_deref(),
+            Some("habit-tracker")
+        );
+        assert_eq!(
+            clean_folder_name("`Recipe API`\n").as_deref(),
+            Some("recipe-api")
+        );
+        assert_eq!(clean_folder_name("Sure! Here is a good name for it"), None);
+        assert_eq!(clean_folder_name("   "), None);
     }
 
     #[test]
