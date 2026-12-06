@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { PresenceEntry, PresencePlace } from "@/lib/protocol";
+import { LOCAL_RUNNER, type MemberInfo, type PresenceEntry, type PresencePlace, type ProjectEnvelope, type ProjectPolicy } from "@/lib/protocol";
+import { applyProjectEvents, NO_SHARED_PROJECTS } from "@/store/shared-projects";
 import {
   avatarRow,
   connectedTo,
@@ -9,6 +10,7 @@ import {
   isActive,
   lookingAt,
   memberDevices,
+  membersLookingAt,
   memberStatus,
   peopleHere,
   statusLine,
@@ -150,5 +152,44 @@ describe("memberDevices", () => {
       { device: "d_2", here: true },
       { device: "d_1", here: false },
     ]);
+  });
+});
+
+describe("membersLookingAt", () => {
+  const policy: ProjectPolicy = {
+    turns: "members",
+    awayRuns: "wait",
+    floor: "autoEdit",
+    selfApprove: false,
+    inviteMaxRole: "approver",
+    budgets: { members: {} },
+    keepCopies: false,
+    allowGitFetch: "collaborator",
+    shell: "owner",
+    discoverable: false,
+  };
+  const owner: MemberInfo = { id: "m_tobi", label: "Tobi", name: "Tobi", color: 7, role: "owner" };
+  const ana: MemberInfo = { id: "m_ana", label: "Ana", name: "Ana", color: 3, role: "collaborator" };
+  // What this Mac's hub folds in for a project it shares, as it does at launch: no seq, no author.
+  const seeded = (event: ProjectEnvelope["event"]): ProjectEnvelope => ({ seq: 0, projectId: "p_shop", at: 1, event });
+  const shared = applyProjectEvents(NO_SHARED_PROJECTS, [
+    seeded({ type: "shared", name: "shop", policy }),
+    seeded({ type: "memberJoined", member: owner }),
+    seeded({ type: "memberJoined", member: ana }),
+  ]);
+
+  it("shows a member on the thread they look at, on the Mac that shares it", () => {
+    // The host's own presence, under this Mac's runner, with the project it placed the view in.
+    const people = peopleHere({ [LOCAL_RUNNER]: [entry("m_ana", "d_ana", NOW - 1_000, place("thread", { thread: "t_1" }))] });
+    const shown = membersLookingAt(people, NOW, shared.p_shop, { project: "p_shop", thread: "t_1" });
+    expect(shown.map((s) => s.member.label)).toEqual(["Ana"]);
+    expect(membersLookingAt(people, NOW, shared.p_shop, { project: "p_shop", thread: "t_2" })).toEqual([]);
+  });
+
+  it("shows nobody before the project is shared, nor anyone who isn't a member", () => {
+    const people = peopleHere({ [LOCAL_RUNNER]: [entry("m_kim", "d_kim", NOW, place("thread", { thread: "t_1" }))] });
+    expect(membersLookingAt(people, NOW, shared.p_shop, { project: "p_shop" })).toEqual([]);
+    const anaHere = peopleHere({ [LOCAL_RUNNER]: [entry("m_ana", "d_ana", NOW, place("project"))] });
+    expect(membersLookingAt(anaHere, NOW, undefined, { project: "p_shop" })).toEqual([]);
   });
 });

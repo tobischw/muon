@@ -1,7 +1,8 @@
 // Who's here in shared projects and where they're looking (docs/multiplayer/protocol.md §7, ux.md §6),
 // from each host's presence list. Pure: the caller passes the time.
-import type { AgentId, DeviceId, MemberId, PresenceEntry, PresencePlace, ProjectId, RunnerId } from "@/lib/protocol";
+import type { AgentId, DeviceId, MemberId, MemberInfo, PresenceEntry, PresencePlace, ProjectId, RunnerId } from "@/lib/protocol";
 import { fileName } from "@/lib/path";
+import type { SharedProject } from "@/store/shared-projects";
 
 /** Presence fades after this long without news (ux §6); hosts drop a silent device after as long. */
 export const IDLE_MS = 30_000;
@@ -52,6 +53,25 @@ export function isActive(person: PersonHere, now: number): boolean {
 /** The active people in a project, or in one of its threads. */
 export function lookingAt(people: readonly PersonHere[], now: number, where: { project: ProjectId; thread?: AgentId }): PersonHere[] {
   return people.filter((p) => isActive(p, now) && p.view?.project === where.project && (where.thread === undefined || p.view.thread === where.thread));
+}
+
+export interface PersonShown {
+  person: PersonHere;
+  member: MemberInfo;
+}
+
+/** The active people in a shared project, or one of its threads, who are its members; nobody before it's shared. */
+export function membersLookingAt(
+  people: readonly PersonHere[],
+  now: number,
+  project: SharedProject | undefined,
+  where: { project: ProjectId; thread?: AgentId },
+): PersonShown[] {
+  if (!project) return [];
+  return lookingAt(people, now, where).flatMap((person) => {
+    const member = project.members[person.member];
+    return member ? [{ person, member }] : [];
+  });
 }
 
 /** How many people are in a project now: the "2 here" of its tab (ux §2, §6). */

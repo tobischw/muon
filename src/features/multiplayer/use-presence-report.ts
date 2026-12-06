@@ -1,6 +1,6 @@
 // Tells hosts where this person is looking (docs/multiplayer/protocol.md §7): sent when it changes,
-// at most ten times a second, and again every 20 seconds while the window is focused. Away from
-// the window, it's idle. Quiet unless a project is shared.
+// at most ten times a second, and again every 20 seconds, so hosts keep this person as here. Away
+// from the window, it's idle. Quiet unless a project is shared.
 import { useEffect, useRef } from "react";
 import { useRunners } from "@/features/runners/store";
 import { useActiveProject, useSelectedAgentId, useTabs } from "@/features/workspace/tabs-store";
@@ -44,9 +44,10 @@ export function usePresenceReport(): void {
     return () => clearTimeout(timer);
   }, [on, key]);
 
+  // Idle too: a host forgets a device it hasn't heard from in 30 seconds.
   useEffect(() => {
-    if (!on || !focused) return;
+    if (!on) return;
     const timer = setInterval(() => send(JSON.parse(sent.current) as Report), HEARTBEAT_MS);
     return () => clearInterval(timer);
-  }, [on, focused]);
+  }, [on]);
 }

@@ -1,19 +1,14 @@
 // Hooks over presence: who's looking at a project or thread now, with their member info, and
 // whether this window has focus.
 import { useMemo, useSyncExternalStore } from "react";
-import type { AgentId, MemberInfo, ProjectId } from "@/lib/protocol";
+import type { AgentId, ProjectId } from "@/lib/protocol";
 import { useNow } from "@/hooks/use-now";
 import { usePresence } from "./presence-store";
-import { lookingAt, peopleHere, type PersonHere } from "./presence";
+import { membersLookingAt, peopleHere, type PersonHere, type PersonShown } from "./presence";
 import { useMultiplayerEnabled, useSharedProject } from "./use-people";
 
 /** How often faded presence is looked for. */
 const FADE_TICK_MS = 5_000;
-
-export interface PersonShown {
-  person: PersonHere;
-  member: MemberInfo;
-}
 
 /** Everyone the hosts say is here, and the time to judge fading by. */
 export function usePeopleHere(): { people: PersonHere[]; now: number } {
@@ -28,13 +23,10 @@ export function useLookingAt(projectId: ProjectId, threadId?: AgentId): PersonSh
   const enabled = useMultiplayerEnabled();
   const project = useSharedProject(projectId);
   const { people, now } = usePeopleHere();
-  return useMemo(() => {
-    if (!enabled || !project) return [];
-    return lookingAt(people, now, { project: projectId, thread: threadId }).flatMap((person) => {
-      const member = project.members[person.member];
-      return member ? [{ person, member }] : [];
-    });
-  }, [enabled, project, people, now, projectId, threadId]);
+  return useMemo(
+    () => (enabled ? membersLookingAt(people, now, project, { project: projectId, thread: threadId }) : []),
+    [enabled, project, people, now, projectId, threadId],
+  );
 }
 
 function subscribeFocus(onChange: () => void): () => void {

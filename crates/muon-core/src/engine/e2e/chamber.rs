@@ -392,7 +392,7 @@ async fn project(host: &Host, name: &str) -> (tempfile::TempDir, Project) {
     (repo, project)
 }
 
-async fn init_repo(dir: &Path) {
+pub(super) async fn init_repo(dir: &Path) {
     git(dir, &["init", "-q", "-b", "main"]).await;
     git(dir, &["config", "user.email", "t@example.com"]).await;
     git(dir, &["config", "user.name", "t"]).await;

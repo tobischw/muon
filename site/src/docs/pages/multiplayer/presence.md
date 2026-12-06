@@ -18,6 +18,7 @@ The **Multiplayer** panel lists every member with **Online**, **Idle** or **Offl
 Your Muon reports which project and thread you're in, what kind of panel you're looking at (a diff, a file and its path, a page in the browser panel), and which thread you're typing in. Never what you type, your selection, or your other projects.
 
 - After 30 seconds without activity you show as idle, and when Muon isn't the front window.
+- While your Muon is open and connected you stay listed, idle if you're elsewhere. Quit it or lose the connection and you're gone within 30 seconds.
 - People who are offline aren't shown anywhere except the Multiplayer panel.
 - There are no join or leave pop-ups and no read receipts.
 

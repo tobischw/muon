@@ -4,8 +4,8 @@ import { cn } from "@/lib/utils";
 import { useAgents } from "@/store/agents-store";
 import { ROLE_LABEL } from "./people";
 import { PersonAvatar } from "./PersonAvatar";
-import { avatarRow, viewingLine } from "./presence";
-import { useLookingAt, type PersonShown } from "./use-presence";
+import { avatarRow, viewingLine, type PersonShown } from "./presence";
+import { useLookingAt } from "./use-presence";
 
 /** Who's looking at a thread, on its sidebar row: up to three small avatars, then `+2` (ux §6). */
 export function ThreadRowPresence({ projectId, threadId, className }: { projectId: ProjectId; threadId: AgentId; className?: string }) {

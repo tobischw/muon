@@ -1,17 +1,24 @@
 //! Presence on a shared host (docs/multiplayer/protocol.md §7): where
 //! someone looks reaches only the members who may see it, everyone's state
 //! follows `subscribe`, a device that leaves or goes quiet is gone, extra
-//! updates are dropped, and none of it is written down.
+//! updates are dropped, and none of it is written down. On a desktop that
+//! shares, the owner's window hears it all.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::chamber::{Client, Echoes, Said, Setup, ip};
+use super::chamber::{Client, Echoes, Said, Setup, init_repo, ip};
+use super::use_model;
 use crate::chamber::presence::Report;
-use crate::protocol::{PermissionMode, PresenceKind, PresencePlace, Role};
+use crate::engine::{EventSink, NewThread};
+use crate::protocol::{
+    AgentOptions, Effort, EngineEvent, Envelope, LOCAL_RUNNER, PermissionMode, PresenceEntry,
+    PresenceKind, PresencePlace, ProjectPolicy, Role,
+};
+use crate::runners::{Command, DesktopHost, Hub};
 
 /// Looking at `thread`'s diff, typing in its composer.
 fn at_diff(thread: &str) -> Value {
@@ -283,4 +290,166 @@ fn files_containing(dir: &Path, needle: &str) -> Vec<std::path::PathBuf> {
         }
     }
     found
+}
+
+/// What a desktop's window hears of engine news.
+#[derive(Default)]
+struct Window(Mutex<Vec<EngineEvent>>);
+
+impl EventSink for Window {
+    fn emit(&self, _: &Envelope) {}
+
+    fn engine_event(&self, event: &EngineEvent) {
+        self.0.lock().unwrap().push(event.clone());
+    }
+}
+
+impl Window {
+    /// The first entry of this Mac's presence that `found` matches.
+    async fn presence(&self, what: &str, found: impl Fn(&PresenceEntry) -> bool) -> PresenceEntry {
+        for _ in 0..500 {
+            let news = self.0.lock().unwrap().clone();
+            let entry = news.into_iter().find_map(|event| match event {
+                EngineEvent::Presence { runner, entries } if runner == LOCAL_RUNNER => {
+                    entries.into_iter().find(&found)
+                }
+                _ => None,
+            });
+            if let Some(entry) = entry {
+                return entry;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the window never heard {what}");
+    }
+}
+
+/// Wait until `what` holds.
+async fn until(what: &str, holds: impl Fn() -> bool) {
+    for _ in 0..500 {
+        if holds() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("never: {what}");
+}
+
+/// A desktop that shares a project, with its own window, and another
+/// desktop let in to it: the owner's window shows where the member is, and
+/// keeps them as here, idle, while they look elsewhere.
+#[tokio::test]
+async fn the_owners_window_follows_a_member_of_a_project_it_shares() {
+    let home = tempfile::tempdir().unwrap();
+    let settings = r#"{ "context.projectContext": false, "multiplayer.enabled": true,
+                        "multiplayer.listen": "127.0.0.1:0" }"#;
+    std::fs::write(home.path().join("settings.json"), settings).unwrap();
+    let window = Arc::new(Window::default());
+    let hub = Hub::open(
+        home.path().to_path_buf(),
+        super::bundled_extensions(),
+        window.clone(),
+    )
+    .unwrap();
+    use_model(hub.local(), Arc::new(Echoes));
+    let repo = tempfile::tempdir().unwrap();
+    init_repo(repo.path()).await;
+    let project = hub
+        .local()
+        .add_project(repo.path().to_str().unwrap())
+        .await
+        .unwrap();
+    let options = AgentOptions {
+        model: "test".into(),
+        effort: Effort::Low,
+        mode: PermissionMode::AutoEdit,
+    };
+    let thread = hub
+        .local()
+        .create_thread(NewThread {
+            project_id: project.id.clone(),
+            prompt: "hello".into(),
+            options,
+            attachments: Vec::new(),
+            share_with: Vec::new(),
+            focus_file: None,
+        })
+        .await
+        .unwrap();
+    let desktop = DesktopHost::new(hub.clone());
+    desktop
+        .share(&project.id, ProjectPolicy::default())
+        .await
+        .unwrap();
+    let chamber = desktop.chamber().await.unwrap();
+    let invite = desktop
+        .call_as_owner(Command::CreateInvite {
+            project: project.id.clone(),
+            role: Role::Collaborator,
+            label: "Ana".into(),
+            expires_in: None,
+            uses: None,
+            admit: None,
+            member: None,
+        })
+        .await
+        .unwrap();
+
+    // Ana's desktop joins and is let in.
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::fs::write(elsewhere.path().join("settings.json"), "{}").unwrap();
+    let ana = Hub::open(
+        elsewhere.path().to_path_buf(),
+        super::bundled_extensions(),
+        Arc::new(Window::default()),
+    )
+    .unwrap();
+    let link = invite["link"].as_str().unwrap();
+    let asked = ana.join_project(link, None, "Ana").await.unwrap();
+    until("Ana waits", || !chamber.members().waiting(None).is_empty()).await;
+    let device = chamber.members().waiting(None)[0].device.clone();
+    desktop
+        .call_as_owner(Command::Admit { device })
+        .await
+        .unwrap();
+    let admitted = ana.await_admission(&asked.runner).await.unwrap();
+    let member = admitted.you.unwrap().id;
+    // Once the thread reaches her, the host knows it too.
+    until("the thread reaches Ana", || {
+        ana.snapshot().events.iter().any(|e| e.agent_id == thread)
+    })
+    .await;
+
+    ana.report_presence(&Report {
+        view: Some(PresencePlace {
+            kind: PresenceKind::Thread,
+            project: Some(project.id.clone()),
+            thread: Some(thread.clone()),
+            path: None,
+            selection: Vec::new(),
+        }),
+        ..Report::default()
+    });
+    let seen = window
+        .presence("Ana's view", |e| e.member == member && e.view.is_some())
+        .await;
+    let view = seen.view.unwrap();
+    assert_eq!(view.thread.as_deref(), Some(thread.as_str()));
+    assert_eq!(view.project.as_deref(), Some(project.id.as_str()));
+
+    // Away from her window she's idle, and each heartbeat keeps her here.
+    ana.report_presence(&Report::default());
+    let idle = window
+        .presence("Ana idle", |e| e.member == member && e.view.is_none())
+        .await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    ana.report_presence(&Report::default());
+    window
+        .presence("Ana's heartbeat", |e| {
+            e.member == member && e.view.is_none() && e.at > idle.at
+        })
+        .await;
+    desktop.shutdown().await;
+    ana.shutdown();
+    hub.shutdown();
 }

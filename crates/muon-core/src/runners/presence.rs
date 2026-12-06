@@ -1,8 +1,6 @@
 //! This device's presence on the hosts it shares projects with (protocol
 //! §7): where the person is looking goes to the host of that project, and
-//! the hosts they looked at before hear once that they're idle there.
-
-use std::sync::atomic::Ordering;
+//! every other host it's connected to hears that it's idle there.
 
 use super::hub::{Hub, HubInner};
 use super::link::Link;
@@ -11,7 +9,9 @@ use crate::protocol::EngineEvent;
 
 impl Hub {
     /// Where the person is looking now. The UI sends it when it changes and
-    /// again under every 30 seconds while the window is focused.
+    /// again under every 30 seconds, focused or not. Each report reaches
+    /// every host, idle where the view isn't: a host drops a device silent
+    /// for 30 seconds, and a connected person stays here, idle.
     pub fn report_presence(&self, report: &Report) {
         let project = report.view.as_ref().and_then(|v| v.project.as_deref());
         let target = project.and_then(|p| self.inner.shared_link_of(p));
@@ -24,15 +24,11 @@ impl Hub {
             .filter(|l| l.is_shared())
             .cloned()
             .collect();
+        let idle = Report::default();
         for link in links {
             let shared = link.shared.as_ref().expect("a shared link");
             let here = target.as_ref().is_some_and(|t| t.id == link.id);
-            if here {
-                link.looking.store(true, Ordering::Relaxed);
-                shared.transport.presence(report);
-            } else if link.looking.swap(false, Ordering::Relaxed) {
-                shared.transport.presence(&Report::default());
-            }
+            shared.transport.presence(if here { report } else { &idle });
         }
     }
 }
@@ -43,7 +39,6 @@ impl HubInner {
         if !link.is_shared() {
             return;
         }
-        link.looking.store(false, Ordering::Relaxed);
         self.emitter.engine_event(EngineEvent::Presence {
             runner: link.id.clone(),
             entries: Vec::new(),

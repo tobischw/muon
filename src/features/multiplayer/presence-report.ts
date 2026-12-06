@@ -5,7 +5,7 @@ import type { PanelSpec } from "@/features/workspace/panels";
 
 /** Changes are sent at most this often: hosts take 10 a second per device. */
 export const REPORT_DEBOUNCE_MS = 100;
-/** Sent again this often while the window is focused, so hosts (silent after 30 s) keep it. */
+/** Sent again this often, focused or not, so hosts (which drop a device silent for 30 s) keep it. */
 export const HEARTBEAT_MS = 20_000;
 /** Typing stops counting this long after the last keystroke. */
 export const TYPING_MS = 4_000;
