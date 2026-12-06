@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png" />
     <source media="(prefers-color-scheme: light)" srcset="docs/images/hero-light.png" />
-    <img alt="Muon — Run many agents. Follow every one." src="docs/images/hero-dark.png" width="100%" />
+    <img alt="Muon: the next generation of the IDE" src="docs/images/hero-dark.png" width="100%" />
   </picture>
 </p>
 
@@ -22,7 +22,11 @@
   <sub>Threads and scheduled work in the sidebar, subagents at work, folded tool calls, docked widgets, processes and tasks, and the thread's changes and artifacts.</sub>
 </p>
 
-Muon is a desktop app for running coding agents. Each task gets its own thread, with its own git branch, subagents, and event log, so you can run several at once and still see what each one is doing and when it's done.
+**Muon is the next generation of the IDE.** It is a development environment where agents write the code. You describe the work, follow every agent while it builds, and review the result.
+
+Muon is not a code editor. The IDE was built around a text editor, because people typed every line. Muon is built around the agents that type it now. Files and diffs open read-only, and to change code, you talk to an agent. Every change comes from an agent, so every change has its reason in a transcript.
+
+Everything else in the window helps you run many agents at once. Each task gets its own thread, with its own git branch, subagents, and event log. You can see what each agent is doing and when it's done.
 
 | Idea | What it means |
 | :--- | :--- |
@@ -104,7 +108,7 @@ Run threads on a machine you control with `muon-runner`, and follow them from th
 
 - **Attachments.** Drop, paste, or pick files when starting a thread or a new project.
 - **Artifacts open like files.** Open them as preview tabs, to the side, or in a new tab, or drag them into the dock.
-- **Editor and diffs.** Edit files and review git diffs in Monaco.
+- **Files and diffs, read-only.** Browse the worktree and review git diffs in Monaco. To change a file, ask an agent.
 
 ### Models
 
