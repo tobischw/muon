@@ -108,6 +108,41 @@ bundle files and a hand-written `latest.json` (named exactly that). Publish the 
 The landing site's download link (`DOWNLOAD_URL` in `site/src/content.ts`) can point at the same
 release: `https://github.com/tobischw/muon/releases/latest/download/Muon_<version>_aarch64.dmg`.
 
+## Runner binaries
+
+The same tag also builds `muon-runner` and `muon-relay` (docs/remote-runners.md) and attaches them
+to the release:
+
+- `muon-runner-aarch64-apple-darwin.tar.gz`, `muon-runner-x86_64-unknown-linux-gnu.tar.gz` and
+  `muon-runner-aarch64-unknown-linux-gnu.tar.gz`. Each holds `bin/muon-runner`, `bin/muon-relay` and
+  `share/muon-runner/extensions/` (the extensions bundled with the app, which the runner needs for its
+  providers). `scripts/package-runner.sh` makes them.
+- `SHA256SUMS`, over those tarballs.
+- `install-runner.sh`, which downloads the tarball for the machine it runs on, checks it against
+  `SHA256SUMS` and installs into `~/.local` (or `--prefix`). It never uses sudo.
+
+The names have no version in them, so `releases/latest/download/<name>` always serves the newest.
+
+In `release.yml`, the `runners` job builds each target on a native runner (`macos-latest`,
+`ubuntu-24.04`, `ubuntu-24.04-arm`) with a read-only token and no secrets, and hands the tarballs on as
+artifacts. The `runner-release` job writes `SHA256SUMS` and uploads everything to the release the
+`build` job created. It also runs in the `release` environment, so a release asks for **two
+approvals**: one for `build` when the run starts, and one for `runner-release` once the builds finish.
+Until the second is approved, the release has the app but no runner files, and `install-runner.sh`
+from `latest` fails with "couldn't download". Approve both together, or expect that gap.
+
+`SHA256SUMS` catches a broken or swapped download, not a compromised release: it's published from the
+same place as the tarballs. The runner binaries aren't code-signed or notarized; on macOS,
+`install-runner.sh` copies files with `curl`, which doesn't set the quarantine flag, so Gatekeeper
+doesn't block them.
+
+CI's `runner-linux` job builds and tests the runner on both Linux architectures, packages the debug
+build and runs `scripts/install-runner.test.sh` (the installer against a fake release), so the Linux
+targets don't rot between releases.
+
+A `Dockerfile` at the repository root builds a runner image (non-root, with git). No image is
+published: pushing one would need registry credentials in the release workflow.
+
 ## Trying an update locally
 
 Dev builds don't check automatically, but **Settings → Updates → Check now** works in any build, and

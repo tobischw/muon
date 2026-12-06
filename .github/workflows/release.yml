@@ -1,6 +1,8 @@
 # Builds Muon for a version tag, signs the updater bundle and publishes a GitHub release with
 # latest.json attached. The installed app checks releases/latest/download/latest.json, so a
-# release reaches users as soon as this finishes (docs/releasing.md).
+# release reaches users as soon as this finishes (docs/releasing.md). The same release carries
+# muon-runner and muon-relay for the machines runners run on, with SHA256SUMS and
+# install-runner.sh (docs/remote-runners.md).
 name: Release
 
 # Tags only: a manual run would skip the tag check below and publish from any branch.
@@ -8,8 +10,8 @@ on:
   push:
     tags: ["v*"]
 
-permissions:
-  contents: write
+# Nothing by default; each job asks for what it needs.
+permissions: {}
 
 jobs:
   build:
@@ -20,6 +22,9 @@ jobs:
           - platform: macos-latest
             target: aarch64-apple-darwin
     runs-on: ${{ matrix.platform }}
+    # Creates the release and uploads the app to it.
+    permissions:
+      contents: write
     # The signing key lives in this environment, which only v* tags reach and which waits for an
     # approval on GitHub before the job starts.
     environment: release
@@ -81,3 +86,76 @@ jobs:
           prerelease: false
           uploadUpdaterJson: true
           args: --target ${{ matrix.target }}
+
+  # muon-runner and muon-relay for each machine a runner can run on. Native runners for each
+  # target, so nothing is cross-compiled. This job holds no secrets and can't write to the
+  # repository: it only builds, and hands the tarballs to runner-release as artifacts.
+  runners:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            target: aarch64-apple-darwin
+          - platform: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - platform: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+    runs-on: ${{ matrix.platform }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # rust-toolchain.toml pins the version. No cache: what this builds is what people install.
+      - run: rustup toolchain install && rustup target add ${{ matrix.target }}
+
+      - run: cargo build --release --locked -p muon-runner -p muon-relay --target ${{ matrix.target }}
+
+      # muon-runner-<target>.tar.gz: bin/muon-runner, bin/muon-relay and the bundled extensions.
+      - run: sh scripts/package-runner.sh ${{ matrix.target }} dist-runner
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: muon-runner-${{ matrix.target }}
+          path: dist-runner/muon-runner-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  # Attaches the runner tarballs, their SHA256SUMS and install-runner.sh to the release the build
+  # job created. Writing to the release is what needs the release environment's approval; the
+  # signing key isn't used here.
+  runner-release:
+    needs: [build, runners]
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: muon-runner-*
+          path: dist-runner
+          merge-multiple: true
+
+      # install-runner.sh checks each download against this file before unpacking anything.
+      - name: SHA256SUMS
+        working-directory: dist-runner
+        run: |
+          sha256sum muon-runner-*.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+
+      # --clobber lets a re-run of a failed job replace what an earlier attempt uploaded.
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" dist-runner/muon-runner-*.tar.gz dist-runner/SHA256SUMS \
+            scripts/install-runner.sh --clobber

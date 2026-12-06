@@ -1,0 +1,9 @@
+# Only the Rust workspace and the bundled extensions go into the build.
+.git
+target
+node_modules
+dist
+dist-runner
+site/node_modules
+site/dist
+**/.DS_Store

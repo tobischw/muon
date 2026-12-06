@@ -37,6 +37,8 @@ jobs:
       - run: git diff --exit-code -- src-tauri/extension-sdk
       - run: pnpm site:build
       - run: pnpm test:marketplace
+      # The runner install script, against a fake release: OS and architecture detection, checksums.
+      - run: sh scripts/install-runner.test.sh
 
   engine:
     runs-on: macos-latest
@@ -63,3 +65,29 @@ jobs:
       # a regeneration must reproduce them exactly.
       - run: pnpm gen:protocol
       - run: git diff --exit-code -- src/lib/protocol.generated.ts src/lib/__fixtures__/protocol
+
+  # muon-runner and muon-relay ship for Linux (release.yml), which nothing else here builds, so
+  # this keeps them from rotting between releases. Native runners for both architectures.
+  runner-linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - platform: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # rust-toolchain.toml pins the version and its components.
+      - run: rustup toolchain install
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # The runner's tests make real commits in temporary repos.
+      - run: git config --global user.email ci@example.com && git config --global user.name CI
+      - run: cargo build --locked -p muon-runner -p muon-relay
+      - run: cargo test --locked -p muon-runner
+      # The tarball the release would attach, from the debug build, so packaging is checked too.
+      - run: sh scripts/package-runner.sh ${{ matrix.target }} dist-runner target/debug
+      - run: tar -tzf dist-runner/muon-runner-${{ matrix.target }}.tar.gz | grep share/muon-runner/extensions/muon.providers/ > /dev/null
+      - run: sh scripts/install-runner.test.sh
