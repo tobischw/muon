@@ -106,6 +106,7 @@ function semanticProblems(manifest, folder, files) {
       }
     });
   }
+  problems.push(...sharingProblems(c));
   if ((c.statusItems ?? []).length > 0 && manifest.activation !== "startup") {
     problems.push(`contributes.statusItems: needs "activation": "startup" and a main page`);
   }
@@ -147,6 +148,7 @@ export function computePermissions(manifest, readFile) {
     ids.add(`provider:${provider.id}`);
   }
   for (const agent of c.externalAgents ?? []) ids.add(`externalAgent:${agent.id}`);
+  for (const team of c.teams ?? []) ids.add(`team:${team.id}`);
   for (const tool of c.providerTools ?? []) ids.add(`providerTool:${typeof tool === "string" ? tool : tool.name}`);
   const implied = {
     skills: c.skills,
@@ -159,9 +161,40 @@ export function computePermissions(manifest, readFile) {
     presets: c.permissionPresets,
     panels: c.panels,
     modelProfiles: c.modelProfiles,
+    sharingPresets: c.sharingPresets,
   };
   for (const [id, list] of Object.entries(implied)) if (list?.length) ids.add(id);
   return [...ids].sort();
+}
+
+/**
+ * `sharingPresets` and `teams` beyond the schema (docs/multiplayer/teams.md): ids used once, a
+ * budget only with turns on the host's keys, a team's presets its own, and host keys of 32 bytes.
+ */
+export function sharingProblems(c) {
+  const problems = [];
+  const presetIds = new Set();
+  (c.sharingPresets ?? []).forEach((preset, i) => {
+    if (presetIds.has(preset.id)) problems.push(`contributes.sharingPresets[${i}].id: used twice`);
+    presetIds.add(preset.id);
+    if (preset.dailyBudget !== undefined && preset.turns === "members") {
+      problems.push(`contributes.sharingPresets[${i}].dailyBudget: only applies when turns use this Mac's keys ("turns": "host")`);
+    }
+  });
+  const teamIds = new Set();
+  (c.teams ?? []).forEach((team, i) => {
+    if (teamIds.has(team.id)) problems.push(`contributes.teams[${i}].id: used twice`);
+    teamIds.add(team.id);
+    (team.presets ?? []).forEach((id, j) => {
+      if (!presetIds.has(id)) problems.push(`contributes.teams[${i}].presets[${j}]: "${id}" isn't one of this extension's sharingPresets`);
+    });
+    (team.servers ?? []).forEach((server, j) => {
+      if (Buffer.from(server.hostKey, "base64url").length !== 32) {
+        problems.push(`contributes.teams[${i}].servers[${j}].hostKey: must be an Ed25519 public key: 32 bytes`);
+      }
+    });
+  });
+  return problems;
 }
 
 /** Contribution counts by kind, e.g. `{"themes": 1}`; zero counts are left out. */

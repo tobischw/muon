@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { buildMarketplace } from "../build.mjs";
 import { loadSchema, validate } from "../lib/schema.mjs";
 import { satisfies } from "../lib/semver.mjs";
+import { computePermissions, loadExtension } from "../lib/manifest.mjs";
 import { readTarGz, writeTarGz } from "../lib/tar.mjs";
 import { packExtension } from "../pack.mjs";
 import { startServer } from "../server.mjs";
@@ -70,6 +71,30 @@ test("build fails on an invalid manifest", () => {
     () => buildMarketplace({ extensionsDir, catalog: {}, outDir: join(extensionsDir, "out") }),
     /colour: unknown field/,
   );
+});
+
+test("team extensions pack, with their presets and team as permissions", () => {
+  const example = fileURLToPath(new URL("../../../docs/examples/team-extension/", import.meta.url));
+  const loaded = loadExtension(example);
+  assert.deepEqual(loaded.problems, []);
+  assert.deepEqual(computePermissions(loaded.manifest, () => Buffer.from("")), ["sharingPresets", "team:acme"]);
+
+  const folder = mkdtempSync(join(scratch, "team-"));
+  cpSync(example, folder, { recursive: true });
+  const manifestPath = join(folder, "muon-extension.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  manifest.contributes.sharingPresets[0].floor = "fullAuto";
+  manifest.contributes.teams[0].servers[0].hostKey = "c2hvcnQ";
+  manifest.contributes.teams[0].presets = ["missing"];
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  const schemaProblems = loadExtension(folder).problems.join("\n");
+  assert.match(schemaProblems, /sharingPresets\[0\]\.floor/);
+  assert.match(schemaProblems, /hostKey/);
+  manifest.contributes.sharingPresets[0].floor = "ask";
+  manifest.contributes.teams[0].servers[0].hostKey = Buffer.alloc(16).toString("base64url").padEnd(43, "A");
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  const problems = loadExtension(folder).problems.join("\n");
+  assert.match(problems, /teams\[0\]\.presets\[0\]: "missing" isn't one of this extension's sharingPresets/);
 });
 
 test("validate catches a tampered package and an unsafe archive", async () => {
