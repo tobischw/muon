@@ -1,4 +1,4 @@
-import { BookOpen, Bot, FileDiff, FileText, FolderTree, GitCompare, ListTree, Package, Plus, Puzzle, Search, Sparkles, SquareTerminal, Terminal, type LucideIcon } from "lucide-react";
+import { BookOpen, Bot, FileDiff, FileText, FolderTree, GitCompare, Globe, ListTree, Package, Plus, Puzzle, Search, Sparkles, SquareTerminal, Terminal, type LucideIcon } from "lucide-react";
 import type { PanelKind } from "./panels";
 
 export const PANEL_ICONS: Record<PanelKind, LucideIcon> = {
@@ -17,4 +17,5 @@ export const PANEL_ICONS: Record<PanelKind, LucideIcon> = {
   process: SquareTerminal,
   terminal: SquareTerminal,
   extension: Puzzle,
+  browser: Globe,
 };

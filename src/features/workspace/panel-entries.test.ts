@@ -4,7 +4,7 @@ import type { ExtensionList, ExtensionSummary, PanelContribution } from "@/lib/p
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 
-const { panelEntries } = await import("./panel-entries");
+const { paletteLabel, panelEntries } = await import("./panel-entries");
 const { showsExtension, turnedOff } = await import("./close-extension-panels");
 const { STANDALONE_KINDS } = await import("./panels");
 
@@ -45,6 +45,12 @@ describe("panelEntries", () => {
     // Beside Muon's own Search, which needs no name.
     expect(detail("extension:acme.search/s")).toBe("acme.search");
     expect(detail("search")).toBe(null);
+  });
+
+  it("offers the browser in ⌘K as a new tab", () => {
+    const entries = panelEntries([], []);
+    expect(paletteLabel(entries.find((e) => e.key === "browser")!)).toBe("New browser tab");
+    expect(paletteLabel(entries.find((e) => e.key === "fileTree")!)).toBe("Show Files");
   });
 
   it("is just Muon's panels before extensions load", () => {

@@ -43,7 +43,7 @@ const APPEARANCE = "Appearance";
 const NAV_SECTIONS: NavSection[] = [
   { title: "Agents", categories: [AGENTS_AND_MODELS, PROVIDERS, EXTERNAL_AGENTS, "Instructions", "Context", "Writing", "Permissions", "Tools"] },
   { title: "Connections", categories: [MCP_SERVERS, RUNNERS] },
-  { title: "Workspace", categories: ["Threads", "Projects"] },
+  { title: "Workspace", categories: ["Threads", "Projects", "Browser"] },
   { title: "Interface", categories: [APPEARANCE, "Editor", "Notifications"] },
   { title: "Muon", categories: [UPDATES_SECTION] },
   { title: EXTENSIONS_SECTION, categories: ["Marketplace"] },

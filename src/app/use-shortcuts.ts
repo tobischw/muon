@@ -12,6 +12,7 @@ import { openPreferences } from "@/features/preferences";
 import { openExtensions } from "@/features/extensions/view";
 import { checkFromMenu } from "@/features/updates/store";
 import { inTerminal } from "@/features/processes/terminal/keys";
+import { browserMenuCommand } from "@/features/browser/shortcuts";
 
 /** Must match MENU_COMMAND in src-tauri/src/menu.rs. */
 const MENU_COMMAND = "muon://menu-command";
@@ -23,7 +24,8 @@ let chordStartedAt = -Infinity;
 /**
  * App-wide keys. ⌘K palette · ⌘K ⌘T color theme · ⌘N new thread · ⌘T open folder · ⌘W close tab ·
  * ⌘1…9 switch tab · ⌘P find file · ⌘⇧F search code · ⌘⇧E files · ⌘⇧X extensions · ⌘, settings ·
- * Esc stops the focused agent. With the activity bar on, ⌘B hides or shows the sidebar.
+ * Esc stops the focused agent. With the activity bar on, ⌘B hides or shows the sidebar. The
+ * browser panel's ⌘L, ⌘R, ⌘[ and ⌘] are menu items only (see features/browser/shortcuts).
  *
  * Ctrl works like ⌘ except in a focused terminal, where it goes to the program.
  *
@@ -65,7 +67,7 @@ function menuCommand(id: string): (() => void) | null {
     case "checkForUpdates":
       return checkFromMenu;
     default:
-      return null;
+      return browserMenuCommand(id);
   }
 }
 

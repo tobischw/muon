@@ -131,6 +131,7 @@ export const UI_SETTINGS = {
   groupRepeatedTools: "chat.groupRepeatedTools",
   previewAssociations: "preview.associations",
   activityBar: "workspace.activityBar",
+  linksOpenIn: "links.openIn",
 } as const;
 
 /** Whether to show OS notifications. On until settings load. */

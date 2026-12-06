@@ -89,6 +89,34 @@ export function onEngineEvent(handler: (event: EngineEvent) => void): Promise<Un
   return listen<EngineEvent>(ENGINE_EVENT_CHANNEL, (e) => handler(e.payload));
 }
 
+/** Browser panel pages (src-tauri/src/browser). Must match PAGE_EVENT there. */
+export const BROWSER_PAGE_EVENT = "muon://browser";
+
+/** What changed on a browser page; only the fields that did are set. */
+export interface BrowserPageEvent {
+  id: string;
+  url?: string;
+  title?: string;
+  loading?: boolean;
+  favicon?: string;
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+}
+
+/** Where a browser page goes, in CSS pixels of the app's viewport. */
+export interface BrowserBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export type BrowserCommand = "back" | "forward" | "reload" | "stop";
+
+export function onBrowserPage(handler: (event: BrowserPageEvent) => void): Promise<UnlistenFn> {
+  return listen<BrowserPageEvent>(BROWSER_PAGE_EVENT, (e) => handler(e.payload));
+}
+
 // Results whose fields grew since the engine may have been built are filled in (normalize.ts).
 export const api = {
   // Protocol handshake (features/handshake)
@@ -96,6 +124,15 @@ export const api = {
   engineInfo: () => invoke<EngineInfo>("engine_info"),
   /** Quits so `pnpm dev:steady`'s launcher rebuilds and reopens Muon; only when `canRestart`. */
   restartApp: () => invoke<void>("restart_app"),
+
+  // Browser panel pages (features/browser): native webviews over the panel, by panel id
+  /** Opens a page at `bounds`; opening an open one only moves it. */
+  browserOpen: (id: string, url: string, bounds: BrowserBounds) => invoke<void>("browser_open", { id, url, bounds }),
+  /** Moves a page and shows it; null hides it. */
+  browserPlace: (id: string, bounds: BrowserBounds | null) => invoke<void>("browser_place", { id, bounds }),
+  browserNavigate: (id: string, url: string) => invoke<void>("browser_navigate", { id, url }),
+  browserCommand: (id: string, command: BrowserCommand) => invoke<void>("browser_command", { id, command }),
+  browserClose: (id: string) => invoke<void>("browser_close", { id }),
 
   // Projects
   listProjects: () => invoke<Project[]>("list_projects"),

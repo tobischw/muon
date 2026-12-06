@@ -1,5 +1,5 @@
-// Clipboard and Finder, with failures surfaced as toasts.
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
+// Clipboard, Finder and the system browser, with failures surfaced as toasts.
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { toast } from "sonner";
 
 export function copyText(text: string): void {
@@ -8,4 +8,9 @@ export function copyText(text: string): void {
 
 export function revealInFinder(path: string): void {
   revealItemInDir(path).catch((err: unknown) => toast.error("Couldn't reveal in Finder", { description: String(err) }));
+}
+
+/** Opens a URL with the system: web pages in the default browser, mailto: in Mail, and so on. */
+export function openExternal(url: string): void {
+  openUrl(url).catch((err: unknown) => toast.error("Couldn't open the link", { description: String(err) }));
 }

@@ -1,5 +1,6 @@
 import { artifactIcon, artifactKind } from "@/features/artifacts";
 import { agentColor } from "@/features/agents/status";
+import { Favicon } from "@/features/browser/Favicon";
 import { StatusGlyph } from "@/features/agents/StatusGlyph";
 import { fileIcon } from "@/features/inspector/tree/file-icons";
 import { fileName } from "@/lib/path";
@@ -12,12 +13,13 @@ import type { PanelSpec } from "./panels";
 
 /**
  * A panel's icon, in its tab and in the activity bar: an agent's status glyph, a file's type, an
- * artifact's kind, an extension panel's own icon, else its kind's icon. `className` sizes and
+ * artifact's kind, a page's favicon, an extension panel's own icon, else its kind's icon. `className` sizes and
  * colors the icon; the status glyph keeps its status color.
  */
 export function PanelLead({ spec, className }: { spec: PanelSpec; className?: string }) {
   if (spec.kind === "agent") return <AgentLead agentId={spec.agentId} className={className} />;
   if (spec.kind === "file") return <FileLead agentId={spec.agentId} path={spec.path} className={className} />;
+  if (spec.kind === "browser") return <Favicon src={spec.icon} className={cn("shrink-0", className)} />;
   if (spec.kind === "extension") return <ExtensionPanelIcon extensionId={spec.extensionId} panelId={spec.panelId} className={cn("shrink-0", className)} />;
   const Icon = spec.kind === "artifact" ? artifactIcon(artifactKind(spec.path)) : PANEL_ICONS[spec.kind];
   return <Icon className={cn("shrink-0", className)} />;

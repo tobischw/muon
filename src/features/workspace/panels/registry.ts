@@ -5,6 +5,7 @@ import { PanelVisibilityContext, type VisibilityListener } from "@/lib/panel-vis
 import type { PanelKind } from "../panels";
 import { AgentPanel } from "./AgentPanel";
 import { ArtifactPanel, ArtifactsPanel } from "./ArtifactPanels";
+import { BrowserPanel } from "./BrowserPanel";
 import { ChangesPanel } from "./ChangesPanel";
 import { DiffPanel } from "./DiffPanel";
 import { ExtensionPanel } from "./ExtensionPanel";
@@ -32,6 +33,7 @@ const COMPONENTS: Record<PanelKind, FunctionComponent<IDockviewPanelProps>> = {
   process: ProcessPanel,
   terminal: TerminalPanel,
   extension: ExtensionPanel,
+  browser: BrowserPanel,
 };
 
 /** A crash in one panel shows an error in that panel only; the rest of the dock keeps working. */

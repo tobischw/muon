@@ -1,5 +1,6 @@
 // The kinds of dockable panels, their parameters, identity and titles.
 import { artifactLabel } from "@/features/artifacts/kind";
+import { hostOf } from "@/features/browser/address";
 import { diffSourceKey, diffSourceLabel, type DiffSource } from "@/features/diffs/source";
 import type { AgentId, JsonValue, ProcessId, ProjectId } from "@/lib/protocol";
 import { fileName } from "@/lib/path";
@@ -44,7 +45,13 @@ export type PanelSpec =
    * A panel an extension contributes, in a sandboxed frame. Its scope decides whether it follows
    * the active thread or the tab's project; `title` is the contributed title, for the tab.
    */
-  | { kind: "extension"; extensionId: string; panelId: string; threadId?: AgentId; projectId?: ProjectId; params?: JsonValue; title?: string };
+  | { kind: "extension"; extensionId: string; panelId: string; threadId?: AgentId; projectId?: ProjectId; params?: JsonValue; title?: string }
+  /**
+   * A web page, in a native webview over the panel (features/browser). `url` is the page it
+   * shows, kept as it navigates so a restored layout reopens it; without one it starts blank.
+   * `icon` is the page's favicon URL, for the tab.
+   */
+  | { kind: "browser"; url?: string; icon?: string };
 
 export type PanelKind = PanelSpec["kind"];
 export type SpecOf<K extends PanelKind> = Extract<PanelSpec, { kind: K }>;
@@ -78,10 +85,11 @@ export const PANEL_KINDS: readonly PanelKind[] = [
   "process",
   "terminal",
   "extension",
+  "browser",
 ];
 
 /** Kinds that need nothing to show: closed, they can be shown again from ⌘K, a group's + menu or the empty dock. */
-export const STANDALONE_KINDS = ["threads", "fileTree", "changes", "artifacts", "processes", "search", "project", "terminal"] as const satisfies readonly PanelKind[];
+export const STANDALONE_KINDS = ["threads", "fileTree", "changes", "artifacts", "processes", "search", "project", "browser", "terminal"] as const satisfies readonly PanelKind[];
 export type StandaloneKind = (typeof STANDALONE_KINDS)[number];
 
 /** Kinds that open as a reusable preview until kept. */
@@ -114,6 +122,9 @@ export function panelKey(spec: PanelSpec): string {
       return `${spec.kind}:${spec.rootId ?? "active"}`;
     case "project":
       return `project:${spec.projectId ?? "active"}`;
+    // Opening a page that's already open focuses it; a new blank tab focuses a blank one.
+    case "browser":
+      return `browser:${spec.url ?? ""}`;
     default:
       return spec.kind;
   }
@@ -130,6 +141,7 @@ const STATIC_TITLES: Partial<Record<PanelKind, string>> = {
   processes: "Processes",
   process: "Process",
   terminal: "Terminal",
+  browser: "Browser",
 };
 
 /** A title for places that can't render live state (agent tabs render their own). */
@@ -147,6 +159,8 @@ export function panelTitle(spec: PanelSpec, agentTitle?: string): string {
       return artifactLabel(spec.path);
     case "extension":
       return spec.title ?? spec.panelId;
+    case "browser":
+      return hostOf(spec.url) ?? "Browser";
     default:
       return STATIC_TITLES[spec.kind] ?? spec.kind;
   }

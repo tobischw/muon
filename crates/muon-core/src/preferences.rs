@@ -526,6 +526,21 @@ fn declarations() -> Vec<Spec> {
             applies_to: Ui,
         },
         Spec {
+            key: "links.openIn",
+            category: "Browser",
+            title: "Open links in",
+            description: "Where links from threads, widgets and running servers open. ⌘-click a link to open it in your browser either way.",
+            kind: SettingKind::Enum {
+                options: vec![
+                    option("muon", "Muon", "A browser tab in the dock"),
+                    option("browser", "Your browser", "The default browser on this Mac"),
+                ],
+                open: false,
+            },
+            default: json!("muon"),
+            applies_to: Ui,
+        },
+        Spec {
             key: keys::EDITOR_THEME,
             category: "Editor",
             title: "Editor theme",
@@ -979,6 +994,15 @@ mod tests {
         let specs = specs(&Additions::default());
         let spec = specs.iter().find(|s| s.key == "workspace.activityBar");
         assert_eq!(spec.map(|s| &s.default), Some(&json!(true)));
+    }
+
+    #[test]
+    fn links_open_in_muon_by_default() {
+        let specs = specs(&Additions::default());
+        let spec = specs.iter().find(|s| s.key == "links.openIn").unwrap();
+        assert_eq!(spec.default, json!("muon"));
+        assert!(check(&spec.kind, &json!("browser")).is_ok());
+        assert!(check(&spec.kind, &json!("chrome")).is_err());
     }
 
     #[test]

@@ -7,6 +7,8 @@ const SIDE: readonly PanelKind[] = ["project", "changes", "search"];
 const NAV: readonly PanelKind[] = ["threads", "fileTree"];
 /** Lives in its own group below the side views. */
 const SHELF: readonly PanelKind[] = ["artifacts", "processes", "terminal"];
+/** Web pages: beside the main content, so a thread and the page it's working on show together. */
+const WEB: readonly PanelKind[] = ["browser"];
 
 export interface OpenOptions {
   /** Opens it kept rather than as a preview, which the next open of its kind replaces. */
@@ -84,7 +86,8 @@ function findPreview(api: DockviewApi, kind: PanelKind): IDockviewPanel | undefi
 
 /**
  * Main content joins the main group, side views the side group, navigation the nav group.
- * Artifacts, processes and terminals share a group, else split off below the side views.
+ * Artifacts, processes and terminals share a group, else split off below the side views. Web
+ * pages share a group, else split off to the right of the main content.
  */
 function defaultPosition(api: DockviewApi, kind: PanelKind): AddPanelPositionOptions | undefined {
   const group = familyGroup(api, kind);
@@ -93,6 +96,8 @@ function defaultPosition(api: DockviewApi, kind: PanelKind): AddPanelPositionOpt
   const family = familyOf(kind);
   const side = family === SHELF ? familyGroup(api, "project") : undefined;
   if (side) return { referenceGroup: side, direction: "below" };
+  const main = family === WEB ? familyGroup(api, "agent") : undefined;
+  if (main) return { referenceGroup: main, direction: "right" };
   return { direction: family === NAV ? "left" : "right" };
 }
 
@@ -107,5 +112,5 @@ function familyGroup(api: DockviewApi, kind: PanelKind): DockviewGroupPanel | un
 }
 
 function familyOf(kind: PanelKind): readonly PanelKind[] {
-  return MAIN.includes(kind) ? MAIN : SIDE.includes(kind) ? SIDE : SHELF.includes(kind) ? SHELF : NAV;
+  return MAIN.includes(kind) ? MAIN : SIDE.includes(kind) ? SIDE : SHELF.includes(kind) ? SHELF : WEB.includes(kind) ? WEB : NAV;
 }

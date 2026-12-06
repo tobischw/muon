@@ -12,6 +12,7 @@ import {
 import { archiveThread, pinThread } from "@/features/chat/actions";
 import { chatAboutFile, frontFile } from "@/features/file-chat/actions";
 import { autoGroupThreads } from "@/features/agents/folders-store";
+import { openBrowser } from "@/features/browser/open";
 import { ExtensionPaletteGroups } from "@/features/extensions/contributions/PaletteGroups";
 import { browseContributions } from "@/features/extensions/view";
 import { openPreferences } from "@/features/preferences";
@@ -21,7 +22,7 @@ import { useThemePicker } from "@/features/themes/use-theme-picker";
 import { useAgents } from "@/store/agents-store";
 import { useUi, type PalettePage } from "@/store/ui";
 import { findFile, openNewProject, openNewThread, openPanel, resetLayout, searchCode } from "@/features/workspace/open";
-import { usePanelEntries } from "@/features/workspace/panel-entries";
+import { paletteLabel, usePanelEntries } from "@/features/workspace/panel-entries";
 import { PanelEntryIcon } from "@/features/workspace/PanelEntryIcon";
 import { useActiveProject, useTabs } from "@/features/workspace/tabs-store";
 import { useActiveThreadId } from "@/features/workspace/use-active-thread";
@@ -175,9 +176,9 @@ function Commands({ close, openPage }: { close: () => void; openPage: (page: Pal
           {panels
             .filter((entry) => projectId || !entry.needsProject)
             .map((entry) => (
-              <CommandItem key={entry.key} value={`Show ${entry.title} ${entry.detail ?? ""} ${entry.key}`} onSelect={run(() => openPanel(entry.spec))}>
+              <CommandItem key={entry.key} value={`${paletteLabel(entry)} ${entry.detail ?? ""} ${entry.key}`} onSelect={run(() => (entry.spec.kind === "browser" ? openBrowser() : openPanel(entry.spec)))}>
                 <PanelEntryIcon entry={entry} />
-                Show {entry.title}
+                {paletteLabel(entry)}
                 {entry.detail && <span className="truncate text-xs text-muted-foreground">{entry.detail}</span>}
               </CommandItem>
             ))}
