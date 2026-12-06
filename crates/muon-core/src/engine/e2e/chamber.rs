@@ -837,7 +837,7 @@ async fn a_desktop_serves_what_it_shares_and_stops_listening_when_nothing_is() {
 
     let desktop = crate::runners::DesktopHost::new(hub.clone());
     assert!(
-        desktop.addresses().await.is_empty(),
+        desktop.chamber().await.is_none(),
         "nothing listens before sharing"
     );
     let policy = ProjectPolicy {
@@ -845,7 +845,8 @@ async fn a_desktop_serves_what_it_shares_and_stops_listening_when_nothing_is() {
         ..ProjectPolicy::default()
     };
     desktop.share(&project.id, policy).await.unwrap();
-    let addr = desktop.addresses().await.pop().unwrap();
+    // The last address is the listener itself.
+    let url = desktop.addresses().await.pop().unwrap();
     let chamber = desktop.chamber().await.unwrap();
     let invite = desktop
         .call_as_owner(Command::CreateInvite {
@@ -861,7 +862,7 @@ async fn a_desktop_serves_what_it_shares_and_stops_listening_when_nothing_is() {
         .unwrap();
 
     let target = Target {
-        url: format!("ws://{addr}/chamber"),
+        url,
         expect: Expect::Pinned(*chamber.key().public()),
         device: Arc::new(KeyPair::generate().unwrap()),
     };
@@ -891,7 +892,7 @@ async fn a_desktop_serves_what_it_shares_and_stops_listening_when_nothing_is() {
     assert!(text.contains("from-before-sharing"), "{text}");
 
     desktop.unshare(&project.id).await.unwrap();
-    assert!(desktop.addresses().await.is_empty());
+    assert!(desktop.chamber().await.is_none());
     let ended = loop {
         match tokio::time::timeout(PATIENCE, Session::recv(&mut session)).await {
             Ok(Ok(_)) => continue,

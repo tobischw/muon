@@ -3194,6 +3194,7 @@ dependencies = [
  "ignore",
  "image",
  "libc",
+ "muon-relay",
  "notify",
  "regex",
  "reqwest",
@@ -3249,6 +3250,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-util",
  "tracing",
  "tracing-subscriber",
 ]

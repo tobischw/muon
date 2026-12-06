@@ -61,6 +61,8 @@ uuid = { version = "1", features = ["v4"] }
 sha2 = "0.10"
 
 [dev-dependencies]
+# A real relay on localhost for the end-to-end tests (engine/e2e/relay.rs).
+muon-relay = { path = "../muon-relay" }
 # The server side, for the stdio MCP server the tests run.
 rmcp = { version = "3.11", default-features = false, features = ["server", "transport-io"] }
 tempfile = "3"

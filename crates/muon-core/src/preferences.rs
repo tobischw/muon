@@ -641,7 +641,7 @@ fn declarations() -> Vec<Spec> {
             key: keys::MULTIPLAYER_RELAYS,
             category: "Multiplayer",
             title: "Relays",
-            description: "wss:// addresses of self-hosted relays that let people reach this Mac from other networks.",
+            description: "Relays you run yourself (muon-relay), like wss://relay.example.org. While you share a project, this Mac stays connected to each, so people on other networks can reach it. A relay passes traffic along without being able to read it.",
             kind: SettingKind::StringList,
             default: json!([]),
             applies_to: Engine,

@@ -48,6 +48,7 @@ mod presence;
 mod processes;
 mod project_model;
 mod provider_limits;
+mod relay;
 mod remote_turns;
 mod runners;
 mod schedule;

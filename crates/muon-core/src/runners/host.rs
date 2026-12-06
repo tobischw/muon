@@ -152,6 +152,15 @@ impl Host {
         }
     }
 
+    /// Stay registered at `relays` (`multiplayer.relays`) until `stop`,
+    /// serving each session one brings like one that reached the listener
+    /// (docs/multiplayer/protocol.md §3.7).
+    pub fn serve_relays(&self, relays: &[String], stop: CancellationToken) {
+        let chamber = self.chamber.clone();
+        let serve = move |session| chamber.clone().serve(Box::new(session), None);
+        crate::chamber::relay::host::keep(relays, self.upgrader.clone(), serve, stop);
+    }
+
     /// `/chamber` (a WebSocket for a Chamber session), or HTTP v1.
     async fn answer(self: Arc<Self>, request: Request<Incoming>, peer: IpAddr) -> Response<Body> {
         if !Upgrader::wants(&request) {

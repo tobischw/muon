@@ -18,6 +18,7 @@ pub mod members;
 pub mod noise;
 pub mod presence;
 pub mod redact;
+pub mod relay;
 pub mod server;
 pub mod session;
 pub mod wire;

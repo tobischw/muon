@@ -3,9 +3,9 @@
 //! people it shares projects with (docs/multiplayer/protocol.md).
 //!
 //! ```text
-//! muon-runner serve   [--data DIR] [--bind ADDR] [--extensions DIR] [--share PROJECT]... [--addr URL]...
-//! muon-runner invite  --project P --role R --label L [--uses N] [--expires 1d] [--addr URL]...
-//! muon-runner pair    [--name DEVICE] [--addr URL]...   (an owner invite for your own device)
+//! muon-runner serve   [--data DIR] [--bind ADDR] [--extensions DIR] [--share PROJECT]... [--addr URL]... [--relay URL]...
+//! muon-runner invite  --project P --role R --label L [--uses N] [--expires 1d] [--addr URL]... [--relay URL]...
+//! muon-runner pair    [--name DEVICE] [--addr URL]... [--relay URL]...   (an owner invite for your own device)
 //! muon-runner members                                   (and who's waiting to be let in)
 //! muon-runner admit   DEVICE_OR_CODE
 //! muon-runner deny    DEVICE_OR_CODE
@@ -16,7 +16,8 @@
 //! muon-runner revoke  CLIENT_ID
 //! muon-runner set-key PROVIDER                          (reads the key from stdin)
 //! ```
-//! Every command takes `--data DIR`.
+//! Every command takes `--data DIR`. `--relay` adds to the relays in the
+//! runner's `multiplayer.relays` setting (docs/multiplayer/relay.md).
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -29,20 +30,22 @@ use muon_core::chamber::host::SharedProjects;
 use muon_core::chamber::invites::{InviteProject, Terms};
 use muon_core::chamber::keys::{KeyPair, KeyRole};
 use muon_core::chamber::members::{CreatedInvite, Members, WaitingEntry};
+use muon_core::chamber::relay;
 use muon_core::chamber::server::computer_name;
-use muon_core::chamber::{Member, Role};
+use muon_core::chamber::{HostId, Member, Role};
 use muon_core::protocol::{ProjectPolicy, TurnMode, now_ms};
 use muon_core::runners::Host;
 use muon_core::runners::auth::Clients;
 use serde_json::json;
+use tokio_util::sync::CancellationToken;
 
 /// Loopback only: reach it through an SSH tunnel or Tailscale.
 const DEFAULT_BIND: &str = "127.0.0.1:7390";
 
 const USAGE: &str = "usage:
-  muon-runner serve   [--bind ADDR] [--extensions DIR] [--share PROJECT]... [--addr URL]...
-  muon-runner invite  --project P --role R --label L [--uses N] [--expires 1d] [--addr URL]...
-  muon-runner pair    [--name DEVICE] [--addr URL]...   (an owner invite for your own device)
+  muon-runner serve   [--bind ADDR] [--extensions DIR] [--share PROJECT]... [--addr URL]... [--relay URL]...
+  muon-runner invite  --project P --role R --label L [--uses N] [--expires 1d] [--addr URL]... [--relay URL]...
+  muon-runner pair    [--name DEVICE] [--addr URL]... [--relay URL]...   (an owner invite for your own device)
   muon-runner members
   muon-runner admit   DEVICE_OR_CODE
   muon-runner deny    DEVICE_OR_CODE
@@ -69,6 +72,7 @@ struct Args {
     uses: Option<u32>,
     expires: Option<Duration>,
     addrs: Vec<String>,
+    relays: Vec<String>,
     share: Vec<String>,
 }
 
@@ -94,6 +98,7 @@ fn parse(mut raw: impl Iterator<Item = String>) -> Result<Args> {
             "--uses" => args.uses = Some(value()?.parse().context("--uses takes a number")?),
             "--expires" => args.expires = Some(parse_duration(&value()?)?),
             "--addr" => args.addrs.push(value()?),
+            "--relay" => args.relays.push(value()?),
             "--share" => args.share.push(value()?),
             other if other.starts_with("--") => bail!("unknown option {other}\n{USAGE}"),
             other if args.positional.is_none() => args.positional = Some(other.to_owned()),
@@ -155,21 +160,41 @@ fn main() -> Result<()> {
     }
 }
 
-/// Where invites tell people to connect: `--addr`, or this runner's
-/// listener (reached through an SSH tunnel to the same port, or Tailscale).
-fn addresses(args: &Args) -> Vec<String> {
+/// Where invites tell people to connect: `--addr`, then the relays; or,
+/// without `--addr`, the relays, then this runner's listener (reached
+/// through an SSH tunnel to the same port, or Tailscale).
+fn addresses(args: &Args, host: &HostId) -> Vec<String> {
+    let through_relays = relays(args)
+        .iter()
+        .map(|r| relay::client_address(r, host))
+        .collect::<Vec<_>>();
     if args.addrs.is_empty() {
-        vec![format!("ws://{}/chamber", args.bind)]
+        let listener = format!("ws://{}/chamber", args.bind);
+        through_relays.into_iter().chain([listener]).collect()
     } else {
-        args.addrs.clone()
+        args.addrs.iter().cloned().chain(through_relays).collect()
     }
+}
+
+/// `--relay`, and the relays in the runner's `multiplayer.relays` setting.
+fn relays(args: &Args) -> Vec<String> {
+    let mut relays = relay::configured(&args.data);
+    for flag in &args.relays {
+        match relay::parse(flag) {
+            Ok(_) if !relays.contains(flag) => relays.push(flag.clone()),
+            Ok(_) => {}
+            Err(e) => tracing::warn!("{e:#}"),
+        }
+    }
+    relays
 }
 
 fn serve(args: &Args) -> Result<()> {
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(async {
         let host = Host::open(args.data.clone(), bundled_extensions(args))?;
-        host.chamber().set_addrs(addresses(args));
+        let host_id = host.chamber().key().public().host_id();
+        host.chamber().set_addrs(addresses(args, &host_id));
         // A runner pays for its shared projects' turns, under budgets (§9.1).
         let policy = ProjectPolicy {
             turns: TurnMode::Host,
@@ -190,6 +215,10 @@ fn serve(args: &Args) -> Result<()> {
             tracing::info!("to use this runner from your desktop: `muon-runner pair`");
         }
         tracing::info!("serving {} on {}", args.data.display(), args.bind);
+        // A runner stays registered at its relays for as long as it serves,
+        // as it listens: its owner's own devices reach it that way too.
+        let relays = relays(args);
+        host.serve_relays(&relays, CancellationToken::new());
         let served = tokio::select! {
             served = host.clone().serve(listener) => served,
             _ = tokio::signal::ctrl_c() => Ok(()),
@@ -247,7 +276,7 @@ fn invite(args: &Args) -> Result<()> {
     println!(
         "Or the code {} with the address {}.",
         created.code,
-        addresses(args)[0]
+        addresses(args, &open_book(args)?.host_key()?.public().host_id())[0]
     );
     print_wait_note(created.invite.expires);
     Ok(())
@@ -289,7 +318,7 @@ fn make_invite(args: &Args) -> Result<(CreatedInvite, String)> {
     let created = book.members.create_invite(
         &key,
         &computer_name(),
-        addresses(args),
+        addresses(args, &key.public().host_id()),
         &book.owner.id,
         terms,
     )?;
@@ -322,7 +351,7 @@ fn pair(args: &Args) -> Result<()> {
     let created = book.members.create_invite(
         &key,
         &computer_name(),
-        addresses(args),
+        addresses(args, &key.public().host_id()),
         &book.owner.id,
         terms,
     )?;
@@ -564,6 +593,21 @@ mod tests {
         assert_eq!(link.body.host.key, *book.host_key().unwrap().public());
         assert_eq!(link.body.role, Role::Collaborator);
         assert_eq!(link.body.host.addrs, ["ws://127.0.0.1:7390/chamber"]);
+
+        // With a relay, invites name it before the listener.
+        let line = "invite --project p_shop --label Ana --relay wss://relay.example.org";
+        let (relayed, _) = make_invite(&args(line, dir.path())).unwrap();
+        let Presented::Link(relayed) = invites::parse(&relayed.link).unwrap() else {
+            panic!("not a link");
+        };
+        let host = book.host_key().unwrap().public().host_id();
+        assert_eq!(
+            relayed.body.host.addrs,
+            [
+                format!("wss://relay.example.org/c/{host}"),
+                "ws://127.0.0.1:7390/chamber".into()
+            ]
+        );
 
         let device = KeyPair::generate().unwrap();
         let waiting = book

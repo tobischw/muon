@@ -115,7 +115,9 @@ fn is_private_link(ip: IpAddr) -> bool {
 /// Where to connect, as whom, and which host key to accept.
 #[derive(Debug, Clone)]
 pub struct Target {
-    /// `wss://…/chamber`, or `ws://` on loopback or Tailscale.
+    /// `wss://…/chamber`, or `ws://` on loopback or Tailscale. It may be a
+    /// relay's `wss://…/c/<host id>`: the host key is checked inside the
+    /// session either way, so a relay can't stand in for the host.
     pub url: String,
     pub expect: Expect,
     pub device: Arc<KeyPair>,
@@ -126,10 +128,33 @@ pub struct Target {
 /// isn't the one expected.
 pub async fn connect(target: &Target) -> Result<NoiseSession> {
     let url = Url::parse(&target.url).with_context(|| format!("{} isn't a URL", target.url))?;
+    let stream = dial(&url).await?;
+    let mut request = url
+        .as_str()
+        .into_client_request()
+        .map_err(|e| anyhow!("{url} isn't a WebSocket address: {e}"))?;
+    request.headers_mut().insert(
+        "Sec-WebSocket-Protocol",
+        HeaderValue::from_static(SUBPROTOCOL),
+    );
+    let mut pipe = upgrade(request, stream).await?;
+    let identity = LocalIdentity::device(target.device.clone(), &software());
+    let handshake = initiate(&mut pipe, &identity, target.expect).await?;
+    Ok(NoiseSession::new(pipe, handshake))
+}
+
+/// A stream to a WebSocket's server, over TLS or not.
+pub(crate) trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
+
+/// A connection to `url`'s server, inside TLS for `wss://`; plain `ws://`
+/// only where [`require_private_or_tls`] allows it. Shared with hosts
+/// registering at relays.
+pub(crate) async fn dial(url: &Url) -> Result<Box<dyn Stream>> {
     if !matches!(url.scheme(), "ws" | "wss") {
         bail!("A shared host's address starts with wss:// (or ws:// on this machine or Tailscale)");
     }
-    require_private_or_tls(&url).await?;
+    require_private_or_tls(url).await?;
     let host = url.host_str().context("The address has no host")?;
     let host = host
         .trim_start_matches('[')
@@ -140,28 +165,16 @@ pub async fn connect(target: &Target) -> Result<NoiseSession> {
     let tcp = TcpStream::connect((host.as_str(), port))
         .await
         .map_err(|e| unreachable(&e))?;
-    let mut request = url
-        .as_str()
-        .into_client_request()
-        .map_err(|e| anyhow!("{url} isn't a WebSocket address: {e}"))?;
-    request.headers_mut().insert(
-        "Sec-WebSocket-Protocol",
-        HeaderValue::from_static(SUBPROTOCOL),
-    );
-    let mut pipe = if url.scheme() == "wss" {
-        let name = rustls::pki_types::ServerName::try_from(host.clone())
-            .map_err(|e| anyhow!("{host} isn't a host name: {e}"))?;
-        let tls = tls()?
-            .connect(name, tcp)
-            .await
-            .map_err(|e| unreachable(&e))?;
-        upgrade(request, tls).await?
-    } else {
-        upgrade(request, tcp).await?
-    };
-    let identity = LocalIdentity::device(target.device.clone(), &software());
-    let handshake = initiate(&mut pipe, &identity, target.expect).await?;
-    Ok(NoiseSession::new(pipe, handshake))
+    if url.scheme() == "ws" {
+        return Ok(Box::new(tcp));
+    }
+    let name = rustls::pki_types::ServerName::try_from(host.clone())
+        .map_err(|e| anyhow!("{host} isn't a host name: {e}"))?;
+    let tls = tls()?
+        .connect(name, tcp)
+        .await
+        .map_err(|e| unreachable(&e))?;
+    Ok(Box::new(tls))
 }
 
 type WsRequest = tokio_tungstenite::tungstenite::handshake::client::Request;
