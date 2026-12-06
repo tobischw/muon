@@ -1,26 +1,12 @@
-//! Stamps the engine with what it was built from (`src/build_info.rs`): the protocol fingerprint,
-//! which the UI compares with its own to notice a stale engine, and a version string.
-
-#[path = "build/protocol_fingerprint.rs"]
-mod protocol_fingerprint;
+//! Stamps the engine with its version (`src/build_info.rs`): the package version, plus the short
+//! commit when built from a git checkout. The protocol fingerprint is muon-protocol's.
 
 use std::path::Path;
 use std::process::Command;
 
 fn main() {
-    let src = Path::new("src");
-    let files = protocol_fingerprint::protocol_files(src).expect("read the protocol sources");
-    println!(
-        "cargo:rustc-env=MUON_PROTOCOL_FINGERPRINT={}",
-        protocol_fingerprint::fingerprint(&files)
-    );
-    println!("cargo:rerun-if-changed=build/protocol_fingerprint.rs");
-    println!("cargo:rerun-if-changed=src/protocol.rs");
-    // Watching a path that doesn't exist would rerun this script on every build.
-    if src.join("protocol").is_dir() {
-        println!("cargo:rerun-if-changed=src/protocol");
-    }
-
+    // Without this, a build with no git checkout would rerun the script on every change.
+    println!("cargo:rerun-if-changed=build.rs");
     let package = env!("CARGO_PKG_VERSION");
     let version = match git_short_sha() {
         Some(sha) => format!("{package}+{sha}"),

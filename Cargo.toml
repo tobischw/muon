@@ -1,10 +1,73 @@
 [workspace]
-members = ["src-tauri", "crates/muon-core", "crates/muon-relay", "crates/muon-runner"]
+members = [
+    "src-tauri",
+    "crates/muon-protocol",
+    "crates/muon-core",
+    "crates/muon-relay",
+    "crates/muon-runner",
+]
 resolver = "3"
 
 [workspace.package]
 edition = "2024"
 version = "0.1.0"
+
+# The engine crates' dependencies, declared once so each crate built alone gets the same versions
+# and features (serde_json's `preserve_order` above all). Crates add features on top.
+[workspace.dependencies]
+anyhow = "1"
+base64 = "0.22"
+bytes = "1"
+async-trait = "0.1"
+# Verifies Agent Card signatures (JWS); already built for rustls.
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"] }
+aws-config = { version = "1.13", default-features = false, features = ["default-https-client", "rt-tokio", "credentials-process", "credentials-login", "sso"] }
+aws-credential-types = "1.3"
+aws-sigv4 = "1.6"
+aws-smithy-eventstream = "0.61"
+aws-smithy-types = "1.9"
+dirs = "6"
+flate2 = "1.1"
+futures = "0.3"
+globset = "0.4"
+# Serves a runner (docs/remote-runners.md); already built for reqwest.
+http-body-util = "0.1.5"
+hyper = { version = "1.13", features = ["server", "http1"] }
+hyper-util = { version = "0.1.21", features = ["tokio"] }
+ignore = "0.4"
+# Downscales images over the model APIs' pixel limits; only the formats the APIs take.
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+# Verifies company sign-in ID tokens (docs/multiplayer/sso.md): RS256 and ES256 on aws-lc-rs, already built for rustls.
+jsonwebtoken = { version = "=12.0.0", default-features = false, features = ["aws_lc_rs"] }
+libc = "0.2"
+notify = { version = "8.2", default-features = false, features = ["macos_fsevent"] }
+regex = "1"
+# Chamber's WebSocket client over TLS (docs/multiplayer/protocol.md §3.2); already built for reqwest.
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std"] }
+rustls-platform-verifier = "0.7.1"
+reqwest = { version = "0.13", features = ["json", "stream"] }
+rmcp = { version = "3.11", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest"] }
+semver = "1.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+serde_path_to_error = "0.1"
+sha2 = "0.10"
+# Chamber's Noise session (protocol §3.2), with aws-lc-rs underneath (`chamber::noise`).
+snow = { version = "=0.10.0", default-features = false, features = ["std"] }
+tar = { version = "0.4.44", default-features = false }
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tokio-rustls = { version = "0.26.6", default-features = false }
+# Chamber's WebSocket (protocol §3.2); TLS comes from tokio-rustls, so redirects are never followed.
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
+tokio-util = "0.7"
+tracing = "0.1"
+# Derives the TypeScript wire types (src/lib/protocol.generated.ts) from `protocol.rs`.
+ts-rs = { version = "12.0.1", features = ["serde-json-impl", "no-serde-warnings"] }
+# Compares member labels without case or accents (protocol §2.2); already built for url.
+unicode-normalization = "0.1.26"
+uuid = { version = "1", features = ["v4"] }
 
 [profile.release]
 codegen-units = 1

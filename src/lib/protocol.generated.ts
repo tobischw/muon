@@ -1,4 +1,4 @@
-// Generated from crates/muon-core/src/protocol.rs by crates/muon-core/tests/protocol_ts.rs.
+// Generated from crates/muon-protocol/src/protocol.rs by crates/muon-protocol/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
 // Source hash: 5a2dec042d80
 

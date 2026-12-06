@@ -3,9 +3,9 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { fingerprint, protocolFiles } from "./protocol-fingerprint";
 
-/** Also hashed by the engine's tests (crates/muon-core/src/build_info.rs): both must match it. */
+/** Also hashed by the engine's tests (crates/muon-protocol/src/lib.rs): both must match it. */
 const fixture: { files: { path: string; contents: string }[]; fingerprint: string } = JSON.parse(
-  readFileSync(new URL("../crates/muon-core/build/protocol_fingerprint.fixture.json", import.meta.url), "utf8"),
+  readFileSync(new URL("../crates/muon-protocol/build/protocol_fingerprint.fixture.json", import.meta.url), "utf8"),
 );
 
 const file = (path: string, text: string) => ({ path, contents: new TextEncoder().encode(text) });
@@ -23,7 +23,7 @@ describe("fingerprint", () => {
   });
 
   it("hashes the engine's protocol sources", () => {
-    const files = protocolFiles(fileURLToPath(new URL("../crates/muon-core/src", import.meta.url)));
+    const files = protocolFiles(fileURLToPath(new URL("../crates/muon-protocol/src", import.meta.url)));
     expect(files.map((f) => f.path)).toContain("protocol.rs");
     expect(fingerprint(files)).toMatch(/^[0-9a-f]{12}$/);
   });

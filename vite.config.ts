@@ -13,7 +13,7 @@ const steady = process.env.MUON_STEADY === "1";
 
 export default defineConfig({
   // `virtual:muon-protocol`: the wire types' fingerprint, checked against the running engine's.
-  plugins: [react(), tailwindcss(), protocolFingerprintPlugin(fileURLToPath(new URL("./crates/muon-core/src", import.meta.url)))],
+  plugins: [react(), tailwindcss(), protocolFingerprintPlugin(fileURLToPath(new URL("./crates/muon-protocol/src", import.meta.url)))],
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },

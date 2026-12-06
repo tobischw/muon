@@ -1,4 +1,4 @@
-// The protocol fingerprint, computed exactly as crates/muon-core/build/protocol_fingerprint.rs does,
+// The protocol fingerprint, computed exactly as crates/muon-protocol/build/protocol_fingerprint.rs does,
 // and served to the UI as `virtual:muon-protocol`. The UI compares it with the running engine's
 // (`api.engineInfo`) to notice an engine older than itself, as under `pnpm dev:steady`.
 import { createHash } from "node:crypto";
@@ -6,7 +6,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Plugin } from "vite";
 
-/** A source file: its path relative to `crates/muon-core/src` (with `/`) and its contents. */
+/** A source file: its path relative to `crates/muon-protocol/src` (with `/`) and its contents. */
 export interface SourceFile {
   path: string;
   contents: Uint8Array;

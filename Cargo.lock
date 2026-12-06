@@ -3212,6 +3212,7 @@ dependencies = [
  "image",
  "jsonwebtoken",
  "libc",
+ "muon-protocol",
  "muon-relay",
  "notify",
  "regex",
@@ -3233,9 +3234,18 @@ dependencies = [
  "tokio-tungstenite",
  "tokio-util",
  "tracing",
- "ts-rs",
  "unicode-normalization",
  "uuid",
+]
+
+[[package]]
+name = "muon-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "ts-rs",
 ]
 
 [[package]]

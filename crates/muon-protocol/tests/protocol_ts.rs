@@ -15,7 +15,7 @@ use std::any::TypeId;
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 
-use muon_core::protocol::*;
+use muon_protocol::*;
 use sha2::{Digest, Sha256};
 use ts_rs::{Config, TS, TypeVisitor};
 
@@ -122,7 +122,7 @@ fn protocol_ts_matches_rust() {
     let path = manifest_dir().join("../../src/lib/protocol.generated.ts");
     if std::env::var("MUON_WRITE_PROTOCOL").is_ok_and(|v| v == "1") {
         let header = format!(
-            "// Generated from crates/muon-core/src/protocol.rs by crates/muon-core/tests/protocol_ts.rs.\n\
+            "// Generated from crates/muon-protocol/src/protocol.rs by crates/muon-protocol/tests/protocol_ts.rs.\n\
              // Don't edit. Change the Rust types, then run `{REGENERATE}`.\n\
              {stamp}\n"
         );

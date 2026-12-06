@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, VecDeque};
 use anyhow::{Result, anyhow};
 
 use super::Icons;
-use super::index::IndexEntry;
+use super::index::{IndexEntry, rating_score};
 use crate::protocol::{
     MarketplaceEntry, MarketplacePublisher, MarketplaceQuery, MarketplaceResults, MarketplaceSort,
 };
@@ -309,7 +309,9 @@ fn compare(a: &Hit, b: &Hit, sort: MarketplaceSort, browsing: bool) -> Ordering 
 /// first on a tie, and unrated entries after every rated one.
 fn by_rating(a: &Hit, b: &Hit) -> Ordering {
     match (a.entry.rating, b.entry.rating) {
-        (Some(a), Some(b)) => b.score().total_cmp(&a.score()).then(b.count.cmp(&a.count)),
+        (Some(a), Some(b)) => rating_score(&b)
+            .total_cmp(&rating_score(&a))
+            .then(b.count.cmp(&a.count)),
         (Some(_), None) => Ordering::Less,
         (None, Some(_)) => Ordering::Greater,
         (None, None) => Ordering::Equal,

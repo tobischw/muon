@@ -11,7 +11,7 @@
     "tauri": "tauri",
     "dev:steady": "node tools/dev-steady.mjs",
     "test": "vitest run",
-    "gen:protocol": "MUON_WRITE_PROTOCOL=1 MUON_WRITE_FIXTURES=1 cargo test -p muon-core --test protocol_ts --test protocol_fixtures && prettier --print-width 100 --write src/lib/protocol.generated.ts",
+    "gen:protocol": "MUON_WRITE_PROTOCOL=1 MUON_WRITE_FIXTURES=1 cargo test -p muon-protocol --test protocol_ts --test protocol_fixtures && prettier --print-width 100 --write src/lib/protocol.generated.ts",
     "test:marketplace": "node --test \"tools/mock-marketplace/test/**/*.test.mjs\" \"tools/marketplace/test/**/*.test.mjs\"",
     "mock-marketplace": "node tools/mock-marketplace/build.mjs && node tools/mock-marketplace/server.mjs",
     "marketplace": "node tools/marketplace/cli.mjs serve",

@@ -79,25 +79,22 @@ pub struct IndexEntry {
     pub versions: Vec<IndexVersion>,
 }
 
-/// A source's star rating summary for one extension (§3.2).
-impl Rating {
-    /// The Bayesian prior: `PRIOR_WEIGHT` ratings of `PRIOR_MEAN` stars
-    /// (§6.2, `sort=rating`).
-    const PRIOR_MEAN: f64 = 3.5;
-    const PRIOR_WEIGHT: f64 = 5.0;
+/// The Bayesian prior of a source's star rating summary (§3.2): `PRIOR_WEIGHT`
+/// ratings of `PRIOR_MEAN` stars (§6.2, `sort=rating`).
+const PRIOR_MEAN: f64 = 3.5;
+const PRIOR_WEIGHT: f64 = 5.0;
 
-    /// The score `sort=rating` ranks by, so one 5-star rating doesn't beat
-    /// many 4.6s. Muon has only the rounded average, so its score can
-    /// differ from a server's in the second decimal.
-    pub fn score(&self) -> f64 {
-        let count = f64::from(self.count);
-        (Self::PRIOR_WEIGHT * Self::PRIOR_MEAN + self.average * count)
-            / (Self::PRIOR_WEIGHT + count)
-    }
+/// The score `sort=rating` ranks by, so one 5-star rating doesn't beat
+/// many 4.6s. Muon has only the rounded average, so its score can
+/// differ from a server's in the second decimal. A free function because
+/// `Rating` is a wire type of muon-protocol.
+pub fn rating_score(rating: &Rating) -> f64 {
+    let count = f64::from(rating.count);
+    (PRIOR_WEIGHT * PRIOR_MEAN + rating.average * count) / (PRIOR_WEIGHT + count)
+}
 
-    fn is_valid(&self) -> bool {
-        self.count > 0 && (1.0..=5.0).contains(&self.average)
-    }
+fn is_valid_rating(rating: &Rating) -> bool {
+    rating.count > 0 && (1.0..=5.0).contains(&rating.average)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -232,7 +229,7 @@ fn check_entry(entry: &mut IndexEntry) -> Result<(), String> {
         return Err(format!("publisher.id must be \"{publisher}\""));
     }
     // A broken rating is only a missing one.
-    entry.rating = entry.rating.filter(Rating::is_valid);
+    entry.rating = entry.rating.filter(is_valid_rating);
     entry.versions.retain(|v| match check_version(v) {
         Ok(()) => true,
         Err(why) => {

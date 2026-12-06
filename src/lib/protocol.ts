@@ -1,5 +1,5 @@
 // The wire types between the engine and the UI. They're generated from
-// crates/muon-core/src/protocol.rs into protocol.generated.ts (`pnpm gen:protocol`); import them
+// crates/muon-protocol/src/protocol.rs into protocol.generated.ts (`pnpm gen:protocol`); import them
 // from here. This module adds what ts-rs can't carry over: Rust's id aliases and constants.
 
 import type { AgentStatus } from "./protocol.generated";

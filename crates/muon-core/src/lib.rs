@@ -28,13 +28,14 @@ mod preferences;
 mod processes;
 pub mod profile;
 mod prompt;
-pub mod protocol;
 mod provider;
 pub mod runners;
 mod runtimes;
 mod skills;
 mod store;
 mod tools;
+
+pub use muon_protocol as protocol;
 
 /// The seam between the agent loop and the project a turn works on (docs/multiplayer/plan.md).
 pub use engine::turns;

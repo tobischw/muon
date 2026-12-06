@@ -1,7 +1,7 @@
-//! The protocol fingerprint: a short hash of the wire types' source. The engine's build script and
+//! The protocol fingerprint: a short hash of the wire types' source. This crate's build script and
 //! the UI's Vite plugin (`vite/protocol-fingerprint.ts`) compute it the same way from the same
 //! files, so a UI built from newer wire types than the running engine can tell. Shared by
-//! `build.rs` and the tests in `src/build_info.rs`; keep it in step with the TypeScript copy.
+//! `build.rs` and the tests in `src/lib.rs`; keep it in step with the TypeScript copy.
 
 use std::fs;
 use std::io;
@@ -9,7 +9,7 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
-/// One source file: its path relative to `crates/muon-core/src` (with `/`) and its bytes.
+/// One source file: its path relative to `crates/muon-protocol/src` (with `/`) and its bytes.
 pub type SourceFile = (String, Vec<u8>);
 
 /// The first 12 hex characters of a SHA-256 over every file, sorted by path, each framed as
