@@ -103,7 +103,7 @@ export function Transcript({ agent }: { agent: AgentState }) {
       {/* A classic scrollbar takes room on both sides, so the column stays centered under the composer. */}
       <div ref={scrollRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
         <div className={COLUMN}>
-          <div className={cn(COLUMN_INSET, "flex flex-col gap-[22px] py-7")}>
+          <div className={cn(COLUMN_INSET, "flex flex-col gap-7 py-8")}>
             <EntryRuns entries={shown} renderEntry={renderEntry} />
             {isActive(agent.status) && <LiveLine agent={agent} />}
             <PendingMessages agent={agent} />
@@ -126,7 +126,7 @@ function EntryRuns({ entries, renderEntry }: EntryRunsProps) {
   return entryRuns(entries).map((run) => {
     if (run.kind === "single") return renderEntry(run.entry, i++);
     return (
-      <div key={runKey(run)} className="flex flex-col gap-1">
+      <div key={runKey(run)} className="flex flex-col gap-2.5">
         {run.entries.map((entry) => renderEntry(entry, i++))}
       </div>
     );
@@ -150,7 +150,7 @@ function Row({ itemKey, arrival, spaced, children }: RowProps) {
     <div
       ref={arrival ? ENTRANCES[arrival] : undefined}
       data-item-key={itemKey}
-      className={cn("flex flex-col rounded-lg transition-colors duration-700", spaced && "mt-4")}
+      className={cn("flex flex-col rounded-lg transition-colors duration-700", spaced && "mt-6")}
     >
       {children}
     </div>
