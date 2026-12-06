@@ -96,7 +96,7 @@ export function insertBefore(keys: readonly string[], key: string, before: strin
   return rest;
 }
 
-export type BadgeTone = "waiting" | "working" | "idle";
+export type BadgeTone = "waiting" | "working" | "done" | "idle";
 
 export interface ViewBadge {
   count: number;
@@ -108,6 +108,10 @@ export interface ViewBadge {
 export interface BadgeCounts {
   /** Threads waiting on the user. */
   waiting: number;
+  /** Threads that finished in the last few minutes: worth a look. */
+  finished: number;
+  /** Threads whose agents are working. */
+  working: number;
   /** Files the active thread changed. */
   changed: number;
   /** Processes running in the active thread, or the project. */
@@ -118,10 +122,21 @@ export interface BadgeCounts {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** Badges by view key; views with nothing to count have none. */
+function threadsBadge({ waiting, finished, working }: BadgeCounts): ViewBadge | null {
+  if (waiting > 0) return { count: waiting, tone: "waiting", label: plural(waiting, "thread needs you", "threads need you") };
+  if (finished > 0) return { count: finished, tone: "done", label: plural(finished, "thread just finished", "threads just finished") };
+  if (working > 0) return { count: working, tone: "working", label: plural(working, "thread working", "threads working") };
+  return null;
+}
+
+/**
+ * Badges by view key; views with nothing to count have none. Threads shows what matters most:
+ * threads that need you, else ones that just finished, else how many are working.
+ */
 export function viewBadges(counts: BadgeCounts): Record<string, ViewBadge> {
   const badges: Record<string, ViewBadge> = {};
-  if (counts.waiting > 0) badges[panelKey({ kind: "threads" })] = { count: counts.waiting, tone: "waiting", label: plural(counts.waiting, "thread needs you", "threads need you") };
+  const threads = threadsBadge(counts);
+  if (threads) badges[panelKey({ kind: "threads" })] = threads;
   if (counts.changed > 0) badges[panelKey({ kind: "changes" })] = { count: counts.changed, tone: "idle", label: plural(counts.changed, "changed file", "changed files") };
   if (counts.running > 0) badges[panelKey({ kind: "processes" })] = { count: counts.running, tone: "working", label: plural(counts.running, "process running", "processes running") };
   if (counts.joining > 0) badges[panelKey({ kind: "people" })] = { count: counts.joining, tone: "waiting", label: requestsLabel(counts.joining) };

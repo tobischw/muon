@@ -44,6 +44,7 @@ const OPEN_PAGE = { extensions: () => openExtensions(), settings: openPreference
 const BADGE_TONE: Record<ViewBadge["tone"], string> = {
   waiting: "bg-status-waiting",
   working: "bg-status-working",
+  done: "bg-status-done",
   idle: "bg-status-idle",
 };
 
