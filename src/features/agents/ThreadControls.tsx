@@ -1,6 +1,8 @@
-import { useEffect, useRef } from "react";
-import { ArrowUpDown, Check, Folder, FolderPlus, FolderSync, Loader2, Search, X } from "lucide-react";
+import { useEffect } from "react";
+import { ArrowUpDown, Check, Folder, FolderPlus, FolderSync, Loader2, Search } from "lucide-react";
 import { Collapse } from "@/components/Collapse";
+import { SearchField } from "@/components/search/SearchField";
+import { SEARCH_FIELD_BUTTON } from "@/components/search/styles";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -114,74 +116,48 @@ export function ThreadSearchSortBar() {
 
 function SearchRow() {
   const query = useThreadSearch((s) => s.query);
+  const matches = useThreadSearch((s) => s.matches);
   const setQuery = useThreadSearch((s) => s.setQuery);
   const setOpen = useThreadSearch((s) => s.setOpen);
   const sort = useThreadSort((s) => s.sort);
   const setSort = useThreadSort((s) => s.setSort);
-  const inputRef = useRef<HTMLInputElement>(null);
   const focusRequest = useFocus((s) => (s.input?.target === "threadSearch" ? s.input.n : 0));
-
-  useEffect(() => {
-    inputRef.current?.focus();
-    inputRef.current?.select();
-  }, [focusRequest]);
-
   const activeSortLabel = THREAD_SORT_OPTIONS.find((o) => o.value === sort)?.label ?? "Newest";
 
   return (
-    // One quiet field: no border or focus ring, the sort menu inside it on the right.
-    <div className="mx-2 mb-2 flex h-8 items-center gap-1.5 rounded-md bg-muted/60 pr-1 pl-2.5 focus-within:bg-muted">
-      <Search aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-      <input
-        ref={inputRef}
-        aria-label="Search threads"
-        placeholder="Search threads"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key !== "Escape") return;
-          e.stopPropagation();
-          // First Escape clears; the next hides the row.
-          if (query) setQuery("");
-          else setOpen(false);
-        }}
-        className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-      />
-      {query && (
-        <button
-          type="button"
-          aria-label="Clear search"
-          onClick={() => {
-            setQuery("");
-            inputRef.current?.focus();
-          }}
-          className="grid size-6 shrink-0 place-items-center rounded text-muted-foreground hover:text-foreground"
-        >
-          <X className="size-3.5" />
-        </button>
-      )}
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          aria-label={`Sort threads (${activeSortLabel})`}
-          title={`Sort: ${activeSortLabel}`}
-          className={cn(
-            "grid size-6 shrink-0 place-items-center rounded text-muted-foreground hover:text-foreground",
-            sort !== "newest" && "text-foreground",
-          )}
-        >
-          <ArrowUpDown className="size-3.5" />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-44">
-          <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Sort by</DropdownMenuLabel>
-          <DropdownMenuRadioGroup value={sort} onValueChange={(v) => setSort(v as ThreadSort)}>
-            {THREAD_SORT_OPTIONS.map((option) => (
-              <DropdownMenuRadioItem key={option.value} value={option.value}>
-                {option.label}
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
+    <SearchField
+      value={query}
+      onChange={setQuery}
+      label="Search threads"
+      placeholder="Search threads"
+      // The row mounts when opened, so it takes focus then, and again on each request.
+      autoFocus
+      focusRequest={focusRequest}
+      // Escape on an empty field hides the row.
+      onLeave={() => setOpen(false)}
+      count={query.trim() ? matches : null}
+      className="mx-2 mb-2"
+      trailing={
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            aria-label={`Sort threads (${activeSortLabel})`}
+            title={`Sort: ${activeSortLabel}`}
+            className={cn(SEARCH_FIELD_BUTTON, sort !== "newest" && "text-foreground")}
+          >
+            <ArrowUpDown className="size-3.5" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-44">
+            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Sort by</DropdownMenuLabel>
+            <DropdownMenuRadioGroup value={sort} onValueChange={(v) => setSort(v as ThreadSort)}>
+              {THREAD_SORT_OPTIONS.map((option) => (
+                <DropdownMenuRadioItem key={option.value} value={option.value}>
+                  {option.label}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      }
+    />
   );
 }

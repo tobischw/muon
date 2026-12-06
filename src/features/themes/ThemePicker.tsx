@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Check, Palette, Puzzle } from "lucide-react";
+import { NO_MATCHES } from "@/components/search/search";
 import { CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import type { PickerKind, PickerRow } from "./picker";
 
@@ -26,7 +27,7 @@ export function ThemePicker({ kind, rows, onChoose, onSwitch, onBrowse }: ThemeP
     <>
       <CommandInput value={search} onValueChange={setSearch} placeholder={kind === "colorTheme" ? "Color theme" : "Editor theme"} />
       <CommandList>
-        <CommandEmpty>No themes match.</CommandEmpty>
+        <CommandEmpty>{NO_MATCHES}</CommandEmpty>
         {GROUPS.map(({ group, heading }) => {
           const inGroup = rows.filter((row) => row.group === group);
           if (inGroup.length === 0) return null;

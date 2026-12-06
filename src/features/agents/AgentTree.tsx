@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { AgentId } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
@@ -68,6 +68,7 @@ export function AgentTree() {
         matchedDone: undefined as typeof doneThreads | undefined,
         otherMatches: [] as { thread: (typeof threads)[number]; snippet: string | null }[],
         matchHints: undefined as Map<AgentId, string | null> | undefined,
+        matchCount: 0,
       };
     }
 
@@ -94,8 +95,12 @@ export function AgentTree() {
       matchedDone: doneMatches.map((m) => m.thread),
       otherMatches,
       matchHints,
+      matchCount: activeMatches.length + doneMatches.length + otherMatches.length,
     };
   }, [threads, waitingIds, doneThreads, folders, sort, agents, now, searching, query, folderPathById, projectId]);
+
+  // The search field above shows the count, including "No matches".
+  useEffect(() => useThreadSearch.setState({ matches: view.matchCount }), [view.matchCount]);
 
   if (!searching && threads.length === 0 && folders.length === 0 && doneThreads.length === 0) {
     return <p className="px-3 py-2 text-sm text-muted-foreground">No threads yet.</p>;
@@ -107,9 +112,7 @@ export function AgentTree() {
     view.tree.threads.length > 0 ||
     (view.matchedDone?.length ?? 0) > 0;
 
-  if (searching && !hasCurrentMatches && view.otherMatches.length === 0) {
-    return <p className="px-3 py-2 text-sm text-muted-foreground">No matching threads.</p>;
-  }
+  if (searching && !hasCurrentMatches && view.otherMatches.length === 0) return null;
 
   return (
     <div

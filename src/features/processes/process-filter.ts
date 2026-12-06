@@ -1,5 +1,6 @@
 // The processes panel's view of a scope's processes: search, status and agent filters, and the
 // split into running ones (always shown) and finished ones (a group that starts collapsed).
+import { matchesQuery, NO_MATCHES } from "@/components/search/search";
 import type { AgentId, ProcessInfo } from "@/lib/protocol";
 import { isRunning, processState } from "./processes";
 
@@ -28,15 +29,7 @@ export type TitleOf = (agentId: AgentId) => string | undefined;
 export function searchText(process: ProcessInfo, titleOf: TitleOf): string {
   return [process.command, titleOf(process.agentId), titleOf(process.threadId), ...process.ports.map((port) => `:${port}`)]
     .filter(Boolean)
-    .join("\n")
-    .toLowerCase();
-}
-
-/** Case-insensitive; every word of the query must appear somewhere. An empty query matches all. */
-export function matchesQuery(text: string, query: string): boolean {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const haystack = text.toLowerCase();
-  return words.every((word) => haystack.includes(word));
+    .join("\n");
 }
 
 export function matchesStatus(process: ProcessInfo, status: StatusFilter): boolean {
@@ -96,11 +89,19 @@ export function processAgents(processes: readonly ProcessInfo[]): AgentId[] {
   return [...new Set([...processes].sort((a, b) => b.startedAt - a.startedAt).map((p) => p.agentId))];
 }
 
-/** The quiet line where rows would be: no processes at all, none matching, or nothing running above the finished ones. */
+/** How many processes the search shows, for the search field; null while there's no query. */
+export function searchCount(groups: ProcessGroups, filter: ProcessFilter): number | null {
+  return filter.query.trim() === "" ? null : groups.running.length + groups.finished.length;
+}
+
+/**
+ * The quiet line where rows would be: no processes at all, none passing the filter menu, or nothing
+ * running above the finished ones. A search that matches nothing says so in the field instead.
+ */
 export function listNotice(total: number, groups: ProcessGroups, filter: ProcessFilter): string | null {
   if (total === 0) return "No processes yet";
   const searching = filter.query.trim() !== "";
   if (groups.running.length > 0) return null;
-  if (groups.finished.length === 0) return !searching && filter.status === "running" ? "Nothing running" : "No matches";
+  if (groups.finished.length === 0) return searching ? null : filter.status === "running" ? "Nothing running" : NO_MATCHES;
   return !searching && filter.status === "all" ? "Nothing running" : null;
 }

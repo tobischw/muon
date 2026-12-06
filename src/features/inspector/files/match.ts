@@ -1,3 +1,4 @@
+import type { TextRange } from "@/components/search/search";
 import type { SearchOptions } from "@/lib/protocol";
 import type { FileTarget } from "@/store/ui";
 
@@ -16,4 +17,16 @@ export function toRegExp(query: string, { regex, caseSensitive }: SearchOptions)
   } catch {
     return null;
   }
+}
+
+/** How much of a line to keep before a match, so a deep indent or long prefix doesn't push it out of view. */
+const LEAD = 24;
+
+/** A hit's line as listed: trimmed, cut to a little context before the match, and where the match now sits. */
+export function hitPreview(text: string, { startColumn, endColumn }: FileTarget): { text: string; ranges: TextRange[] } {
+  if (startColumn === undefined || endColumn === undefined) return { text: text.trim(), ranges: [] };
+  const start = startColumn - 1;
+  const from = Math.max(0, start - LEAD);
+  const lead = `${from > 0 ? "…" : ""}${text.slice(from, start).trimStart()}`;
+  return { text: lead + text.slice(start), ranges: [{ start: lead.length, end: lead.length + endColumn - startColumn }] };
 }

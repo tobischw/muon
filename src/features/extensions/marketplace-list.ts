@@ -158,13 +158,6 @@ export function isCurrent(state: MarketplaceList): boolean {
   return state.keys !== null && state.shownKey === state.keys.filter;
 }
 
-/** "128 extensions" while browsing, "12 results" while searching; null when there are none. */
-export function countLabel(total: number, searching: boolean): string | null {
-  if (total <= 0) return null;
-  const noun = searching ? "result" : "extension";
-  return `${total.toLocaleString("en-US")} ${total === 1 ? noun : `${noun}s`}`;
-}
-
 /** `incoming` after `existing`, skipping entries already listed (servers can shift results between pages). */
 export function appendUnique(existing: readonly MarketplaceEntry[], incoming: readonly MarketplaceEntry[]): MarketplaceEntry[] {
   const seen = new Set(existing.map(entryKey));

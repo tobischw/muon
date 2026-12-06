@@ -1,5 +1,5 @@
-import type { KeyboardEvent, RefObject } from "react";
-import { ListFilter, Search, X } from "lucide-react";
+import type { RefObject } from "react";
+import { ListFilter } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -9,6 +9,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { SearchField } from "@/components/search/SearchField";
+import { SEARCH_FIELD_BUTTON } from "@/components/search/styles";
 import { Segmented } from "@/components/Segmented";
 import type { AgentId } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
@@ -33,53 +35,24 @@ interface ProcessListHeaderProps {
   inputRef: RefObject<HTMLInputElement | null>;
   /** Arrow down from the field moves into the list. */
   onArrowDown: () => void;
+  /** Processes shown, while searching or filtering. */
+  count: number | null;
 }
 
 /** One line above the processes: search, the filter menu, and the Thread/Project switch. */
-export function ProcessListHeader({ filter, onFilter, counts, agents, scope, inputRef, onArrowDown }: ProcessListHeaderProps) {
-  const setQuery = (query: string) => onFilter({ ...filter, query });
-
-  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      onArrowDown();
-    } else if (e.key === "Escape" && filter.query) {
-      e.stopPropagation();
-      setQuery("");
-    }
-  };
-
+export function ProcessListHeader({ filter, onFilter, counts, agents, scope, inputRef, onArrowDown, count }: ProcessListHeaderProps) {
   return (
     <div className="flex items-center gap-2 px-2 pt-2 pb-1">
-      {/* One quiet field, as the threads search: no border, the filter menu inside on the right. */}
-      <div className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md bg-muted/60 pr-0.5 pl-2 focus-within:bg-muted">
-        <Search aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-        <input
-          ref={inputRef}
-          aria-label="Search processes"
-          placeholder="Search"
-          value={filter.query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={onKeyDown}
-          spellCheck={false}
-          data-consumes-escape={filter.query ? "" : undefined}
-          className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-        />
-        {filter.query && (
-          <button
-            type="button"
-            aria-label="Clear search"
-            onClick={() => {
-              setQuery("");
-              inputRef.current?.focus();
-            }}
-            className="grid size-6 shrink-0 place-items-center rounded text-muted-foreground hover:text-foreground"
-          >
-            <X className="size-3.5" />
-          </button>
-        )}
-        <FilterMenu filter={filter} onFilter={onFilter} counts={counts} agents={agents} />
-      </div>
+      <SearchField
+        value={filter.query}
+        onChange={(query) => onFilter({ ...filter, query })}
+        label="Search processes"
+        inputRef={inputRef}
+        onArrowDown={onArrowDown}
+        count={count}
+        trailing={<FilterMenu filter={filter} onFilter={onFilter} counts={counts} agents={agents} />}
+        className="flex-1"
+      />
       {scope && <Segmented options={SCOPE_LABELS} value={scope.value} onChange={scope.onChange} />}
     </div>
   );
@@ -92,10 +65,7 @@ function FilterMenu({ filter, onFilter, counts, agents }: Pick<ProcessListHeader
       <DropdownMenuTrigger
         aria-label="Filter processes"
         title="Filter"
-        className={cn(
-          "grid size-6 shrink-0 place-items-center rounded text-muted-foreground hover:text-foreground",
-          narrowed && "text-foreground",
-        )}
+        className={cn(SEARCH_FIELD_BUTTON, narrowed && "text-foreground")}
       >
         <ListFilter className="size-3.5" />
       </DropdownMenuTrigger>

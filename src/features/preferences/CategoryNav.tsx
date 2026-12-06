@@ -1,5 +1,5 @@
-import { Search } from "lucide-react";
 import { ResizableSidebar, SidebarHeading } from "@/components/ResizableSidebar";
+import { SearchField } from "@/components/search/SearchField";
 import { ExtensionIcon } from "@/features/extensions/ExtensionIcon";
 import { useExtensions } from "@/features/extensions/store";
 import { cn } from "@/lib/utils";
@@ -23,28 +23,16 @@ interface CategoryNavProps {
   onSelect: (name: string) => void;
   query: string;
   onQuery: (query: string) => void;
+  /** How many settings and pages match, while searching. */
+  matchCount: number | null;
 }
 
 /** The left column: search on top, then categories with their setting counts, under section headings. */
-export function CategoryNav({ categories, selected, onSelect, query, onQuery }: CategoryNavProps) {
+export function CategoryNav({ categories, selected, onSelect, query, onQuery, matchCount }: CategoryNavProps) {
   const searching = query.trim() !== "";
   return (
     <ResizableSidebar id="settings" label="Settings categories" limits={WIDTH} className="gap-3 overflow-y-auto p-3">
-      <label className="relative block">
-        <span className="sr-only">Search settings</span>
-        <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-        <input
-          type="search"
-          autoFocus
-          placeholder="Search"
-          value={query}
-          onChange={(e) => onQuery(e.target.value)}
-          onKeyDown={(e) => e.key === "Escape" && onQuery("")}
-          spellCheck={false}
-          data-consumes-escape={query ? "" : undefined}
-          className="h-8 w-full rounded-md border bg-transparent pr-2 pl-8 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
-        />
-      </label>
+      <SearchField value={query} onChange={onQuery} label="Search settings" autoFocus count={matchCount} className="shrink-0" />
       <ul className="flex flex-col gap-px">
         {categories.map(({ name, count, section, extensionId }, index) => (
           <li key={name}>

@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp, Copy, Search, X } from "lucide-react";
 import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { toast } from "sonner";
+import { SearchField, SearchFieldButton } from "@/components/search/SearchField";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ProcessId, ProcessInfo } from "@/lib/protocol";
 import { useAgents } from "@/store/agents-store";
@@ -23,7 +24,8 @@ import { useProcessFeed } from "./use-process-feed";
 export function ProcessView({ processId, autoFocus = false }: { processId: ProcessId; autoFocus?: boolean }) {
   const process = useAgents((s) => s.processes[processId]);
   const [terminal, setTerminal] = useState<TerminalHandle | null>(null);
-  const [searching, setSearching] = useState(false);
+  // Each ⌘F counts up, refocusing the find bar when it's already open; 0 is closed.
+  const [findRequest, setFindRequest] = useState(0);
   useProcessFeed(processId, terminal);
   const interactive = process !== undefined && process.background && isRunning(process);
   const type = useMemo(() => typeInto(processId), [processId]);
@@ -37,14 +39,14 @@ export function ProcessView({ processId, autoFocus = false }: { processId: Proce
     if (e.metaKey && e.key.toLowerCase() === "f") {
       e.preventDefault();
       e.stopPropagation();
-      setSearching(true);
+      setFindRequest((n) => n + 1);
     }
   };
 
   return (
     <div className="flex h-full flex-col" onKeyDownCapture={onKeyDownCapture}>
-      <Header process={process} terminal={terminal} onSearch={() => setSearching(true)} />
-      {searching && terminal && <SearchBar terminal={terminal} onClose={() => setSearching(false)} />}
+      <Header process={process} terminal={terminal} onSearch={() => setFindRequest((n) => n + 1)} />
+      {findRequest > 0 && terminal && <SearchBar terminal={terminal} focusRequest={findRequest} onClose={() => setFindRequest(0)} />}
       <div className="selectable min-h-0 flex-1">
         <TerminalView
           ref={setTerminal}
@@ -90,43 +92,55 @@ function Header({ process, terminal, onSearch }: { process: ProcessInfo; termina
   );
 }
 
-function SearchBar({ terminal, onClose }: { terminal: TerminalHandle; onClose: () => void }) {
+interface SearchBarProps {
+  terminal: TerminalHandle;
+  focusRequest: number;
+  onClose: () => void;
+}
+
+function SearchBar({ terminal, focusRequest, onClose }: SearchBarProps) {
   const [query, setQuery] = useState("");
+  // Whether the last search found anything; null before there's a query.
+  const [found, setFound] = useState<boolean | null>(null);
+  const find = (text: string, direction: "next" | "previous") => {
+    if (!text) {
+      terminal.clearSearch();
+      setFound(null);
+    } else setFound(terminal.find(text, direction));
+  };
   const close = () => {
     terminal.clearSearch();
     onClose();
   };
-  const find = (direction: "next" | "previous") => query && terminal.find(query, direction);
   return (
-    <div className="flex items-center gap-1 border-b px-3 py-1">
-      <Search className="size-3.5 shrink-0 text-muted-foreground" />
-      <input
-        autoFocus
+    <div className="border-b p-2">
+      <SearchField
         value={query}
+        onChange={(text) => {
+          setQuery(text);
+          find(text, "next");
+        }}
+        label="Find in output"
         placeholder="Find"
-        aria-label="Find in output"
-        onChange={(e) => {
-          setQuery(e.target.value);
-          if (e.target.value) terminal.find(e.target.value, "next");
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") find(e.shiftKey ? "previous" : "next");
-          if (e.key === "Escape") {
-            e.stopPropagation();
-            close();
-          }
-        }}
-        className="min-w-0 flex-1 bg-transparent py-0.5 text-sm outline-none placeholder:text-muted-foreground"
+        focusRequest={focusRequest}
+        onEnter={(direction) => find(query, direction)}
+        onLeave={close}
+        // The terminal only says whether there's a match, not how many.
+        count={found === false ? 0 : null}
+        trailing={
+          <>
+            <SearchFieldButton label="Previous (⇧Enter)" disabled={!query} onClick={() => find(query, "previous")}>
+              <ArrowUp className="size-3.5" />
+            </SearchFieldButton>
+            <SearchFieldButton label="Next (Enter)" disabled={!query} onClick={() => find(query, "next")}>
+              <ArrowDown className="size-3.5" />
+            </SearchFieldButton>
+            <SearchFieldButton label="Close" onClick={close}>
+              <X className="size-3.5" />
+            </SearchFieldButton>
+          </>
+        }
       />
-      <IconButton label="Previous" onClick={() => find("previous")}>
-        <ArrowUp className="size-3.5" />
-      </IconButton>
-      <IconButton label="Next" onClick={() => find("next")}>
-        <ArrowDown className="size-3.5" />
-      </IconButton>
-      <IconButton label="Close" onClick={close}>
-        <X className="size-3.5" />
-      </IconButton>
     </div>
   );
 }

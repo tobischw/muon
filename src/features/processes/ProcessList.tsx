@@ -1,13 +1,14 @@
-import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { Collapse } from "@/components/Collapse";
+import { focusFirstRow, stepRowFocus } from "@/components/search/list-focus";
 import type { AgentId, ProcessInfo, ProjectId } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
 import { ROW_FOCUS } from "@/features/agents/tree";
 import { useAgents } from "@/store/agents-store";
 import { useProcessList } from "./list-store";
-import { finishedForcedOpen, groupProcesses, listNotice, NO_FILTER, processAgents, type ProcessFilter } from "./process-filter";
+import { finishedForcedOpen, groupProcesses, listNotice, NO_FILTER, processAgents, searchCount, type ProcessFilter } from "./process-filter";
 import { selectScopedProcesses } from "./processes";
 import { ProcessListHeader, type Scope } from "./ProcessListHeader";
 import { ProcessRow } from "./ProcessRow";
@@ -41,18 +42,6 @@ export function ProcessList({ listId, threadId, projectId }: ProcessListProps) {
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
-  // Arrow keys step through the rows (and the Finished toggle); up from the first returns to search.
-  const onListKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    const rows = [...e.currentTarget.querySelectorAll<HTMLElement>(ROW)].filter((row) => !row.closest("[inert]"));
-    const at = rows.indexOf(document.activeElement as HTMLElement);
-    if (at < 0) return;
-    e.preventDefault();
-    const next = at + (e.key === "ArrowDown" ? 1 : -1);
-    if (next < 0) searchRef.current?.focus();
-    else rows[Math.min(next, rows.length - 1)].focus();
-  };
-
   return (
     <div className="flex h-full flex-col">
       <ProcessListHeader
@@ -72,26 +61,28 @@ export function ProcessList({ listId, threadId, projectId }: ProcessListProps) {
             : undefined
         }
         inputRef={searchRef}
-        onArrowDown={() => listRef.current?.querySelector<HTMLElement>(ROW)?.focus()}
+        onArrowDown={() => focusFirstRow(listRef.current, ROW)}
+        count={searchCount(groups, filter)}
       />
-      <div ref={listRef} onKeyDown={onListKeyDown} className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+      {/* Arrow keys step through the rows (and the Finished toggle); up from the first returns to search. */}
+      <div ref={listRef} onKeyDown={(e) => stepRowFocus(e, ROW, () => searchRef.current?.focus())} className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         {notice && <p className="px-2 py-1.5 text-sm text-muted-foreground">{notice}</p>}
-        <Rows processes={groups.running} />
+        <Rows processes={groups.running} query={filter.query} />
         {groups.finished.length > 0 && (
-          <FinishedGroup listId={listId} processes={groups.finished} forceOpen={finishedForcedOpen(filter)} />
+          <FinishedGroup listId={listId} processes={groups.finished} query={filter.query} forceOpen={finishedForcedOpen(filter)} />
         )}
       </div>
     </div>
   );
 }
 
-function Rows({ processes }: { processes: readonly ProcessInfo[] }) {
+function Rows({ processes, query }: { processes: readonly ProcessInfo[]; query: string }) {
   if (processes.length === 0) return null;
   return (
     <ul className="flex flex-col">
       {processes.map((process) => (
         <li key={process.id}>
-          <ProcessRow process={process} />
+          <ProcessRow process={process} query={query} />
         </li>
       ))}
     </ul>
@@ -99,7 +90,14 @@ function Rows({ processes }: { processes: readonly ProcessInfo[] }) {
 }
 
 /** Finished processes, folded away like Done in the threads sidebar; open while searching or filtering for them. */
-function FinishedGroup({ listId, processes, forceOpen }: { listId: string; processes: readonly ProcessInfo[]; forceOpen: boolean }) {
+interface FinishedGroupProps {
+  listId: string;
+  processes: readonly ProcessInfo[];
+  query: string;
+  forceOpen: boolean;
+}
+
+function FinishedGroup({ listId, processes, query, forceOpen }: FinishedGroupProps) {
   const storedOpen = useProcessList((s) => s.finishedOpen[listId] === true);
   const setOpen = useProcessList((s) => s.setFinishedOpen);
   const open = forceOpen || storedOpen;
@@ -117,7 +115,7 @@ function FinishedGroup({ listId, processes, forceOpen }: { listId: string; proce
         <span className="text-xs text-muted-foreground tabular-nums">{processes.length}</span>
       </button>
       <Collapse open={open}>
-        <Rows processes={processes} />
+        <Rows processes={processes} query={query} />
       </Collapse>
     </div>
   );

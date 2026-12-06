@@ -1,6 +1,9 @@
-import { Check, Search, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Check, X } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { Highlighted } from "@/components/search/Highlighted";
+import { focusFirstRow, stepRowFocus } from "@/components/search/list-focus";
+import { SearchField } from "@/components/search/SearchField";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -26,6 +29,8 @@ interface ScheduleDialogProps {
   runner?: { value: RunnerId; onChange: (id: RunnerId) => void };
 }
 
+const THREAD_ROW = "[data-thread-row]";
+
 const WAIT_FOR: { value: WaitFor; label: string }[] = [
   { value: "allDone", label: "All of them" },
   { value: "anyDone", label: "Any of them" },
@@ -41,6 +46,8 @@ export function ScheduleDialog({ projectId, exclude = null, initial, heading, su
   const candidates = useAgents(useShallow((s) => candidateThreads(s, projectId, exclude, initial.threadIds, runner?.value ?? null)));
   const shown = useMemo(() => filterByTitle(candidates, query), [candidates, query]);
   const problem = draftProblem(draft);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
 
   const submit = async () => {
     if (problem || saving) return;
@@ -58,7 +65,13 @@ export function ScheduleDialog({ projectId, exclude = null, initial, heading, su
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="flex max-h-[85vh] flex-col gap-4 sm:max-w-lg">
+      <DialogContent
+        className="flex max-h-[85vh] flex-col gap-4 sm:max-w-lg"
+        // Escape in the search clears it first; the dialog closes on the next one.
+        onEscapeKeyDown={(e) => {
+          if (query && e.target === searchRef.current) e.preventDefault();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{heading}</DialogTitle>
         </DialogHeader>
@@ -88,12 +101,21 @@ export function ScheduleDialog({ projectId, exclude = null, initial, heading, su
               </div>
             )}
           </div>
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search threads" className="pl-8" />
-          </div>
-          <ul className="max-h-56 min-h-0 overflow-y-auto">
-            {shown.length === 0 && <li className="px-2 py-1.5 text-sm text-muted-foreground">No threads.</li>}
+          <SearchField
+            value={query}
+            onChange={setQuery}
+            label="Search threads"
+            placeholder="Search threads"
+            inputRef={searchRef}
+            onArrowDown={() => focusFirstRow(listRef.current, THREAD_ROW)}
+            count={query.trim() ? shown.length : null}
+          />
+          <ul
+            ref={listRef}
+            onKeyDown={(e) => stepRowFocus(e, THREAD_ROW, () => searchRef.current?.focus())}
+            className="max-h-56 min-h-0 overflow-y-auto"
+          >
+            {candidates.length === 0 && <li className="px-2 py-1.5 text-sm text-muted-foreground">No threads.</li>}
             {shown.map((thread) => {
               const id = thread.info.id;
               const picked = draft.threadIds.includes(id);
@@ -102,6 +124,7 @@ export function ScheduleDialog({ projectId, exclude = null, initial, heading, su
                 <li key={id}>
                   <button
                     type="button"
+                    data-thread-row=""
                     aria-pressed={picked}
                     onClick={() => setDraft(toggleThread(draft, id))}
                     className="flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-accent"
@@ -109,7 +132,9 @@ export function ScheduleDialog({ projectId, exclude = null, initial, heading, su
                     <span className={cn("grid size-4 shrink-0 place-items-center rounded border", picked && "border-foreground bg-foreground text-background")}>
                       {picked && <Check className="size-3" strokeWidth={3} />}
                     </span>
-                    <span className="min-w-0 flex-1 truncate">{thread.info.title}</span>
+                    <span className="min-w-0 flex-1 truncate">
+                      <Highlighted text={thread.info.title} query={query} />
+                    </span>
                     <span className={cn("shrink-0 text-xs", status === "failed" ? "text-status-failed" : "text-muted-foreground")}>
                       {DEPENDENCY_LABEL[status]}
                     </span>

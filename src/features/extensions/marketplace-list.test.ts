@@ -3,7 +3,6 @@ import type { MarketplaceEntry, MarketplaceResults, MarketplaceSourceSummary } f
 import {
   appendUnique,
   canLoadMore,
-  countLabel,
   emptyList,
   failed,
   listKeys,
@@ -214,12 +213,3 @@ describe("appendUnique", () => {
   });
 });
 
-describe("countLabel", () => {
-  it("counts extensions while browsing and results while searching", () => {
-    expect(countLabel(1280, false)).toBe("1,280 extensions");
-    expect(countLabel(1, false)).toBe("1 extension");
-    expect(countLabel(12, true)).toBe("12 results");
-    expect(countLabel(1, true)).toBe("1 result");
-    expect(countLabel(0, true)).toBeNull();
-  });
-});

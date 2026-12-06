@@ -10,6 +10,7 @@ import type {
   MarketplaceEntry,
   MarketplaceSourceSummary,
 } from "@/lib/protocol";
+import { matchesQuery } from "@/components/search/search";
 import { fileName } from "@/lib/path";
 import { contributesKind } from "./contributes";
 
@@ -177,18 +178,12 @@ export const STATE_LABEL: Record<ExtensionState, string> = {
   update: "Update available",
 };
 
-/** Every word of the query appears in one of the fields (case-insensitive). */
-export function matchesQuery(fields: readonly string[], query: string): boolean {
-  const haystack = fields.join(" ").toLowerCase();
-  return query.toLowerCase().split(/\s+/).filter(Boolean).every((word) => haystack.includes(word));
-}
-
 /** Installed extensions matching the query, category and contribution kind, bundled ones last, by name. */
 export function filterInstalled(extensions: readonly ExtensionSummary[], query: string, category: string | null = null, contributes: string | null = null): ExtensionSummary[] {
   return extensions
     .filter((e) => category === null || e.categories.includes(category))
     .filter((e) => contributesKind(e.contributes, contributes))
-    .filter((e) => matchesQuery([e.displayName, e.id, e.description, ...e.categories], query))
+    .filter((e) => matchesQuery([e.displayName, e.id, e.description, ...e.categories].join(" "), query))
     .sort((a, b) => Number(isBundled(a)) - Number(isBundled(b)) || a.displayName.localeCompare(b.displayName));
 }
 

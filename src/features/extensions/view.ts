@@ -26,6 +26,8 @@ interface ExtensionsViewStore {
   selected: ExtensionSelection | null;
   /** Bumped to move focus to the search field. */
   searchRequest: number;
+  /** How many Marketplace results the shown search found; null while browsing or loading. */
+  marketplaceMatches: number | null;
   sourcesOpen: boolean;
 }
 
@@ -38,6 +40,7 @@ export const useExtensionsView = create<ExtensionsViewStore>(() => ({
   sort: "relevance",
   selected: null,
   searchRequest: 0,
+  marketplaceMatches: null,
   sourcesOpen: false,
 }));
 

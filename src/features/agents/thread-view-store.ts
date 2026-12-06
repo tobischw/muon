@@ -22,6 +22,8 @@ interface ThreadSearchStore {
   query: string;
   /** Whether the search row is shown. It stays shown while there's a query. */
   open: boolean;
+  /** How many threads the query matches, as the tree last found; the search field shows it. */
+  matches: number;
   setQuery: (query: string) => void;
   setOpen: (open: boolean) => void;
 }
@@ -29,6 +31,7 @@ interface ThreadSearchStore {
 export const useThreadSearch = create<ThreadSearchStore>()((set) => ({
   query: "",
   open: false,
+  matches: 0,
   setQuery: (query) => set({ query }),
   // Closing clears the query, so a hidden filter never hides threads.
   setOpen: (open) => set(open ? { open } : { open, query: "" }),

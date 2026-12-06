@@ -1,4 +1,5 @@
 import { LayoutPanelLeft, Undo2 } from "lucide-react";
+import { NO_MATCHES } from "@/components/search/search";
 import { CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { useExtensions } from "@/features/extensions/store";
 import { activeDock } from "@/features/workspace/dock-registry";
@@ -46,9 +47,9 @@ export function LayoutProfilesPage({ close }: { close: () => void }) {
   const tabId = activeDock()?.tabId ?? null;
   return (
     <>
-      <CommandInput placeholder="Search layout profiles…" />
+      <CommandInput placeholder="Search layout profiles" />
       <CommandList>
-        <CommandEmpty>No layout profiles.</CommandEmpty>
+        <CommandEmpty>{NO_MATCHES}</CommandEmpty>
         <CommandGroup heading="Layout profiles">
           {profiles.map((profile) => (
             <CommandItem

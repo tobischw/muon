@@ -8,7 +8,7 @@ import {
   isModified,
   jsonEqual,
   jsonSummary,
-  matchesQuery,
+  matchesSetting,
   parseNumber,
   readAs,
   sectionEntries,
@@ -114,12 +114,12 @@ describe("value coercion", () => {
 
 describe("search", () => {
   it("matches every word against title, description, key, category and options", () => {
-    expect(matchesQuery(theme, "theme")).toBe(true);
-    expect(matchesQuery(theme, "APPEARANCE dark")).toBe(true);
-    expect(matchesQuery(theme, "eyes")).toBe(false);
-    expect(matchesQuery(allowed, "permissions.allow")).toBe(true);
-    expect(matchesQuery(allowed, "shell asking")).toBe(true);
-    expect(matchesQuery(allowed, "shell theme")).toBe(false);
+    expect(matchesSetting(theme, "theme")).toBe(true);
+    expect(matchesSetting(theme, "APPEARANCE dark")).toBe(true);
+    expect(matchesSetting(theme, "eyes")).toBe(false);
+    expect(matchesSetting(allowed, "permissions.allow")).toBe(true);
+    expect(matchesSetting(allowed, "shell asking")).toBe(true);
+    expect(matchesSetting(allowed, "shell theme")).toBe(false);
   });
 
   it("returns everything for a blank query", () => {

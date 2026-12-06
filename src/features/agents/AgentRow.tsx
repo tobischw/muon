@@ -2,6 +2,7 @@ import { BookOpen, ChevronRight, GitFork, Pin } from "lucide-react";
 import { fadeUp, isFresh } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { ContextMenuFor } from "@/components/ContextMenuFor";
+import { Highlighted } from "@/components/search/Highlighted";
 import { RelativeTime } from "@/components/RelativeTime";
 import { contextLine, contextProgress } from "@/features/project/context-progress";
 import { openAgent } from "@/features/workspace/open";
@@ -28,6 +29,7 @@ import { FadingTitle } from "./FadingTitle";
 import { RenameField } from "./RenameField";
 import { requestRename, useRenameRequest } from "./rename-thread";
 import { isRunning } from "./status";
+import { useThreadSearch } from "./thread-view-store";
 import { ROW_FOCUS, rowSurface, SUBAGENT_GLYPH_Y, TOP_GLYPH_Y, TREE_INDENT } from "./tree";
 import { ParentStem } from "./TreeGuide";
 
@@ -130,7 +132,7 @@ export function AgentRow({ agent, depth, indent = 0, expanded, onToggle, matchHi
             )}
           >
             {matchHint ? (
-              matchHint
+              <MatchHint text={matchHint} />
             ) : agent.archived ? (
               <DoneSince agent={agent} />
             ) : scheduled ? (
@@ -243,4 +245,10 @@ function ContextRow({ agent, level, selected }: { agent: AgentState; level: numb
       </div>
     </ContextMenuFor>
   );
+}
+
+/** Where a search matched outside the title, with the query's words marked. */
+function MatchHint({ text }: { text: string }) {
+  const query = useThreadSearch((s) => s.query);
+  return <Highlighted text={text} query={query} />;
 }

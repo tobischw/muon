@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
-import { Search } from "lucide-react";
 import { ResizableSidebar, SidebarHeading } from "@/components/ResizableSidebar";
+import { focusFirstRow, stepRowFocus } from "@/components/search/list-focus";
+import { NO_MATCHES } from "@/components/search/search";
+import { SearchField } from "@/components/search/SearchField";
 import { Button } from "@/components/ui/button";
 import { useDebounced } from "@/hooks/use-debounced";
 import type { ExtensionSummary, MarketplaceEntry, MarketplaceSourceSummary } from "@/lib/protocol";
@@ -11,7 +13,7 @@ import { setupLine } from "./runtime-setup";
 import { CONTRIBUTION_KINDS, CONTRIBUTION_LABEL } from "./contributes";
 import { FilterMenu } from "./FilterMenu";
 import { updateAll } from "./install";
-import { canLoadMore, countLabel, entryKey, SORT_OPTIONS } from "./marketplace-list";
+import { canLoadMore, entryKey, SORT_OPTIONS } from "./marketplace-list";
 import {
   CATEGORIES,
   categoryLabel,
@@ -35,6 +37,10 @@ const CATEGORY_OPTIONS = CATEGORIES.map((c) => ({ value: c, label: categoryLabel
 const CONTRIBUTION_OPTIONS = CONTRIBUTION_KINDS.map((kind) => ({ value: kind, label: CONTRIBUTION_LABEL[kind] }));
 const NO_EXTENSIONS: ExtensionSummary[] = [];
 const WIDTH = { min: 240, max: 520, initial: 320 };
+const EXTENSION_ROW = "[data-extension-row]";
+
+/** Back to the search field, from the first row. */
+const focusSearch = () => useExtensionsView.setState((s) => ({ searchRequest: s.searchRequest + 1 }));
 
 /** The left column: search and the page's actions, the three lists, filters, and the rows. */
 export function ExtensionSidebar() {
@@ -44,13 +50,17 @@ export function ExtensionSidebar() {
     <ResizableSidebar id="extensions" label="Extensions" limits={WIDTH}>
       <div className="flex flex-col gap-2 p-3 pb-2">
         <div className="flex items-center gap-1">
-          <SearchField />
+          <ExtensionSearch onArrowDown={() => focusFirstRow(scrollRoot.current, EXTENSION_ROW)} />
           <ExtensionActions />
         </div>
         <ListSwitch />
         <Filters />
       </div>
-      <div ref={scrollRoot} className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+      <div
+        ref={scrollRoot}
+        onKeyDown={(e) => stepRowFocus(e, EXTENSION_ROW, focusSearch)}
+        className="min-h-0 flex-1 overflow-y-auto px-2 pb-3"
+      >
         {list === "installed" && <InstalledList />}
         {list === "marketplace" && <MarketplaceList scrollRoot={scrollRoot} />}
         {list === "updates" && <UpdatesList />}
@@ -59,32 +69,37 @@ export function ExtensionSidebar() {
   );
 }
 
-function SearchField() {
+function ExtensionSearch({ onArrowDown }: { onArrowDown: () => void }) {
   const query = useExtensionsView((s) => s.query);
   const searchRequest = useExtensionsView((s) => s.searchRequest);
-  const input = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (searchRequest > 0) input.current?.focus();
-  }, [searchRequest]);
-
-  const setQuery = (next: string) => useExtensionsView.setState({ query: next });
+  const count = useSearchCount();
   return (
-    <label className="relative block min-w-0 flex-1">
-      <span className="sr-only">Search extensions</span>
-      <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-      <input
-        ref={input}
-        type="search"
-        placeholder="Search extensions"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-        onKeyDown={(e) => e.key === "Escape" && setQuery("")}
-        spellCheck={false}
-        data-consumes-escape={query ? "" : undefined}
-        className="h-8 w-full rounded-md border bg-transparent pr-2 pl-8 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
-      />
-    </label>
+    <SearchField
+      value={query}
+      onChange={(next) => useExtensionsView.setState({ query: next })}
+      label="Search extensions"
+      placeholder="Search extensions"
+      focusRequest={searchRequest}
+      onArrowDown={onArrowDown}
+      count={count}
+      className="flex-1"
+    />
   );
+}
+
+/** How many extensions the query matches in the list shown; null without a query, or where it doesn't apply. */
+function useSearchCount(): number | null {
+  const list = useExtensionsView((s) => s.list);
+  const query = useExtensionsView((s) => s.query);
+  const category = useExtensionsView((s) => s.category);
+  const contributes = useExtensionsView((s) => s.contributes);
+  const marketplace = useExtensionsView((s) => s.marketplaceMatches);
+  const extensions = useExtensions((s) => s.list?.extensions ?? NO_EXTENSIONS);
+  if (query.trim() === "") return null;
+  if (list === "installed") return filterInstalled(extensions, query, category, contributes).length;
+  if (list === "marketplace") return marketplace;
+  // Updates aren't searched.
+  return null;
 }
 
 const LIST_LABEL: Record<ExtensionsList, string> = { installed: "Installed", marketplace: "Marketplace", updates: "Updates" };
@@ -150,6 +165,8 @@ function Filters() {
 }
 
 function InstalledRow({ extension }: { extension: ExtensionSummary }) {
+  // Updates aren't searched, so nothing there is marked.
+  const query = useExtensionsView((s) => (s.list === "updates" ? "" : s.query));
   const selected = useExtensionsView((s) => s.selected?.id === extension.id);
   const setup = useExtensions((s) => s.runtimeSetups[extension.id]);
   const problems = problemCount(extension);
@@ -165,6 +182,7 @@ function InstalledRow({ extension }: { extension: ExtensionSummary }) {
       glyph={{ char: STATE_GLYPH[state], label: STATE_LABEL[state] }}
       selected={selected}
       onSelect={() => selectExtension({ id: extension.id, source: null })}
+      query={query}
     />
   );
 }
@@ -178,7 +196,8 @@ function InstalledList() {
   const contributes = useExtensionsView((s) => s.contributes);
   if (!loaded) return <ListNote>{error ?? null}</ListNote>;
   const shown = filterInstalled(extensions, query, category, contributes);
-  if (shown.length === 0) return <ListNote>{extensions.length === 0 ? "No extensions installed" : "No matches"}</ListNote>;
+  // A query that matches nothing says so in the search field.
+  if (shown.length === 0) return <ListNote>{extensions.length === 0 ? "No extensions installed" : query.trim() ? null : NO_MATCHES}</ListNote>;
   return (
     <ul className="flex flex-col gap-px">
       {shown.map((extension) => (
@@ -192,7 +211,7 @@ function UpdatesList() {
   const extensions = useExtensions((s) => s.list?.extensions ?? NO_EXTENSIONS);
   const contributes = useExtensionsView((s) => s.contributes);
   const pending = withUpdates(extensions, contributes);
-  if (pending.length === 0) return <ListNote>{withUpdates(extensions).length > 0 ? "No matches" : "Everything is up to date"}</ListNote>;
+  if (pending.length === 0) return <ListNote>{withUpdates(extensions).length > 0 ? NO_MATCHES : "Everything is up to date"}</ListNote>;
   return (
     <div className="flex flex-col gap-2">
       <Button variant="outline" size="sm" onClick={() => void updateAll()} className="mx-1 self-start">
@@ -221,18 +240,21 @@ function MarketplaceList({ scrollRoot }: { scrollRoot: RefObject<HTMLDivElement 
   // New content starts at the top; a refresh in place keeps the scroll position.
   useLayoutEffect(() => scrollRoot.current?.scrollTo({ top: 0 }), [list.shownKey, scrollRoot]);
 
+  // The search field shows how many results the search found, once they're in.
+  const matches = list.searching && list.pending === null && list.error === null ? list.total : null;
+  useEffect(() => useExtensionsView.setState({ marketplaceMatches: matches }), [matches]);
+  useEffect(() => () => useExtensionsView.setState({ marketplaceMatches: null }), []);
+
   const { entries, error } = list;
   if (entries.length === 0) {
     if (error) return <PageError message={error.message} onRetry={retry} />;
     if (list.shownKey === null || list.pending) return null;
-    return <ListNote>{list.searching ? "No matches" : "Nothing listed yet"}</ListNote>;
+    return <ListNote>{list.searching ? null : "Nothing listed yet"}</ListNote>;
   }
 
   const sections = marketplaceSections(entries, recommended ?? [], list.searching || list.sorted);
-  const count = countLabel(list.total, list.searching);
   return (
     <div className="flex flex-col gap-3">
-      {count && <p className="px-2.5 text-xs text-muted-foreground tabular-nums">{count}</p>}
       <MarketplaceSection title="Recommended for this project" entries={sections.recommended} />
       <MarketplaceSection title="Featured" entries={sections.featured} />
       <MarketplaceSection title={sections.recommended.length + sections.featured.length > 0 ? "More" : null} entries={sections.rest} />
@@ -273,6 +295,7 @@ function PageError({ message, onRetry }: { message: string; onRetry: () => void 
 }
 
 function MarketplaceSection({ title, entries }: { title: string | null; entries: MarketplaceEntry[] }) {
+  const query = useExtensionsView((s) => s.query);
   const sources = useExtensions((s) => s.sources);
   const selected = useExtensionsView((s) => s.selected);
   if (entries.length === 0) return null;
@@ -292,6 +315,7 @@ function MarketplaceSection({ title, entries }: { title: string | null; entries:
             rating={rowRating(entry, sources)}
             selected={selected?.id === entry.id && (selected.source === null || selected.source === entry.source)}
             onSelect={() => selectExtension({ id: entry.id, source: entry.source })}
+            query={query}
           />
         ))}
       </ul>

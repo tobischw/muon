@@ -1,4 +1,5 @@
 // Direct search across threads: matches titles, folders, branches, tasks, subagents, and messages.
+import { queryWords } from "@/components/search/search";
 import type { AgentId } from "@/lib/protocol";
 import type { AgentState, TranscriptItem } from "@/store/agents";
 import type { FolderNode, ThreadsTree } from "./folders";
@@ -12,11 +13,6 @@ export interface ThreadMatch {
   snippet: string | null;
 }
 
-/** Splits a search query into lowercase non-empty terms. */
-export function queryTerms(query: string): string[] {
-  return query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-}
-
 /**
  * Matches threads against `query`. Every whitespace-separated term must appear
  * somewhere in the thread (title, folder path, branch, tasks, transcript, or descendants).
@@ -27,7 +23,7 @@ export function searchThreads(
   agents: Record<AgentId, AgentState>,
   folderPathById?: ReadonlyMap<string, string>,
 ): ThreadMatch[] {
-  const terms = queryTerms(query);
+  const terms = queryWords(query);
   if (terms.length === 0) return threads.map((thread) => ({ thread, snippet: null }));
   const matches: ThreadMatch[] = [];
   for (const thread of threads) {
@@ -136,7 +132,7 @@ export function filterFolderTree(
   query: string,
   matchedIds: ReadonlySet<AgentId>,
 ): ThreadsTree {
-  const terms = queryTerms(query);
+  const terms = queryWords(query);
   if (terms.length === 0) return tree;
 
   const filterNode = (node: FolderNode): FolderNode | null => {

@@ -1,5 +1,6 @@
 import { Puzzle, Search, Settings } from "lucide-react";
 import type { ReactNode } from "react";
+import { SEARCH_FIELD, SEARCH_ICON, SEARCH_KBD } from "@/components/search/styles";
 import { StatusItems } from "@/features/extensions/host";
 import { SharingHere } from "@/features/multiplayer/Here";
 import { openExtensions } from "@/features/extensions/view";
@@ -9,6 +10,7 @@ import { titleBarHasPageButtons } from "@/features/workspace/sidebar/page-button
 import { useActivityBarOn } from "@/features/workspace/sidebar/setting";
 import { useTabs } from "@/features/workspace/tabs-store";
 import { TopTabs } from "@/features/workspace/TopTabs";
+import { cn } from "@/lib/utils";
 import { useUi } from "@/store/ui";
 
 /**
@@ -29,14 +31,15 @@ export function TitleBar() {
       <StatusItems />
       <SharingHere />
       <UpdateButton />
+      {/* Opens ⌘K; looks like the search fields elsewhere. */}
       <button
         type="button"
         onClick={() => setPaletteOpen(true)}
-        className="flex h-7 w-56 shrink-0 items-center gap-2 rounded-md border px-2.5 text-sm text-muted-foreground hover:border-ring"
+        className={cn(SEARCH_FIELD, "w-56 shrink-0 text-muted-foreground hover:bg-muted")}
       >
-        <Search className="size-3.5" />
+        <Search aria-hidden className={SEARCH_ICON} />
         Search
-        <kbd className="ml-auto font-mono text-[11px]">⌘K</kbd>
+        <kbd className={cn(SEARCH_KBD, "ml-auto")}>⌘K</kbd>
       </button>
       {pageButtons && (
         <>

@@ -1,7 +1,8 @@
 import { ChevronRight, Folder, FolderOpen } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { ContextMenuFor } from "@/components/ContextMenuFor";
-import { Input } from "@/components/ui/input";
+import { Highlighted } from "@/components/search/Highlighted";
+import { SearchField } from "@/components/search/SearchField";
 import { api } from "@/lib/api";
 import type { AgentId, ChangedFile } from "@/lib/protocol";
 import { useLoad } from "@/hooks/use-load";
@@ -49,13 +50,14 @@ export function FileTree({ threadId, version }: { threadId: AgentId; version: nu
     [changes],
   );
   const filtering = query.trim() !== "";
-  const rows = useMemo(() => {
+  const { rows, matches } = useMemo(() => {
     const paths = filterPaths(entry?.files ?? [], query);
     const tree = buildTree(paths);
     // While filtering, every folder holding a match is open.
     const open = filtering ? new Set(paths.flatMap(ancestors)) : expanded;
-    return visibleRows(tree, open);
+    return { rows: visibleRows(tree, open), matches: paths.length };
   }, [entry, query, filtering, expanded]);
+  const treeRef = useRef<HTMLDivElement>(null);
 
   const toggle = (path: string, open?: boolean) =>
     setExpanded((prev) => {
@@ -77,12 +79,22 @@ export function FileTree({ threadId, version }: { threadId: AgentId; version: nu
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <FilterBox value={query} onChange={setQuery} />
-      <div role="tree" tabIndex={0} onKeyDown={onKeyDown} className="min-h-0 flex-1 overflow-y-auto pb-2 outline-none">
+      <FilterBox
+        value={query}
+        onChange={setQuery}
+        count={filtering ? matches : null}
+        onArrowDown={() => {
+          // Start on the first row unless the cursor is on one that's still shown.
+          if (rows[0] && !rows.some((r) => r.node.path === cursor)) setCursor(rows[0].node.path);
+          treeRef.current?.focus();
+        }}
+      />
+      <div ref={treeRef} role="tree" tabIndex={0} onKeyDown={onKeyDown} className="min-h-0 flex-1 overflow-y-auto pb-2 outline-none">
         {rows.map((row) => (
           <Row
             key={row.node.path}
             row={row}
+            query={filtering ? query : ""}
             threadId={threadId}
             expanded={filtering || expanded.has(row.node.path)}
             cursor={row.node.path === cursor}
@@ -99,6 +111,8 @@ export function FileTree({ threadId, version }: { threadId: AgentId; version: nu
 
 interface RowProps {
   row: TreeRow;
+  /** The filter, to mark where a name matches it. */
+  query: string;
   threadId: AgentId;
   expanded: boolean;
   cursor: boolean;
@@ -108,7 +122,7 @@ interface RowProps {
   onDoubleClick: () => void;
 }
 
-function Row({ row, threadId, expanded, cursor, active, status, onClick, onDoubleClick }: RowProps) {
+function Row({ row, query, threadId, expanded, cursor, active, status, onClick, onDoubleClick }: RowProps) {
   const ref = useRef<HTMLDivElement>(null);
   const { node, depth } = row;
   const isFolder = Boolean(node.children);
@@ -150,7 +164,9 @@ function Row({ row, threadId, expanded, cursor, active, status, onClick, onDoubl
           className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", !isFolder && "invisible", expanded && "rotate-90")}
         />
         <Icon className="size-4 shrink-0 text-muted-foreground" />
-        <span className={cn("truncate", status?.className)}>{node.name}</span>
+        <span className={cn("truncate", status?.className)}>
+          <Highlighted text={node.name} query={query} />
+        </span>
         {status && <span className={cn("ml-auto shrink-0 font-mono text-[11px]", status.className)}>{status.mark}</span>}
       </div>
     </ContextMenuFor>
@@ -167,23 +183,26 @@ function IndentGuides({ depth }: { depth: number }) {
   );
 }
 
-function FilterBox({ value, onChange }: { value: string; onChange: (value: string) => void }) {
-  const ref = useRef<HTMLInputElement>(null);
-  const request = useFocus((s) => (s.input?.target === "fileFilter" ? s.input.n : 0));
-  useEffect(() => {
-    if (request) ref.current?.focus();
-  }, [request]);
+interface FilterBoxProps {
+  value: string;
+  onChange: (value: string) => void;
+  count: number | null;
+  onArrowDown: () => void;
+}
 
+function FilterBox({ value, onChange, count, onArrowDown }: FilterBoxProps) {
+  const request = useFocus((s) => (s.input?.target === "fileFilter" ? s.input.n : 0));
   return (
     <div className="p-2">
-      <Input
-        ref={ref}
-        id="file-tree-filter"
-        placeholder="Filter files  ⌘P"
+      <SearchField
         value={value}
-        onChange={(e) => onChange(e.target.value)}
-        onKeyDown={(e) => e.key === "Escape" && onChange("")}
-        className="h-8"
+        onChange={onChange}
+        label="Filter files"
+        placeholder="Filter files"
+        shortcut="⌘P"
+        focusRequest={request}
+        onArrowDown={onArrowDown}
+        count={count}
       />
     </div>
   );

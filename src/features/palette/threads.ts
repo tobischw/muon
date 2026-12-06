@@ -1,7 +1,8 @@
 // The threads ⌘K finds: every project's, Done ones included, ranked for jumping to. Pure.
 import { defaultFilter } from "cmdk";
+import { queryWords } from "@/components/search/search";
 import { isThreadLive } from "@/features/agents/thread-live";
-import { excerpt, queryTerms } from "@/features/agents/thread-search";
+import { excerpt } from "@/features/agents/thread-search";
 import { lastActivityAt } from "@/features/agents/thread-sort";
 import type { AgentId, ProjectId } from "@/lib/protocol";
 import type { AgentState, TranscriptItem } from "@/store/agents";
@@ -29,7 +30,7 @@ export function searchPaletteThreads(
   now: number,
   limit = THREAD_RESULTS,
 ): PaletteThread[] {
-  const terms = queryTerms(query);
+  const terms = queryWords(query);
   if (terms.length === 0) return [];
   const scored: { match: PaletteThread; score: number; activity: number }[] = [];
   for (const thread of rootThreads(agents, projects)) {

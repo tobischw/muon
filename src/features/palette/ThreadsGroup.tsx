@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useCommandState } from "cmdk";
+import { Highlighted } from "@/components/search/Highlighted";
 import { CommandGroup, CommandItem } from "@/components/ui/command";
 import { StatusGlyph } from "@/features/agents/StatusGlyph";
 import { openAgent } from "@/features/workspace/open";
@@ -37,10 +38,16 @@ export function ThreadsGroup({ run }: { run: (action: () => void) => () => void 
           <StatusGlyph status={thread.status} />
           <div className="flex min-w-0 flex-1 flex-col">
             <div className="flex min-w-0 items-baseline gap-2">
-              <span className="truncate">{thread.info.title}</span>
+              <span className="truncate">
+                <Highlighted text={thread.info.title} query={search} />
+              </span>
               <span className="ml-auto shrink-0 text-xs text-muted-foreground">{projectNames.get(thread.info.projectId)}</span>
             </div>
-            {snippet && <span className="truncate text-xs text-muted-foreground">{snippet}</span>}
+            {snippet && (
+              <span className="truncate text-xs text-muted-foreground">
+                <Highlighted text={snippet} query={search} />
+              </span>
+            )}
           </div>
         </CommandItem>
       ))}

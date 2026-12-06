@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { FileJson, SlidersHorizontal, TriangleAlert } from "lucide-react";
+import { matchesQuery } from "@/components/search/search";
 import { Button } from "@/components/ui/button";
 import { ExtensionSettingsSummary } from "@/features/extensions/ExtensionSettingsSummary";
 import { ExternalAgentsSection } from "@/features/external/ExternalAgentsSection";
@@ -17,7 +18,7 @@ import { cn } from "@/lib/utils";
 import { CategoryNav, type NavCategory } from "./CategoryNav";
 import { CopyButton } from "@/components/CopyButton";
 import { useSettingsSection } from "./host";
-import { filterSpecs, groupByCategory, groupExtension, matchesText, sectionEntries, type NavSection, type SettingGroup } from "./model";
+import { filterSpecs, groupByCategory, groupExtension, sectionEntries, type NavSection, type SettingGroup } from "./model";
 import { SettingRow } from "./SettingRow";
 import { usePreferences } from "./store";
 
@@ -136,6 +137,8 @@ function SettingsUi({ prefs, onEditJson }: { prefs: Preferences | null; onEditJs
   const groups = useMemo(() => groupByCategory(specs).filter(listedAsSettings), [specs]);
   const matches = useMemo(() => groupByCategory(filterSpecs(specs, query)).filter(listedAsSettings), [specs, query]);
   const searching = query.trim() !== "";
+  const viewMatches = searching ? VIEW_SECTIONS.filter((v) => matchesQuery(v.terms, query)) : [];
+  const count = searching ? viewMatches.length + matches.reduce((n, group) => n + group.specs.length, 0) : null;
 
   const categories: NavCategory[] = sectionEntries(
     [
@@ -164,12 +167,12 @@ function SettingsUi({ prefs, onEditJson }: { prefs: Preferences | null; onEditJs
 
   return (
     <div className="flex h-full">
-      <CategoryNav categories={categories} selected={current ?? AGENTS_AND_MODELS} onSelect={select} query={query} onQuery={setQuery} />
+      <CategoryNav categories={categories} selected={current ?? AGENTS_AND_MODELS} onSelect={select} query={query} onQuery={setQuery} matchCount={count} />
       <main className="min-w-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-3xl flex-col gap-8 px-6 py-6">
           {!prefs && <LoadState />}
           {searching ? (
-            <SearchResults query={query} matches={matches} order={categories.map((c) => c.name)} values={prefs?.values ?? {}} sectionId={sectionId} onEditJson={onEditJson} />
+            <SearchResults query={query} views={viewMatches} matches={matches} order={categories.map((c) => c.name)} values={prefs?.values ?? {}} sectionId={sectionId} onEditJson={onEditJson} />
           ) : view ? (
             <Section id={sectionId(view.name)} title={view.name}>
               <view.View />
@@ -189,23 +192,24 @@ interface SectionsProps {
   values: Record<string, JsonValue>;
   sectionId: (category: string) => string;
   onEditJson: () => void;
+  /** While searching, to mark where setting titles match. */
+  query?: string;
 }
 
 interface SearchResultsProps extends SectionsProps {
-  query: string;
+  /** The view sections the query matches. */
+  views: typeof VIEW_SECTIONS;
   matches: SettingGroup[];
   /** Category names in nav order, so results read in the same order as the nav. */
   order: string[];
 }
 
-function SearchResults({ query, matches, order, ...sections }: SearchResultsProps) {
+/** Every match, by category. When nothing matches, the search field says so. */
+function SearchResults({ views, matches, order, ...sections }: SearchResultsProps) {
   const results = [
-    ...VIEW_SECTIONS.filter((v) => matchesText(v.terms, query)).map((view) => ({ name: view.name, view })),
+    ...views.map((view) => ({ name: view.name, view })),
     ...matches.map((group) => ({ name: group.category, group })),
   ].sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
-  if (results.length === 0) {
-    return <p className="pl-5 text-muted-foreground">No settings match “{query.trim()}”.</p>;
-  }
   return results.map((result) =>
     "view" in result ? (
       <Section key={result.name} id={sections.sectionId(result.name)} title={result.name}>
@@ -217,7 +221,7 @@ function SearchResults({ query, matches, order, ...sections }: SearchResultsProp
   );
 }
 
-function CategorySection({ group, values, sectionId, onEditJson }: { group: SettingGroup | undefined } & SectionsProps) {
+function CategorySection({ group, values, sectionId, onEditJson, query }: { group: SettingGroup | undefined } & SectionsProps) {
   const set = usePreferences((s) => s.set);
   if (!group) return null;
   const extensionId = groupExtension(group);
@@ -226,7 +230,14 @@ function CategorySection({ group, values, sectionId, onEditJson }: { group: Sett
       {extensionId && <ExtensionSettingsSummary extensionId={extensionId} />}
       {group.category === UPDATES_SECTION && <UpdatesStatus />}
       {group.specs.map((spec) => (
-        <SettingRow key={spec.key} spec={spec} value={values[spec.key]} onChange={(value) => void set(spec.key, value)} onEditJson={onEditJson} />
+        <SettingRow
+          key={spec.key}
+          spec={spec}
+          value={values[spec.key]}
+          onChange={(value) => void set(spec.key, value)}
+          onEditJson={onEditJson}
+          query={query}
+        />
       ))}
       {group.category === APPEARANCE && (
         <div className="py-4 pl-5">

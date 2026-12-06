@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Archive, ArchiveRestore, FileSearch, FolderOpen, FolderPlus, FolderSync, LayoutPanelLeft, MessageSquarePlus, MessagesSquare, Palette, Pin, PinOff, Plus, RotateCw, Search, Settings, UserPlus } from "lucide-react";
+import { NO_MATCHES } from "@/components/search/search";
 import {
   CommandDialog,
   CommandEmpty,
@@ -99,9 +100,9 @@ function ThreadSearch({ close }: { close: () => void }) {
   };
   return (
     <>
-      <CommandInput value={query} onValueChange={setQuery} placeholder="Search threads…" />
+      <CommandInput value={query} onValueChange={setQuery} placeholder="Search threads" />
       <CommandList>
-        <CommandEmpty>No matching threads.</CommandEmpty>
+        <CommandEmpty>{NO_MATCHES}</CommandEmpty>
         <ThreadsGroup run={run} />
       </CommandList>
     </>
@@ -127,9 +128,9 @@ function Commands({ close, openPage }: { close: () => void; openPage: (page: Pal
 
   return (
     <>
-      <CommandInput placeholder="Search threads and commands…" />
+      <CommandInput placeholder="Search threads and commands" />
       <CommandList>
-        <CommandEmpty>Nothing found.</CommandEmpty>
+        <CommandEmpty>{NO_MATCHES}</CommandEmpty>
         <ThreadsGroup run={run} />
         <CommandGroup heading="Actions">
           <CommandItem onSelect={run(openNewThread)}>

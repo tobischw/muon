@@ -1,5 +1,6 @@
 // Pure helpers over the engine's setting specs: comparing, searching, grouping, parsing input,
 // and the JSON schema for the settings.json editor. No React, no I/O.
+import { matchesQuery } from "@/components/search/search";
 import type { JsonValue, Preferences, SettingKind, SettingSpec } from "@/lib/protocol";
 
 type JsonObject = { [key: string]: JsonValue };
@@ -53,19 +54,13 @@ function searchText(spec: SettingSpec): string {
   return [spec.title, spec.description, spec.key, spec.category, ...options].join(" ");
 }
 
-/** Every word of the query appears in `text` (case-insensitive). */
-export function matchesText(text: string, query: string): boolean {
-  const haystack = text.toLowerCase();
-  return query.toLowerCase().split(/\s+/).filter(Boolean).every((word) => haystack.includes(word));
-}
-
 /** The query matches the setting's title, description, key, category or options. */
-export function matchesQuery(spec: SettingSpec, query: string): boolean {
-  return matchesText(searchText(spec), query);
+export function matchesSetting(spec: SettingSpec, query: string): boolean {
+  return matchesQuery(searchText(spec), query);
 }
 
 export function filterSpecs(specs: SettingSpec[], query: string): SettingSpec[] {
-  return query.trim() ? specs.filter((spec) => matchesQuery(spec, query)) : specs;
+  return query.trim() ? specs.filter((spec) => matchesSetting(spec, query)) : specs;
 }
 
 export interface SettingGroup {

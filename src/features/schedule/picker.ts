@@ -1,4 +1,5 @@
 // The schedule picker's state: which threads to wait for and when. Pure.
+import { matchesQuery } from "@/components/search/search";
 import { LOCAL_RUNNER, type AgentId, type ProjectId, type RunnerId, type ScheduleCondition, type ScheduleEdit, type WaitFor } from "@/lib/protocol";
 import { selectThreads, type AgentState, type AgentsState } from "@/store/agents";
 import { dependencyIds, triggerTime } from "./schedule";
@@ -81,8 +82,7 @@ export function candidateThreads(
 
 /** Threads whose title contains every word of `query`, ignoring case. */
 export function filterByTitle(threads: readonly AgentState[], query: string): AgentState[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  return threads.filter((t) => words.every((w) => t.info.title.toLowerCase().includes(w)));
+  return threads.filter((t) => matchesQuery(t.info.title, query));
 }
 
 /** A time as a `datetime-local` value, in local time. */

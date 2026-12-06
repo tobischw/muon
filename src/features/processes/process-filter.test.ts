@@ -1,14 +1,15 @@
 import { describe, expect, it } from "vitest";
+import { matchesQuery } from "@/components/search/search";
 import type { ProcessInfo } from "@/lib/protocol";
 import {
   finishedForcedOpen,
   groupProcesses,
   isNarrowed,
   listNotice,
-  matchesQuery,
   matchesStatus,
   NO_FILTER,
   processAgents,
+  searchCount,
   searchText,
   type ProcessFilter,
 } from "./process-filter";
@@ -49,12 +50,6 @@ const ids = (processes: ProcessInfo[]) => processes.map((p) => p.id);
 const group = (filter: Partial<ProcessFilter>) => groupProcesses(PROCESSES, { ...NO_FILTER, ...filter }, titleOf);
 
 describe("matching", () => {
-  it("matches every word, in any order and case", () => {
-    expect(matchesQuery("npm run dev", "")).toBe(true);
-    expect(matchesQuery("npm run dev", "DEV npm")).toBe(true);
-    expect(matchesQuery("npm run dev", "dev build")).toBe(false);
-  });
-
   it("searches the command, the agent's and thread's titles, and ports", () => {
     const text = searchText(proc("a", { agentId: "s1", ports: [3000] }), titleOf);
     expect(matchesQuery(text, "test runner")).toBe(true);
@@ -113,6 +108,10 @@ describe("grouping", () => {
     expect(listNotice(4, finishedOnly, NO_FILTER)).toBe("Nothing running");
     expect(listNotice(4, finishedOnly, { ...NO_FILTER, query: "pnpm" })).toBeNull();
     expect(listNotice(4, empty, { ...NO_FILTER, status: "running" })).toBe("Nothing running");
-    expect(listNotice(6, empty, { ...NO_FILTER, query: "zzz" })).toBe("No matches");
+    expect(listNotice(6, empty, { ...NO_FILTER, status: "failed" })).toBe("No matches");
+    // The search field says when a query matches nothing.
+    expect(listNotice(6, empty, { ...NO_FILTER, query: "zzz" })).toBeNull();
+    expect(searchCount(empty, { ...NO_FILTER, query: "zzz" })).toBe(0);
+    expect(searchCount(group({}), NO_FILTER)).toBeNull();
   });
 });

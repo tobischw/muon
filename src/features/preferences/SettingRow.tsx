@@ -1,3 +1,4 @@
+import { Highlighted } from "@/components/search/Highlighted";
 import { Button } from "@/components/ui/button";
 import type { JsonValue, SettingSpec } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
@@ -11,6 +12,8 @@ interface SettingRowProps {
   /** `null` resets to the default. */
   onChange: (value: JsonValue | null) => void;
   onEditJson: () => void;
+  /** While searching, to mark where the title matches. */
+  query?: string;
 }
 
 /** One setting: title, dotted key, description and its control. Modified ones get an accent bar and a Reset. */
@@ -19,6 +22,7 @@ export function SettingRow({
   value,
   onChange,
   onEditJson,
+  query = "",
 }: SettingRowProps) {
   const id = `setting-${spec.key}`;
   const labelId = `${id}-label`;
@@ -45,7 +49,7 @@ export function SettingRow({
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className="flex items-center gap-2">
             <label id={labelId} htmlFor={id} className="font-medium">
-              {spec.title}
+              <Highlighted text={spec.title} query={query} />
               {modified && <span className="sr-only"> (modified)</span>}
             </label>
             {modified && (

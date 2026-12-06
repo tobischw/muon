@@ -1,3 +1,4 @@
+import { Highlighted } from "@/components/search/Highlighted";
 import type { ProcessInfo } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
 import { agentColor } from "@/features/agents/status";
@@ -14,7 +15,7 @@ import { StopButton } from "./StopButton";
  * One process: its command, ports and a stop button (or how it ended), and below, the agent that
  * ran it and for how long. Click previews its output; double-click or Enter keeps it open.
  */
-export function ProcessRow({ process }: { process: ProcessInfo }) {
+export function ProcessRow({ process, query = "" }: { process: ProcessInfo; query?: string }) {
   const agent = useAgents((s) => s.agents[process.agentId]?.info);
   const running = isRunning(process);
   const state = processState(process.status);
@@ -34,7 +35,7 @@ export function ProcessRow({ process }: { process: ProcessInfo }) {
       <div className="flex h-5 items-center gap-2.5">
         <ProcessGlyph status={process.status} />
         <span className={cn("min-w-0 flex-1 truncate font-mono text-[13px]", !running && "text-muted-foreground")}>
-          {shortCommand(process.command, 200)}
+          <Highlighted text={shortCommand(process.command, 200)} query={query} />
         </span>
         {running ? (
           <>
@@ -51,7 +52,9 @@ export function ProcessRow({ process }: { process: ProcessInfo }) {
       </div>
       <div className="flex items-center gap-2 pl-6 text-xs text-muted-foreground">
         {agent && <span className="size-1.5 shrink-0 rounded-full" style={{ background: agentColor(agent.color) }} />}
-        <span className="min-w-0 flex-1 truncate">{agent?.title ?? "Agent"}</span>
+        <span className="min-w-0 flex-1 truncate">
+          <Highlighted text={agent?.title ?? "Agent"} query={query} />
+        </span>
         <Runtime process={process} />
       </div>
     </div>
