@@ -1141,6 +1141,18 @@ pub struct RunnerSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub you: Option<MemberInfo>,
+    /// The projects shared on it: with you, on a shared host; by you, on
+    /// this Mac or a runner of your own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<SharedProjectRef>,
+}
+
+/// A shared project, as the runner list names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedProjectRef {
+    pub id: ProjectId,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -3988,4 +4000,86 @@ pub enum PresenceKind {
     File,
     Diff,
     Page,
+}
+
+// ---- Joining and running shared projects, on a member's desktop -----------
+
+/// What an invite says, for the join sheet (docs/multiplayer/ux.md §4). A
+/// link carries the terms, signed by the host; a code carries none of them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InvitePreview {
+    /// A typed code: the host's key couldn't be checked in advance, and the
+    /// person also gives the address.
+    pub by_code: bool,
+    /// The terms below are absent for a code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub host_name: Option<String>,
+    /// The host key's fingerprint, eight groups of four (protocol §2.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub fingerprint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub role: Option<Role>,
+    /// The inviter's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub inviter: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub expires: Option<Millis>,
+    /// Why it can't be used, when it can't.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub problem: Option<InviteProblem>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum InviteProblem {
+    /// Not an invite, or its terms were edited after the host signed them.
+    Invalid,
+    Expired,
+}
+
+/// A redeemed invite, waiting to be let in (protocol §2.5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct JoinStatus {
+    /// The shared host's runner on this desktop, once admitted.
+    pub runner: RunnerId,
+    /// The six-digit verification code to read to the inviter, as `482 913`.
+    pub code: String,
+    /// When the waiting room gives up.
+    pub expires: Millis,
+}
+
+/// A new invite (protocol §12.6 `createInvite`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatedInvite {
+    /// `muon://join#c1.…`
+    pub link: String,
+    /// `7KQ4-XM2P-9DRT-Q3VB`, for reading out with the address.
+    pub code: String,
+    pub invite: InviteSummary,
+}
+
+/// One person in a shared project, for the members panel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberEntry {
+    #[serde(flatten)]
+    pub member: MemberInfo,
+    /// Has a device connected now.
+    #[serde(default)]
+    pub online: bool,
+    /// Their devices; listed for admins only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<DeviceId>,
 }

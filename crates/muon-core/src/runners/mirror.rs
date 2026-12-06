@@ -2,13 +2,19 @@
 //! while it's unreachable or the desktop was closed (docs/remote-runners.md
 //! §6). Kept in `~/.muon/runners/<id>/` with the layout of `~/.muon`, each
 //! envelope's `seq` replaced by its stream position `n`.
+//!
+//! A shared host's threads aren't kept: members keep no copies unless the
+//! project allows it (docs/multiplayer/plan.md §6, question 7). Only its
+//! project items are, in [`ProjectItems`], so its projects stay in the
+//! sidebar while it's offline.
 
 use std::collections::BTreeMap;
+use std::io::Write;
 use std::path::PathBuf;
 
 use anyhow::Result;
 
-use crate::protocol::{AgentId, Envelope, ProjectId};
+use crate::protocol::{AgentId, Envelope, ProjectEnvelope, ProjectId};
 use crate::store::{Store, write_atomic};
 
 pub(super) struct Mirror {
@@ -80,6 +86,47 @@ impl Mirror {
             .and_then(|bytes| write_atomic(&self.dir.join("bases.json"), &bytes, 0o600));
         if let Err(e) = written {
             tracing::warn!("couldn't save the commits sent to the runner: {e:#}");
+        }
+    }
+}
+
+/// A shared host's project items, in `~/.muon/runners/<id>/projects.jsonl`,
+/// each `seq` replaced by its stream position `n`.
+pub(super) struct ProjectItems {
+    path: PathBuf,
+}
+
+impl ProjectItems {
+    pub fn open(dir: PathBuf) -> Result<Self> {
+        std::fs::create_dir_all(&dir)?;
+        Ok(Self {
+            path: dir.join("projects.jsonl"),
+        })
+    }
+
+    /// Everything recorded, oldest first. A line that doesn't parse ends it.
+    pub fn load(&self) -> Vec<ProjectEnvelope> {
+        let text = std::fs::read_to_string(&self.path).unwrap_or_default();
+        text.lines()
+            .map_while(|line| serde_json::from_str(line).ok())
+            .collect()
+    }
+
+    pub fn record(&self, n: u64, envelope: &ProjectEnvelope) {
+        let mut recorded = envelope.clone();
+        recorded.seq = n;
+        let written = serde_json::to_string(&recorded)
+            .map_err(anyhow::Error::from)
+            .and_then(|line| {
+                let mut file = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&self.path)?;
+                writeln!(file, "{line}")?;
+                Ok(())
+            });
+        if let Err(e) = written {
+            tracing::warn!("couldn't keep a shared project's item: {e:#}");
         }
     }
 }

@@ -1,12 +1,15 @@
 //! The desktop's runners: declared in settings.json (`runners.list`,
-//! `runners.defaultTarget`), their tokens in config.json only.
+//! `runners.defaultTarget`), their tokens in config.json only. Shared hosts
+//! are runners too, with the host key pinned when joining (docs/multiplayer/
+//! protocol.md §2.6); the device key is Chamber's, in config.json.
 
 use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::chamber::PublicKey;
 use crate::preferences::{self, Additions, keys};
-use crate::protocol::{LOCAL_RUNNER, RunnerId};
+use crate::protocol::{LOCAL_RUNNER, RunnerId, RunnerKind};
 use crate::store::Store;
 
 /// One entry of `runners.list`.
@@ -14,8 +17,19 @@ use crate::store::Store;
 #[serde(rename_all = "camelCase")]
 pub struct RunnerEntry {
     pub id: RunnerId,
+    /// For a shared host, the name the person accepted when joining; a
+    /// name the host gives itself later is only a suggestion.
     pub name: String,
     pub url: String,
+    #[serde(default, skip_serializing_if = "is_own")]
+    pub kind: RunnerKind,
+    /// A shared host's key, pinned when joining: every later session must present it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_key: Option<PublicKey>,
+}
+
+fn is_own(kind: &RunnerKind) -> bool {
+    *kind == RunnerKind::Own
 }
 
 fn setting(store: &Store, key: &str) -> Option<Value> {
@@ -33,6 +47,13 @@ fn set_setting(store: &Store, key: &str, value: Value) -> Result<()> {
     )
     .map_err(|e| anyhow!(e))?;
     store.save_settings_text(&text)
+}
+
+/// Shared projects are experimental: joining and sharing need `multiplayer.enabled`.
+pub fn multiplayer_enabled(store: &Store) -> bool {
+    setting(store, keys::MULTIPLAYER_ENABLED)
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
 }
 
 pub fn entries(store: &Store) -> Vec<RunnerEntry> {

@@ -53,6 +53,10 @@ fn visit_roots(v: &mut impl TypeVisitor) {
     v.visit::<McpServerStatus>();
     v.visit::<ModelProfileSummary>();
     v.visit::<NewProject>();
+    v.visit::<InvitePreview>();
+    v.visit::<JoinStatus>();
+    v.visit::<CreatedInvite>();
+    v.visit::<MemberEntry>();
     v.visit::<Preferences>();
     v.visit::<ProcessLog>();
     v.visit::<ProjectContext>();

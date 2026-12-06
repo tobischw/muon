@@ -13,12 +13,17 @@ mod in_process;
 mod journal;
 mod link;
 mod mirror;
+mod offers;
 mod registry;
+pub mod shared;
+mod sharing;
 pub mod transport;
+mod turn_link;
 pub mod wire;
 
 pub use host::Host;
 pub use http::Http;
 pub use hub::Hub;
 pub use registry::RunnerEntry;
+pub use sharing::preview_invite;
 pub use wire::Command;

@@ -860,6 +860,10 @@ fn engine_event_samples() -> Vec<EngineEvent> {
                 error: Some("connection refused".into()),
                 kind: RunnerKind::Shared,
                 you: Some(member_info()),
+                projects: vec![SharedProjectRef {
+                    id: "p_shop".into(),
+                    name: "shop-app".into(),
+                }],
             },
         },
         EngineEvent::Presence {

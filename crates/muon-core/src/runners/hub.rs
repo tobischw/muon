@@ -1,6 +1,7 @@
 //! The desktop's hub (docs/remote-runners.md §2): one link per runner, the
 //! local one included. It merges their streams into the one local-seq
 //! stream the UI folds, and routes each thread command to the thread's runner.
+//! Hosts other people shared projects from are runners too (`sharing.rs`).
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -16,12 +17,14 @@ use super::in_process::{FanOut, InProcess};
 use super::link::Link;
 use super::mirror::Mirror;
 use super::registry::{self, RunnerEntry};
+use super::shared::{Connector, NoConnector};
+use super::sharing::Joining;
 use super::transport::{LinkError, Transport};
 use super::wire::{Command, Frame, Subject};
 use crate::engine::{Emitter, Engine, EventSink};
 use crate::protocol::{
-    AgentEvent, AgentInfo, Envelope, LOCAL_RUNNER, Project, RunnerId, RunnerState, RunnerSummary,
-    ScheduleCondition, Snapshot,
+    AgentEvent, AgentInfo, Envelope, LOCAL_RUNNER, Project, RunnerId, RunnerKind, RunnerState,
+    RunnerSummary, ScheduleCondition, Snapshot,
 };
 use crate::store::is_plain_id;
 
@@ -42,6 +45,10 @@ pub(super) struct HubInner {
     pub routes: Mutex<HashMap<String, RunnerId>>,
     /// `~/.muon/runners`: each remote runner's mirror.
     pub runners_dir: PathBuf,
+    /// Opens sessions with shared hosts.
+    pub connector: Arc<dyn Connector>,
+    /// Invites redeemed and waiting to be let in, by the runner id they'll get.
+    pub joining: Mutex<HashMap<RunnerId, Joining>>,
 }
 
 impl Hub {
@@ -53,6 +60,16 @@ impl Hub {
         bundled_extensions: PathBuf,
         sink: Arc<dyn EventSink>,
     ) -> Result<Self> {
+        Self::open_with(root, bundled_extensions, sink, Arc::new(NoConnector))
+    }
+
+    /// Like [`Hub::open`], reaching shared hosts through `connector`.
+    pub fn open_with(
+        root: PathBuf,
+        bundled_extensions: PathBuf,
+        sink: Arc<dyn EventSink>,
+        connector: Arc<dyn Connector>,
+    ) -> Result<Self> {
         let fan_out = Arc::new(FanOut::default());
         let local = Engine::open(root.clone(), bundled_extensions, fan_out.clone())?;
         let inner = Arc::new(HubInner {
@@ -61,6 +78,8 @@ impl Hub {
             routes: Mutex::default(),
             runners_dir: root.join("runners"),
             local: local.clone(),
+            connector,
+            joining: Mutex::default(),
         });
         let transport = Arc::new(InProcess::new(local, fan_out));
         let link = Arc::new(Link::new(
@@ -84,9 +103,12 @@ impl Hub {
         &self.inner.local
     }
 
-    /// What the UI starts from: every runner's history, and the last seq it covers.
+    /// What the UI starts from: every runner's history, and the last seq it
+    /// covers, with the project items of the hosts it's in.
     pub fn snapshot(&self) -> Snapshot {
-        self.inner.emitter.snapshot_for_ui()
+        let mut snapshot = self.inner.emitter.snapshot_for_ui();
+        snapshot.project_events = self.inner.project_items();
+        snapshot
     }
 
     /// Run a thread command on the runner it's about. New threads go to
@@ -99,22 +121,28 @@ impl Hub {
     pub async fn call_on(&self, target: Option<&str>, command: Command) -> Result<Value> {
         let inner = &self.inner;
         let link = match command.subject() {
-            Subject::NewThread => {
-                let target = match target {
-                    Some(t) if !t.is_empty() => t.to_owned(),
-                    _ => registry::default_target(inner.local.store()),
-                };
-                inner.link(&target)?
-            }
+            // A shared project's threads start on its host, wherever new threads go.
+            Subject::NewThread => match inner.shared_link_of(new_thread_project(&command)) {
+                Some(link) => link,
+                None => {
+                    let target = match target {
+                        Some(t) if !t.is_empty() => t.to_owned(),
+                        _ => registry::default_target(inner.local.store()),
+                    };
+                    inner.link(&target)?
+                }
+            },
             Subject::Agent(id) | Subject::Pending(id) => inner.route(id),
             Subject::Everyone => return inner.call_everyone(command).await,
-            // [WP5] The shared host the project is on.
-            Subject::Project(_) => {
-                return Err(crate::chamber::ChamberError::unsupported("Shared projects").into());
-            }
+            Subject::Project(project) => inner
+                .shared_link_of(project)
+                .unwrap_or_else(|| inner.link(LOCAL_RUNNER).expect("the local runner")),
         };
         if link.transport.shares_disk() {
             return link.transport.call(command).await;
+        }
+        if link.is_shared() {
+            return inner.call_shared(&link, command).await;
         }
         inner.call_remote(&link, command).await
     }
@@ -151,9 +179,11 @@ impl Hub {
         })?;
         let store = self.inner.local.store();
         let entry = RunnerEntry {
-            id: format!("r_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]),
+            id: new_runner_id(),
             name,
             url,
+            kind: RunnerKind::Own,
+            host_key: None,
         };
         registry::set_token(store, &entry.id, Some(token))?;
         let mut entries = registry::entries(store);
@@ -230,11 +260,21 @@ impl HubInner {
 
     /// The runner that owns `id`; the local one for what the hub hasn't seen,
     /// which then answers that it doesn't know it.
-    fn route(&self, id: &str) -> Arc<Link> {
+    pub(super) fn route(&self, id: &str) -> Arc<Link> {
         let runner = self.routes.lock().expect("routes lock").get(id).cloned();
         runner
             .and_then(|r| self.link(&r).ok())
             .unwrap_or_else(|| self.link(LOCAL_RUNNER).expect("the local runner"))
+    }
+
+    /// The shared host `project` is on, if it's on one.
+    pub fn shared_link_of(&self, project: &str) -> Option<Arc<Link>> {
+        self.links
+            .read()
+            .expect("links lock")
+            .values()
+            .find(|l| l.is_shared() && l.has_project(project))
+            .cloned()
     }
 
     /// Ask every reachable runner and put the answers (lists) together.
@@ -399,7 +439,10 @@ impl HubInner {
     }
 
     /// Show what was mirrored from a remote runner, then connect to it.
-    fn attach_remote(self: &Arc<Self>, entry: &RunnerEntry) -> Result<()> {
+    pub(super) fn attach_remote(self: &Arc<Self>, entry: &RunnerEntry) -> Result<()> {
+        if entry.kind == RunnerKind::Shared {
+            return self.attach_shared(entry);
+        }
         let token = registry::token(self.local.store(), &entry.id).unwrap_or_default();
         let transport = Arc::new(Http::new(&entry.url, &token)?);
         let mirror = Mirror::open(self.runners_dir.join(&entry.id))?;
@@ -437,6 +480,7 @@ impl HubInner {
     /// Apply one frame of a runner's stream, in order.
     pub fn apply(self: &Arc<Self>, link: &Arc<Link>, frame: Frame) {
         match frame {
+            Frame::Engine { event } if link.is_shared() => self.apply_host_news(link, event),
             Frame::Engine { event } => {
                 // A remote runner's other engine news is about its own settings.
                 let wanted = link.is_local()
@@ -456,8 +500,7 @@ impl HubInner {
                 }
                 link.cursor.store(n, std::sync::atomic::Ordering::SeqCst);
             }
-            // [WP5] Folded into the UI's project state.
-            Frame::Project { .. } => {}
+            Frame::Project { n, envelope } => self.apply_project_item(link, n, envelope),
         }
     }
 
@@ -486,10 +529,12 @@ impl HubInner {
                     );
                     return None;
                 }
-                let known = if agent.id == agent.root_id {
-                    self.project(&agent.project_id).is_ok()
-                } else {
-                    link.mirrors(&agent.root_id)
+                // A shared host's threads are in the projects it shares,
+                // never in this desktop's own.
+                let known = match (agent.id == agent.root_id, link.is_shared()) {
+                    (true, true) => link.has_project(&agent.project_id),
+                    (true, false) => self.project(&agent.project_id).is_ok(),
+                    (false, _) => link.mirrors(&agent.root_id),
                 };
                 if !known {
                     return None;
@@ -554,6 +599,11 @@ impl HubInner {
             return;
         };
         self.note_routes(&link.id, &envelope);
+        if link.is_shared() {
+            self.apply_shared_event(link, &thread, &envelope);
+            self.emitter.relay(&thread, envelope);
+            return;
+        }
         let mirror = link.mirror.as_ref().expect("a remote runner has a mirror");
         match &envelope.event {
             AgentEvent::Deleted => {
@@ -598,7 +648,7 @@ impl HubInner {
     }
 
     /// Remember which runner owns what this envelope introduces.
-    fn note_routes(&self, runner: &str, envelope: &Envelope) {
+    pub(super) fn note_routes(&self, runner: &str, envelope: &Envelope) {
         let id = match &envelope.event {
             AgentEvent::Spawned { agent } => &agent.id,
             AgentEvent::PermissionRequested { request } => &request.id,
@@ -608,11 +658,16 @@ impl HubInner {
             AgentEvent::ProcessUpdated { process } => &process.id,
             _ => return,
         };
-        // The local runner's ids are the default, so only remote ones are kept.
+        self.note_route(runner, id);
+    }
+
+    /// Route `id` to `runner`: the local runner's ids are the default, so
+    /// only remote ones are kept, and a runner may only route what it
+    /// introduced, never claim another's.
+    pub(super) fn note_route(&self, runner: &str, id: &String) {
         if runner == LOCAL_RUNNER {
             return;
         }
-        // A runner may only route what it introduced, never claim another's.
         let mut routes = self.routes.lock().expect("routes lock");
         let claimed = routes.get(id).is_some_and(|owner| owner != runner);
         if !is_plain_id(id) || claimed {
@@ -621,4 +676,18 @@ impl HubInner {
         }
         routes.insert(id.clone(), runner.to_owned());
     }
+}
+
+/// The project a new thread or schedule is for.
+fn new_thread_project(command: &Command) -> &str {
+    match command {
+        Command::CreateThread { project_id, .. } | Command::ScheduleThread { project_id, .. } => {
+            project_id
+        }
+        _ => "",
+    }
+}
+
+pub(super) fn new_runner_id() -> RunnerId {
+    format!("r_{}", &uuid::Uuid::new_v4().simple().to_string()[..8])
 }

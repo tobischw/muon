@@ -184,7 +184,13 @@ export const engineEvents = [
         "name": "Ana Lopes",
         "color": 3,
         "role": "collaborator"
-      }
+      },
+      "projects": [
+        {
+          "id": "p_shop",
+          "name": "shop-app"
+        }
+      ]
     }
   },
   {

@@ -1,6 +1,6 @@
 // Generated from crates/muon-core/src/protocol.rs by crates/muon-core/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: e3a24e9c3791
+// Source hash: c6e676bdf19b
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -720,7 +720,17 @@ export type RunnerSummary = {
    * Who you are on a shared host.
    */
   you?: MemberInfo;
+  /**
+   * The projects shared on it: with you, on a shared host; by you, on
+   * this Mac or a runner of your own.
+   */
+  projects?: Array<SharedProjectRef>;
 };
+
+/**
+ * A shared project, as the runner list names it.
+ */
+export type SharedProjectRef = { id: string; name: string };
 
 export type RunnerKind = "own" | "shared";
 
@@ -3132,3 +3142,97 @@ export type PresencePlace = {
 };
 
 export type PresenceKind = "project" | "thread" | "file" | "diff" | "page";
+
+/**
+ * What an invite says, for the join sheet (docs/multiplayer/ux.md §4). A
+ * link carries the terms, signed by the host; a code carries none of them.
+ */
+export type InvitePreview = {
+  /**
+   * A typed code: the host's key couldn't be checked in advance, and the
+   * person also gives the address.
+   */
+  byCode: boolean;
+  /**
+   * The terms below are absent for a code.
+   */
+  projectName?: string;
+  hostName?: string;
+  /**
+   * The host key's fingerprint, eight groups of four (protocol §2.1).
+   */
+  fingerprint?: string;
+  role?: Role;
+  /**
+   * The inviter's name.
+   */
+  inviter?: string;
+  expires?: number;
+  /**
+   * Why it can't be used, when it can't.
+   */
+  problem?: InviteProblem;
+};
+
+export type InviteProblem = "invalid" | "expired";
+
+/**
+ * A redeemed invite, waiting to be let in (protocol §2.5).
+ */
+export type JoinStatus = {
+  /**
+   * The shared host's runner on this desktop, once admitted.
+   */
+  runner: string;
+  /**
+   * The six-digit verification code to read to the inviter, as `482 913`.
+   */
+  code: string;
+  /**
+   * When the waiting room gives up.
+   */
+  expires: number;
+};
+
+/**
+ * A new invite (protocol §12.6 `createInvite`).
+ */
+export type CreatedInvite = {
+  /**
+   * `muon://join#c1.…`
+   */
+  link: string;
+  /**
+   * `7KQ4-XM2P-9DRT-Q3VB`, for reading out with the address.
+   */
+  code: string;
+  invite: InviteSummary;
+};
+
+/**
+ * One person in a shared project, for the members panel.
+ */
+export type MemberEntry = {
+  /**
+   * Has a device connected now.
+   */
+  online: boolean;
+  /**
+   * Their devices; listed for admins only.
+   */
+  devices?: Array<string>;
+  id: string;
+  /**
+   * What the inviter called them; shown first (§2.2).
+   */
+  label: string;
+  /**
+   * What they call themselves.
+   */
+  name: string;
+  /**
+   * Index into the UI's person palette, derived by the host from `id`.
+   */
+  color: number;
+  role: Role;
+};

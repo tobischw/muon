@@ -14,6 +14,10 @@ use muon_core::protocol::{
     RunnerSummary, SearchOptions, Settings, Snapshot, StorageOp, TaskOp, ThreadFolder,
     UiContributions,
 };
+use muon_core::protocol::{
+    AwayRuns, CreatedInvite, InvitePreview, InviteSummary, JoinStatus, MemberEntry, Role,
+    TurnOfferReason,
+};
 use muon_core::runners::{Command, Hub};
 use serde_json::Value;
 use tauri::{State, Wry};
@@ -64,6 +68,22 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         remove_runner,
         runner_status,
         set_default_runner,
+        parse_invite,
+        join_project,
+        await_admission,
+        leave_project,
+        create_invite,
+        list_members,
+        list_invites,
+        admit,
+        deny,
+        set_role,
+        remove_member,
+        revoke_invite,
+        take_over_turn,
+        claim_offer,
+        move_queued_to_end,
+        set_away_runs,
         create_thread,
         send_message,
         cancel_queued_message,
@@ -346,6 +366,176 @@ async fn runner_status(hub: State<'_, Hub>, runner_id: String) -> Result<RunnerS
 #[tauri::command]
 async fn set_default_runner(hub: State<'_, Hub>, runner_id: String) -> Result<()> {
     off_main(&hub, move |hub| hub.set_default_runner(&runner_id)).await
+}
+
+// ---- Shared projects (docs/multiplayer/) ----------------------------------
+
+/// What an invite link says, or that it's a code; checked, never redeemed.
+#[tauri::command]
+fn parse_invite(text: String) -> InvitePreview {
+    muon_core::runners::preview_invite(&text, muon_core::protocol::now_ms())
+}
+
+/// Redeem an invite; answers the code to read to the inviter.
+#[tauri::command]
+async fn join_project(
+    hub: State<'_, Hub>,
+    invite: String,
+    address: Option<String>,
+    name: String,
+) -> Result<JoinStatus> {
+    hub.join_project(&invite, address.as_deref(), &name)
+        .await
+        .map_err(ui_error)
+}
+
+/// Resolves once the host lets this device in, or fails with why not.
+#[tauri::command]
+async fn await_admission(hub: State<'_, Hub>, runner_id: String) -> Result<RunnerSummary> {
+    hub.await_admission(&runner_id).await.map_err(ui_error)
+}
+
+#[tauri::command]
+async fn leave_project(hub: State<'_, Hub>, project_id: String) -> Result<()> {
+    hub.leave_project(&project_id).await.map_err(ui_error)
+}
+
+/// A project command whose answer has a known shape.
+async fn on_project<T: serde::de::DeserializeOwned>(hub: &Hub, command: Command) -> Result<T> {
+    let value = on_runner(hub, command).await?;
+    serde_json::from_value(value).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn create_invite(
+    hub: State<'_, Hub>,
+    project_id: String,
+    role: Role,
+    label: String,
+    expires_in: Option<u64>,
+    uses: Option<u32>,
+) -> Result<CreatedInvite> {
+    let command = Command::CreateInvite {
+        project: project_id,
+        role,
+        label,
+        expires_in,
+        uses,
+        admit: None,
+        member: None,
+    };
+    on_project(&hub, command).await
+}
+
+#[tauri::command]
+async fn list_members(hub: State<'_, Hub>, project_id: String) -> Result<Vec<MemberEntry>> {
+    on_project(
+        &hub,
+        Command::ListMembers {
+            project: project_id,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+async fn list_invites(hub: State<'_, Hub>, project_id: String) -> Result<Vec<InviteSummary>> {
+    on_project(
+        &hub,
+        Command::ListInvites {
+            project: project_id,
+        },
+    )
+    .await
+}
+
+/// Let someone in from the waiting room, once their code matched.
+#[tauri::command]
+async fn admit(hub: State<'_, Hub>, device: String) -> Result<()> {
+    on_runner(&hub, Command::Admit { device }).await.map(drop)
+}
+
+#[tauri::command]
+async fn deny(hub: State<'_, Hub>, device: String) -> Result<()> {
+    on_runner(&hub, Command::Deny { device }).await.map(drop)
+}
+
+#[tauri::command]
+async fn set_role(
+    hub: State<'_, Hub>,
+    project_id: String,
+    member: String,
+    role: Role,
+) -> Result<()> {
+    let command = Command::SetRole {
+        project: project_id,
+        member,
+        role,
+    };
+    on_runner(&hub, command).await.map(drop)
+}
+
+#[tauri::command]
+async fn remove_member(hub: State<'_, Hub>, project_id: String, member: String) -> Result<()> {
+    let command = Command::RemoveMember {
+        project: project_id,
+        member,
+    };
+    on_runner(&hub, command).await.map(drop)
+}
+
+#[tauri::command]
+async fn revoke_invite(hub: State<'_, Hub>, invite: String) -> Result<()> {
+    on_runner(&hub, Command::RevokeInvite { invite })
+        .await
+        .map(drop)
+}
+
+/// Continue someone's paused or waiting turn on this person's account.
+#[tauri::command]
+async fn take_over_turn(hub: State<'_, Hub>, agent_id: String, turn: u32) -> Result<()> {
+    hub.take_over_turn(&agent_id, turn).map_err(ui_error)
+}
+
+/// Run a turn a host offered, after the person said yes.
+#[tauri::command]
+async fn claim_offer(
+    hub: State<'_, Hub>,
+    agent_id: String,
+    turn: u32,
+    reason: TurnOfferReason,
+) -> Result<()> {
+    hub.claim_offer(&agent_id, turn, reason).map_err(ui_error)
+}
+
+/// An approver moves a queued turn whose author is away to the end of the queue.
+#[tauri::command]
+async fn move_queued_to_end(
+    hub: State<'_, Hub>,
+    agent_id: String,
+    message_id: String,
+) -> Result<()> {
+    on_runner(
+        &hub,
+        Command::MoveQueuedToEnd {
+            agent_id,
+            message_id,
+        },
+    )
+    .await
+    .map(drop)
+}
+
+/// Whether scheduled turns whose person is away run on this Mac's keys.
+#[tauri::command]
+async fn set_away_runs(hub: State<'_, Hub>, project_id: String, away_runs: AwayRuns) -> Result<()> {
+    let mut policy = hub.project_policy(&project_id).map_err(ui_error)?;
+    policy.away_runs = away_runs;
+    let command = Command::SetProjectPolicy {
+        project: project_id,
+        policy,
+    };
+    on_runner(&hub, command).await.map(drop)
 }
 
 #[tauri::command]

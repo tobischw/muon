@@ -29,6 +29,7 @@ mod extensions;
 mod external;
 mod file_focus;
 mod hooks;
+mod hostile_host;
 mod hostile_runner;
 mod interrupt_now;
 mod interruptions;
