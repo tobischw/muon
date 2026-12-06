@@ -349,11 +349,12 @@ host   ── wss://relay/a/c_91 ─────────▶ relay   relay jo
 ```
 
 - **Registering.** The relay sends a 32-byte random challenge; the host answers with its key and a signature over `relay origin || challenge` (purpose `relay-register`). So only the holder of the host key can receive connections for that host id.
+- **Addresses.** A host that uses a relay at `wss://relay.example.org` puts `wss://relay.example.org/c/<host id>` in its invites, after any Tailscale address and before its own listener. Clients connect to it like to any host and check the host key inside the session.
 - **What the relay sees:** host ids, IP addresses, connection times and traffic sizes. Not who the client is, not the project, not the content.
 - **What it can do:** drop or delay traffic. It can't read, change, reorder or replay messages, and it can't impersonate either end, because both are checked inside the Noise session.
-- **Limits a relay SHOULD enforce:** connections per host id, bytes per minute, idle timeouts, and pending connections per client IP.
+- **Limits a relay SHOULD enforce:** connections per host id, bytes per minute, idle timeouts, and pending connections per client IP. `muon-relay`'s defaults: 32 connections per host id, 256 MiB a minute per host id (slowed, not dropped, beyond it), 90 s idle, 8 waiting connections per IP address.
 
-The relay protocol is small enough to self-host (§12.9). Muon runs no public relay for 0.1 (`plan.md` §6).
+The relay protocol is small enough to self-host (§12.9; `relay.md` is the guide to running `muon-relay`). Muon runs no public relay for 0.1 (`plan.md` §6).
 
 ### 3.8 Closing
 
@@ -1259,17 +1260,21 @@ Attachments by blob:
 
 ### 12.9 Relay protocol
 
-All over `wss://`. Messages are JSON text frames until the splice; after it, the socket carries the client's and host's bytes unchanged.
+All over `wss://` (or `ws://` on loopback and Tailscale, §3.2). Paths are under the relay's address, so a relay at `wss://example.org/relay` serves `wss://example.org/relay/h`. Messages are JSON text frames until the splice; after it, each binary message passes unchanged in both directions, one Noise message each, and so do close frames with their codes. Pings stay on their own hop.
 
 | Who | Connects to | Says | Relay answers |
 |---|---|---|---|
-| Host | `/h` | | `{ "challenge": "<32 bytes>" }` |
-| Host | | `{ "key": "<host key>", "sig": "<over origin‖challenge, purpose relay-register>" }` | `{ "ok": true, "hostId": "h_…" }` |
-| Client | `/c/<host id>` | | (holds the socket) |
-| Relay to host | `/h` connection | `{ "incoming": "c_91" }` | |
-| Host | `/a/c_91` | `{ "key": …, "sig": <over origin‖"c_91">, purpose relay-register }` | splices the two sockets |
+| Host | `/h` | | `{ "challenge": "<32 bytes, base64url>" }` |
+| Host | | `{ "key": "<host key>", "sig": "<over origin‖challenge, purpose relay-register>" }` | `{ "ok": true, "hostId": "h_…" }`, or close 4001 |
+| Client | `/c/<host id>`, subprotocol `chamber.0` | | (holds the socket); 404 if the host isn't registered, 429 over a limit |
+| Relay to host | `/h` connection | `{ "incoming": "c_…" }` | |
+| Host | `/a/c_…` | `{ "key": …, "sig": <over origin‖"c_…">, purpose relay-register }` | splices the two sockets; close 4001 if it isn't that host's connection |
 
-A relay closes a client socket after 10 s if the host doesn't accept it, and refuses a second registration for a host id that's already connected unless it proves the same key (the newer one wins).
+- **Origin** is the ASCII serialization of the relay address's origin, `scheme://host[:port]` without a default port: `wss://relay.example.org`. A relay behind a reverse proxy uses the address hosts reach, not its own.
+- **Connection ids** are `c_` and 16 random base32 characters, used once, so a host's signature for one can't accept another. A host signs only 32-byte challenges at `/h`, so a relay can't get a registration signature over anything else.
+- **Timeouts.** A host has 10 s to answer a challenge and 10 s to accept a connection; otherwise the relay closes the client's socket with 1013. The relay pings a registered host every 25 s and drops a registration or a joined connection after 90 s without traffic (1001). A host that hears nothing on `/h` for 60 s registers again.
+- **One registration per host id.** A second registration for a host id that's already connected must prove the same key, which it does by deriving the same id; the newer one wins and the older is closed with 4009.
+- **Reconnecting.** A host registers again with the backoff of §3.8 (0.5 s doubling to 30 s), reset once a registration succeeds.
 
 ### 12.10 Constants
 
@@ -1277,7 +1282,7 @@ A relay closes a client socket after 10 s if the host doesn't accept it, and ref
 |---|---|
 | Noise protocol | `Noise_XX_25519_ChaChaPoly_SHA256`, prologue `chamber/0.1` |
 | WebSocket path and subprotocol | `/chamber`, `chamber.0` |
-| Default ports | 7390 (`muon-runner`, beside HTTP v1), 7391 (a desktop sharing a project) |
+| Default ports | 7390 (`muon-runner`, beside HTTP v1), 7391 (a desktop sharing a project), 7392 (`muon-relay` behind a reverse proxy; 443 with its own TLS) |
 | Max plaintext per Noise message | 65 519 bytes |
 | Max JSON message / attachment / bundle | 16 MiB / 64 MiB / 1 GiB |
 | Ping after silence / pong deadline | 20 s / 20 s |
