@@ -3,8 +3,6 @@
 
 mod browser;
 mod commands;
-#[cfg(target_os = "macos")]
-mod dock;
 mod extension_scheme;
 mod handshake;
 mod menu;
@@ -78,17 +76,13 @@ pub fn run() {
         .menu(menu::build)
         .on_menu_event(menu::on_event)
         .setup(|app| {
-            let sink: Arc<dyn EventSink> = Arc::new(WindowSink(app.handle().clone()));
-            #[cfg(target_os = "macos")]
-            let (sink, dock) = dock::observe(sink);
+            let sink = Arc::new(WindowSink(app.handle().clone()));
             let extensions = bundled_extensions(app);
             // Threads go through the hub to their runner; engine-wide calls
             // (settings, providers, extensions) go to the local engine.
             let hub = tauri::async_runtime::block_on(async {
                 Hub::open(Store::default_root(), extensions, sink)
             })?;
-            #[cfg(target_os = "macos")]
-            dock.install(app.handle(), hub.local().clone());
             app.manage(hub.local().clone());
             app.manage(hub);
             Ok(())

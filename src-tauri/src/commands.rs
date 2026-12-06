@@ -849,18 +849,12 @@ async fn set_preference(
     key: String,
     value: Option<serde_json::Value>,
 ) -> Result<Preferences> {
-    let preferences = off_main(&engine, move |engine| engine.set_preference(&key, value)).await;
-    #[cfg(target_os = "macos")]
-    crate::dock::refresh();
-    preferences
+    off_main(&engine, move |engine| engine.set_preference(&key, value)).await
 }
 
 #[tauri::command]
 async fn write_preferences_file(engine: State<'_, Engine>, text: String) -> Result<Preferences> {
-    let preferences = off_main(&engine, move |engine| engine.write_preferences_file(&text)).await;
-    #[cfg(target_os = "macos")]
-    crate::dock::refresh();
-    preferences
+    off_main(&engine, move |engine| engine.write_preferences_file(&text)).await
 }
 
 #[tauri::command]

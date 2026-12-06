@@ -28,10 +28,3 @@ tauri-plugin-process = "2.4.0"
 tauri-plugin-updater = "2.14.1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-
-# The Dock menu (src/dock.rs): Tauri has no API for it, so it's an AppKit
-# delegate method drawn with muda. Both crates already come with Tauri; these
-# are the versions it uses.
-[target.'cfg(target_os = "macos")'.dependencies]
-muda = { version = "0.22.2", default-features = false }
-objc2 = "0.6.5"
