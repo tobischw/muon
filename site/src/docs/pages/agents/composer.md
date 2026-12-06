@@ -39,6 +39,8 @@ Drop files onto the composer, paste them, or click the paperclip (**Attach files
 - **PDFs** go to models that read them. Others get a short note instead.
 - **Text and code files** are read as text.
 
+Attachments are saved under plain names (letters, digits, dots, underscores and dashes), so an agent can type a name back exactly. You still see the original name.
+
 Dragging a file from Muon's own Files panel inserts its path instead of attaching it, since the agent can read it there.
 
 ## Mentions

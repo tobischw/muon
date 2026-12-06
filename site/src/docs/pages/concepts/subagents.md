@@ -11,7 +11,7 @@ You don't have to ask for them. Agents use subagents when a job splits cleanly, 
 ## Following them
 
 - **In the transcript,** each subagent is a card with its status and a summary of what it's doing. Click **Open** to see its own transcript.
-- **In the sidebar,** subagents are nested under their thread, with their status and current activity.
+- **In the sidebar,** subagents are nested under their thread, with their status and current activity. Hover one for its card, as with a thread: time, cost, tokens and tool calls, and which model smart models chose for it.
 - **Colors.** Each agent gets one of eight colors, shown as small dots: in the transcript margin, in the process list and on panel tabs. It's how you tell whose output is whose.
 
 When a subagent finishes, its report goes back to the agent that started it, which carries on.

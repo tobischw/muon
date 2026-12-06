@@ -12,7 +12,7 @@ Muon may also offer to move several finished threads at once.
 
 ## What changes
 
-The thread moves to the **Done** group at the bottom of the sidebar. Its history, branch and checkpoints stay. With **Clean up worktrees of done threads** on (the default), its worktree folder is removed once everything in it is committed.
+The thread moves to the **Done** group at the bottom of the sidebar. Its history, branch and checkpoints stay. Its processes keep running: if a dev server it started is still up, its row shows a small terminal mark there too, and the [Processes panel](/docs/agents/processes) can stop it. Hover a row in Done for the same card as any thread. With **Clean up worktrees of done threads** on (the default), its worktree folder is removed once everything in it is committed.
 
 ## Bringing one back
 

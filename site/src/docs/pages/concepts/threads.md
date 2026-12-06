@@ -35,6 +35,8 @@ A thread counts as waiting when any of its agents is, subagents included.
 - **Pinned threads** stay at the top and are never moved to Done on their own. Pin from ⌘K → **Pin thread**.
 - **Scheduled** threads wait for other threads or a time before they start. See [Scheduled threads and reminders](/docs/agents/scheduling).
 - **Done** holds finished threads. See [Done](/docs/concepts/done).
+- **Still running.** A small terminal mark on a stopped thread means something it started, like a dev server, still runs. Hover it for the ports. See [Processes and the terminal](/docs/agents/processes).
+- **Hover cards.** Rest the pointer on a thread or subagent row for its card: how long it's been active, cost, tokens, tool calls and messages, with its subagents rolled in. A subagent's card also says which model smart models chose for it.
 
 To find an old thread, press ⌘K and type: threads in every project are searched.
 

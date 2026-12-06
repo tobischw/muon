@@ -14,13 +14,14 @@ The tabs along the title bar are your open projects, plus **Settings** and **Ext
 | A thread | One thread's transcript and composer |
 | Files | The thread's worktree, with a code editor |
 | Changes | What the thread changed, with **Commit** and **Merge** |
+| Git | The project's branches, history and comparisons. See [The Git panel](/docs/workspace/git) |
 | Search | Search across the code (⌘⇧F) |
 | Artifacts | The thread's artifacts, as a list or a gallery |
-| Processes | Running processes, with their output |
-| Terminal | Your shell, in the thread's folder |
+| Processes | Agents' processes and your terminals, with their output |
+| Terminal | Your shell, in the thread's folder. See [Processes and the terminal](/docs/agents/processes) |
 | Browser | A browser tab |
 | Project | The project overview: context and memory |
-| People | Who's in a shared project (multiplayer) |
+| Multiplayer | Sharing the project, and who's in it once shared |
 
 Extensions add panels of their own, like Cost guard's **Spend** or the Ticket board.
 
@@ -29,7 +30,7 @@ Extensions add panels of their own, like Cost guard's **Spend** or the Ticket bo
 - Drag a panel's tab to another group, or to an edge to split.
 - Each group's panels button (top right) shows a menu to open any panel in it, and **Layout profiles…**.
 - With every panel closed, the empty dock offers the panels to open.
-- ⌘K opens any panel by name: "Show Changes", "Show Terminal".
+- ⌘K opens any panel by name: "Show Changes", "Show Git", or "New terminal" for another shell.
 
 Files and artifacts open in preview tabs first: a single click shows it, and the next one replaces it. Double-click the tab, or start using it, to keep it.
 

@@ -9,9 +9,9 @@ In a git repository, each thread works on its own branch in its own folder, a gi
 | Branch | `muon/<thread-name>-<id>`, created from your checkout's current commit |
 | Folder | `~/.muon/worktrees/<project>-<id>/<thread>-<id>` |
 
-Muon only ever creates and changes branches that start with `muon/`. Your other branches are never touched.
+Muon only ever creates and changes branches that start with `muon/`, unless you ask it to name a thread's work with **Create branch…** in the [Git panel](/docs/workspace/git). Even then it never checks a branch out or moves someone else's.
 
-With **Settings → Threads → Commit as they go** on (the default), agents commit their work on the thread's branch after each working step, and anything left over is committed when a turn ends. They never push.
+With **Settings → Threads → Commit as they go** on (the default), agents commit their work on the thread's branch after each working step, and anything left over is committed when a turn ends. They don't push unless you ask, for example with the PR helper's **Open PR**.
 
 ## Reviewing and merging
 

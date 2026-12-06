@@ -10,9 +10,11 @@ The activity bar is the strip of icons on the left of a project. It switches the
 | Files | ⌘⇧E |
 | Search | ⌘⇧F |
 | Changes | |
+| Git | |
 | Artifacts | |
 | Processes | |
 | Project | |
+| Multiplayer | |
 
 Extensions can add views. At the foot of the bar are **Extensions** (⌘⇧X) and **Settings** (⌘,). Small counts on the icons show, for example, changed files and running processes.
 
