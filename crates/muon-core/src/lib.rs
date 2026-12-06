@@ -17,6 +17,7 @@ mod http_guard;
 mod image_fit;
 mod layout;
 mod mcp;
+mod memory;
 mod net;
 mod pending;
 mod permissions;

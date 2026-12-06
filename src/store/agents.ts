@@ -98,6 +98,8 @@ type ItemBody =
   | { kind: "scheduleFired"; reason: string }
   /** A reminder this thread's agent set went off. */
   | { kind: "reminder"; message: string }
+  /** The agent saved, updated or removed a project memory entry (`remember`, `forget`). */
+  | ({ kind: "memory" } & Omit<Extract<AgentEvent, { type: "memoryChanged" }>, "type">)
   /** The agent proposed adding an MCP server; `addedAs` is the name it was added under. */
   | { kind: "mcpServerProposal"; proposal: McpServerProposal; state: McpServerProposalState; addedAs: string | null }
   | { kind: "outcome"; outcome: Outcome };
@@ -512,6 +514,10 @@ function reduceAgent(agent: AgentState, { event, seq, at }: Envelope): AgentStat
       );
     case "layoutSuggested":
       return { ...agent, layoutSuggestion: event.suggestion };
+    case "memoryChanged": {
+      const { type: _type, ...change } = event;
+      return push(agent, { kind: "memory", ...change, ...meta });
+    }
     case "finished":
       return push(
         { ...transition(agent, statusForOutcome(event.outcome), at), outcome: event.outcome, activity: null },

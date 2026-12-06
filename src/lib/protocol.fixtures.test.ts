@@ -89,6 +89,7 @@ const AGENT_EVENT_TAGS: Record<AgentEvent["type"], true> = {
   mcpServerProposed: true,
   mcpServerProposalResolved: true,
   layoutSuggested: true,
+  memoryChanged: true,
   finished: true,
 };
 
@@ -99,6 +100,7 @@ const ENGINE_EVENT_TAGS: Record<EngineEvent["type"], true> = {
   extensionInstallProgress: true,
   extensionProblem: true,
   mcpServersChanged: true,
+  memoryChanged: true,
   marketplacesChanged: true,
   processOutput: true,
   foldersChanged: true,

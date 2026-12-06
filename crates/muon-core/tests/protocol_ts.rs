@@ -56,6 +56,7 @@ fn visit_roots(v: &mut impl TypeVisitor) {
     v.visit::<Preferences>();
     v.visit::<ProcessLog>();
     v.visit::<ProjectContext>();
+    v.visit::<ProjectMemory>();
     v.visit::<ProjectHookFileStatus>();
     v.visit::<ScheduleEdit>();
     v.visit::<ScheduleRequest>();

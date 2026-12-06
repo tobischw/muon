@@ -13,8 +13,8 @@ use super::external::tool as ask_external;
 use super::hook_points::{self, StopGate};
 use super::step_stream::StepStream;
 use super::{
-    api_errors, ask, collapse, compaction, delegate, mcp_add, schedule, scout, suggest_layout,
-    tasks, widgets,
+    api_errors, ask, collapse, compaction, delegate, mcp_add, memory, schedule, scout,
+    suggest_layout, tasks, widgets,
 };
 use crate::git;
 use crate::hooks::Hooks;
@@ -262,6 +262,10 @@ pub(crate) async fn run_loop(
         if cancel.is_cancelled() {
             return Err(LoopError::Cancelled);
         }
+        if turn_start && memory::offered(agent) {
+            // Hand edits to the memory files reach running threads as notes.
+            inner.notice_memory_edits(&agent.info.project_id);
+        }
         if !std::mem::take(&mut resuming) {
             // Notes left for this agent (e.g. the user talked to one of its subagents)
             // join the latest user message, after any tool results.
@@ -451,6 +455,9 @@ fn tool_definitions(inner: &Inner, agent: &Agent) -> Vec<Value> {
     if mcp_add::offered(agent) {
         definitions.push(mcp_add::definition());
     }
+    if memory::offered(agent) {
+        definitions.extend(memory::definitions());
+    }
     if suggest_layout::offered(agent, &prefs) {
         definitions.push(suggest_layout::definition(inner, agent));
     }
@@ -540,6 +547,9 @@ async fn run_call(
     }
     if mcp_add::offered(agent) && call.name == mcp_add::TOOL_NAME {
         return mcp_add::run(inner, agent, call, cancel).await;
+    }
+    if memory::offered(agent) && memory::is_tool(&call.name) {
+        return memory::run(inner, agent, hooks, call, hook_decision, cancel).await;
     }
     if call.name == suggest_layout::TOOL_NAME && suggest_layout::offered(agent, &inner.prefs()) {
         return suggest_layout::run(inner, agent, call);
@@ -663,7 +673,36 @@ async fn authorize(
         permission.subject,
         &rules,
     );
-    let suggested_rule = match (permission.hook_decision, policy) {
+    decide(
+        inner,
+        agent,
+        hooks,
+        call,
+        policy,
+        permission.hook_decision,
+        view,
+        cancel,
+    )
+    .await
+}
+
+/// Let a call run or not, given its policy: asking the user when the policy
+/// or a hook says so (`PermissionRequest` hooks may answer for them), and
+/// saving "Always allow" as the policy's suggested rule. The error is what
+/// the agent is told.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn decide(
+    inner: &Inner,
+    agent: &Agent,
+    hooks: &Hooks,
+    call: &PendingCall,
+    policy: Verdict,
+    hook_decision: Option<HookDecision>,
+    view: &CallView,
+    cancel: &CancellationToken,
+) -> Result<(), String> {
+    let project = &agent.info.project_id;
+    let suggested_rule = match (hook_decision, policy) {
         (Some(HookDecision::Allow), _) => return Ok(()),
         // Asked only because of the hook: "Always allow" would change nothing.
         (Some(HookDecision::Ask), Verdict::Allow) => None,

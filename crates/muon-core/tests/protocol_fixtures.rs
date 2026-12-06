@@ -221,6 +221,7 @@ fn agent_event_tag(event: &AgentEvent) -> &'static str {
         AgentEvent::McpServerProposed { .. } => "mcpServerProposed",
         AgentEvent::McpServerProposalResolved { .. } => "mcpServerProposalResolved",
         AgentEvent::LayoutSuggested { .. } => "layoutSuggested",
+        AgentEvent::MemoryChanged { .. } => "memoryChanged",
         AgentEvent::Finished { .. } => "finished",
     }
 }
@@ -640,6 +641,11 @@ fn agent_event_samples() -> Vec<AgentEvent> {
                 reason: "The dev server is up".into(),
             },
         },
+        AgentEvent::MemoryChanged {
+            scope: MemoryScope::Shared,
+            text: Some("We deploy with fly".into()),
+            previous: Some("We deploy with heroku".into()),
+        },
         AgentEvent::Finished {
             outcome: Outcome::Done {
                 summary: "Fixed".into(),
@@ -659,6 +665,7 @@ fn engine_event_tag(event: &EngineEvent) -> &'static str {
         EngineEvent::ExtensionInstallProgress { .. } => "extensionInstallProgress",
         EngineEvent::ExtensionProblem { .. } => "extensionProblem",
         EngineEvent::McpServersChanged { .. } => "mcpServersChanged",
+        EngineEvent::MemoryChanged { .. } => "memoryChanged",
         EngineEvent::MarketplacesChanged { .. } => "marketplacesChanged",
         EngineEvent::ProcessOutput { .. } => "processOutput",
         EngineEvent::FoldersChanged { .. } => "foldersChanged",
@@ -707,6 +714,9 @@ fn engine_event_samples() -> Vec<EngineEvent> {
             message: "MCP server crashed".into(),
         },
         EngineEvent::McpServersChanged {
+            project_id: "project-1".into(),
+        },
+        EngineEvent::MemoryChanged {
             project_id: "project-1".into(),
         },
         EngineEvent::MarketplacesChanged {
@@ -964,6 +974,14 @@ fn summary_samples() -> Vec<(&'static str, &'static str, Value)> {
                 agent_id: Some("agent-9".into()),
                 base_sha: Some("abc123".into()),
                 reason: Some("merging `muon/fix-tabs`".into()),
+            }),
+        ),
+        (
+            "projectMemory",
+            "ProjectMemory",
+            to_value(&ProjectMemory {
+                shared: vec!["We deploy with fly".into()],
+                private: vec!["Prefers short replies".into()],
             }),
         ),
         (

@@ -12,6 +12,7 @@
 //! projects.json                  opened folders
 //! rules/<project>.json           "Always allow" permission rules
 //! projects/<project>/context.json the project's context document
+//! projects/<project>/memory.md   the user's private memory for the project
 //! projects/<project>/extensions.json the project's extension overrides
 //! projects/<project>/folders.json  folders grouping its threads in the sidebar
 //! install-id                     a random UUID, made on the first marketplace rating
@@ -253,6 +254,21 @@ impl Store {
             .join("projects")
             .join(project)
             .join("context.json")
+    }
+
+    /// The user's private memory file for `project`, as written; empty when there's none.
+    pub fn private_memory(&self, project: &ProjectId) -> String {
+        fs::read_to_string(self.private_memory_path(project)).unwrap_or_default()
+    }
+
+    pub fn save_private_memory(&self, project: &ProjectId, text: &str) -> Result<()> {
+        let path = self.private_memory_path(project);
+        fs::create_dir_all(path.parent().expect("memory path has a parent"))?;
+        write_atomic(&path, text.as_bytes(), DEFAULT_MODE)
+    }
+
+    fn private_memory_path(&self, project: &ProjectId) -> PathBuf {
+        self.root.join("projects").join(project).join("memory.md")
     }
 
     pub fn folders(&self, project: &ProjectId) -> Vec<ThreadFolder> {

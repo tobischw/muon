@@ -97,6 +97,10 @@ export const engineEvents = [
     "projectId": "project-1"
   },
   {
+    "type": "memoryChanged",
+    "projectId": "project-1"
+  },
+  {
     "type": "marketplacesChanged",
     "sources": [
       {

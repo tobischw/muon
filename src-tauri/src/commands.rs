@@ -8,10 +8,11 @@ use muon_core::protocol::{
     ExtensionAgentCall, ExtensionCommandOutput, ExtensionDetail, ExtensionList, ExtensionSummary,
     ExternalAgentSummary, FetchRequest, FetchResponse, HookOutput, InstallPlan, InstallRequest,
     MarketplaceDetail, MarketplaceQuery, MarketplaceRating, MarketplaceResults,
-    MarketplaceSourceSummary, McpServerStatus, MessageMode, ModelInfo, ModelProfileSummary,
-    NewProject, PermissionDecision, Preferences, Project, ProjectContext, ProjectHookFileStatus,
-    ProviderLimits, ProviderSummary, QuestionAnswer, RunnerSummary, SearchOptions, Settings,
-    Snapshot, StorageOp, TaskOp, ThreadFolder, UiContributions,
+    MarketplaceSourceSummary, McpServerStatus, MemoryScope, MessageMode, ModelInfo,
+    ModelProfileSummary, NewProject, PermissionDecision, Preferences, Project, ProjectContext,
+    ProjectHookFileStatus, ProjectMemory, ProviderLimits, ProviderSummary, QuestionAnswer,
+    RunnerSummary, SearchOptions, Settings, Snapshot, StorageOp, TaskOp, ThreadFolder,
+    UiContributions,
 };
 use muon_core::runners::{Command, Hub};
 use serde_json::Value;
@@ -54,6 +55,9 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         set_project_context,
         rebuild_project_context,
         update_project_context,
+        project_memory,
+        save_memory,
+        remove_memory,
         snapshot,
         list_runners,
         add_runner,
@@ -264,6 +268,38 @@ async fn update_project_context(
         .update_project_context(&project_id)
         .await
         .map_err(ui_error)
+}
+
+#[tauri::command]
+async fn project_memory(engine: State<'_, Engine>, project_id: String) -> Result<ProjectMemory> {
+    off_main(&engine, move |engine| engine.project_memory(&project_id)).await
+}
+
+#[tauri::command]
+async fn save_memory(
+    engine: State<'_, Engine>,
+    project_id: String,
+    scope: MemoryScope,
+    text: String,
+    replaces: Option<String>,
+) -> Result<ProjectMemory> {
+    off_main(&engine, move |engine| {
+        engine.save_memory(&project_id, scope, &text, replaces.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn remove_memory(
+    engine: State<'_, Engine>,
+    project_id: String,
+    scope: MemoryScope,
+    text: String,
+) -> Result<ProjectMemory> {
+    off_main(&engine, move |engine| {
+        engine.remove_memory(&project_id, scope, &text)
+    })
+    .await
 }
 
 /// Copies the whole history under the emit lock, so it's kept off the main thread.

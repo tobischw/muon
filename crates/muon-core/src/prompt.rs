@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use crate::memory::SHARED_FILE;
+use crate::protocol::ProjectMemory;
 use crate::skills::Skill;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,6 +25,8 @@ pub struct PromptInputs<'a> {
     pub custom_instructions: &'a str,
     /// The project's context document, if there is one.
     pub project_context: Option<&'a str>,
+    /// What people or agents chose to remember about the project.
+    pub memory: Option<&'a ProjectMemory>,
     /// One line per other thread in the project, newest first.
     pub other_threads: &'a [String],
     /// Whether agents commit their work on the thread's branch.
@@ -143,6 +147,10 @@ pub fn system_prompt(inputs: &PromptInputs) -> String {
         ));
     }
 
+    if let Some(memory) = inputs.memory {
+        prompt.push_str(&memory_section(memory));
+    }
+
     if !inputs.writing_style.trim().is_empty() {
         prompt.push_str(&format!(
             "\n\n<writing_style>\n{}\n</writing_style>",
@@ -188,6 +196,33 @@ pub fn system_prompt(inputs: &PromptInputs) -> String {
         }
     }
     prompt
+}
+
+/// The project's memory, both scopes labeled; empty when nothing is kept.
+fn memory_section(memory: &ProjectMemory) -> String {
+    if memory.shared.is_empty() && memory.private.is_empty() {
+        return String::new();
+    }
+    let mut section = String::from(
+        "\n\n<project_memory>\nFacts and preferences kept for this project. Change them with `remember` and `forget`.",
+    );
+    for (label, entries) in [
+        (
+            format!("Shared ({SHARED_FILE}, seen by the team)"),
+            &memory.shared,
+        ),
+        ("Private (this user only)".to_owned(), &memory.private),
+    ] {
+        if entries.is_empty() {
+            continue;
+        }
+        section.push_str(&format!("\n\n{label}:"));
+        for entry in entries {
+            section.push_str(&format!("\n- {entry}"));
+        }
+    }
+    section.push_str("\n</project_memory>");
+    section
 }
 
 /// User and project instruction files, in order of increasing specificity.

@@ -35,11 +35,13 @@ import type {
   MarketplaceSourceSummary,
   McpServerAdd,
   McpServerStatus,
+  MemoryScope,
   MessageMode,
   ModelInfo,
   ModelProfileSummary,
   NewProject,
   ProjectContext,
+  ProjectMemory,
   ProjectHookFileStatus,
   QuestionAnswer,
   PermissionDecision,
@@ -159,6 +161,13 @@ export const api = {
   rebuildProjectContext: (projectId: ProjectId) => invoke<AgentId>("rebuild_project_context", { projectId }),
   /** Null when the document already describes the project's current commit. */
   updateProjectContext: (projectId: ProjectId) => invoke<AgentId | null>("update_project_context", { projectId }),
+  /** The project's memory: the entries of its shared MEMORY.md and the user's private ones. */
+  projectMemory: (projectId: ProjectId) => invoke<ProjectMemory>("project_memory", { projectId }),
+  /** Adds an entry, or puts it in place of `replaces`; returns the memory after. */
+  saveMemory: (projectId: ProjectId, scope: MemoryScope, text: string, replaces: string | null = null) =>
+    invoke<ProjectMemory>("save_memory", { projectId, scope, text, replaces }),
+  removeMemory: (projectId: ProjectId, scope: MemoryScope, text: string) =>
+    invoke<ProjectMemory>("remove_memory", { projectId, scope, text }),
 
   // Agents
   /** Every event recorded so far, in order. Fold these before subscribing to live events. */

@@ -430,6 +430,18 @@ pub enum AgentEvent {
     LayoutSuggested {
         suggestion: LayoutSuggestion,
     },
+    /// A project memory entry was saved, updated or removed by this agent
+    /// (`remember`, `forget`). `text` is the entry now (`None` when removed),
+    /// `previous` what it replaced (`None` when new), so Undo can restore it.
+    MemoryChanged {
+        scope: MemoryScope,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        previous: Option<String>,
+    },
     /// Terminal for subagents. Threads emit this only when cancelled or failed;
     /// a thread that finished its turn goes `Idle` and can continue.
     Finished {
@@ -924,6 +936,9 @@ pub enum EngineEvent {
     /// A project's MCP servers changed: one started, stopped or failed, an
     /// approval changed. The UI refetches `mcp_servers`.
     McpServersChanged { project_id: ProjectId },
+    /// A project's memory changed: saved by an agent or the user, or its
+    /// files edited by hand. The UI refetches `project_memory`.
+    MemoryChanged { project_id: ProjectId },
     /// Marketplace sources were added, removed, toggled or refetched.
     MarketplacesChanged {
         sources: Vec<MarketplaceSourceSummary>,
@@ -1087,6 +1102,25 @@ pub struct ProjectContext {
     /// "merging `muon/fix-tabs`". `None` for builds and the user's edits.
     #[serde(default)]
     pub reason: Option<String>,
+}
+
+/// Where a project memory entry is kept: `MEMORY.md` in the project's
+/// checkout, which teammates see, or this user's own copy under `~/.muon`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum MemoryScope {
+    Shared,
+    Private,
+}
+
+/// A project's memory: facts and preferences people or agents chose to keep.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectMemory {
+    /// The entries of `MEMORY.md` in the project's checkout, in file order.
+    pub shared: Vec<String>,
+    /// This user's own entries for the project.
+    pub private: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

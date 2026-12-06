@@ -682,6 +682,12 @@ export const agentEvents = [
     }
   },
   {
+    "type": "memoryChanged",
+    "scope": "shared",
+    "text": "We deploy with fly",
+    "previous": "We deploy with heroku"
+  },
+  {
     "type": "finished",
     "outcome": {
       "kind": "done",

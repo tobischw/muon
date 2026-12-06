@@ -26,6 +26,7 @@ mod external;
 mod marketplace;
 mod mcp;
 mod mcp_add;
+mod memory;
 mod model_profiles;
 mod new_project;
 mod notes;
@@ -129,6 +130,8 @@ pub(crate) struct Inner {
     schedules: schedule::Scheduler,
     /// Agents' `add_mcp_server` proposals waiting for the user.
     mcp_proposals: mcp_add::Proposals,
+    /// The project memory Muon last saw, to tell threads what changed.
+    memory: memory::MemoryState,
 }
 
 /// A new thread's first message, and who it goes to when it mentions
@@ -417,6 +420,10 @@ impl Inner {
         } else {
             self.other_threads(project, own_thread)
         };
+        let memory = matches!(role, Role::Thread | Role::Subagent)
+            .then(|| self.project(project).ok())
+            .flatten()
+            .map(|p| self.current_memory(&p));
         let prompt = prompt::system_prompt(&PromptInputs {
             role,
             cwd,
@@ -424,6 +431,7 @@ impl Inner {
             skills: &skills,
             custom_instructions: prefs.str(keys::CUSTOM_INSTRUCTIONS),
             project_context: project_context.as_deref(),
+            memory: memory.as_ref(),
             other_threads: &other_threads,
             auto_commit: prefs.bool(keys::AUTO_COMMIT),
             visual: prefs.bool(keys::VISUAL_PROGRESS),
@@ -774,6 +782,7 @@ impl Engine {
             runtimes: runtimes::RuntimeState::new(store.runtimes_dir()),
             schedules,
             mcp_proposals: mcp_add::Proposals::default(),
+            memory: memory::MemoryState::default(),
             store,
         });
         inner.hooks.bind(&inner);

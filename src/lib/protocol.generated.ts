@@ -1,6 +1,6 @@
 // Generated from crates/muon-core/src/protocol.rs by crates/muon-core/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: f4f1d35dfd34
+// Source hash: 5eefa591df35
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -192,6 +192,7 @@ export type AgentEvent =
   | { type: "mcpServerProposed"; proposal: McpServerProposal }
   | { type: "mcpServerProposalResolved"; proposalId: string; addedAs: string | null }
   | { type: "layoutSuggested"; suggestion: LayoutSuggestion }
+  | { type: "memoryChanged"; scope: MemoryScope; text?: string; previous?: string }
   | { type: "finished"; outcome: Outcome };
 
 export type AgentInfo = {
@@ -579,6 +580,7 @@ export type EngineEvent =
     }
   | { type: "extensionProblem"; id: string; message: string }
   | { type: "mcpServersChanged"; projectId: string }
+  | { type: "memoryChanged"; projectId: string }
   | { type: "marketplacesChanged"; sources: Array<MarketplaceSourceSummary> }
   | {
       type: "processOutput";
@@ -703,6 +705,26 @@ export type ProjectContext = {
    * "merging `muon/fix-tabs`". `None` for builds and the user's edits.
    */
   reason: string | null;
+};
+
+/**
+ * Where a project memory entry is kept: `MEMORY.md` in the project's
+ * checkout, which teammates see, or this user's own copy under `~/.muon`.
+ */
+export type MemoryScope = "shared" | "private";
+
+/**
+ * A project's memory: facts and preferences people or agents chose to keep.
+ */
+export type ProjectMemory = {
+  /**
+   * The entries of `MEMORY.md` in the project's checkout, in file order.
+   */
+  shared: Array<string>;
+  /**
+   * This user's own entries for the project.
+   */
+  private: Array<string>;
 };
 
 export type ArtifactFile = {

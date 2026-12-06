@@ -43,9 +43,13 @@ pub struct ProjectRules {
     /// Per external agent: may the thread's agent ask it on its own (§9).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agent_initiated: Vec<AgentContactRule>,
+    /// Agents may change the project's shared `MEMORY.md` without asking.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_shared_memory: bool,
 }
 
 pub const EDIT_RULE_LABEL: &str = "file edits in this project";
+pub const SHARED_MEMORY_RULE_LABEL: &str = "changes to this project's MEMORY.md";
 
 /// What a call is allowed by: the shell command it runs (and where its
 /// paths may lead without asking), or else its tool.
@@ -63,6 +67,8 @@ pub enum Rule {
     Command(String),
     /// Every call to one tool.
     Tool(String),
+    /// Changes to the project's shared memory file.
+    SharedMemory,
 }
 
 impl Rule {
@@ -70,6 +76,7 @@ impl Rule {
     pub fn label(&self) -> &str {
         match self {
             Rule::Edits => EDIT_RULE_LABEL,
+            Rule::SharedMemory => SHARED_MEMORY_RULE_LABEL,
             Rule::Command(pattern) => pattern,
             Rule::Tool(name) => name,
         }
@@ -134,10 +141,24 @@ fn evaluate_command(command: &str, roots: &Roots, rules: &ProjectRules) -> Verdi
     }
 }
 
+/// Whether an agent may change the project's shared `MEMORY.md`. It's a
+/// file outside the worktree that teammates see, so the thread's mode never
+/// applies: only the user's "Always allow" for the project.
+pub fn shared_memory_policy(rules: &ProjectRules) -> Verdict {
+    if rules.allow_shared_memory {
+        Verdict::Allow
+    } else {
+        Verdict::Ask {
+            suggested_rule: Some(Rule::SharedMemory),
+        }
+    }
+}
+
 /// Record an "Always allow" decision. Returns false if there was nothing to save.
 pub fn remember(rules: &mut ProjectRules, rule: &Rule) -> bool {
     match rule {
         Rule::Edits => !std::mem::replace(&mut rules.allow_edits, true),
+        Rule::SharedMemory => !std::mem::replace(&mut rules.allow_shared_memory, true),
         Rule::Command(pattern) => add_once(&mut rules.commands, pattern),
         Rule::Tool(name) => add_once(&mut rules.tools, name),
     }
@@ -1628,5 +1649,19 @@ mod tests {
             serde_json::from_str(r#"{ "allowEdits": true, "commands": ["make lint"] }"#).unwrap();
         assert!(rules.allow_edits);
         assert!(rules.tools.is_empty() && rules.project_servers.is_empty());
+        assert!(!rules.allow_shared_memory);
+    }
+
+    #[test]
+    fn shared_memory_asks_until_always_allowed() {
+        let mut rules = ProjectRules::default();
+        assert_eq!(
+            shared_memory_policy(&rules),
+            Verdict::Ask {
+                suggested_rule: Some(Rule::SharedMemory)
+            }
+        );
+        assert!(remember(&mut rules, &Rule::SharedMemory));
+        assert_eq!(shared_memory_policy(&rules), Verdict::Allow);
     }
 }
