@@ -125,6 +125,11 @@ pub(crate) fn is_server_name(name: &str) -> bool {
     SERVER_NAME.is_match(name)
 }
 
+/// A contribution's own id, like a preset's or a profile's.
+pub(super) fn is_local_id(id: &str) -> bool {
+    LOCAL_ID.is_match(id)
+}
+
 /// A valid extension, with the file contents the engine reads.
 #[derive(Debug, Clone)]
 pub struct Package {
@@ -273,6 +278,9 @@ impl Checker<'_> {
         self.previews(&manifest);
         self.presets(&manifest);
         self.layout_profiles(&manifest);
+        for (field, problem) in super::sharing::problems(&manifest.contributes) {
+            self.problem(&field, problem);
+        }
         self.model_profiles(&manifest);
         self.hooks(&manifest);
         self.chrome(&manifest);
@@ -2149,6 +2157,7 @@ mod tests {
             "muon.layouts",
             "muon.pr-helper",
             "muon.providers",
+            "muon.sharing",
             "muon.stack-presets",
             "muon.themes",
             "muon.ticket-board",

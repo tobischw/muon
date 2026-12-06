@@ -1921,6 +1921,8 @@ pub struct ContributionSummary {
     pub panels: Vec<PanelContribution>,
     pub permission_presets: Vec<PresetContribution>,
     pub layout_profiles: Vec<LayoutProfileContribution>,
+    pub sharing_presets: Vec<SharingPreset>,
+    pub teams: Vec<TeamInfo>,
     pub composer_actions: Vec<ComposerAction>,
     pub task_list_actions: Vec<TaskListAction>,
     pub status_items: Vec<StatusItem>,
@@ -2420,6 +2422,8 @@ pub struct UiContributions {
     /// Ids of the profiles whose `detect` files exist in the asked-about
     /// project, in the order the profiles are listed.
     pub layout_suggestions: Vec<String>,
+    /// Presets for the share dialog, in the order extensions list them.
+    pub sharing_presets: Vec<SharingPreset>,
     /// Extension id to its granted permission ids, for the frame bridge.
     pub granted: BTreeMap<String, Vec<String>>,
 }
@@ -3952,6 +3956,85 @@ pub struct MemberBudget {
     /// provider (M2).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub uses_host_keys: bool,
+}
+
+/// A way to share, picked in one go in the share dialog
+/// (`contributes.sharingPresets`, docs/multiplayer/teams.md). Only values
+/// the dialog itself offers are allowed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SharingPreset {
+    /// `<extensionId>/<presetId>`.
+    pub id: String,
+    pub extension_id: String,
+    pub title: String,
+    /// One line on who it's for and what they can do.
+    pub description: String,
+    /// The invite's role.
+    pub role: Role,
+    /// How long the invite lasts, in milliseconds.
+    pub expires_in: u64,
+    /// How many people can use the invite.
+    pub uses: u32,
+    /// For a project shared for the first time: whose keys pay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub turns: Option<TurnMode>,
+    /// For a project shared for the first time: the loosest permission
+    /// mode with others' input (`ask` or `autoEdit`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub floor: Option<PermissionMode>,
+    /// For a project whose turns use this Mac's keys: each person's daily
+    /// budget, in US dollars.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub daily_budget: Option<f64>,
+}
+
+/// An organization's team profile (`contributes.teams`): its relays, the
+/// servers people can join, and its defaults for sharing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamInfo {
+    /// `<extensionId>/<teamId>`.
+    pub id: String,
+    pub extension_id: String,
+    pub name: String,
+    /// Relay addresses (`wss://…`), added to the ones in `multiplayer.relays`.
+    pub relays: Vec<String>,
+    pub servers: Vec<TeamServer>,
+    /// [`SharingPreset`] ids, shown first in the share dialog.
+    pub presets: Vec<String>,
+    pub policy: TeamPolicy,
+}
+
+/// A host an organization runs, such as a build server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamServer {
+    pub name: String,
+    /// Its Chamber address, e.g. `wss://muon.acme.dev/chamber`.
+    pub url: String,
+    /// Its Ed25519 public key, base64url without padding: the key the
+    /// connection must present.
+    pub host_key: String,
+}
+
+/// A team's defaults for newly shared projects; what it leaves out comes
+/// from the `multiplayer.*` settings.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamPolicy {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub turns: Option<TurnMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub floor: Option<PermissionMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub daily_budget: Option<f64>,
 }
 
 /// One device's presence on a shared host (§7). Live only, never recorded.

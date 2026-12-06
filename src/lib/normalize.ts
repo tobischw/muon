@@ -71,6 +71,8 @@ const EMPTY_CONTRIBUTION_SUMMARY: ContributionSummary = {
   panels: [],
   permissionPresets: [],
   layoutProfiles: [],
+  sharingPresets: [],
+  teams: [],
   composerActions: [],
   taskListActions: [],
   statusItems: [],
@@ -103,6 +105,7 @@ export function normalizeContributions(contributions: UiContributions): UiContri
     presetSuggestions: [],
     layoutProfiles: [],
     layoutSuggestions: [],
+    sharingPresets: [],
     granted: {},
   });
 }

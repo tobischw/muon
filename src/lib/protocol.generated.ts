@@ -1,6 +1,6 @@
 // Generated from crates/muon-core/src/protocol.rs by crates/muon-core/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: db870dd627aa
+// Source hash: 99ec0fd00521
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -1271,6 +1271,8 @@ export type ContributionSummary = {
   panels: Array<PanelContribution>;
   permissionPresets: Array<PresetContribution>;
   layoutProfiles: Array<LayoutProfileContribution>;
+  sharingPresets: Array<SharingPreset>;
+  teams: Array<TeamInfo>;
   composerActions: Array<ComposerAction>;
   taskListActions: Array<TaskListAction>;
   statusItems: Array<StatusItem>;
@@ -1697,6 +1699,10 @@ export type UiContributions = {
    * project, in the order the profiles are listed.
    */
   layoutSuggestions: Array<string>;
+  /**
+   * Presets for the share dialog, in the order extensions list them.
+   */
+  sharingPresets: Array<SharingPreset>;
   /**
    * Extension id to its granted permission ids, for the frame bridge.
    */
@@ -3103,6 +3109,95 @@ export type MemberBudget = {
    */
   usesHostKeys: boolean;
 };
+
+/**
+ * A way to share, picked in one go in the share dialog
+ * (`contributes.sharingPresets`, docs/multiplayer/teams.md). Only values
+ * the dialog itself offers are allowed.
+ */
+export type SharingPreset = {
+  /**
+   * `<extensionId>/<presetId>`.
+   */
+  id: string;
+  extensionId: string;
+  title: string;
+  /**
+   * One line on who it's for and what they can do.
+   */
+  description: string;
+  /**
+   * The invite's role.
+   */
+  role: Role;
+  /**
+   * How long the invite lasts, in milliseconds.
+   */
+  expiresIn: number;
+  /**
+   * How many people can use the invite.
+   */
+  uses: number;
+  /**
+   * For a project shared for the first time: whose keys pay.
+   */
+  turns?: TurnMode;
+  /**
+   * For a project shared for the first time: the loosest permission
+   * mode with others' input (`ask` or `autoEdit`).
+   */
+  floor?: PermissionMode;
+  /**
+   * For a project whose turns use this Mac's keys: each person's daily
+   * budget, in US dollars.
+   */
+  dailyBudget?: number;
+};
+
+/**
+ * An organization's team profile (`contributes.teams`): its relays, the
+ * servers people can join, and its defaults for sharing.
+ */
+export type TeamInfo = {
+  /**
+   * `<extensionId>/<teamId>`.
+   */
+  id: string;
+  extensionId: string;
+  name: string;
+  /**
+   * Relay addresses (`wss://…`), added to the ones in `multiplayer.relays`.
+   */
+  relays: Array<string>;
+  servers: Array<TeamServer>;
+  /**
+   * [`SharingPreset`] ids, shown first in the share dialog.
+   */
+  presets: Array<string>;
+  policy: TeamPolicy;
+};
+
+/**
+ * A host an organization runs, such as a build server.
+ */
+export type TeamServer = {
+  name: string;
+  /**
+   * Its Chamber address, e.g. `wss://muon.acme.dev/chamber`.
+   */
+  url: string;
+  /**
+   * Its Ed25519 public key, base64url without padding: the key the
+   * connection must present.
+   */
+  hostKey: string;
+};
+
+/**
+ * A team's defaults for newly shared projects; what it leaves out comes
+ * from the `multiplayer.*` settings.
+ */
+export type TeamPolicy = { turns?: TurnMode; floor?: PermissionMode; dailyBudget?: number };
 
 /**
  * One device's presence on a shared host (§7). Live only, never recorded.

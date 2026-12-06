@@ -64,6 +64,7 @@ import type {
   MemberId,
   PresencePlace,
   Role,
+  TeamInfo,
   TurnMode,
   TurnOfferReason,
   ProviderLimits,
@@ -362,6 +363,8 @@ export const api = {
   reportPresence: (view: PresencePlace | null, typing: AgentId | null) => invoke<void>("report_presence", { view, typing }),
   /** Shares one of this Mac's projects; this Mac starts listening if nothing was shared yet. */
   shareProject: (projectId: ProjectId, turns: TurnMode) => invoke<void>("share_project", { projectId, turns }),
+  /** The organizations' team profiles installed extensions add: relays, servers and sharing defaults. */
+  listTeams: () => invoke<TeamInfo[]>("list_teams"),
   /** The addresses invites carry (Tailscale, then relays, then this Mac); before sharing, the ones they would. */
   sharingAddresses: () => invoke<string[]>("sharing_addresses"),
   /** `expiresIn` in milliseconds. */

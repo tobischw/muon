@@ -178,11 +178,19 @@ pub fn capabilities(manifest: &Manifest, providers: &[String]) -> Vec<Capability
         cap.detail = Some(url);
         list.push(cap);
     }
+    for team in &c.teams {
+        list.push(contribution(
+            format!("team:{}", team.id),
+            CapabilityGroup::Muon,
+            super::sharing::team_sentence(team),
+            super::sharing::team_detail(team),
+        ));
+    }
     // What agents are told steers what they do, and the default permission
     // mode lets them act on it without asking.
     let agents = CapabilityGroup::Agents;
     let low = CapabilityGroup::Low;
-    let plain: [(&str, bool, CapabilityGroup, &str); 11] = [
+    let plain: [(&str, bool, CapabilityGroup, &str); 12] = [
         (
             "skills",
             !c.skills.is_empty(),
@@ -233,6 +241,12 @@ pub fn capabilities(manifest: &Manifest, providers: &[String]) -> Vec<Capability
             !c.model_profiles.is_empty(),
             low,
             "Adds model profiles: which models subagents use, possibly from other providers",
+        ),
+        (
+            "sharingPresets",
+            !c.sharing_presets.is_empty(),
+            low,
+            "Adds ways to share a project: who you invite, for how long, and on whose keys",
         ),
     ];
     for (id, present, group, text) in plain {

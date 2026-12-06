@@ -10,6 +10,7 @@ use super::contributions;
 use super::external_agents::{self, ExternalAgentSpec};
 use super::manifest::{Manifest, McpServerDecl};
 use super::registry::Extension;
+use super::sharing;
 use super::subst::{self, Vars};
 use super::validate::Package;
 use crate::hooks::{self, FailClosed, HookAction, HookOrigin, HookSpec};
@@ -18,7 +19,7 @@ use crate::mcp::secrets::SecretStore;
 use crate::mcp::{self, ServerOrigin, ServerSpec, ServerTransport};
 use crate::preferences::{Prefs, keys};
 use crate::prompt::Role;
-use crate::protocol::{InstructionRole, PresetContribution, UiContributions};
+use crate::protocol::{InstructionRole, PresetContribution, TeamInfo, UiContributions};
 use crate::provider::{ModelProfile, ServerToolRequest};
 
 /// All enabled extensions' instructions together, at most (§5).
@@ -41,6 +42,7 @@ pub struct EffectiveSet {
     presets: Vec<ExtensionPreset>,
     model_profiles: Vec<ExtensionModelProfile>,
     external_agents: Vec<ExternalAgentSpec>,
+    teams: Vec<TeamInfo>,
     ui: UiContributions,
     problems: Vec<(String, String)>,
 }
@@ -109,6 +111,11 @@ impl EffectiveSet {
     /// Model profiles, by extension id; offered as `agent.modelProfile`.
     pub fn model_profiles(&self) -> &[ExtensionModelProfile] {
         &self.model_profiles
+    }
+
+    /// Organizations' team profiles, by extension id.
+    pub fn teams(&self) -> &[TeamInfo] {
+        &self.teams
     }
 
     pub fn ui(&self) -> &UiContributions {
@@ -249,6 +256,8 @@ pub fn build(
             &package.dir,
             &mut set.problems,
         ));
+        set.teams
+            .extend(sharing::teams(&ext.id, &package.manifest.contributes));
         add_ui(&mut set.ui, ext, package);
     }
     for (_, package) in &in_install_order {
@@ -557,6 +566,8 @@ fn add_ui(ui: &mut UiContributions, ext: &Extension, package: &Package) {
     ui.previews.extend(contributions::previews(m));
     ui.panels.extend(contributions::panels(m));
     ui.layout_profiles.extend(contributions::layout_profiles(m));
+    ui.sharing_presets
+        .extend(sharing::presets(&m.id, &m.contributes));
     ui.mains.extend(contributions::main(m));
     ui.granted.insert(m.id.clone(), ext.granted.clone());
 }

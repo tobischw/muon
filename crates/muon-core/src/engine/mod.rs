@@ -47,6 +47,7 @@ mod short_answer;
 mod step_stream;
 mod suggest_layout;
 mod tasks;
+mod teams;
 mod titles;
 pub mod turns;
 mod widgets;

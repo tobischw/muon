@@ -26,6 +26,7 @@ function contributions(): UiContributions {
     presetSuggestions: [],
     layoutProfiles: [],
     layoutSuggestions: [],
+    sharingPresets: [],
     granted: {},
   };
 }

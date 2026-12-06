@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::external_agents::ExternalAgentDecl;
+use super::sharing::{SharingPresetDecl, TeamDecl};
 use crate::protocol::{
     Activation, BuiltinPreview, CommandCwd, HookEvent, InstructionRole, LayoutSpec, PanelPlacement,
     PanelScope, PreviewPriority, ThemeAppearance,
@@ -130,6 +131,12 @@ pub struct Contributes {
     pub permission_presets: Vec<PresetDecl>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub layout_profiles: Vec<LayoutProfileDecl>,
+    /// Ways to share a project in one pick (docs/multiplayer/teams.md).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sharing_presets: Vec<SharingPresetDecl>,
+    /// An organization's relays, servers and sharing defaults.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub teams: Vec<TeamDecl>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub hooks: BTreeMap<HookEvent, Vec<HookGroupDecl>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -160,6 +167,8 @@ impl Contributes {
             && self.previews.is_empty()
             && self.permission_presets.is_empty()
             && self.layout_profiles.is_empty()
+            && self.sharing_presets.is_empty()
+            && self.teams.is_empty()
             && self.hooks.is_empty()
             && self.composer_actions.is_empty()
             && self.task_list_actions.is_empty()

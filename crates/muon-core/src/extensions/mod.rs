@@ -19,6 +19,7 @@ pub mod manifest;
 pub mod marketplace;
 pub mod migration;
 mod registry;
+mod sharing;
 mod state;
 mod subst;
 mod summary;

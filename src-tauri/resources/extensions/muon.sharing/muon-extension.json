@@ -1,0 +1,60 @@
+{
+  "$schema": "https://muon.dev/schemas/extension-v1.json",
+  "manifestVersion": 1,
+  "id": "muon.sharing",
+  "version": "1.0.0",
+  "engines": {
+    "muon": ">=0.1.0"
+  },
+  "displayName": "Sharing presets",
+  "description": "Ways to share a project in one pick: pairing, a small team, review only, and a demo or class.",
+  "icon": "lucide:users",
+  "categories": [
+    "other"
+  ],
+  "publisher": {
+    "displayName": "Muon"
+  },
+  "contributes": {
+    "sharingPresets": [
+      {
+        "id": "pair",
+        "title": "Pair with someone",
+        "description": "One person, on their own keys. Commands wait for you.",
+        "role": "collaborator",
+        "turns": "members",
+        "inviteExpires": "1d",
+        "uses": 1,
+        "floor": "autoEdit"
+      },
+      {
+        "id": "small-team",
+        "title": "Small team",
+        "description": "Up to 10 people for a week, each on their own keys.",
+        "role": "collaborator",
+        "turns": "members",
+        "inviteExpires": "7d",
+        "uses": 10
+      },
+      {
+        "id": "review",
+        "title": "Review only",
+        "description": "See threads, diffs and files, and comment.",
+        "role": "commenter",
+        "inviteExpires": "7d",
+        "uses": 10
+      },
+      {
+        "id": "demo",
+        "title": "Demo or class",
+        "description": "Up to 30 people for an hour, on this Mac's keys, $2 a day each.",
+        "role": "collaborator",
+        "turns": "host",
+        "inviteExpires": "1h",
+        "uses": 30,
+        "floor": "ask",
+        "dailyBudget": 2
+      }
+    ]
+  }
+}

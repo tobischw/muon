@@ -17,7 +17,7 @@ use muon_core::protocol::{
 };
 use muon_core::protocol::{
     AwayRuns, CreatedInvite, InvitePreview, InviteSummary, JoinStatus, MemberEntry, PresencePlace,
-    Role, TurnMode, TurnOfferReason,
+    Role, TeamInfo, TurnMode, TurnOfferReason,
 };
 use muon_core::runners::{Command, DesktopHost, Hub};
 use serde_json::Value;
@@ -77,6 +77,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         report_presence,
         share_project,
         sharing_addresses,
+        list_teams,
         create_invite,
         list_members,
         list_invites,
@@ -450,6 +451,12 @@ async fn share_project(
 #[tauri::command]
 async fn sharing_addresses(desktop: State<'_, DesktopHost>) -> Result<Vec<String>> {
     Ok(desktop.addresses().await)
+}
+
+/// The organizations' team profiles that installed extensions add.
+#[tauri::command]
+async fn list_teams(engine: State<'_, Engine>) -> Result<Vec<TeamInfo>> {
+    off_main(&engine, |engine| Ok(engine.teams())).await
 }
 
 /// A shared project's command: to the host it's on, or, for this Mac's

@@ -116,6 +116,59 @@
         { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/profileEntry" } }
       ]
     },
+    "sharingPreset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "description", "role", "inviteExpires"],
+      "properties": {
+        "id": { "$ref": "#/$defs/localId" },
+        "title": { "type": "string", "minLength": 1 },
+        "description": { "description": "One line on who it's for and what they can do.", "type": "string", "minLength": 1 },
+        "role": { "enum": ["viewer", "commenter", "collaborator", "approver", "admin"] },
+        "inviteExpires": { "enum": ["1h", "1d", "7d", "30d"] },
+        "uses": { "description": "How many people can use the invite.", "type": "integer", "minimum": 1, "maximum": 100, "default": 1 },
+        "turns": { "description": "For a first share: each person's own keys (members) or this Mac's (host).", "$ref": "#/$defs/turnMode" },
+        "floor": { "$ref": "#/$defs/sharingFloor" },
+        "dailyBudget": { "description": "US dollars a day per person; only with turns on this Mac's keys.", "type": "number", "minimum": 0, "maximum": 1000 }
+      }
+    },
+    "team": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name"],
+      "properties": {
+        "id": { "$ref": "#/$defs/localId" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "relays": { "type": "array", "items": { "$ref": "#/$defs/websocketUrl" } },
+        "servers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "url", "hostKey"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "url": { "$ref": "#/$defs/websocketUrl" },
+              "hostKey": { "description": "The host's Ed25519 public key, base64url without padding (32 bytes).", "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" }
+            }
+          }
+        },
+        "presets": { "description": "Ids of this extension's sharingPresets, shown first.", "type": "array", "items": { "$ref": "#/$defs/localId" } },
+        "policy": {
+          "description": "Defaults for newly shared projects.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "turns": { "$ref": "#/$defs/turnMode" },
+            "floor": { "$ref": "#/$defs/sharingFloor" },
+            "dailyBudget": { "type": "number", "minimum": 0, "maximum": 1000 }
+          }
+        }
+      }
+    },
+    "turnMode": { "enum": ["members", "host"] },
+    "sharingFloor": { "description": "The loosest permission mode with others' input. fullAuto can't be set by an extension.", "enum": ["ask", "autoEdit"] },
+    "websocketUrl": { "description": "wss://, or ws:// to localhost.", "type": "string", "pattern": "^(wss://|ws://(localhost|127\\.0\\.0\\.1|\\[::1\\])([:/]|$))" },
     "profileEntry": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*:.+$", "examples": ["anthropic:claude-sonnet-*"] },
     "hookEvent": {
       "enum": ["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop", "SubagentStop", "Notification"]
@@ -535,6 +588,16 @@
               }
             }
           }
+        },
+        "sharingPresets": {
+          "description": "Ways to share a project in one pick, listed first in the share dialog (docs/multiplayer/teams.md). Only values the dialog offers; offered as <extensionId>/<id>.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/sharingPreset" }
+        },
+        "teams": {
+          "description": "An organization's team profile: relays added to multiplayer.relays, servers people can join, presets shown first and defaults for new shares (docs/multiplayer/teams.md).",
+          "type": "array",
+          "items": { "$ref": "#/$defs/team" }
         },
         "modelProfiles": {
           "description": "Which model serves each smart-models tier, possibly across providers (docs/model-routing.md). Offered as agent.modelProfile, as <extensionId>/<id>.",

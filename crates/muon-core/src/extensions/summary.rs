@@ -159,6 +159,8 @@ fn contributions(package: &Package) -> ContributionSummary {
         panels: contributions::panels(m),
         permission_presets: contributions::presets(m),
         layout_profiles: contributions::layout_profiles(m),
+        sharing_presets: super::sharing::presets(&m.id, &m.contributes),
+        teams: super::sharing::teams(&m.id, &m.contributes),
         status_items: contributions::status_items(m),
         hooks: contributions::hooks(m),
         external_agents: contributions::external_agents(m),
