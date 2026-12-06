@@ -4,11 +4,13 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { copyText } from "@/lib/os";
+import { openPreferencesAt } from "@/features/preferences/host";
 import type { CreatedInvite, ProjectId, Role, TurnMode } from "@/lib/protocol";
 import { useWorkspace } from "@/store/workspace";
 import { Choice } from "./Choice";
 import { DEFAULT_EXPIRY, EXPIRY_OPTIONS, firstShareNote, TURN_MODE_LABEL } from "./invites";
 import { INVITE_ROLES, ROLE_LABEL, ROLE_LINE } from "./people";
+import { reachableThrough } from "./reach";
 import { useComputer } from "./use-people";
 
 const ROLE_OPTIONS = INVITE_ROLES.map((value) => ({ value, label: ROLE_LABEL[value] }));
@@ -24,7 +26,7 @@ export function ShareDialog({ projectId, onClose }: { projectId: ProjectId; onCl
   const [role, setRole] = useState<Role>("viewer");
   const [expires, setExpires] = useState(String(DEFAULT_EXPIRY));
   const [turns, setTurns] = useState<TurnMode>("members");
-  const [address, setAddress] = useState<string | null>(null);
+  const [addresses, setAddresses] = useState<string[] | null>(null);
   const [invite, setInvite] = useState<CreatedInvite | null>(null);
   const [showCode, setShowCode] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -32,7 +34,7 @@ export function ShareDialog({ projectId, onClose }: { projectId: ProjectId; onCl
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    void api.sharingAddresses().then((addresses) => setAddress(addresses[0] ?? null), () => {});
+    void api.sharingAddresses().then(setAddresses, () => {});
   }, [invite]);
 
   const create = async (): Promise<CreatedInvite | null> => {
@@ -60,6 +62,12 @@ export function ShareDialog({ projectId, onClose }: { projectId: ProjectId; onCl
   };
 
   const ready = label.trim().length > 0 && !busy;
+  const address = addresses?.[0] ?? null;
+  const through = addresses && reachableThrough(addresses);
+  const setUpRelay = () => {
+    onClose();
+    openPreferencesAt("Multiplayer");
+  };
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="sm:max-w-lg">
@@ -90,8 +98,21 @@ export function ShareDialog({ projectId, onClose }: { projectId: ProjectId; onCl
                 <Choice label="Turns use" value={turns} options={TURN_CHOICES} onChange={setTurns} />
               </>
             )}
-            <span className="text-muted-foreground">Reachable at</span>
-            <span className="selectable text-muted-foreground">{address ?? "This Mac, once shared"}</span>
+            <span className="text-muted-foreground">Reachable through</span>
+            {through ? (
+              <span className="selectable min-w-0 truncate">{through}</span>
+            ) : (
+              <span className="text-muted-foreground">
+                {addresses && (
+                  <>
+                    Not reachable from other networks yet.{" "}
+                    <button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={setUpRelay}>
+                      Set up
+                    </button>
+                  </>
+                )}
+              </span>
+            )}
           </div>
         )}
         {!alreadyShared && !invite && (

@@ -350,7 +350,7 @@ export const api = {
   leaveProject: (projectId: ProjectId) => invoke<void>("leave_project", { projectId }),
   /** Shares one of this Mac's projects; this Mac starts listening if nothing was shared yet. */
   shareProject: (projectId: ProjectId, turns: TurnMode) => invoke<void>("share_project", { projectId, turns }),
-  /** Where others reach this Mac while it shares (its Tailscale address first); empty while nothing is shared. */
+  /** The addresses invites carry (Tailscale, then relays, then this Mac); before sharing, the ones they would. */
   sharingAddresses: () => invoke<string[]>("sharing_addresses"),
   /** `expiresIn` in milliseconds. */
   createInvite: (projectId: ProjectId, role: Role, label: string, expiresIn: number | null = null, uses: number | null = null) =>
