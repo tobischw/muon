@@ -3381,3 +3381,172 @@ export type MemberEntry = {
   color: number;
   role: Role;
 };
+
+/**
+ * Which group a branch is listed in.
+ */
+export type GitBranchKind = "local" | "remote" | "thread";
+
+/**
+ * One commit, as the Git panel lists it.
+ */
+export type GitCommit = {
+  sha: string;
+  subject: string;
+  author: string;
+  /**
+   * When it was committed.
+   */
+  at: number;
+};
+
+export type GitBranch = {
+  /**
+   * `main`, `origin/main`, `muon/fix-login-ab12`.
+   */
+  name: string;
+  kind: GitBranchKind;
+  /**
+   * Its newest commit.
+   */
+  head: GitCommit;
+  /**
+   * Commits it has that the default branch doesn't. Absent for the
+   * default branch itself, without a default branch, or on a git too old
+   * to count them for many branches at once.
+   */
+  ahead?: number;
+  /**
+   * Commits the default branch has that it doesn't; absent as `ahead` is.
+   */
+  behind?: number;
+  /**
+   * Local and thread branches: the remote branch it tracks, `origin/feature/x`.
+   */
+  upstream?: string;
+  /**
+   * Thread branches: the thread working on it, while Muon knows it.
+   */
+  threadId?: string;
+};
+
+/**
+ * The user's own checkout of a project. Muon only reads it.
+ */
+export type GitCheckout = {
+  /**
+   * Absent on a detached HEAD.
+   */
+  branch?: string;
+  /**
+   * Files with uncommitted changes, untracked ones included.
+   */
+  changed: number;
+};
+
+/**
+ * A project's branches (`git_branches`).
+ */
+export type GitBranches = {
+  /**
+   * What branches are compared against: `main`, or `origin/main` when
+   * there's no local one. Absent when the project has neither.
+   */
+  defaultBranch?: string;
+  checkout: GitCheckout;
+  branches: Array<GitBranch>;
+};
+
+/**
+ * One page of a branch's history, newest first (`git_log`).
+ */
+export type GitLog = {
+  commits: Array<GitCommit>;
+  /**
+   * Older commits follow; ask again with `skip` past these.
+   */
+  more: boolean;
+};
+
+/**
+ * What one commit changed (`git_commit_files`).
+ */
+export type GitCommitFiles = {
+  commit: GitCommit;
+  /**
+   * Its first parent, which the files are compared with; absent for a
+   * first commit, whose files are all new.
+   */
+  parent?: string;
+  files: Array<ChangedFile>;
+};
+
+/**
+ * One branch against another, as a pull request would show it (`git_compare`).
+ */
+export type GitComparison = {
+  /**
+   * The commits compared, resolved.
+   */
+  base: string;
+  head: string;
+  /**
+   * Where `head` left `base`; the files are what `head` changed since.
+   * Absent for unrelated histories, which compare the two tips.
+   */
+  mergeBase?: string;
+  /**
+   * Commits `head` has that `base` doesn't, and the reverse.
+   */
+  ahead: number;
+  behind: number;
+  files: Array<ChangedFile>;
+};
+
+/**
+ * A named branch from a thread's work, for sharing or a pull request
+ * (`create_branch`). It's never checked out.
+ */
+export type CreateBranch = {
+  name: string;
+  /**
+   * Push it to `origin`, without making a local branch.
+   */
+  push: boolean;
+  /**
+   * Also make a local branch at the thread's commit.
+   */
+  local: boolean;
+  /**
+   * The user confirmed moving a branch of this name that this thread made before.
+   */
+  moveExisting: boolean;
+};
+
+export type CreateBranchOutcome =
+  | {
+      kind: "created";
+      name: string;
+      /**
+       * The thread's commit it points at.
+       */
+      sha: string;
+      /**
+       * The remote it was pushed to, `origin`.
+       */
+      pushedTo?: string;
+      /**
+       * A local branch was made (or moved).
+       */
+      local: boolean;
+    }
+  | {
+      kind: "exists";
+      local: boolean;
+      remote: boolean;
+      /**
+       * Every one that exists was made from this thread, so it may be moved
+       * once the user confirms (`move_existing`). Otherwise pick another name.
+       */
+      movable: boolean;
+    };

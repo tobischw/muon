@@ -41,6 +41,12 @@ fn visit_roots(v: &mut impl TypeVisitor) {
     v.visit::<FetchRequest>();
     v.visit::<FetchResponse>();
     v.visit::<FileVersions>();
+    v.visit::<GitBranches>();
+    v.visit::<GitLog>();
+    v.visit::<GitCommitFiles>();
+    v.visit::<GitComparison>();
+    v.visit::<CreateBranch>();
+    v.visit::<CreateBranchOutcome>();
     v.visit::<HookEventInput>();
     v.visit::<HookOutput>();
     v.visit::<InstallPlan>();

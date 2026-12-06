@@ -131,6 +131,14 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         dismiss_widget,
         list_changes,
         file_versions,
+        git_branches,
+        git_log,
+        git_commit_files,
+        git_compare,
+        git_file_versions,
+        git_fetch,
+        create_branch,
+        create_thread_from,
         turn_changes,
         turn_file_versions,
         discard_file_changes,
@@ -1794,4 +1802,102 @@ async fn set_external_agent_contact(
         engine.set_external_agent_contact(&project_id, &agent_id, contact)
     })
     .await
+}
+
+// ---- Git panel ------------------------------------------------------------
+// The project's own repository on this machine, so these call the local engine.
+
+#[tauri::command]
+async fn git_branches(
+    engine: State<'_, Engine>,
+    project_id: String,
+) -> Result<muon_core::protocol::GitBranches> {
+    engine.git_branches(&project_id).await.map_err(ui_error)
+}
+
+#[tauri::command]
+async fn git_log(
+    engine: State<'_, Engine>,
+    project_id: String,
+    rev: String,
+    skip: usize,
+    limit: usize,
+) -> Result<muon_core::protocol::GitLog> {
+    engine
+        .git_log(&project_id, &rev, skip, limit)
+        .await
+        .map_err(ui_error)
+}
+
+#[tauri::command]
+async fn git_commit_files(
+    engine: State<'_, Engine>,
+    project_id: String,
+    rev: String,
+) -> Result<muon_core::protocol::GitCommitFiles> {
+    engine
+        .git_commit_files(&project_id, &rev)
+        .await
+        .map_err(ui_error)
+}
+
+#[tauri::command]
+async fn git_compare(
+    engine: State<'_, Engine>,
+    project_id: String,
+    base: String,
+    head: String,
+) -> Result<muon_core::protocol::GitComparison> {
+    engine
+        .git_compare(&project_id, &base, &head)
+        .await
+        .map_err(ui_error)
+}
+
+#[tauri::command]
+async fn git_file_versions(
+    engine: State<'_, Engine>,
+    project_id: String,
+    from: Option<String>,
+    to: String,
+    path: String,
+) -> Result<muon_core::protocol::FileVersions> {
+    engine
+        .git_file_versions(&project_id, from.as_deref(), &to, &path)
+        .await
+        .map_err(ui_error)
+}
+
+#[tauri::command]
+async fn git_fetch(engine: State<'_, Engine>, project_id: String) -> Result<()> {
+    engine.git_fetch(&project_id).await.map_err(ui_error)
+}
+
+/// Pushes to `origin` when asked: the UI asks the user first.
+#[tauri::command]
+async fn create_branch(
+    engine: State<'_, Engine>,
+    thread_id: String,
+    request: muon_core::protocol::CreateBranch,
+) -> Result<muon_core::protocol::CreateBranchOutcome> {
+    engine
+        .create_branch(&thread_id, &request)
+        .await
+        .map_err(ui_error)
+}
+
+/// A thread whose worktree starts at `base`, any branch or commit, on this machine.
+#[tauri::command]
+async fn create_thread_from(
+    engine: State<'_, Engine>,
+    project_id: String,
+    prompt: String,
+    options: AgentOptions,
+    base: String,
+) -> Result<AgentId> {
+    let thread = muon_core::NewThread::new(&project_id, &prompt, options);
+    engine
+        .create_thread_from(thread, &base)
+        .await
+        .map_err(ui_error)
 }

@@ -13,7 +13,9 @@ use tokio::process::Command;
 
 use crate::protocol::{ChangedFile, FileStatus};
 
+pub mod browse;
 pub mod bundle;
+pub mod share;
 
 /// Long enough for a checkpoint of a large tree; a git that takes longer is
 /// stuck (a held lock, a hung credential helper) and is killed.

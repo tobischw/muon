@@ -17,6 +17,7 @@ mod direct_chat;
 mod e2e;
 mod emitter;
 mod focus;
+mod git_panel;
 mod folders;
 mod hook_points;
 mod hosting;
@@ -933,6 +934,12 @@ impl Engine {
 
     /// Start a thread in its own worktree and send it the first message.
     pub async fn create_thread(&self, new: NewThread) -> Result<AgentId> {
+        self.create_thread_at(new, None).await
+    }
+
+    /// Start a thread whose worktree begins at commit `base` rather than at
+    /// the project's HEAD. With a base, it fails rather than work in place.
+    async fn create_thread_at(&self, new: NewThread, base: Option<&str>) -> Result<AgentId> {
         let NewThread {
             project_id,
             prompt,
@@ -960,8 +967,11 @@ impl Engine {
         };
         let workspace = self
             .inner
-            .prepare_workspace(&project, &title, &id, None)
+            .prepare_workspace(&project, &title, &id, base)
             .await?;
+        if base.is_some() && workspace.branch.is_none() {
+            bail!("A thread from a branch needs its own worktree, and this project can't have one");
+        }
         if let Some(path) = &focus_file {
             let roots = Roots {
                 cwd: workspace.cwd.clone(),

@@ -12,7 +12,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use crate::history::EventHistory;
-use crate::protocol::{AgentEvent, AgentId, AgentInfo, EngineEvent, Envelope, Snapshot, now_ms};
+use crate::protocol::{
+    AgentEvent, AgentId, AgentInfo, AgentKind, EngineEvent, Envelope, Snapshot, now_ms,
+};
 use crate::store::Store;
 
 /// Receives every event as it happens, in `seq` order, on a dedicated thread.
@@ -255,6 +257,18 @@ impl Emitter {
     pub fn info_of(&self, agent: &str) -> Option<AgentInfo> {
         let state = self.state.lock().expect("emit lock");
         state.spawned.get(agent).cloned()
+    }
+
+    /// The threads of `project` that work on their own branch, by branch name.
+    pub fn thread_branches(&self, project: &str) -> HashMap<String, AgentId> {
+        let state = self.state.lock().expect("emit lock");
+        state
+            .spawned
+            .values()
+            .filter(|info| info.kind == AgentKind::Thread && info.project_id == project)
+            .filter(|info| !state.deleted.contains(&info.id))
+            .filter_map(|info| Some((info.branch.clone()?, info.id.clone())))
+            .collect()
     }
 }
 

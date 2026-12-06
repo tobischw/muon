@@ -4203,3 +4203,162 @@ pub struct MemberEntry {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub devices: Vec<DeviceId>,
 }
+
+// ---- Git panel ------------------------------------------------------------
+
+/// Which group a branch is listed in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum GitBranchKind {
+    Local,
+    Remote,
+    /// A thread's own `muon/` branch.
+    Thread,
+}
+
+/// One commit, as the Git panel lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCommit {
+    pub sha: String,
+    pub subject: String,
+    pub author: String,
+    /// When it was committed.
+    pub at: Millis,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GitBranch {
+    /// `main`, `origin/main`, `muon/fix-login-ab12`.
+    pub name: String,
+    pub kind: GitBranchKind,
+    /// Its newest commit.
+    pub head: GitCommit,
+    /// Commits it has that the default branch doesn't. Absent for the
+    /// default branch itself, without a default branch, or on a git too old
+    /// to count them for many branches at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ahead: Option<u32>,
+    /// Commits the default branch has that it doesn't; absent as `ahead` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub behind: Option<u32>,
+    /// Local and thread branches: the remote branch it tracks, `origin/feature/x`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub upstream: Option<String>,
+    /// Thread branches: the thread working on it, while Muon knows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub thread_id: Option<AgentId>,
+}
+
+/// The user's own checkout of a project. Muon only reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCheckout {
+    /// Absent on a detached HEAD.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub branch: Option<String>,
+    /// Files with uncommitted changes, untracked ones included.
+    pub changed: u32,
+}
+
+/// A project's branches (`git_branches`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GitBranches {
+    /// What branches are compared against: `main`, or `origin/main` when
+    /// there's no local one. Absent when the project has neither.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub default_branch: Option<String>,
+    pub checkout: GitCheckout,
+    pub branches: Vec<GitBranch>,
+}
+
+/// One page of a branch's history, newest first (`git_log`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GitLog {
+    pub commits: Vec<GitCommit>,
+    /// Older commits follow; ask again with `skip` past these.
+    pub more: bool,
+}
+
+/// What one commit changed (`git_commit_files`).
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCommitFiles {
+    pub commit: GitCommit,
+    /// Its first parent, which the files are compared with; absent for a
+    /// first commit, whose files are all new.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub parent: Option<String>,
+    pub files: Vec<ChangedFile>,
+}
+
+/// One branch against another, as a pull request would show it (`git_compare`).
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GitComparison {
+    /// The commits compared, resolved.
+    pub base: String,
+    pub head: String,
+    /// Where `head` left `base`; the files are what `head` changed since.
+    /// Absent for unrelated histories, which compare the two tips.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub merge_base: Option<String>,
+    /// Commits `head` has that `base` doesn't, and the reverse.
+    pub ahead: u32,
+    pub behind: u32,
+    pub files: Vec<ChangedFile>,
+}
+
+/// A named branch from a thread's work, for sharing or a pull request
+/// (`create_branch`). It's never checked out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateBranch {
+    pub name: String,
+    /// Push it to `origin`, without making a local branch.
+    pub push: bool,
+    /// Also make a local branch at the thread's commit.
+    pub local: bool,
+    /// The user confirmed moving a branch of this name that this thread made before.
+    #[serde(default)]
+    pub move_existing: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum CreateBranchOutcome {
+    Created {
+        name: String,
+        /// The thread's commit it points at.
+        sha: String,
+        /// The remote it was pushed to, `origin`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pushed_to: Option<String>,
+        /// A local branch was made (or moved).
+        local: bool,
+    },
+    /// Nothing changed: a branch of this name exists there already.
+    Exists {
+        local: bool,
+        remote: bool,
+        /// Every one that exists was made from this thread, so it may be moved
+        /// once the user confirms (`move_existing`). Otherwise pick another name.
+        movable: bool,
+    },
+}

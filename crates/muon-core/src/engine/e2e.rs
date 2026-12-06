@@ -30,6 +30,7 @@ mod efficient_reads;
 mod extensions;
 mod external;
 mod file_focus;
+mod git_panel;
 mod hooks;
 mod hostile_host;
 mod hostile_runner;
