@@ -1,4 +1,10 @@
 <p align="center">
+  <img alt="" src="src-tauri/icons/128x128@2x.png" width="96" height="96" />
+</p>
+
+<h1 align="center">Muon</h1>
+
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png" />
     <source media="(prefers-color-scheme: light)" srcset="docs/images/hero-light.png" />
