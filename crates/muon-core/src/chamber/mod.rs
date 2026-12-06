@@ -8,10 +8,14 @@
 //! submodules here.
 
 pub mod audit;
+pub mod frame;
 pub mod invites;
 pub mod keys;
 pub mod limits;
 pub mod members;
+pub mod noise;
+pub mod session;
+pub mod wire;
 
 use std::collections::BTreeMap;
 
