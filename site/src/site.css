@@ -181,3 +181,207 @@
     animation: activity-glide 3.2s ease-in-out infinite;
   }
 }
+
+/* Docs pages (site/src/docs): plain black-and-white type, sized for reading. */
+@layer components {
+  .docs-prose {
+    font-size: 16.5px;
+    line-height: 1.7;
+    overflow-wrap: break-word;
+
+    & > :first-child {
+      margin-top: 0;
+    }
+    & h1 {
+      font-size: 2.25rem;
+      line-height: 1.15;
+      font-weight: 600;
+      letter-spacing: -0.03em;
+      text-wrap: balance;
+    }
+    & h1 + p {
+      margin-top: 1rem;
+      font-size: 1.125rem;
+      color: var(--muted-foreground);
+    }
+    & h2,
+    & h3 {
+      position: relative;
+      scroll-margin-top: 5rem;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+    & h2 {
+      margin-top: 3rem;
+      font-size: 1.5rem;
+      line-height: 1.3;
+    }
+    & h3 {
+      margin-top: 2.25rem;
+      font-size: 1.175rem;
+      line-height: 1.4;
+    }
+    & p,
+    & ul,
+    & ol,
+    & .docs-code,
+    & .docs-table,
+    & .docs-note,
+    & .docs-shot {
+      margin-top: 1.1rem;
+    }
+    & h2 + *,
+    & h3 + * {
+      margin-top: 0.75rem;
+    }
+    & ul {
+      list-style: disc;
+      padding-left: 1.4rem;
+    }
+    & ol {
+      list-style: decimal;
+      padding-left: 1.5rem;
+    }
+    & li {
+      margin-top: 0.4rem;
+      padding-left: 0.2rem;
+    }
+    & li::marker {
+      color: var(--muted-foreground);
+    }
+    & li > ul,
+    & li > ol {
+      margin-top: 0.4rem;
+    }
+    & strong {
+      font-weight: 600;
+    }
+    & a {
+      text-decoration: underline;
+      text-decoration-color: color-mix(in oklch, var(--foreground) 30%, transparent);
+      text-underline-offset: 3px;
+      &:hover {
+        text-decoration-color: var(--foreground);
+      }
+    }
+    & hr {
+      margin: 2.5rem 0;
+    }
+    & :not(pre) > code {
+      font-family: var(--font-mono);
+      font-size: 0.86em;
+      padding: 0.12em 0.36em;
+      border-radius: 0.3rem;
+      background: var(--muted);
+      overflow-wrap: anywhere;
+    }
+    & kbd {
+      font-family: inherit;
+      font-size: 0.9em;
+    }
+  }
+
+  .docs-anchor {
+    display: inline-flex;
+    margin-left: 0.5rem;
+    vertical-align: middle;
+    color: var(--muted-foreground);
+    opacity: 0;
+    text-decoration: none;
+    .group:hover > &,
+    &:focus-visible {
+      opacity: 1;
+    }
+  }
+
+  .docs-code {
+    position: relative;
+    & pre {
+      overflow-x: auto;
+      padding: 0.9rem 1.1rem;
+      border: 1px solid var(--border);
+      border-radius: 0.6rem;
+      background: var(--ground);
+      font-family: var(--font-mono);
+      font-size: 13.5px;
+      line-height: 1.65;
+    }
+  }
+
+  .docs-copy {
+    position: absolute;
+    top: 0.5rem;
+    right: 0.5rem;
+    display: inline-flex;
+    padding: 0.4rem;
+    border-radius: 0.4rem;
+    color: var(--muted-foreground);
+    background: var(--ground);
+    opacity: 0;
+    transition: opacity var(--motion-fast) var(--motion-ease);
+    &:hover {
+      color: var(--foreground);
+    }
+    .group:hover > &,
+    &:focus-visible {
+      opacity: 1;
+    }
+    @media (hover: none) {
+      opacity: 1;
+    }
+  }
+
+  .docs-table {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 0.6rem;
+    & table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 15px;
+      line-height: 1.55;
+    }
+    & th {
+      text-align: left;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    & th,
+    & td {
+      padding: 0.6rem 0.9rem;
+      vertical-align: top;
+    }
+    & tr + tr td,
+    & thead + tbody td {
+      border-top: 1px solid var(--border);
+    }
+    & td:first-child {
+      min-width: 8rem;
+    }
+  }
+
+  /* A note: set apart by a thin frame, not a tint or an accent bar. */
+  .docs-note {
+    padding: 0.85rem 1.1rem;
+    border: 1px solid var(--border);
+    border-radius: 0.6rem;
+    font-size: 15.5px;
+    & > :first-child {
+      margin-top: 0;
+    }
+  }
+
+  .docs-shot {
+    & img {
+      width: 100%;
+      border-radius: 0.6rem;
+    }
+    & figcaption {
+      margin-top: 0.6rem;
+      font-size: 14px;
+      color: var(--muted-foreground);
+      text-align: center;
+    }
+  }
+}
