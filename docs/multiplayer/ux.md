@@ -30,7 +30,7 @@ States of the indicator:
 
 The name is the one you accepted when joining. If the host renames itself, a one-line notice in the project row offers "Rename to Tobi's Studio?"; nothing changes on its own.
 
-Sharing your own computer adds one quiet glyph to the window's title area while anyone else is connected, with the count: `2 here`. Clicking it opens the members panel (§10). It's the reminder that other people can see this project and can ask agents to run things on your machine.
+Sharing your own computer adds one quiet glyph to the window's title area while anyone else is connected, with the count: `2 here`. Clicking it opens the members panel (§10). It's the reminder that other people can see this project and can ask agents to run things on your machine. While a shared project is open, the title bar shows its people instead (§6).
 
 ## 3. Sharing a project
 
@@ -221,6 +221,8 @@ Once a request is let in or denied, on any of your devices or by another admin, 
 
 ## 6. Who's here: presence
 
+- **Title bar,** while the open project is shared, the way a shared doc shows who's in it: the others connected to its computer as overlapping avatars, up to four and then `+2`, and **Share** (or **Invite** for an admin on someone else's computer). People in this project now have a ring in their color and come first; idle ones, or ones in another project there, are faded. You aren't in it. Hover an avatar: name, role, and what they're looking at ("Viewing Fix login redirect · the diff"). Click it to go there: their thread, and the diff or file they have open. People waiting to join show as a count beside it (§5).
+- **Project tab.** A small shared mark, with how many others are in the project now, and the computer's name when it's someone else's.
 - **Sidebar.** A thread row shows up to three small avatars (initials in the person's color) on the right when people are looking at it; more is `+2`. The project row shows how many people are in the project now.
 - **Thread header.** The same avatars, larger, beside the computer name. Hover an avatar: name, role, and what they're looking at ("Viewing the diff").
 - **Transcript.** When someone types in this thread's composer, one muted line at the bottom: "Ana is typing". Never more than one line; with several, "Ana and Sam are typing".
