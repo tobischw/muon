@@ -830,7 +830,55 @@ mod tests {
         let names: Vec<&str> = summaries.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(
             names,
-            ["anthropic", "bedrock", "gemini", "openai", "openrouter"]
+            [
+                "anthropic",
+                "bedrock",
+                "gemini",
+                "inception",
+                "openai",
+                "openrouter"
+            ]
+        );
+    }
+
+    #[test]
+    fn inception_offers_mercury_3_first_and_for_every_tier() {
+        use crate::protocol::Effort;
+
+        let registry = registry(
+            &[],
+            &[("inception", "k")],
+            &[("inception", &["mercury-2", "mercury-2.5", "mercury-3"])],
+        );
+        let models = registry.models();
+        let shown: Vec<(&str, &str)> = models
+            .iter()
+            .map(|m| (m.id.as_str(), m.label.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("inception:mercury-3", "Mercury 3"),
+                ("inception:mercury-2.5", "Mercury 2.5"),
+                ("inception:mercury-2", "Mercury 2"),
+            ]
+        );
+        assert_eq!(
+            registry.default_model().as_deref(),
+            Some("inception:mercury-3")
+        );
+        for tier in [Tier::Frontier, Tier::Standard, Tier::Fast] {
+            assert_eq!(
+                registry.tier_model("inception:mercury-2", tier).as_deref(),
+                Some("inception:mercury-3")
+            );
+        }
+        let (entry, _) = registry.resolve("inception:mercury-3").unwrap();
+        let mercury = &entry.models[0];
+        assert!(mercury.reasoning);
+        assert_eq!(
+            mercury.efforts.as_deref(),
+            Some([Effort::Low, Effort::Medium, Effort::High].as_slice())
         );
     }
 
