@@ -11,15 +11,11 @@
 </p>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/workspace-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="docs/images/workspace-light.png" />
-    <img alt="Muon workspace: the activity bar and threads sidebar with a Scheduled group, a running thread with folded tool calls, two subagents, and its pinned widget, dev server and tasks above the composer, and its git changes and session artifacts" src="docs/images/workspace-dark.png" width="100%" />
-  </picture>
+  <img alt="Muon workspace: the threads sidebar with a scheduled thread and folders, a finished thread with its pinned widget and dev server above the composer, the landing page open in the built-in browser, and the dev server live in a terminal" src="docs/images/workspace.png" width="100%" />
 </p>
 
 <p align="center">
-  <sub>Threads and scheduled work in the sidebar, subagents at work, folded tool calls, docked widgets, processes and tasks, and the thread's changes and artifacts.</sub>
+  <sub>Threads and scheduled work in the sidebar, a thread with its pinned widget and dev server, the result in the built-in browser, and the server's output in a terminal.</sub>
 </p>
 
 **Muon is the next generation of the IDE.** It is a development environment where agents write the code. You describe the work, follow every agent while it builds, and review the result.
