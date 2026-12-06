@@ -8,11 +8,13 @@
 //! submodules here.
 
 pub mod audit;
+pub mod host;
 pub mod frame;
 pub mod invites;
 pub mod keys;
 pub mod limits;
 pub mod members;
+pub mod redact;
 pub mod noise;
 pub mod session;
 pub mod wire;
@@ -125,6 +127,10 @@ pub trait Session: Send {
     async fn send_blob(&mut self, id: u32, purpose: BlobPurpose, bytes: &[u8]) -> Result<()>;
     /// The next message, or the next finished blob.
     async fn recv(&mut self) -> Result<Incoming>;
+    async fn close(&mut self, code: u16) -> Result<()> {
+        let _ = code;
+        Ok(())
+    }
 }
 
 /// Who is in a shared project, for the engine: the collaborators section

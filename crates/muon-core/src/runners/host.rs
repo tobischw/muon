@@ -16,15 +16,16 @@ use hyper::{Method, Request, Response, StatusCode, header};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
-use tokio::sync::{Semaphore, broadcast, mpsc};
+use tokio::sync::{Semaphore, mpsc};
 use tokio_util::sync::CancellationToken;
 
 use super::auth::{Caller, Clients, Identity, authorize};
 use super::dispatch::{check, dispatch};
 use super::git_sync::RunnerRepos;
-use super::journal::{Journal, position};
+use super::journal::{Feed, Journal, everything};
 use super::transport::LinkError;
 use super::wire::{Action, Command, Frame, Hello, PROTOCOL};
+use crate::chamber::host::ChamberHost;
 use crate::engine::Engine;
 
 type Body = UnsyncBoxBody<Bytes, Infallible>;
@@ -45,6 +46,9 @@ const MAX_CONNECTIONS: usize = 64;
 pub struct Host {
     engine: Engine,
     journal: Arc<Journal>,
+    /// Chamber sessions, at `/chamber` (docs/multiplayer/protocol.md).
+    chamber: Arc<ChamberHost>,
+    /// HTTP v1's paired clients. A desktop has none: it serves only Chamber.
     clients: Clients,
     repos: RunnerRepos,
     /// Cancelling one closes that client's streams (revoked, or a test
@@ -60,13 +64,38 @@ impl Host {
             .with_context(|| format!("cannot create {}", data.display()))?;
         let journal = Arc::new(Journal::open(data.join("stream.jsonl"))?);
         let engine = Engine::open(data.clone(), bundled_extensions, journal.clone())?;
+        let (name, owner) = names();
+        let chamber =
+            ChamberHost::open(engine.clone(), journal.clone(), &data, &name, &owner, false)?;
         Ok(Arc::new(Self {
             engine,
             journal,
+            chamber,
             clients: Clients::open(data.join("clients.json"))?,
             repos: RunnerRepos::new(data.join("repos")),
             streams: Mutex::default(),
         }))
+    }
+
+    /// Serve `engine`, which runs already (a desktop's), whose stream
+    /// `journal` records. It keeps its Chamber state in `<data>/chamber`.
+    pub fn for_engine(engine: Engine, journal: Arc<Journal>) -> Result<Arc<Self>> {
+        let dir = engine.data_dir().join("chamber");
+        let (name, owner) = names();
+        let chamber =
+            ChamberHost::open(engine.clone(), journal.clone(), &dir, &name, &owner, true)?;
+        Ok(Arc::new(Self {
+            clients: Clients::open(dir.join("clients.json"))?,
+            repos: RunnerRepos::new(dir.join("repos")),
+            engine,
+            journal,
+            chamber,
+            streams: Mutex::default(),
+        }))
+    }
+
+    pub fn chamber(&self) -> &Arc<ChamberHost> {
+        &self.chamber
     }
 
     pub fn engine(&self) -> &Engine {
@@ -247,7 +276,7 @@ impl Host {
         after: u64,
     ) -> Result<Response<Body>> {
         authorize(&Caller::Client(identity), None, Action::View)?;
-        let (recorded, live) = self.journal.subscribe(after)?;
+        let feed = self.journal.subscribe(after, everything())?;
         let closed = self
             .streams
             .lock()
@@ -258,7 +287,7 @@ impl Host {
         let (sender, mut receiver) = mpsc::channel::<Bytes>(64);
         // A client revoked from the command line loses its stream at the next ping.
         let still_paired = move || self.clients.identify(&token).is_some();
-        tokio::spawn(feed(recorded, live, sender, closed, still_paired));
+        tokio::spawn(forward(feed, sender, closed, still_paired));
         let body = StreamBody::new(futures::stream::poll_fn(move |cx| {
             receiver
                 .poll_recv(cx)
@@ -273,23 +302,16 @@ impl Host {
     }
 }
 
-/// Write the recorded frames, then live ones (skipping those already
-/// written), with pings, until the client goes or the stream is closed.
-async fn feed(
-    recorded: Vec<Frame>,
-    mut live: broadcast::Receiver<Frame>,
+/// Write the feed's frames, with pings, until the client goes or the
+/// stream is closed.
+async fn forward(
+    mut feed: Feed,
     sender: mpsc::Sender<Bytes>,
     closed: CancellationToken,
     still_paired: impl Fn() -> bool,
 ) {
-    let mut sent = 0;
-    for frame in recorded {
-        sent = position(&frame);
-        if sender.send(event(&frame)).await.is_err() {
-            return;
-        }
-    }
     let mut ping = tokio::time::interval(PING_EVERY);
+    ping.tick().await;
     loop {
         let chunk = tokio::select! {
             () = closed.cancelled() => return,
@@ -299,14 +321,10 @@ async fn feed(
                 }
                 Bytes::from_static(b": ping\n\n")
             }
-            frame = live.recv() => match frame {
-                Ok(Frame::Event { n, .. }) if n <= sent => continue,
-                Ok(frame) => {
-                    sent = sent.max(position(&frame));
-                    event(&frame)
-                }
+            frame = feed.next() => match frame {
+                Some(frame) => event(&frame),
                 // Fell behind: end, and the client resumes from its cursor.
-                Err(_) => return,
+                None => return,
             },
         };
         if sender.send(chunk).await.is_err() {
@@ -318,6 +336,25 @@ async fn feed(
 fn event(frame: &Frame) -> Bytes {
     let json = serde_json::to_string(frame).unwrap_or_default();
     Bytes::from(format!("data: {json}\n\n"))
+}
+
+/// This computer's name and its user's, until people name them: what
+/// members see the host and its owner as.
+fn names() -> (String, String) {
+    let mut buffer = [0u8; 256];
+    // SAFETY: `buffer` is writable for its whole length, which is passed.
+    let named = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } == 0;
+    let host = named
+        .then(|| {
+            let end = buffer.iter().position(|b| *b == 0).unwrap_or(buffer.len());
+            String::from_utf8_lossy(&buffer[..end])
+                .trim_end_matches(".local")
+                .to_owned()
+        })
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "Muon".into());
+    let owner = std::env::var("USER").unwrap_or_else(|_| "Owner".into());
+    (host, owner)
 }
 
 fn bearer(request: &Request<Incoming>) -> Option<String> {

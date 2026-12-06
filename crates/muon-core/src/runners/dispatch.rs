@@ -6,7 +6,7 @@ use anyhow::Result;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::auth::{Caller, Identity, authorize, looseness};
+use super::auth::{Caller, Identity, authorize, looseness, not_found};
 use super::wire::{Action, Command, Subject};
 use crate::chamber::{ChamberError, ErrorCode};
 use crate::engine::{Engine, NewMessage, NewThread, as_actor};
@@ -62,9 +62,14 @@ pub fn check(engine: &Engine, caller: &Caller, command: &Command) -> Result<()> 
     }
     let project = project_of(engine, command);
     // Seeing the project comes first, so the ownership rules below can't
-    // tell a member anything about a project they aren't in.
-    if let Some(project) = &project {
-        authorize(caller, Some(project), Action::View)?;
+    // tell a member anything about a project they aren't in. Something
+    // that doesn't exist looks the same as something hidden.
+    match &project {
+        Some(project) => authorize(caller, Some(project), Action::View)?,
+        None if caller.member().is_some() && command.subject() != Subject::Everyone => {
+            return Err(not_found().into());
+        }
+        None => {}
     }
     authorize(caller, project.as_deref(), action(engine, caller, command))
 }
