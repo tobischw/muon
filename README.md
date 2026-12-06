@@ -14,7 +14,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/workspace-dark.png" />
     <source media="(prefers-color-scheme: light)" srcset="docs/images/workspace-light.png" />
-    <img alt="Muon workspace showing parallel threads, nested subagents, live tasks, git changes, and session artifacts" src="docs/images/workspace-dark.png" width="100%" />
+    <img alt="Muon workspace: the activity bar and threads sidebar with a Scheduled group, a running thread with folded tool calls, two subagents, and its pinned widget, dev server and tasks above the composer, and its git changes and session artifacts" src="docs/images/workspace-dark.png" width="100%" />
   </picture>
 </p>
 
@@ -52,7 +52,7 @@ Answer an agent's questions, approve commands with reusable project rules, and k
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/interactive-dark.png" />
   <source media="(prefers-color-scheme: light)" srcset="docs/images/interactive-light.png" />
-  <img alt="Waiting thread with pinned dev server widget, multiple-choice question card, permission approval rule, and live process terminal" src="docs/images/interactive-dark.png" width="100%" />
+  <img alt="Waiting thread with a multiple-choice question card, a permission request with an always-allow rule, a pinned widget, and its test loop live in a terminal" src="docs/images/interactive-dark.png" width="100%" />
 </picture>
 
 ### External agents

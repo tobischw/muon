@@ -135,7 +135,7 @@ const SPECS: Spec[] = [
 
 function tasks([done, total]: [number, number]): AgentState["tasks"] {
   return Array.from({ length: total }, (_, i): Task & { changeKey: null } => ({
-    id: `task-${i}`,
+    id: i + 1,
     title: `Task ${i + 1}`,
     detail: null,
     status: i < done ? "done" : i === done ? "in_progress" : "pending",
