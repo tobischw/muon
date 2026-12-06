@@ -10,6 +10,12 @@
     </script>
   </head>
   <body>
+    <!--
+      Keeps #root from being body's first child. Radix puts focus guards at the top of body while a
+      dialog or menu is open and takes them out as it closes; once a text field has had focus, #root
+      becoming the first child again makes WebKit lay out the whole app, ~0.2 s with long transcripts.
+    -->
+    <div hidden></div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

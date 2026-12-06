@@ -1,10 +1,11 @@
 // The threads ⌘K finds: every project's, Done ones included, ranked for jumping to. Pure.
 import { defaultFilter } from "cmdk";
+import { shallow } from "zustand/shallow";
 import { queryWords } from "@/components/search/search";
 import { isThreadLive } from "@/features/agents/thread-live";
 import { excerpt } from "@/features/agents/thread-search";
 import { lastActivityAt } from "@/features/agents/thread-sort";
-import type { AgentId, ProjectId } from "@/lib/protocol";
+import type { AgentId, AgentStatus, ProjectId } from "@/lib/protocol";
 import type { AgentState, TranscriptItem } from "@/store/agents";
 
 export const THREAD_RESULTS = 20;
@@ -60,6 +61,41 @@ export function recentPaletteThreads(
     .sort((a, b) => b.activity - a.activity)
     .slice(0, limit)
     .map((t) => t.thread);
+}
+
+/** A thread row as ⌘K shows it: just what the row displays, so two rows compare by value. */
+export interface PaletteRow {
+  id: AgentId;
+  title: string;
+  status: AgentStatus;
+  projectId: ProjectId;
+  /** As in `PaletteThread`. */
+  snippet: string | null;
+}
+
+/** The rows for what's typed: the threads matching it, or the most recent ones before anything is. */
+export function paletteRows(
+  agents: Record<AgentId, AgentState>,
+  search: string,
+  projects: ReadonlySet<ProjectId>,
+  now: number,
+): PaletteRow[] {
+  const found =
+    search.trim() === ""
+      ? recentPaletteThreads(agents, projects).map((thread) => ({ thread, snippet: null }))
+      : searchPaletteThreads(agents, search, projects, now);
+  return found.map(({ thread, snippet }) => ({
+    id: thread.info.id,
+    title: thread.info.title,
+    status: thread.status,
+    projectId: thread.info.projectId,
+    snippet,
+  }));
+}
+
+/** Whether two lists show the same rows in the same order, so ⌘K can keep what it rendered. */
+export function sameRows(a: readonly PaletteRow[], b: readonly PaletteRow[]): boolean {
+  return a.length === b.length && a.every((row, i) => shallow(row, b[i]));
 }
 
 const THREAD_VALUE = "thread:";

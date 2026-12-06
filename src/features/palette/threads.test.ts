@@ -3,7 +3,9 @@ import type { AgentEvent, AgentInfo, AgentStatus, Envelope } from "@/lib/protoco
 import { applyEvents, initialAgentsState, type AgentState } from "@/store/agents";
 import {
   paletteFilter,
+  paletteRows,
   recentPaletteThreads,
+  sameRows,
   searchPaletteThreads,
   threadItemValue,
   transcriptIndex,
@@ -131,6 +133,31 @@ describe("recentPaletteThreads", () => {
       user("a", 20, "back to this"),
     ]);
     expect(recentPaletteThreads(agents, known, 2).map((t) => t.info.id)).toEqual(["a", "c"]);
+  });
+});
+
+describe("paletteRows", () => {
+  const now = 100 * DAY;
+
+  it("lists the recent threads before anything is typed, then the matches with their snippets", () => {
+    const agents = build([spawn("a", 1, { title: "Deploy" }), spawn("b", 2, { title: "Docs" }), user("b", 3, "deploy notes")]);
+    expect(paletteRows(agents, " ", known, now).map((r) => [r.id, r.snippet])).toEqual([
+      ["b", null],
+      ["a", null],
+    ]);
+    expect(paletteRows(agents, "deploy", known, now).map((r) => [r.id, r.title, r.snippet])).toEqual([
+      ["a", "Deploy", null],
+      ["b", "Docs", "deploy notes"],
+    ]);
+  });
+
+  it("stays the same while a listed thread streams its reply, and changes with its status", () => {
+    const steps: Step[] = [spawn("a", 1), spawn("b", 2), user("a", 3, "hello"), status("a", 4, "working"), answer("a", 5, "Look")];
+    const rows = paletteRows(build(steps), "", known, now);
+    expect(sameRows(rows, paletteRows(build([...steps, answer("a", 6, "ing at it")]), "", known, now))).toBe(true);
+    expect(sameRows(rows, paletteRows(build([...steps, status("a", 7, "idle")]), "", known, now))).toBe(false);
+    expect(sameRows(rows, [...rows].reverse())).toBe(false);
+    expect(sameRows(rows, rows.slice(1))).toBe(false);
   });
 });
 
