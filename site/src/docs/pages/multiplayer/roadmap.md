@@ -24,7 +24,6 @@ Where multiplayer stands. "In progress" means part of it is built, but you can't
 
 ## Planned
 
-- Unsharing a project in one step
 - What each person spent, in the Multiplayer panel
 - Mentions, and comments on transcripts, diffs and files
 - A thread's branch in your own repository, for members

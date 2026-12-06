@@ -323,6 +323,8 @@ A dock panel, **People**, opened from the title-area glyph, the project menu or 
 ```
 
 - Click a person: their role (admins can change it, within the limits in protocol §4.1), their devices with fingerprints, today's usage (and budget, when this Mac's keys pay), and **Remove from shop-app**.
+- Beside each person the owner and admins can act on (protocol §4.1): **Disconnect** while they're connected, and **Remove**. The same two are in their avatar's hover card in the title bar, as **Disconnect** and **Remove from project**, so nobody has to open the panel to do it quickly.
+- On the Mac that shares the project, the owner also gets **Stop sharing…** at the bottom of the panel, in a small menu beside **Share** in the title bar, and in the project tab's menu.
 - In a project where each person's turns use their own account, the owner also sees **Uses my keys** for each person, with a daily budget beside it ($5 to start). For someone without a provider, such as a family member: their turns then run on this Mac's keys, under that budget. Off by default. (M2.)
 - Members who aren't admins see the list without the controls, and their own usage.
 - Admins also get **Activity**, the audit log as a plain list: "Ana let in Sam · 14:02", "Tobi changed Sam to Approver · 14:10".
@@ -338,20 +340,33 @@ A dock panel, **People**, opened from the title-area glyph, the project menu or 
   [ Leave ]  Cancel
 ```
 
-**Removing someone** (members panel):
+**Disconnecting someone** (avatar hover card or members panel) needs no confirmation: their connection closes now, and they stay a member. They see "Tobi disconnected you." with **Reconnect**, and the thread view says "Disconnected from Tobi's Mac. Reconnect". Their Muon doesn't reconnect on its own. Turns running on their account pause if they stay away (§9).
+
+**Removing someone** (avatar hover card or members panel):
 
 ```text
   Remove Ana from shop-app?
-  Agents working on Ana's messages stop, and her queued messages are withdrawn.
-  Her threads stay. She keeps what she has already seen.
+  Their running turns stop.
   [ Remove ]  Cancel
 ```
 
-- The removed person sees, at once: "Tobi removed you from shop-app." The project leaves their sidebar; their drafts for it are kept for a day in case they're invited again, then dropped.
+- Their queued messages are withdrawn too, and their connection closes, unless another project on the same computer keeps them there.
+- The removed person sees, at once: "Tobi removed you from shop-app." The project leaves their sidebar and its tab closes; their drafts for it are kept for a day in case they're invited again, then dropped. Reconnecting is refused.
 - In transcripts, their messages stay, under "Ana (removed)".
 - Questions that were addressed only to them become open to everyone in the thread.
 
-**Unsharing** a project (owner or admin) works like removing everyone, after one confirmation that says how many people lose access.
+**Stopping sharing** (owner only, on the Mac that shares it):
+
+```text
+  Stop sharing shop-app?
+  Everyone is disconnected now. Running turns on their accounts pause.
+  Members are kept, so sharing again brings them back. Open invites are revoked.
+  [ Stop sharing ]  Cancel
+```
+
+- Everyone in it sees "Tobi stopped sharing shop-app." The project leaves their sidebar until it's shared again; then it comes back by itself, with everyone's roles.
+- When nothing on the Mac is shared any more, it stops listening and leaves its relays.
+- There's no separate pause: stopping and sharing again does that, and lets the owner choose the terms again.
 
 ## 12. When the host is offline
 
@@ -393,6 +408,9 @@ Short, plain, and the same everywhere:
 | Rate limited | "Too many messages. Try again in a few seconds." |
 | Invite problems | "This invite isn't valid." / "has expired." / "has been used." / "was withdrawn." |
 | Plain http to a public address | "Tobi's Mac isn't reachable securely at this address." |
+| Removed | "Tobi removed you from shop-app." |
+| Sharing stopped | "Tobi stopped sharing shop-app." |
+| Disconnected | "Tobi disconnected you." / "Disconnected from Tobi's Mac. Reconnect" |
 | Company sign-in | "Sign in with Acme" / "Finish signing in in your browser." / "Signed in. You can close this tab." |
 | Sign-in refused | "Your Acme account can't use Acme build server." |
 | Sign-in lapsed | "Sign in again" |

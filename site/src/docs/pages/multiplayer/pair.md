@@ -33,4 +33,6 @@ Ana's own. She needs a provider key to send, but can watch without one. To pay f
 
 ## Stop sharing
 
-There's no single switch yet. In the **Multiplayer** panel, **Revoke** open invites and **Remove** each person. While your Mac sleeps or Muon is closed, the project is offline for them.
+Choose **Stop sharing…** from the menu beside **Share** in the title bar. Ana is disconnected at once and open invites are revoked; she stays a member, so sharing again brings her back. To end just her access, hover her avatar and choose **Remove from project**; **Disconnect** only closes her connection. See [Disconnect, remove or stop sharing](/docs/multiplayer/sharing#disconnect-remove-or-stop-sharing).
+
+While your Mac sleeps or Muon is closed, the project is offline for her.

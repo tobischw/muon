@@ -19,8 +19,7 @@ Multiplayer is experimental. These are the gaps we know about today, and what to
 
 ## Managing a shared project
 
-- **Whose keys pay can't be changed after the first share,** and neither can the floor, the budget, or whether approvers may allow their own turns. Settings in Settings → Multiplayer apply to projects shared afterwards.
-- **No unsharing.** To stop sharing, remove each member and revoke open invites from the Multiplayer panel.
+- **Whose keys pay can't be changed after the first share,** and neither can the floor, the budget, or whether approvers may allow their own turns. Settings in Settings → Multiplayer apply to projects shared afterwards. To choose again, stop sharing and share again: members are kept.
 - **No usage or activity view** in the Multiplayer panel, and no way there to revoke one device of a member. On a runner, `muon-runner revoke-device` does it.
 - **Commenter is the same as Viewer,** since comments aren't built.
 - **No mentions of people,** and no editing of files by people, only by agents.

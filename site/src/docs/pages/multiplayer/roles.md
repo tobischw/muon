@@ -17,6 +17,6 @@ Viewers receive layout suggestions but can't send them. Nobody's layout changes 
 
 ## Change a role or remove someone
 
-In the **Multiplayer** panel, admins see a role menu beside each member, and **Remove**. Others see the same list without the controls.
+In the **Multiplayer** panel, admins see a role menu beside each member, **Disconnect** while they're connected, and **Remove**; the last two are also in their avatar's hover card in the title bar. Admins act on people below Admin, and the owner on anyone else. Others see the same list without the controls.
 
-Removing someone stops agents working on their messages and withdraws their queued messages. Their threads stay, and they keep what they've already seen.
+Removing someone stops agents working on their messages and withdraws their queued messages. Their threads stay, and they keep what they've already seen. Disconnecting only closes their connection: they stay a member and can reconnect. See [Disconnect, remove or stop sharing](/docs/multiplayer/sharing#disconnect-remove-or-stop-sharing).

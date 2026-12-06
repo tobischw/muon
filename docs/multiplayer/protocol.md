@@ -226,12 +226,14 @@ A waiting device can't subscribe or send commands. It may only wait, send `leave
 
 - **A second device.** From a device that's already a member, "Add a device" creates an invite with `"member": "m_…"`, the member's own role and `admit: confirm`. The member admits it from the first device after comparing codes.
 - **Revoking a device.** The member (from another of their devices), a project admin or the owner revokes it. The host closes that device's open sessions at once (close code 4003) and refuses it from then on.
-- **Removing a member.** An admin or the owner removes a member from a project, or the owner removes them from the host. All their sessions for that project close at once. What happens to their in-flight work is §5.3.
+- **Removing a member.** An admin or the owner removes a member from a project, or the owner removes them from the host. They hear it at once: their own `memberRemoved` item, then a `notice` (`removed`, naming the project and who removed them), then their sessions close with 4003, unless another project keeps them on the host. Reconnecting is refused. What happens to their in-flight work is §5.3.
+- **Disconnecting a member.** `disconnectMember` closes all their sessions now, after a `notice` (`disconnected`, naming who), with close code 4005. They stay a member, and their client reconnects only when the person asks. Who may is as for removing (§4.1): admins act on people below admin, the owner on anyone but themselves.
+- **Stopping a share.** The owner stops sharing a project on the computer that shares it; no member can, so there's no command for it on the wire. Its open invites are revoked. Everyone in it hears `unshared` (as an item, then a `notice` naming who), and those it was their last shared project for are closed with 4011. Members stay in the book: while the project isn't shared, connecting for it is turned away with 4011 too, so their clients keep trying, and sharing it again brings them back.
 - **Leaving.** A member can leave a project themselves.
 - **Rotating a device key.** Inside a session authenticated by the old key, the client sends `rotateDeviceKey { newKey, signature }`, where the signature is the new key's over the old key's bytes (purpose `device-rotation`). The host replaces the key; the next session uses the new one.
 - **Revoking an invite.** Any admin can revoke an outstanding invite; waiting entries from it are dropped.
 
-Every one of these is a project event in the log (§12.5) and an entry in the audit log (§10.4).
+Every one of these is a project event in the log (§12.5) and an entry in the audit log (§10.4), except disconnecting, which changes nothing that has to outlive the session and is only audited.
 
 ### 2.9 Asking to join, from a team's directory
 
@@ -388,7 +390,7 @@ The relay protocol is small enough to self-host (§12.9; `relay.md` is the guide
 
 ### 3.8 Closing
 
-Sessions end with a WebSocket close code from §12.8, and, when the host has something to say first, a `notice`. Clients reconnect with backoff (0.5 s doubling to 30 s), except after 4001, 4003 and 4012, which need the person to act.
+Sessions end with a WebSocket close code from §12.8, and, when the host has something to say first, a `notice`. A session the host turns away before `welcome` gets the `notice` and the close only. Clients reconnect with backoff (0.5 s doubling to 30 s), except after 4001, 4003, 4005 and 4012, which need the person to act.
 
 ---
 
@@ -424,7 +426,7 @@ Each command has one **action**, and each role allows a set of actions. The host
 | `send` | collaborator | `createThread`, `sendMessage`, `cancelQueuedMessage`\*, `interruptWith`\*, `retryTurn`, `resumeTurn`, `takeOverTurn`, `claimTurn`°, `turnContext`°, `step`°, `toolCall`°, `pauseTurn`°, `endTurn`°, `configure`†, `cancel`, `rename`\*, `archive`\*, `fork`, `editTasks`, `submitWidget`, `dismissWidget`, `answerQuestion`‡, `scheduleThread`, `updateSchedule`\*, `cancelSchedule`\*, `cancelReminder`\*, `runNow`\*, `stopProcess`, `acquireLease`, `renewLease`, `releaseLease`, `saveFile` |
 | `approve` | approver | `resolvePermission`, `resolveScheduleProposal`, `runWidgetCommand`, `discardFileChanges`, `commit`, `merge`, `deleteArtifact` |
 | (any member of the host) | | `listJoinable` (§2.9): the caller's own view, never another project's contents |
-| `admin` | admin | `delete`, `resolveMcpServerProposal`, `createInvite`, `listInvites`, `revokeInvite`, `admit`, `deny`, `setRole`, `removeMember`, `revokeDevice` (others'), `setProjectPolicy`, `setBudget`, `auditLog`, `usage` (everyone's) |
+| `admin` | admin | `delete`, `resolveMcpServerProposal`, `createInvite`, `listInvites`, `revokeInvite`, `admit`, `deny`, `setRole`, `removeMember`, `disconnectMember`, `revokeDevice` (others'), `setProjectPolicy`, `setBudget`, `auditLog`, `usage` (everyone's) |
 | `shell` | owner | `openTerminal`, `writeProcessInput`, `resizeProcess` |
 
 \* **Ownership.** Starred commands on something another person started (their queued message, their thread, their schedule) need `approve` instead of `send`. The starter of a thread is `AgentInfo.startedBy` (§12.5).
@@ -1182,7 +1184,7 @@ Project items share the stream:
 | `policyChanged` | `policy` (the whole policy) |
 | `hostRenamed` | `name` (a suggestion; §2.6) |
 
-Items marked "admins only" are filtered out of other members' streams.
+Items marked "admins only" are filtered out of other members' streams. A member also gets two items about a project they're no longer in: their own `memberRemoved`, and `unshared` while they're kept for it. Neither tells them anything new.
 
 ### 12.6 Message catalogue
 
@@ -1225,7 +1227,7 @@ Items marked "admins only" are filtered out of other members' streams.
 | `blobStart` | as above; for `fetchBranch`, `readAsset` and turn context answers |
 | `turnOffer` | `agentId`, `turn`, `reason` (`message`, `schedule`, `queued`) |
 | `turnOfferGone` | `agentId`, `turn`, `claimedBy?` |
-| `notice` | `code`, `message`; e.g. `roleChanged`, `removed`, `hostShuttingDown`, `signInAgain` (§2.10) |
+| `notice` | `code`, `message`, `project?`, `projectName?`, `byName?`; e.g. `roleChanged`, `removed`, `unshared`, `disconnected`, `hostShuttingDown`, `signInAgain` (§2.10). `removed` and `unshared` name the project; `byName` is who did it, by their label here |
 | `ping` / `pong` | `at` |
 
 **New commands** (`call.cmd.method`), beside the runner's thread commands:
@@ -1240,6 +1242,7 @@ Items marked "admins only" are filtered out of other members' streams.
 | `admit` / `deny` | `device` | | admin |
 | `setRole` | `project`, `member`, `role` | | admin (§4.1 limits) |
 | `removeMember` | `project`, `member` | | admin |
+| `disconnectMember` | `project`, `member` | | admin |
 | `revokeDevice` | `device` | | own: any role; others: admin |
 | `rotateDeviceKey` | `newKey`, `sig` | | any member |
 | `setProjectPolicy` | `project`, `policy` | | admin; `floor: fullAuto` and `shell: admin` need owner |
@@ -1319,10 +1322,11 @@ Attachments by blob:
 | 4001 | Authentication failed (bad handshake signature, unknown device after admission) | Stop; ask the person |
 | 4003 | Revoked or removed | Stop; tell the person |
 | 4004 | Denied at the waiting room | Stop; tell the person |
+| 4005 | Disconnected by an admin; still a member | Don't reconnect automatically; offer to |
 | 4008 | Rate limited too often | Back off for at least a minute |
 | 4009 | Replaced by a newer session of the same device | Don't reconnect automatically |
 | 4010 | No common protocol version | Tell the person to update |
-| 4011 | Host shutting down or project suspended | Reconnect with backoff |
+| 4011 | Host shutting down, project suspended or no longer shared | Reconnect with backoff |
 | 4012 | (client-side) Host key mismatch | Stop; never retry automatically |
 
 ### 12.9 Relay protocol

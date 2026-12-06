@@ -75,9 +75,26 @@ If two people wait on one link, both show, with different codes. That's how a fo
 ## Afterwards
 
 - Invite more people from the same menu, which now reads **Invite…**.
-- The **Multiplayer** panel, in the activity bar or the project tab's menu, lists members and open invites, with **Revoke** for each invite. See [Roles](/docs/multiplayer/roles).
+- The **Multiplayer** panel, in the activity bar or the project tab's menu, lists members and open invites, with **Revoke** for each invite, and **Disconnect** and **Remove** for each person. See [Roles](/docs/multiplayer/roles) and [below](#disconnect-remove-or-stop-sharing).
 - **Listed for the team**, in the Share dialog of a shared project, lets people who are already members of this computer see the project's name and a one-line description in Join, and ask to join it. See [Teams and organizations](/docs/multiplayer/teams#your-teams-servers-in-join).
 - **Settings → Multiplayer** has defaults for newly shared projects: **Permissions with others** and **Daily budget per person**.
+
+## Disconnect, remove or stop sharing
+
+Hover over someone's avatar in the title bar, or find them in the **Multiplayer** panel. The owner, and admins for people below admin, get:
+
+- **Disconnect** closes their connection now. They stay a member and see "Tobi disconnected you." with **Reconnect**, so it's for a pause, not a goodbye. No confirmation.
+- **Remove from project** takes them out. After one confirmation, their running turns stop, their queued messages are withdrawn and their connection closes. They see "Tobi removed you from shop-app.", the project leaves their sidebar, and they can't reconnect. Their messages stay, under "Ana (removed)".
+
+To end sharing altogether, choose **Stop sharing…** from the menu beside **Share** in the title bar, the project tab's menu, or the bottom of the **Multiplayer** panel. It asks first, then:
+
+- Everyone in the project is disconnected at once. Turns running on their accounts pause.
+- Open invites are revoked.
+- Members are kept. Sharing the project again brings them back with their roles, without new invites.
+- They see "Tobi stopped sharing shop-app." and the project leaves their sidebar until you share it again.
+- Once nothing on your Mac is shared, it stops listening and leaves its relays.
+
+There's no pause: stop sharing and share again instead. Sharing again asks for the terms again, as the first time did.
 
 ## Sharing from a runner
 
