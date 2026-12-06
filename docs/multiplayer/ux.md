@@ -174,7 +174,7 @@ When a team profile names the company's identity provider (sso.md), its servers 
 
 On a fresh install with such a team (IT installed it with managed settings), onboarding ends on this row. Clicking it opens the system browser at the company's sign-in page; Muon shows "Finish signing in in your browser." with **Cancel**. Most people are already signed in there, so the browser comes back at once and says "Signed in. You can close this tab."
 
-**After signing in.** The sidebar has a section for each of the team's servers, under its name in muted text, after your own projects:
+**After signing in.** The sidebar's **Team** view lists each of the team's servers, under its name in muted text. Its icon is in the activity bar only on a Mac with such a team:
 
 ```text
   ACME BUILD SERVER
@@ -183,7 +183,7 @@ On a fresh install with such a team (IT installed it with managed settings), onb
     infra                Ask to join           ← no rule: an admin lets you in
 ```
 
-- Projects you're in are ordinary project rows, with their threads, and the computer label (§2) as always.
+- Projects you're in open as a project tab when clicked, with their threads and the computer label (§2) as always.
 - Projects you can open are muted, one line each, with the action on hover. **Open** joins at once and the row becomes a project. **Ask to join** shows "Asked · waiting for an admin" in place, with the code, and the admin sees the request as in §5.
 - A project's one-line description shows on hover.
 - The section shows nothing else: no counts, no badges. A server that can't be reached shows its name and "offline".

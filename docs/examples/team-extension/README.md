@@ -16,6 +16,7 @@ The consent dialog says: "Adds Acme's relay and server, and sets defaults for sh
 2. Run a relay (`muon-relay`, see `docs/multiplayer/relay.md`) and put its `wss://` address in `relays`.
 3. For each server, run `muon-runner host-key` on it and put the output in `hostKey`, with the address people connect to in `url`.
 4. Adjust the preset and the `policy`.
+5. To let people in with their company account instead of invites, add an `sso` block with your identity provider's issuer and client id; `docs/multiplayer/sso.md` has the fields for Okta, Google and Entra.
 
 ## Hand it out
 

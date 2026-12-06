@@ -98,6 +98,7 @@ export const DOCS: DocGroup[] = [
       { slug: "multiplayer/reaching", title: "Reaching your Mac" },
       { slug: "multiplayer/relays", title: "Running a relay" },
       { slug: "multiplayer/teams", title: "Teams and organizations" },
+      { slug: "multiplayer/sso", title: "Sign in with your company" },
       { slug: "multiplayer/security", title: "Security model" },
       { slug: "multiplayer/protocol", title: "Chamber, the protocol" },
       { slug: "multiplayer/roadmap", title: "Roadmap" },

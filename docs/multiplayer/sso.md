@@ -226,7 +226,7 @@ Summarized in protocol §2.10 and the catalogue (§12.6):
 In short (ux.md §4a has the screens):
 
 - **A team with sign-in, not yet signed in:** the start page and the Join sheet show one row, "Acme · Sign in with Acme". On a fresh install with a team configured, the first screen after onboarding is that row.
-- **Signed in:** the sidebar has a section per team server, under the server's name: the projects you're in, as usual, then the projects you can open in muted text. Clicking one joins it, at once when a rule covers it ("Opening shop-app…"), otherwise it reads **Ask to join** and waits for an admin, as before.
+- **Signed in:** the sidebar's **Team** view has a section per team server, under the server's name: the projects you're in, then the projects you can open in muted text. Clicking one joins it, at once when a rule covers it ("Opening shop-app…"), otherwise it reads **Ask to join** and waits for an admin, as before.
 - **Settings → Multiplayer** shows "Signed in to Acme build server as ana@acme.com" with **Sign out**.
 - **Whose keys pay** doesn't change: it's each project's policy (protocol §9.1). In `members` mode people's turns run on their own provider keys, and Muon asks them to add one when they first message an agent.
 - **Codes and links** stay for people outside the company's provider.
