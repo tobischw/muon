@@ -59,6 +59,9 @@ pub const PROTOCOL: &str = "0.1";
 /// remote turns.
 const CAPS: &[&str] = &["turns.remote"];
 
+/// Sessions one member may have open at once (§10.5).
+const MAX_SESSIONS: usize = 10;
+
 /// Refused commands in a row before a session is closed for abuse.
 const MAX_REFUSALS: u32 = 100;
 
@@ -80,6 +83,9 @@ pub struct ChamberHost {
     sessions: Mutex<HashMap<u64, Live>>,
     next_session: AtomicU64,
     redeems: Mutex<Limiter<IpAddr>>,
+    /// Messages to agents and new threads, per member (§10.5).
+    messages: Mutex<Limiter<MemberId>>,
+    threads: Mutex<Limiter<MemberId>>,
     /// Who answered each permission request and question here, for the
     /// loser of a race (`answeredBy`, §5.3).
     answered: Mutex<HashMap<String, MemberId>>,
@@ -170,6 +176,8 @@ impl ChamberHost {
             sessions: Mutex::default(),
             next_session: AtomicU64::new(1),
             redeems: Mutex::new(Limiter::new(defaults::redeems())),
+            messages: Mutex::new(Limiter::new([defaults::messages()])),
+            threads: Mutex::new(Limiter::new([defaults::threads()])),
             answered: Mutex::default(),
             redactor: Mutex::default(),
             window,
@@ -335,6 +343,10 @@ impl ChamberHost {
         let (out, mut outbox) = mpsc::unbounded_channel();
         let id = self.next_session.fetch_add(1, Ordering::Relaxed);
         let standing = match self.members.status(&device) {
+            DeviceStatus::Member(member) if self.sessions_of(&member.id) >= MAX_SESSIONS => {
+                close_now(&mut session, close::RATE_LIMITED, "tooManySessions").await;
+                return;
+            }
             DeviceStatus::Member(member) if self.may_connect(&member.id) => {
                 Standing::Member(member)
             }
@@ -380,6 +392,33 @@ impl ChamberHost {
         self.audit(AuditEntry::new(&by, "sessionClosed").details(json!({
             "device": loop_.device, "code": code,
         })));
+    }
+
+    /// Sessions `member` has open.
+    fn sessions_of(&self, member: &MemberId) -> usize {
+        let sessions = self.sessions.lock().expect("sessions lock");
+        sessions
+            .values()
+            .filter(|s| s.member.as_ref() == Some(member))
+            .count()
+    }
+
+    /// Refuse a message or a new thread over `member`'s rate (§10.5).
+    fn within_limits(&self, member: &MemberId, command: &Command) -> Result<()> {
+        let limiter = match command {
+            Command::SendMessage { .. } => &self.messages,
+            Command::CreateThread { .. } | Command::ScheduleThread { .. } => &self.threads,
+            _ => return Ok(()),
+        };
+        let taken = limiter.lock().expect("limiter lock").take(member);
+        taken.map_err(|wait| {
+            let mut refusal =
+                ChamberError::new(ErrorCode::RateLimited, "Too many at once. Try again later.");
+            refusal
+                .details
+                .insert("retryAfterMs".into(), json!(wait.as_millis() as u64));
+            refusal.into()
+        })
     }
 
     /// A member with no shared project left (removed, or every project
@@ -456,6 +495,7 @@ impl ChamberHost {
             return self.turn(&caller, member, turn).await;
         }
         check(&self.engine, &caller, &command)?;
+        self.within_limits(member, &command)?;
         let project = project_of(&self.engine, &command);
         let below_admin = project
             .as_deref()

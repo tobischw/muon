@@ -465,3 +465,21 @@ async fn the_hosts_secrets_reach_the_owner_but_never_members() {
     let hits = sam.call(search).await.unwrap();
     assert!(!hits.to_string().contains(".env"), "{hits}");
 }
+
+#[tokio::test]
+async fn messages_to_agents_are_rate_limited_per_member() {
+    let setup = Setup::new(Arc::new(Echoes)).await;
+    let mut sam = setup
+        .join(&setup.shop, Role::Collaborator, "Sam", ip(1))
+        .await;
+    let b = busy(&setup, &mut sam).await;
+    // `busy` sent one already; thirty a minute in all.
+    let message =
+        json!({ "method": "sendMessage", "agentId": b.thread, "text": "more", "mode": "queue" });
+    for _ in 1..30 {
+        sam.call(message.clone()).await.unwrap();
+    }
+    let refused = sam.call(message).await.unwrap_err();
+    assert_eq!(refused["code"], "rate_limited");
+    assert!(refused["details"]["retryAfterMs"].as_u64().unwrap() > 0);
+}
