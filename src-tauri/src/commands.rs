@@ -15,10 +15,10 @@ use muon_core::protocol::{
     UiContributions,
 };
 use muon_core::protocol::{
-    AwayRuns, CreatedInvite, InvitePreview, InviteSummary, JoinStatus, MemberEntry, Role,
+    AwayRuns, CreatedInvite, InvitePreview, InviteSummary, JoinStatus, MemberEntry, Role, TurnMode,
     TurnOfferReason,
 };
-use muon_core::runners::{Command, Hub};
+use muon_core::runners::{Command, DesktopHost, Hub};
 use serde_json::Value;
 use tauri::{State, Wry};
 
@@ -72,6 +72,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         join_project,
         await_admission,
         leave_project,
+        share_project,
+        sharing_addresses,
         create_invite,
         list_members,
         list_invites,
@@ -401,15 +403,47 @@ async fn leave_project(hub: State<'_, Hub>, project_id: String) -> Result<()> {
     hub.leave_project(&project_id).await.map_err(ui_error)
 }
 
-/// A project command whose answer has a known shape.
-async fn on_project<T: serde::de::DeserializeOwned>(hub: &Hub, command: Command) -> Result<T> {
-    let value = on_runner(hub, command).await?;
+/// Share one of this Mac's projects: it starts listening if nothing was shared yet.
+#[tauri::command]
+async fn share_project(
+    hub: State<'_, Hub>,
+    desktop: State<'_, DesktopHost>,
+    project_id: String,
+    turns: TurnMode,
+) -> Result<()> {
+    let policy = hub.new_share_policy(turns);
+    desktop.share(&project_id, policy).await.map_err(ui_error)
+}
+
+/// Where others reach this Mac while it shares, for the share dialog.
+#[tauri::command]
+async fn sharing_addresses(desktop: State<'_, DesktopHost>) -> Result<Vec<String>> {
+    Ok(desktop.addresses().await)
+}
+
+/// A shared project's command: to the host it's on, or, for this Mac's
+/// own, to its Chamber host as the owner.
+async fn on_shared(hub: &Hub, desktop: &DesktopHost, command: Command) -> Result<Value> {
+    if hub.is_for_shared_host(&command) {
+        return on_runner(hub, command).await;
+    }
+    desktop.call_as_owner(command).await.map_err(ui_error)
+}
+
+/// A shared project's command whose answer has a known shape.
+async fn on_project<T: serde::de::DeserializeOwned>(
+    hub: &Hub,
+    desktop: &DesktopHost,
+    command: Command,
+) -> Result<T> {
+    let value = on_shared(hub, desktop, command).await?;
     serde_json::from_value(value).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn create_invite(
     hub: State<'_, Hub>,
+    desktop: State<'_, DesktopHost>,
     project_id: String,
     role: Role,
     label: String,
@@ -425,45 +459,52 @@ async fn create_invite(
         admit: None,
         member: None,
     };
-    on_project(&hub, command).await
+    on_project(&hub, &desktop, command).await
 }
 
 #[tauri::command]
-async fn list_members(hub: State<'_, Hub>, project_id: String) -> Result<Vec<MemberEntry>> {
-    on_project(
-        &hub,
-        Command::ListMembers {
-            project: project_id,
-        },
-    )
-    .await
+async fn list_members(
+    hub: State<'_, Hub>,
+    desktop: State<'_, DesktopHost>,
+    project_id: String,
+) -> Result<Vec<MemberEntry>> {
+    let command = Command::ListMembers {
+        project: project_id,
+    };
+    on_project(&hub, &desktop, command).await
 }
 
 #[tauri::command]
-async fn list_invites(hub: State<'_, Hub>, project_id: String) -> Result<Vec<InviteSummary>> {
-    on_project(
-        &hub,
-        Command::ListInvites {
-            project: project_id,
-        },
-    )
-    .await
+async fn list_invites(
+    hub: State<'_, Hub>,
+    desktop: State<'_, DesktopHost>,
+    project_id: String,
+) -> Result<Vec<InviteSummary>> {
+    let command = Command::ListInvites {
+        project: project_id,
+    };
+    on_project(&hub, &desktop, command).await
 }
 
 /// Let someone in from the waiting room, once their code matched.
 #[tauri::command]
-async fn admit(hub: State<'_, Hub>, device: String) -> Result<()> {
-    on_runner(&hub, Command::Admit { device }).await.map(drop)
+async fn admit(hub: State<'_, Hub>, desktop: State<'_, DesktopHost>, device: String) -> Result<()> {
+    on_shared(&hub, &desktop, Command::Admit { device })
+        .await
+        .map(drop)
 }
 
 #[tauri::command]
-async fn deny(hub: State<'_, Hub>, device: String) -> Result<()> {
-    on_runner(&hub, Command::Deny { device }).await.map(drop)
+async fn deny(hub: State<'_, Hub>, desktop: State<'_, DesktopHost>, device: String) -> Result<()> {
+    on_shared(&hub, &desktop, Command::Deny { device })
+        .await
+        .map(drop)
 }
 
 #[tauri::command]
 async fn set_role(
     hub: State<'_, Hub>,
+    desktop: State<'_, DesktopHost>,
     project_id: String,
     member: String,
     role: Role,
@@ -473,21 +514,30 @@ async fn set_role(
         member,
         role,
     };
-    on_runner(&hub, command).await.map(drop)
+    on_shared(&hub, &desktop, command).await.map(drop)
 }
 
 #[tauri::command]
-async fn remove_member(hub: State<'_, Hub>, project_id: String, member: String) -> Result<()> {
+async fn remove_member(
+    hub: State<'_, Hub>,
+    desktop: State<'_, DesktopHost>,
+    project_id: String,
+    member: String,
+) -> Result<()> {
     let command = Command::RemoveMember {
         project: project_id,
         member,
     };
-    on_runner(&hub, command).await.map(drop)
+    on_shared(&hub, &desktop, command).await.map(drop)
 }
 
 #[tauri::command]
-async fn revoke_invite(hub: State<'_, Hub>, invite: String) -> Result<()> {
-    on_runner(&hub, Command::RevokeInvite { invite })
+async fn revoke_invite(
+    hub: State<'_, Hub>,
+    desktop: State<'_, DesktopHost>,
+    invite: String,
+) -> Result<()> {
+    on_shared(&hub, &desktop, Command::RevokeInvite { invite })
         .await
         .map(drop)
 }
@@ -513,30 +563,32 @@ async fn claim_offer(
 #[tauri::command]
 async fn move_queued_to_end(
     hub: State<'_, Hub>,
+    desktop: State<'_, DesktopHost>,
     agent_id: String,
     message_id: String,
 ) -> Result<()> {
-    on_runner(
-        &hub,
-        Command::MoveQueuedToEnd {
-            agent_id,
-            message_id,
-        },
-    )
-    .await
-    .map(drop)
+    let command = Command::MoveQueuedToEnd {
+        agent_id,
+        message_id,
+    };
+    on_shared(&hub, &desktop, command).await.map(drop)
 }
 
-/// Whether scheduled turns whose person is away run on this Mac's keys.
+/// Whether scheduled turns whose person is away run on the host's keys.
 #[tauri::command]
-async fn set_away_runs(hub: State<'_, Hub>, project_id: String, away_runs: AwayRuns) -> Result<()> {
+async fn set_away_runs(
+    hub: State<'_, Hub>,
+    desktop: State<'_, DesktopHost>,
+    project_id: String,
+    away_runs: AwayRuns,
+) -> Result<()> {
     let mut policy = hub.project_policy(&project_id).map_err(ui_error)?;
     policy.away_runs = away_runs;
     let command = Command::SetProjectPolicy {
         project: project_id,
         policy,
     };
-    on_runner(&hub, command).await.map(drop)
+    on_shared(&hub, &desktop, command).await.map(drop)
 }
 
 #[tauri::command]

@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use muon_core::protocol::EngineEvent;
-use muon_core::runners::Hub;
+use muon_core::runners::{DesktopHost, Hub};
 use muon_core::{Envelope, EventSink, Store};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -89,8 +89,19 @@ pub fn run() {
             })?;
             #[cfg(target_os = "macos")]
             dock.install(app.handle(), hub.local().clone());
+            // Sharing a project from this Mac serves it from here (docs/multiplayer/).
+            let desktop = DesktopHost::new(hub.clone());
+            tauri::async_runtime::block_on(async {
+                if let Err(e) = desktop.resume().await {
+                    tracing::warn!("couldn't serve the shared projects again: {e:#}");
+                }
+                if let Some(chamber) = desktop.chamber().await {
+                    hub.seed_local_shares(&chamber);
+                }
+            });
             app.manage(hub.local().clone());
             app.manage(hub);
+            app.manage(desktop);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -115,7 +126,10 @@ pub fn run() {
                     let _ = window.set_focus();
                 }
             }
-            tauri::RunEvent::Exit => app.state::<Hub>().shutdown(),
+            tauri::RunEvent::Exit => {
+                tauri::async_runtime::block_on(app.state::<DesktopHost>().shutdown());
+                app.state::<Hub>().shutdown();
+            }
             _ => {}
         });
 }

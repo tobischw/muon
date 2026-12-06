@@ -17,7 +17,7 @@ use super::in_process::{FanOut, InProcess};
 use super::link::Link;
 use super::mirror::Mirror;
 use super::registry::{self, RunnerEntry};
-use super::shared::{Connector, NoConnector};
+use super::shared::{Connector, DeviceConnector};
 use super::sharing::Joining;
 use super::transport::{LinkError, Transport};
 use super::wire::{Command, Frame, Subject};
@@ -60,18 +60,21 @@ impl Hub {
         bundled_extensions: PathBuf,
         sink: Arc<dyn EventSink>,
     ) -> Result<Self> {
-        Self::open_with(root, bundled_extensions, sink, Arc::new(NoConnector))
+        Self::open_with(root, bundled_extensions, sink, None)
     }
 
-    /// Like [`Hub::open`], reaching shared hosts through `connector`.
+    /// Like [`Hub::open`], reaching shared hosts through `connector`; by
+    /// default Chamber, with this install's device key.
     pub fn open_with(
         root: PathBuf,
         bundled_extensions: PathBuf,
         sink: Arc<dyn EventSink>,
-        connector: Arc<dyn Connector>,
+        connector: Option<Arc<dyn Connector>>,
     ) -> Result<Self> {
         let fan_out = Arc::new(FanOut::default());
         let local = Engine::open(root.clone(), bundled_extensions, fan_out.clone())?;
+        let connector =
+            connector.unwrap_or_else(|| Arc::new(DeviceConnector::new(local.store().clone())));
         let inner = Arc::new(HubInner {
             emitter: Emitter::for_hub(sink),
             links: RwLock::default(),
@@ -481,6 +484,10 @@ impl HubInner {
     pub fn apply(self: &Arc<Self>, link: &Arc<Link>, frame: Frame) {
         match frame {
             Frame::Engine { event } if link.is_shared() => self.apply_host_news(link, event),
+            // This Mac's Chamber host recording a project item, as it shares one.
+            Frame::Engine {
+                event: crate::protocol::EngineEvent::ProjectEvent { envelope, .. },
+            } if link.is_local() => self.fold_project_item(link, envelope.seq, envelope, false),
             Frame::Engine { event } => {
                 // A remote runner's other engine news is about its own settings.
                 let wanted = link.is_local()

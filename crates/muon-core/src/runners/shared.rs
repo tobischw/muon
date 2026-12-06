@@ -7,6 +7,7 @@
 //! runner of kind `shared` whose transport is a [`SharedTransport`].
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -17,11 +18,14 @@ use serde_json::Value;
 
 use super::transport::{Subscription, Transport};
 use super::wire::{Command, Hello};
+use crate::chamber::client::ChamberConnector;
+use crate::chamber::keys::{KeyPair, KeyRole};
 use crate::chamber::{ChamberError, PublicKey};
 use crate::engine::turns::StreamDelta;
 use crate::protocol::{
     MemberId, MemberInfo, Millis, ProjectEnvelope, ProjectEvent, ProjectId, ProjectPolicy, Role,
 };
+use crate::store::Store;
 
 /// A session with a shared host, beyond what a runner's transport does.
 #[async_trait]
@@ -65,32 +69,61 @@ pub struct Admission {
 pub trait Connector: Send + Sync {
     /// A transport to a host this device joined. It refuses a host that
     /// presents any key but `host.key` (§2.6).
-    fn open(&self, host: &PinnedHost) -> Result<std::sync::Arc<dyn SharedTransport>>;
+    fn open(&self, host: &PinnedHost) -> Result<Arc<dyn SharedTransport>>;
     /// Redeem `invite` (a `muon://join` link, or a code with the host's
     /// `address`) as `name`, and wait to be let in.
     async fn join(&self, invite: &str, address: Option<&str>, name: &str) -> Result<Waiting>;
 }
 
-/// Used until a Chamber client is plugged in: shared hosts can't be reached.
-pub struct NoConnector;
+/// The Chamber client with this install's device key, made on first use:
+/// an install that never joins a shared project has none.
+pub struct DeviceConnector {
+    store: Arc<Store>,
+    chamber: OnceLock<ChamberConnector>,
+}
 
-#[async_trait]
-impl Connector for NoConnector {
-    fn open(&self, _: &PinnedHost) -> Result<std::sync::Arc<dyn SharedTransport>> {
-        Ok(std::sync::Arc::new(Unconnected))
+impl DeviceConnector {
+    pub fn new(store: Arc<Store>) -> Self {
+        Self {
+            store,
+            chamber: OnceLock::new(),
+        }
     }
 
-    async fn join(&self, _: &str, _: Option<&str>, _: &str) -> Result<Waiting> {
-        Err(ChamberError::unsupported("Joining shared projects").into())
+    fn chamber(&self) -> Result<&ChamberConnector> {
+        if let Some(chamber) = self.chamber.get() {
+            return Ok(chamber);
+        }
+        let device = KeyPair::load_or_create(&self.store, KeyRole::Device)?;
+        Ok(self
+            .chamber
+            .get_or_init(|| ChamberConnector::new(Arc::new(device))))
     }
 }
 
-/// A shared host's transport while there's no way to reach it: every
+#[async_trait]
+impl Connector for DeviceConnector {
+    fn open(&self, host: &PinnedHost) -> Result<Arc<dyn SharedTransport>> {
+        match self.chamber() {
+            Ok(chamber) => chamber.open(host),
+            Err(e) => {
+                tracing::error!("couldn't load this device's key: {e:#}");
+                Ok(Arc::new(Unconnected))
+            }
+        }
+    }
+
+    async fn join(&self, invite: &str, address: Option<&str>, name: &str) -> Result<Waiting> {
+        self.chamber()?.join(invite, address, name).await
+    }
+}
+
+/// A shared host's transport without a device key to reach it with: every
 /// attempt fails, so its link shows as unreachable.
 pub struct Unconnected;
 
 fn unconnected() -> anyhow::Error {
-    ChamberError::unsupported("Connecting to shared projects").into()
+    ChamberError::unsupported("Connecting without a device key").into()
 }
 
 #[async_trait]

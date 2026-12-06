@@ -352,7 +352,7 @@ async fn desktop() -> Desktop {
         home.path().to_path_buf(),
         bundled_extensions(),
         window.clone(),
-        Arc::new(FakeConnector(script.clone())),
+        Some(Arc::new(FakeConnector(script.clone()))),
     )
     .unwrap();
     let provider = Arc::new(Counting::default());

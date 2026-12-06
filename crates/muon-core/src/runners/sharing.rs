@@ -18,14 +18,16 @@ use super::offers::{self, OfferContext, OfferDecision};
 use super::registry::{self, RunnerEntry};
 use super::shared::{Admission, PinnedHost};
 use super::turn_link::{Claim, HubTurnLink};
-use super::wire::Command;
+use super::wire::{Command, Subject};
+use crate::chamber::host::ChamberHost;
 use crate::chamber::invites::{self, Presented};
 use crate::chamber::{ChamberError, ErrorCode};
 use crate::engine::turns::TurnOffer;
+use crate::preferences::keys;
 use crate::protocol::{
-    AgentEvent, AgentId, EngineEvent, Envelope, InvitePreview, InviteProblem, JoinStatus, MemberId,
-    Millis, Project, ProjectEnvelope, ProjectEvent, ProjectPolicy, RunnerKind, RunnerState,
-    RunnerSummary, TurnOfferReason, now_ms,
+    AgentEvent, AgentId, EngineEvent, Envelope, InvitePreview, InviteProblem, JoinStatus,
+    LOCAL_RUNNER, MemberId, Millis, Project, ProjectEnvelope, ProjectEvent, ProjectPolicy,
+    RunnerKind, RunnerState, RunnerSummary, TurnMode, TurnOfferReason, now_ms,
 };
 use crate::store::is_plain_id;
 
@@ -212,6 +214,70 @@ impl Hub {
         projects
     }
 
+    /// What this Mac shares, as its Chamber host keeps it, for the window
+    /// at launch; later changes arrive as project items.
+    pub fn seed_local_shares(&self, chamber: &ChamberHost) {
+        let link = self.inner.link(LOCAL_RUNNER).expect("the local runner");
+        for project in chamber.shared().ids() {
+            let Some(shared) = chamber.shared().get(&project) else {
+                continue;
+            };
+            let item = |event| ProjectEnvelope {
+                seq: 0,
+                project_id: project.clone(),
+                at: now_ms(),
+                by: None,
+                event,
+            };
+            let shared = ProjectEvent::Shared {
+                name: shared.name,
+                policy: shared.policy,
+            };
+            self.inner.fold_project_item(&link, 0, item(shared), false);
+            for listed in chamber.members().list(&project) {
+                let joined = ProjectEvent::MemberJoined {
+                    member: listed.info,
+                    invite: None,
+                };
+                self.inner.fold_project_item(&link, 0, item(joined), false);
+            }
+        }
+    }
+
+    /// Whether `command` is for a host someone else shares projects from;
+    /// otherwise it's for this Mac's own (its Chamber host answers it).
+    pub fn is_for_shared_host(&self, command: &Command) -> bool {
+        match command.subject() {
+            Subject::Project(project) => self.inner.shared_link_of(project).is_some(),
+            Subject::Agent(id) | Subject::Pending(id) => self.inner.route(id).is_shared(),
+            Subject::NewThread | Subject::Everyone => false,
+        }
+    }
+
+    /// The policy a project is first shared under: turns as the owner chose,
+    /// and the floor and daily budget from the multiplayer settings.
+    pub fn new_share_policy(&self, turns: TurnMode) -> ProjectPolicy {
+        let values = self.inner.local.preferences().values;
+        let floor = values
+            .get(keys::MULTIPLAYER_DEFAULT_FLOOR)
+            .and_then(|v| serde_json::from_value(v.clone()).ok());
+        let daily = values
+            .get(keys::MULTIPLAYER_DEFAULT_DAILY_BUDGET)
+            .and_then(Value::as_f64);
+        let mut policy = ProjectPolicy {
+            turns,
+            ..ProjectPolicy::default()
+        };
+        if let Some(floor) = floor {
+            policy.floor = floor;
+        }
+        // Budgets limit what this Mac's keys pay for; in `members` mode they pay for nobody else.
+        if turns == TurnMode::Host {
+            policy.budgets.member_daily = daily;
+        }
+        policy
+    }
+
     /// A shared project's policy as its host last announced it.
     pub fn project_policy(&self, project: &str) -> Result<ProjectPolicy> {
         let links = self.inner.links.read().expect("links lock");
@@ -334,7 +400,7 @@ impl HubInner {
     /// Fold a project item into what the link knows and tell the UI. A
     /// shared host may only name projects that are its own: not one of this
     /// desktop's, nor one another runner shares.
-    fn fold_project_item(
+    pub(super) fn fold_project_item(
         self: &Arc<Self>,
         link: &Arc<Link>,
         n: u64,
@@ -377,10 +443,11 @@ impl HubInner {
         });
         {
             let mut people = link.people.lock().expect("people lock");
-            if n <= people.items_cursor {
+            // A remote stream is resumed and replayed; this Mac's items come once, in order.
+            if !link.is_local() && n <= people.items_cursor {
                 return;
             }
-            people.items_cursor = n;
+            people.items_cursor = people.items_cursor.max(n);
             people.directory.apply(&item, you.as_ref());
             if let (Some(you), ProjectEvent::RoleChanged { member, role }) =
                 (&mut people.you, &item.event)
