@@ -11,7 +11,7 @@ use anyhow::{Result, anyhow};
 use super::Engine;
 use super::emitter::ACTOR;
 use crate::git;
-use crate::protocol::{AgentEvent, AgentId, Project, ProjectId};
+use crate::protocol::{AgentEvent, AgentId, MemberId, PermissionMode, Project, ProjectId};
 use crate::store::Store;
 
 /// A thread a runner has, for the desktop to compare with what it mirrors.
@@ -93,6 +93,52 @@ impl Engine {
             })
         })?;
         self.project_of(&agent)
+    }
+
+    /// Who started the thread `agent` belongs to, in a shared project: the
+    /// owner of its renames, archiving and schedule (protocol §4.2). `None`
+    /// for the host's own user.
+    pub fn thread_starter(&self, agent: &str) -> Option<MemberId> {
+        let root = self.inner.emitter.root_of(agent)?;
+        self.inner.emitter.info_of(&root)?.started_by
+    }
+
+    /// Who queued message `message_id` in `agent`'s thread; `None` for the
+    /// host's own user or a message that isn't there.
+    pub fn queued_by(&self, agent: &str, message_id: &str) -> Option<String> {
+        self.inner.emitter.read(|events| {
+            events.iter().rev().find_map(|e| match &e.event {
+                AgentEvent::MessageQueued { message_id: id, .. }
+                    if id == message_id && e.agent_id == agent =>
+                {
+                    Some(e.by.clone())
+                }
+                _ => None,
+            })
+        })?
+    }
+
+    /// The members a question was addressed to; empty when anyone may answer.
+    pub fn question_to(&self, request_id: &str) -> Vec<MemberId> {
+        self.inner.emitter.read(|events| {
+            events
+                .iter()
+                .rev()
+                .find_map(|e| match &e.event {
+                    AgentEvent::QuestionAsked { request } if request.id == request_id => {
+                        Some(request.to.clone())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_default()
+        })
+    }
+
+    /// An agent's permission mode now.
+    pub fn permission_mode(&self, agent: &str) -> Option<PermissionMode> {
+        let agent = self.inner.agent(agent).ok()?;
+        let mode = agent.options.lock().expect("options lock").mode;
+        Some(mode)
     }
 
     /// A thread's repository (the project's) and its branch, for git sync.

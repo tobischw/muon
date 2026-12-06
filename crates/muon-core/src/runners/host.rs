@@ -19,7 +19,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 
-use super::auth::{Clients, Identity, authorize};
+use super::auth::{Caller, Clients, Identity, authorize};
 use super::dispatch::{check, dispatch};
 use super::git_sync::RunnerRepos;
 use super::journal::{Journal, position};
@@ -171,7 +171,7 @@ impl Host {
         let body = read_body(request, MAX_COMMAND).await?;
         let command: Command = serde_json::from_slice(&body).context("Not a command")?;
         // Before anything moves: a new thread's base is checked out first.
-        check(&self.engine, identity, &command)?;
+        check(&self.engine, &Caller::Client(identity), &command)?;
         let base = match &command {
             Command::CreateThread {
                 project_id, base, ..
@@ -201,7 +201,7 @@ impl Host {
         name: Option<String>,
         request: Request<Incoming>,
     ) -> Result<Response<Body>> {
-        authorize(identity, Some(project), Action::Send)?;
+        authorize(&Caller::Client(identity), Some(project), Action::Send)?;
         let bytes = read_body(request, MAX_BUNDLE).await?;
         let head = self.repos.import(&project.to_owned(), &bytes).await?;
         let name = name.unwrap_or_else(|| project.to_owned());
@@ -218,7 +218,7 @@ impl Host {
         request: Request<Incoming>,
     ) -> Result<Response<Body>> {
         authorize(
-            identity,
+            &Caller::Client(identity),
             self.engine.project_of(thread).as_deref(),
             Action::View,
         )?;
@@ -246,7 +246,7 @@ impl Host {
         token: String,
         after: u64,
     ) -> Result<Response<Body>> {
-        authorize(identity, None, Action::View)?;
+        authorize(&Caller::Client(identity), None, Action::View)?;
         let (recorded, live) = self.journal.subscribe(after)?;
         let closed = self
             .streams
