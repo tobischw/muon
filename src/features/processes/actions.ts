@@ -2,7 +2,7 @@
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import type { AgentId, ProcessId, ProcessInfo } from "@/lib/protocol";
-import { openExternal } from "@/features/widgets/actions";
+import { openLink } from "@/features/browser/open";
 import { openPanel } from "@/features/workspace/open";
 import { portUrl, shortCommand } from "./processes";
 import { inputQueue } from "./terminal/input-queue";
@@ -49,8 +49,9 @@ export function shellFor(panelId: string, threadId: AgentId): Promise<ProcessInf
   return shell;
 }
 
-export function openPort(port: number): void {
-  openExternal(portUrl(port));
+/** ⌘-click opens it in the system browser, whatever the setting. */
+export function openPort(port: number, options: { metaKey?: boolean } = {}): void {
+  openLink(portUrl(port), options);
 }
 
 /** Opens a process's output as a terminal tab. */

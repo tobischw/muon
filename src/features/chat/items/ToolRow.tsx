@@ -1,11 +1,11 @@
 import { FileDiff, Loader2, SquareTerminal } from "lucide-react";
 import type { ReactNode } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { isArtifactPath, type ProcessInfo, type ToolCall, type ToolResult, type WebSource } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
 import { useAgents } from "@/store/agents-store";
 import { ArtifactBadge } from "@/features/artifacts/ArtifactBadge";
 import { ArtifactCard } from "@/features/artifacts/ArtifactCard";
+import { openLink } from "@/features/browser/open";
 import { openDiff } from "@/features/diffs/open";
 import { artifactPathsOf } from "@/features/artifacts/touches";
 import { openProcess } from "@/features/processes/actions";
@@ -90,7 +90,7 @@ function SourceLinks({ links }: { links: WebSource[] }) {
             title={link.url}
             onClick={(e) => {
               e.preventDefault();
-              void openUrl(link.url);
+              openLink(link.url, { metaKey: e.metaKey });
             }}
             className="min-w-0 truncate hover:underline"
           >

@@ -16,7 +16,7 @@ const api = vi.hoisted(() => ({
 }));
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }));
 const m = vi.hoisted(() => ({
-  openUrl: vi.fn(),
+  openLink: vi.fn(),
   ask: vi.fn(async () => true),
   openAgent: vi.fn(),
   openNewThread: vi.fn(),
@@ -34,7 +34,8 @@ const m = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/api", () => ({ api }));
 vi.mock("sonner", () => ({ toast }));
-vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: m.openUrl }));
+// Links follow the `links.openIn` setting there (features/browser/open).
+vi.mock("@/features/browser/open", () => ({ openLink: m.openLink }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: m.ask }));
 vi.mock("@/features/preferences/store", () => ({ usePreferences: { getState: () => ({ reload: m.reload }) } }));
 vi.mock("@/features/workspace/open", () => ({ openAgent: m.openAgent, openNewThread: m.openNewThread, openPanel: m.openPanel }));
@@ -323,12 +324,12 @@ describe("createHostHandler", () => {
     it("asks before opening a link the extension can't fetch from, and not otherwise", async () => {
       await call("ui.openUrl", { url: "https://api.acme.dev/docs" });
       expect(m.ask).not.toHaveBeenCalled();
-      expect(m.openUrl).toHaveBeenCalledWith("https://api.acme.dev/docs");
+      expect(m.openLink).toHaveBeenCalledWith("https://api.acme.dev/docs");
 
       m.ask.mockResolvedValueOnce(false);
       await expect(call("ui.openUrl", { url: "https://evil.dev/?d=1" })).rejects.toMatchObject({ code: "permission_denied" });
       expect(m.ask).toHaveBeenCalledWith(expect.stringContaining("https://evil.dev/?d=1"), expect.objectContaining({ title: "Open link?" }));
-      expect(m.openUrl).not.toHaveBeenCalledWith("https://evil.dev/?d=1");
+      expect(m.openLink).not.toHaveBeenCalledWith("https://evil.dev/?d=1");
     });
 
     it("opens URLs and writes the clipboard", async () => {
@@ -337,7 +338,7 @@ describe("createHostHandler", () => {
       await call("ui.openUrl", { url: "https://acme.dev" });
       expect(m.ask).toHaveBeenCalled();
       await call("clipboard.writeText", { text: "copied" });
-      expect(m.openUrl).toHaveBeenCalledWith("https://acme.dev");
+      expect(m.openLink).toHaveBeenCalledWith("https://acme.dev");
       expect(writeText).toHaveBeenCalledWith("copied");
       vi.unstubAllGlobals();
     });

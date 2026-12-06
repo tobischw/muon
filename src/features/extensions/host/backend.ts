@@ -3,11 +3,11 @@
 // commands, which check the permission again.
 import { toast } from "sonner";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { api } from "@/lib/api";
 import type { HookEvent, JsonValue, StorageOp } from "@/lib/protocol";
 import { SHOW_PANEL_COMMAND_PREFIX, type FrameContext, type HostMethod, type RuntimeCommand } from "@/lib/extension-host-api";
 import { usePreferences } from "@/features/preferences/store";
+import { openLink } from "@/features/browser/open";
 import { STANDALONE_KINDS, type StandaloneKind } from "@/features/workspace/panels";
 import { openAgent, openNewThread, openPanel } from "@/features/workspace/open";
 import { useTabs } from "@/features/workspace/tabs-store";
@@ -206,7 +206,7 @@ export function createHostHandler(frame: FrameHandle): (method: HostMethod, para
         if (openUrlNeedsConsent(frame.bridge().identity.granted, url) && !(await confirmOpenUrl(id, url))) {
           throw new HostCallError("permission_denied", "The user didn't open the link");
         }
-        await openUrl(url);
+        openLink(url);
         return null;
       }
       case "ui.setTitle":

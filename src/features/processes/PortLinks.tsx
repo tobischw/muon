@@ -8,7 +8,7 @@ interface PortLinksProps {
   className?: string;
 }
 
-/** A process's announced ports as small links that open them in the browser. */
+/** A process's announced ports as small links that open them in a browser tab (or the system browser, per the setting). */
 export function PortLinks({ ports, host, className }: PortLinksProps) {
   if (ports.length === 0) return null;
   return (
@@ -20,7 +20,7 @@ export function PortLinks({ ports, host, className }: PortLinksProps) {
           title={`Open localhost:${port}`}
           onClick={(e) => {
             e.stopPropagation();
-            openPort(port);
+            openPort(port, { metaKey: e.metaKey });
           }}
           className="font-mono text-xs text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground"
         >

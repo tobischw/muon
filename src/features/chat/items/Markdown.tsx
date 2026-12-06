@@ -1,7 +1,7 @@
 import { memo, type ComponentProps, type MouseEvent } from "react";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import remarkGfm from "remark-gfm";
+import { openLink } from "@/features/browser/open";
 import { DiffBlock } from "@/features/diffs/DiffBlock";
 import { MermaidDiagram } from "@/features/mermaid/MermaidDiagram";
 import { citationTitle } from "./citations";
@@ -70,11 +70,11 @@ function textOf(node: HastElement): string {
     .join("");
 }
 
-/** Links open in the browser; a citation is a small number linking to the page it cites. */
+/** Links open in a browser tab (⌘-click: the system browser); a citation is a small number linking to the page it cites. */
 function Link({ href, title, children }: ComponentProps<"a">) {
   const open = (e: MouseEvent) => {
     e.preventDefault();
-    if (href) void openUrl(href);
+    if (href) openLink(href, { metaKey: e.metaKey });
   };
   const cited = citationTitle(title);
   if (cited !== null) {
