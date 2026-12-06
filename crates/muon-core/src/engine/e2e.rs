@@ -20,6 +20,7 @@ use crate::provider::{
 };
 
 mod api_errors;
+mod avatars;
 mod chamber;
 mod chamber_security;
 mod commands;

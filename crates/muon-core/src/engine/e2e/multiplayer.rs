@@ -517,6 +517,7 @@ fn member(id: &str, label: &str, role: Role) -> MemberInfo {
         name: label.into(),
         color: 0,
         role,
+        avatar: None,
     }
 }
 

@@ -56,6 +56,18 @@ pub enum ClientMessage {
         id: u64,
         project: ProjectId,
     },
+    /// This member's picture is the blob just sent (purpose `avatar`), or
+    /// none without one.
+    SetAvatar {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        blob: Option<u32>,
+    },
+    /// The picture named `hash`, answered as a blob.
+    ReadAvatar {
+        id: u64,
+        hash: String,
+    },
 }
 
 /// What a host sends.
@@ -208,6 +220,9 @@ pub struct WelcomeMember {
     pub label: String,
     pub name: String,
     pub color: u8,
+    /// Their picture's hash, as the host keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
     pub projects: Vec<MemberProject>,
 }
 

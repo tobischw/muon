@@ -193,6 +193,7 @@ fn roster() -> Roster {
         name: label.into(),
         color: 0,
         role,
+        avatar: None,
     };
     Roster {
         owner: OWNER.into(),

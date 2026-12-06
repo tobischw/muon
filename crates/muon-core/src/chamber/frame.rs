@@ -25,11 +25,13 @@ const BLOB: u8 = 0x10;
 const BLOB_LAST: u8 = 0x11;
 
 /// The largest blob of each kind: attachments and assets 64 MiB, git
-/// bundles 1 GiB. A turn's context is held to the attachment limit.
+/// bundles 1 GiB, pictures 256 KiB. A turn's context is held to the
+/// attachment limit.
 pub fn blob_limit(purpose: BlobPurpose) -> u64 {
     match purpose {
         BlobPurpose::Bundle => 1 << 30,
         BlobPurpose::Attachment | BlobPurpose::Asset | BlobPurpose::Context => 64 << 20,
+        BlobPurpose::Avatar => crate::avatar::MAX_BYTES as u64,
     }
 }
 

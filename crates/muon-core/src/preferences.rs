@@ -103,6 +103,7 @@ pub mod keys {
     pub const MAX_AGENT_CALLS_PER_TURN: &str = "externalAgents.maxAgentCallsPerTurn";
     pub const DOCK_BADGE: &str = "notifications.dockBadge";
     pub const LAYOUT_SUGGESTIONS: &str = "workspace.layoutSuggestions";
+    pub const MULTIPLAYER_NAME: &str = "multiplayer.name";
     pub const MULTIPLAYER_ENABLED: &str = "multiplayer.enabled";
     pub const MULTIPLAYER_LISTEN: &str = "multiplayer.listen";
     pub const MULTIPLAYER_RELAYS: &str = "multiplayer.relays";
@@ -620,7 +621,17 @@ fn declarations() -> Vec<Spec> {
             applies_to: Engine,
         },
         // Shared projects (docs/multiplayer/). A project's own policy is
-        // shared state on its host, not a setting.
+        // shared state on its host, not a setting. Your picture is a file
+        // in ~/.muon/profile/, set from the row above this one.
+        Spec {
+            key: keys::MULTIPLAYER_NAME,
+            category: "Multiplayer",
+            title: "Your name",
+            description: "What people in shared projects call you, unless whoever invites you gives you another name. Joining starts with it, and so does sharing from this computer for the first time.",
+            kind: SettingKind::String { multiline: false },
+            default: json!(""),
+            applies_to: Engine,
+        },
         Spec {
             key: keys::MULTIPLAYER_ENABLED,
             category: "Multiplayer",

@@ -36,6 +36,7 @@ pub struct Person {
     email: String,
     groups: Vec<String>,
     hd: Option<String>,
+    picture: Option<String>,
 }
 
 impl Person {
@@ -46,7 +47,14 @@ impl Person {
             email: email.into(),
             groups: Vec::new(),
             hd: None,
+            picture: None,
         }
+    }
+
+    /// Their account's picture is at `url` (the `picture` claim).
+    pub fn with_picture(mut self, url: &str) -> Self {
+        self.picture = Some(url.into());
+        self
     }
 
     pub fn in_groups(mut self, groups: &[&str]) -> Self {
@@ -148,6 +156,8 @@ struct State {
     stopped: BTreeSet<String>,
     jwks_fetches: usize,
     next_kid: u32,
+    /// Files at `/pictures/<name>`: their content type and bytes.
+    pictures: BTreeMap<String, (String, Vec<u8>)>,
 }
 
 /// The fake provider. Clones share it; it serves until the test ends.
@@ -174,6 +184,7 @@ impl FakeIssuer {
             stopped: BTreeSet::new(),
             jwks_fetches: 0,
             next_kid: 2,
+            pictures: BTreeMap::new(),
         }));
         let fake = Self { issuer, state };
         let serving = fake.clone();
@@ -210,6 +221,15 @@ impl FakeIssuer {
     pub fn set_groups(&self, sub: &str, groups: &[&str]) {
         self.state().people.get_mut(sub).unwrap().groups =
             groups.iter().map(|g| (*g).to_owned()).collect();
+    }
+
+    /// Serve `bytes` as `content_type` at `/pictures/<name>`; answers its URL.
+    pub fn serve_picture(&self, name: &str, content_type: &str, bytes: Vec<u8>) -> String {
+        let mut state = self.state();
+        state
+            .pictures
+            .insert(name.into(), (content_type.into(), bytes));
+        format!("{}/pictures/{name}", state.issuer)
     }
 
     /// The next browser sign-in is `sub`'s.
@@ -350,6 +370,16 @@ impl FakeIssuer {
             }
             "/authorize" => self.authorize(&pairs(&query)),
             "/token" => self.token(&pairs(&String::from_utf8_lossy(&body)), basic),
+            picture if picture.starts_with("/pictures/") => {
+                let name = &picture["/pictures/".len()..];
+                match self.state().pictures.get(name).cloned() {
+                    Some((content_type, bytes)) => Response::builder()
+                        .header("content-type", content_type)
+                        .body(Full::new(Bytes::from(bytes)))
+                        .unwrap(),
+                    None => answer(StatusCode::NOT_FOUND, json!({})),
+                }
+            }
             _ => answer(StatusCode::NOT_FOUND, json!({})),
         }
     }
@@ -497,6 +527,9 @@ fn claims(state: &State, sub: &str, nonce: Option<&str>, changes: &Value) -> Val
     }
     if let Some(hd) = person.hd {
         claims.insert("hd".into(), json!(hd));
+    }
+    if let Some(picture) = person.picture {
+        claims.insert("picture".into(), json!(picture));
     }
     for (key, value) in changes.as_object().unwrap() {
         match value {

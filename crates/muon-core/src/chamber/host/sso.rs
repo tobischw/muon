@@ -206,9 +206,14 @@ impl ChamberHost {
             person,
             checked: now_ms(),
             joined: BTreeMap::new(),
+            picture_tried: false,
         };
         let name = identity.display_name().unwrap_or_default();
         let enrolled = self.members.enroll(key, link, &name)?;
+        if let (true, Some(address)) = (config.pictures, &identity.picture) {
+            self.adopt_account_picture(&enrolled.member.id, address)
+                .await;
+        }
         if redeemed.refresh_token.is_some() {
             self.keep_refresh_token(&enrolled.member.id, redeemed.refresh_token);
         }
@@ -219,7 +224,8 @@ impl ChamberHost {
             })),
         );
         Ok(SignedIn {
-            member: enrolled.member,
+            // With the picture their account gave them, if it did.
+            member: self.members.member_of(&device).unwrap_or(enrolled.member),
             email: identity.email,
         })
     }

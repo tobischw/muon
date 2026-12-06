@@ -150,6 +150,12 @@ impl Client {
         let _ = self.to_host.send(Incoming::Message(message));
     }
 
+    /// Send `bytes` as blob `id`, whole, as a session hands it on.
+    pub fn send_blob(&self, id: u32, purpose: BlobPurpose, bytes: &[u8]) {
+        let bytes = Bytes::copy_from_slice(bytes);
+        let _ = self.to_host.send(Incoming::Blob { id, purpose, bytes });
+    }
+
     async fn next(&mut self) -> Option<Said> {
         if let Some(said) = self.unread.pop_front() {
             return Some(said);

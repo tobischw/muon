@@ -109,6 +109,7 @@ impl Transport for FakeHost {
                 id: YOU.into(),
                 name: "Gisela".into(),
                 role: Role::Collaborator,
+                avatar: None,
             },
             stream_end: 1000,
         })
@@ -231,6 +232,7 @@ fn member(id: &str, label: &str, role: Role) -> MemberInfo {
         name: label.into(),
         color: 3,
         role,
+        avatar: None,
     }
 }
 

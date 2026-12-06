@@ -3793,6 +3793,11 @@ pub struct MemberInfo {
     /// Index into the UI's person palette, derived by the host from `id`.
     pub color: u8,
     pub role: Role,
+    /// Their picture, by the SHA-256 of its bytes (hex); `readAvatar` fetches
+    /// it. Absent when they have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub avatar: Option<String>,
 }
 
 /// A person's note on part of a thread.
@@ -3920,6 +3925,13 @@ pub enum ProjectEvent {
     /// The host's operator renamed it; members' clients treat it as a suggestion (§2.6).
     HostRenamed {
         name: String,
+    },
+    /// A member set or removed their picture: its hash, absent once removed.
+    AvatarChanged {
+        member: MemberId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        avatar: Option<String>,
     },
 }
 
@@ -4252,6 +4264,18 @@ pub enum PresenceKind {
 }
 
 // ---- Joining and running shared projects, on a member's desktop -----------
+
+/// Your profile for shared projects (Settings → Multiplayer): the picture
+/// people see beside your name, kept in `~/.muon/profile/`. Your name is the
+/// `multiplayer.name` setting.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Profile {
+    /// The picture's hash, as hosts are sent it; none without a picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub picture: Option<String>,
+}
 
 /// What an invite says, for the join sheet (docs/multiplayer/ux.md §4). A
 /// link carries the terms, signed by the host; a code carries none of them.

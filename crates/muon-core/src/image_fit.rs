@@ -160,7 +160,7 @@ fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
 /// on panic, so a decoder panic would still take the app down: the decoders
 /// (`png`, `zune-jpeg`, `gif`, `image-webp`) are fuzzed and return errors
 /// for malformed input, which is the protection relied on here.
-fn reader(bytes: &[u8], format: ImageFormat) -> ImageReader<Cursor<&[u8]>> {
+pub(crate) fn reader(bytes: &[u8], format: ImageFormat) -> ImageReader<Cursor<&[u8]>> {
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_DECODED_EDGE);
     limits.max_image_height = Some(MAX_DECODED_EDGE);

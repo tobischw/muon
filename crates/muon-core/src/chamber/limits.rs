@@ -80,6 +80,16 @@ pub mod defaults {
     pub fn stream_deltas() -> Rate {
         Rate::new(20, Duration::from_secs(1))
     }
+
+    /// Picture changes per member (`setAvatar`).
+    pub fn avatar_changes() -> Rate {
+        Rate::new(10, Duration::from_secs(3600))
+    }
+
+    /// Pictures read per member (`readAvatar`); clients keep what they read.
+    pub fn avatar_reads() -> Rate {
+        Rate::new(120, MINUTE)
+    }
 }
 
 /// One token bucket. Starts full.

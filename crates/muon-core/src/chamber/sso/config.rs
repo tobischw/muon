@@ -48,6 +48,10 @@ pub struct SsoConfig {
     /// How often the host asks the provider about each signed-in person.
     #[serde(default = "default_recheck_minutes")]
     pub recheck_minutes: u32,
+    /// Take a person's picture from their account (the token's `picture`)
+    /// when they haven't set one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pictures: bool,
 }
 
 /// Who a rule is for, what they may open, and as what.

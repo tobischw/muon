@@ -84,6 +84,9 @@ pub struct MemberRecord {
     /// Signed in with the company's provider (docs/multiplayer/sso.md).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sso: Option<SsoLink>,
+    /// Their picture's hash; the picture is in the host's `avatars/`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
 }
 
 /// Who a member is at the company's provider, and what the host last heard.
@@ -104,6 +107,9 @@ pub struct SsoLink {
     /// (sso.md §5).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub joined: BTreeMap<ProjectId, Role>,
+    /// The host fetched their account's picture once, kept or not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub picture_tried: bool,
 }
 
 /// A device signed in with the company's provider.
@@ -121,6 +127,7 @@ impl MemberRecord {
             label: self.label.clone(),
             name: self.name.clone(),
             color: self.color,
+            avatar: self.avatar.clone(),
         }
     }
 
@@ -131,6 +138,7 @@ impl MemberRecord {
             name: self.name.clone(),
             color: self.color,
             role,
+            avatar: self.avatar.clone(),
         }
     }
 
@@ -360,6 +368,7 @@ impl Members {
             team: false,
             removed: None,
             sso: None,
+            avatar: None,
         };
         let member = record.member();
         loaded.book.members.push(record);
@@ -773,6 +782,7 @@ impl Members {
                     team: to_host,
                     removed: None,
                     sso: None,
+                    avatar: None,
                 });
                 id
             }
@@ -1040,13 +1050,22 @@ impl Members {
                     team: true,
                     removed: None,
                     sso: None,
+                    avatar: None,
                 });
                 id
             }
         };
         let record = live_record_mut(&mut loaded.book, &member_id)?;
-        let joined = record.sso.take().map(|s| s.joined).unwrap_or_default();
-        record.sso = Some(SsoLink { joined, ..link });
+        let (joined, picture_tried) = record
+            .sso
+            .take()
+            .map(|s| (s.joined, s.picture_tried))
+            .unwrap_or_default();
+        record.sso = Some(SsoLink {
+            joined,
+            picture_tried,
+            ..link
+        });
         record.team = true;
         match record.devices.iter_mut().find(|d| d.id == device) {
             Some(known) => known.signed_in = Some(now),
@@ -1061,6 +1080,35 @@ impl Members {
         let member = record.member();
         self.save(&mut loaded)?;
         Ok(Enrolled { member, new_member })
+    }
+
+    /// Set `member`'s picture to `hash`, or none. Answers the one it replaced.
+    pub fn set_avatar(&self, member: &MemberId, hash: Option<String>) -> Result<Option<String>> {
+        let mut loaded = self.current();
+        let record = live_record_mut(&mut loaded.book, member)?;
+        let before = std::mem::replace(&mut record.avatar, hash);
+        self.save(&mut loaded)?;
+        Ok(before)
+    }
+
+    /// Whether anyone here, removed or not, goes by the picture `hash`.
+    pub fn uses_avatar(&self, hash: &str) -> bool {
+        self.current()
+            .book
+            .members
+            .iter()
+            .any(|m| m.avatar.as_deref() == Some(hash))
+    }
+
+    /// The members still here whose picture is `hash`.
+    pub fn with_avatar(&self, hash: &str) -> Vec<MemberId> {
+        self.current()
+            .book
+            .members
+            .iter()
+            .filter(|m| m.removed.is_none() && m.avatar.as_deref() == Some(hash))
+            .map(|m| m.id.clone())
+            .collect()
     }
 
     /// A member's link to the company's provider, if they signed in with it.

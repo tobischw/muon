@@ -56,7 +56,8 @@ export const projectEvents = [
         "label": "Ana",
         "name": "Ana Lopes",
         "color": 3,
-        "role": "collaborator"
+        "role": "collaborator",
+        "avatar": "9f2c4e1a7b3d5f60c8e2a4b6d8f0e1c3a5b7d9f1e3c5a7b9d1f3e5c7a9b1d3f5"
       },
       "invite": "i_q9x2hm4kz7wp3nca"
     }
@@ -181,6 +182,17 @@ export const projectEvents = [
     "event": {
       "type": "hostRenamed",
       "name": "Tobi's MacBook"
+    }
+  },
+  {
+    "seq": 18240,
+    "projectId": "project-1",
+    "at": 1700000000000,
+    "by": "m_tobixq2w7hpe4nva",
+    "event": {
+      "type": "avatarChanged",
+      "member": "m_4kqzv7hx2w6pe3na",
+      "avatar": "9f2c4e1a7b3d5f60c8e2a4b6d8f0e1c3a5b7d9f1e3c5a7b9d1f3e5c7a9b1d3f5"
     }
   }
 ] satisfies ProjectEnvelope[];

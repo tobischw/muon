@@ -33,7 +33,8 @@ use super::session::{NoiseSession, Pipe, SessionClosed, close, websocket_config}
 use super::sso::browser::{self, Authorize};
 use super::sso::provider::Provider;
 use super::wire::{self, BlobRef, ClientMessage, HostAbout, HostMessage, WelcomeMember, You};
-use super::{BlobPurpose, Incoming, PublicKey, Role, Session};
+use super::{BlobPurpose, ChamberError, Incoming, PublicKey, Role, Session};
+use crate::avatar;
 use crate::engine::turns::{StreamDelta, TurnCommand};
 use crate::protocol::{
     EngineEvent, HostNoticeKind, MemberInfo, ProjectEnvelope, ProjectId, TeamDirectory, TeamSso,
@@ -737,6 +738,7 @@ fn identity_of(member: &WelcomeMember) -> Identity {
             .map(|p| p.role)
             .max()
             .unwrap_or(Role::Viewer),
+        avatar: member.avatar.clone().filter(|hash| avatar::is_hash(hash)),
     }
 }
 
@@ -839,6 +841,37 @@ impl SharedTransport for Chamber {
             .request(json!({ "t": "signOut" }))
             .await
             .map(drop)
+    }
+
+    async fn set_avatar(&self, picture: Option<Bytes>) -> Result<Option<String>> {
+        let connection = self.current().ok_or_else(lost)?;
+        if !connection.welcome.caps.iter().any(|c| c == "avatars") {
+            bail!(ChamberError::unsupported("Pictures"));
+        }
+        let message = match picture {
+            Some(bytes) => {
+                let id = self.next_blob.fetch_add(1, Ordering::Relaxed);
+                connection.send_blob(id, BlobPurpose::Avatar, bytes).await?;
+                json!({ "t": "setAvatar", "blob": id })
+            }
+            None => json!({ "t": "setAvatar" }),
+        };
+        let answer = connection.request(message).await?;
+        Ok(answer
+            .get("avatar")
+            .and_then(Value::as_str)
+            .filter(|hash| avatar::is_hash(hash))
+            .map(str::to_owned))
+    }
+
+    async fn avatar(&self, hash: &str) -> Result<Bytes> {
+        let connection = self.current().ok_or_else(lost)?;
+        let answer = connection
+            .request(json!({ "t": "readAvatar", "hash": hash }))
+            .await?;
+        let BlobRef { blob } = serde_json::from_value(answer)
+            .context("The host's answer to readAvatar names no blob")?;
+        connection.blobs.take(blob).await
     }
 
     fn stream(&self, lease: &str, delta: StreamDelta) {
@@ -1123,6 +1156,7 @@ fn admission(member: WelcomeMember, project: Option<&ProjectId>) -> Admission {
             name: member.name,
             color: member.color,
             role,
+            avatar: member.avatar.filter(|hash| avatar::is_hash(hash)),
         },
     }
 }

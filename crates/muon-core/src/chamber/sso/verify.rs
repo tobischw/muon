@@ -45,6 +45,9 @@ pub struct Identity {
     pub hosted_domain: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<String>,
+    /// Where the provider keeps their picture (`picture`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
 }
 
 impl Identity {
@@ -181,6 +184,11 @@ pub async fn verify(
             || matches!(&claims.email_verified, Some(Value::String(s)) if s == "true"),
         hosted_domain: claims.hd,
         groups: groups(claims.rest.get(expect.groups_claim)),
+        picture: claims
+            .rest
+            .get("picture")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
     })
 }
 
@@ -383,6 +391,7 @@ mod tests {
             email_verified: false,
             hosted_domain: None,
             groups: vec![],
+            picture: None,
         };
         assert_eq!(who.domain(), None);
         who.email_verified = true;

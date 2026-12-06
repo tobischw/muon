@@ -5,6 +5,7 @@
 
 mod assets;
 mod attachments;
+pub mod avatar;
 pub mod build_info;
 pub mod chamber;
 mod child_env;
@@ -25,6 +26,7 @@ mod pending;
 mod permissions;
 mod preferences;
 mod processes;
+pub mod profile;
 mod prompt;
 pub mod protocol;
 mod provider;

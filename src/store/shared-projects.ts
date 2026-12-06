@@ -68,6 +68,10 @@ function applyToProject(project: SharedProject, event: ProjectEnvelope["event"])
       return { ...project, invites: project.invites.filter((i) => i.id !== event.invite) };
     case "hostRenamed":
       return { ...project, hostRenamedTo: event.name };
+    case "avatarChanged": {
+      const member = project.members[event.member];
+      return member ? { ...project, members: { ...project.members, [event.member]: { ...member, avatar: event.avatar } } } : project;
+    }
     case "deviceAdded":
     case "deviceRevoked":
     case "shared":

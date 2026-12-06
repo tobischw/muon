@@ -74,6 +74,7 @@ mod tests {
             name: label.into(),
             color: 0,
             role: Role::Collaborator,
+            avatar: None,
         };
         Roster {
             owner: "m_tobi".into(),

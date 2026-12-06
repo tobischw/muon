@@ -3,6 +3,7 @@
 //! engine in this process, or a [`Host`] serving one over HTTP elsewhere.
 
 pub mod auth;
+mod avatars;
 mod connection;
 mod desktop_host;
 pub(crate) mod dispatch;

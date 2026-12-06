@@ -60,6 +60,7 @@ fn visit_roots(v: &mut impl TypeVisitor) {
     v.visit::<ModelProfileSummary>();
     v.visit::<NewProject>();
     v.visit::<InvitePreview>();
+    v.visit::<Profile>();
     v.visit::<JoinStatus>();
     v.visit::<Reachability>();
     v.visit::<TeamDirectory>();

@@ -1,6 +1,6 @@
 // Generated from crates/muon-core/src/protocol.rs by crates/muon-core/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: e1acf684ad06
+// Source hash: a69276165a01
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -2999,6 +2999,11 @@ export type MemberInfo = {
    */
   color: number;
   role: Role;
+  /**
+   * Their picture, by the SHA-256 of its bytes (hex); `readAvatar` fetches
+   * it. Absent when they have none.
+   */
+  avatar?: string;
 };
 
 /**
@@ -3062,7 +3067,8 @@ export type ProjectEvent =
   | { type: "inviteCreated"; invite: InviteSummary }
   | { type: "inviteRevoked"; invite: string }
   | { type: "policyChanged"; policy: ProjectPolicy }
-  | { type: "hostRenamed"; name: string };
+  | { type: "hostRenamed"; name: string }
+  | { type: "avatarChanged"; member: string; avatar?: string };
 
 /**
  * An invite's terms, as admins see them (§2.3). Never its secret.
@@ -3395,6 +3401,18 @@ export type PresencePlace = {
 export type PresenceKind = "project" | "thread" | "file" | "diff" | "page";
 
 /**
+ * Your profile for shared projects (Settings → Multiplayer): the picture
+ * people see beside your name, kept in `~/.muon/profile/`. Your name is the
+ * `multiplayer.name` setting.
+ */
+export type Profile = {
+  /**
+   * The picture's hash, as hosts are sent it; none without a picture.
+   */
+  picture?: string;
+};
+
+/**
  * What an invite says, for the join sheet (docs/multiplayer/ux.md §4). A
  * link carries the terms, signed by the host; a code carries none of them.
  */
@@ -3549,6 +3567,11 @@ export type MemberEntry = {
    */
   color: number;
   role: Role;
+  /**
+   * Their picture, by the SHA-256 of its bytes (hex); `readAvatar` fetches
+   * it. Absent when they have none.
+   */
+  avatar?: string;
 };
 
 /**

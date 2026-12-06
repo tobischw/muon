@@ -980,6 +980,7 @@ fn project_event_tag(event: &ProjectEvent) -> &'static str {
         ProjectEvent::InviteRevoked { .. } => "inviteRevoked",
         ProjectEvent::PolicyChanged { .. } => "policyChanged",
         ProjectEvent::HostRenamed { .. } => "hostRenamed",
+        ProjectEvent::AvatarChanged { .. } => "avatarChanged",
     }
 }
 
@@ -1031,6 +1032,10 @@ fn project_event_samples() -> Vec<ProjectEvent> {
         },
         ProjectEvent::HostRenamed {
             name: "Tobi's MacBook".into(),
+        },
+        ProjectEvent::AvatarChanged {
+            member: MEMBER.into(),
+            avatar: member_info().avatar,
         },
     ]
 }
@@ -1299,6 +1304,7 @@ fn member_info() -> MemberInfo {
         name: "Ana Lopes".into(),
         color: 3,
         role: Role::Collaborator,
+        avatar: Some("9f2c4e1a7b3d5f60c8e2a4b6d8f0e1c3a5b7d9f1e3c5a7b9d1f3e5c7a9b1d3f5".into()),
     }
 }
 

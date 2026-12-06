@@ -17,7 +17,7 @@ use muon_core::protocol::{
 };
 use muon_core::protocol::{
     AwayRuns, CreatedInvite, InvitePreview, InviteSummary, JoinStatus, MemberEntry, PermissionMode,
-    PresencePlace, Role, TeamInfo, TeamPolicy, TurnMode, TurnOfferReason,
+    PresencePlace, Profile, Role, TeamInfo, TeamPolicy, TurnMode, TurnOfferReason,
 };
 use muon_core::runners::{Command, DesktopHost, Hub};
 use serde_json::Value;
@@ -80,6 +80,9 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         open_team_project,
         sign_out_of_team,
         leave_project,
+        profile,
+        set_profile_picture,
+        remove_profile_picture,
         report_presence,
         share_project,
         stop_sharing,
@@ -502,19 +505,55 @@ async fn leave_project(hub: State<'_, Hub>, project_id: String) -> Result<()> {
     hub.leave_project(&project_id).await.map_err(ui_error)
 }
 
+/// Your profile for shared projects: the picture people see.
+#[tauri::command]
+async fn profile(hub: State<'_, Hub>) -> Result<Profile> {
+    off_main(&hub, |hub| Ok(hub.profile())).await
+}
+
+/// Make an image file (base64) your picture: cropped, made small, and sent
+/// to the shared hosts you're in, and shown as the owner's while this Mac
+/// shares.
+#[tauri::command]
+async fn set_profile_picture(
+    hub: State<'_, Hub>,
+    desktop: State<'_, DesktopHost>,
+    data: String,
+) -> Result<Profile> {
+    let source = muon_core::profile::from_upload(&data).map_err(ui_error)?;
+    let profile = hub.set_profile_picture(source).await.map_err(ui_error)?;
+    if let Some(chamber) = desktop.chamber().await {
+        chamber.owner_avatar_from_profile();
+    }
+    Ok(profile)
+}
+
+#[tauri::command]
+async fn remove_profile_picture(
+    hub: State<'_, Hub>,
+    desktop: State<'_, DesktopHost>,
+) -> Result<Profile> {
+    let profile = hub.remove_profile_picture().await.map_err(ui_error)?;
+    if let Some(chamber) = desktop.chamber().await {
+        chamber.owner_avatar_from_profile();
+    }
+    Ok(profile)
+}
+
 /// Where the person is looking, for others in shared projects (protocol §7):
 /// to the host of the project, and to this Mac's own host when it shares.
-/// No view is idle.
+/// No view is idle; `focus` is where their transcript is scrolled to.
 #[tauri::command]
 async fn report_presence(
     hub: State<'_, Hub>,
     desktop: State<'_, DesktopHost>,
     view: Option<PresencePlace>,
+    focus: Option<PresencePlace>,
     typing: Option<AgentId>,
 ) -> Result<()> {
     let report = Report {
         view,
-        focus: None,
+        focus,
         typing,
     };
     hub.report_presence(&report);

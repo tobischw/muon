@@ -107,6 +107,7 @@ mod tests {
             name: label.into(),
             color: 0,
             role,
+            avatar: None,
         }
     }
 

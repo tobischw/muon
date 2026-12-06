@@ -27,6 +27,9 @@ pub struct Identity {
     pub id: String,
     pub name: String,
     pub role: Role,
+    /// On a shared host: the hash of this member's picture there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
 }
 
 impl Identity {
@@ -36,6 +39,7 @@ impl Identity {
             id: "local".into(),
             name: "This computer".into(),
             role: Role::Owner,
+            avatar: None,
         }
     }
 
@@ -219,6 +223,7 @@ impl Client {
             id: self.id.clone(),
             name: self.name.clone(),
             role: self.role,
+            avatar: None,
         }
     }
 }

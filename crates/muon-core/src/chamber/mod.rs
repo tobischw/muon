@@ -75,6 +75,9 @@ pub struct Member {
     pub name: String,
     /// Index into the UI's person palette, derived from `id`.
     pub color: u8,
+    /// Their picture's hash, when they set one (`crate::avatar`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
 }
 
 /// Who a device is and what they may do. WP1 implements it (`Members`,
@@ -105,6 +108,8 @@ pub enum BlobPurpose {
     Context,
     /// An image or file a turn's history or `readAsset` refers to.
     Asset,
+    /// A member's picture (`setAvatar`, `readAvatar`).
+    Avatar,
 }
 
 /// What a session received.

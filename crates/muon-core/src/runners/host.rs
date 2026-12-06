@@ -30,6 +30,7 @@ use crate::chamber::host::ChamberHost;
 use crate::chamber::noise::LocalIdentity;
 use crate::chamber::server::{Upgrader, computer_name};
 use crate::engine::Engine;
+use crate::preferences::keys;
 
 type Body = UnsyncBoxBody<Bytes, Infallible>;
 
@@ -91,7 +92,15 @@ impl Host {
     /// `journal` records. It keeps its Chamber state in `<data>/chamber`.
     pub fn for_engine(engine: Engine, journal: Arc<Journal>) -> Result<Arc<Self>> {
         let dir = engine.data_dir().join("chamber");
-        let (name, owner) = names();
+        let (name, account) = names();
+        let owner = engine
+            .preferences()
+            .values
+            .get(keys::MULTIPLAYER_NAME)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map_or(account, str::to_owned);
         let chamber =
             ChamberHost::open(engine.clone(), journal.clone(), &dir, &name, &owner, true)?;
         Ok(Arc::new(Self {

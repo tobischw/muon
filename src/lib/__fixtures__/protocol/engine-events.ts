@@ -183,7 +183,8 @@ export const engineEvents = [
         "label": "Ana",
         "name": "Ana Lopes",
         "color": 3,
-        "role": "collaborator"
+        "role": "collaborator",
+        "avatar": "9f2c4e1a7b3d5f60c8e2a4b6d8f0e1c3a5b7d9f1e3c5a7b9d1f3e5c7a9b1d3f5"
       },
       "projects": [
         {

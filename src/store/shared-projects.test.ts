@@ -46,6 +46,19 @@ describe("applyProjectEvents", () => {
     expect(projects.p_shop.former.m_ana).toEqual({ member: ana, removed: true });
   });
 
+  it("follows a member's picture by hash, and its removal", () => {
+    const hash = "9f2c4e1a7b3d5f60c8e2a4b6d8f0e1c3a5b7d9f1e3c5a7b9d1f3e5c7a9b1d3f5";
+    const set = applyProjectEvents(
+      NO_SHARED_PROJECTS,
+      items({ type: "shared", name: "shop-app", policy }, { type: "memberJoined", member: ana }, { type: "avatarChanged", member: "m_ana", avatar: hash }),
+    );
+    expect(set.p_shop.members.m_ana.avatar).toBe(hash);
+    const removed = applyProjectEvents(set, items({ type: "avatarChanged", member: "m_ana" }).map((i) => ({ ...i, seq: 9 })));
+    expect(removed.p_shop.members.m_ana.avatar).toBeUndefined();
+    // Someone who isn't in the project changes nothing.
+    expect(applyProjectEvents(set, items({ type: "avatarChanged", member: "m_sam", avatar: hash }))).toEqual(set);
+  });
+
   it("keeps invites until revoked, and a host's new name only as a suggestion", () => {
     const invite = { id: "i_1", role: "viewer", label: "Mom", expires: 9, uses: 1, admit: "confirm" } as const;
     const projects = applyProjectEvents(

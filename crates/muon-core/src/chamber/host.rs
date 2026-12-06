@@ -12,8 +12,9 @@
 //!
 //! Membership commands are in `membership`, what each member sees in
 //! `visibility`, the shared projects in `shared`, who's looking where in
-//! `presence`, and company sign-in in `sso`.
+//! `presence`, company sign-in in `sso`, and people's pictures in `avatars`.
 
+mod avatars;
 mod membership;
 mod presence;
 mod shared;
@@ -28,6 +29,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
+use bytes::Bytes;
 use futures::FutureExt;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc};
@@ -63,7 +65,7 @@ use crate::runners::wire::Frame;
 pub const PROTOCOL: &str = "0.1";
 
 /// What this host offers (§3.3).
-const CAPS: &[&str] = &["presence", "turns.remote"];
+const CAPS: &[&str] = &["presence", "turns.remote", "avatars"];
 
 /// How often open sessions are checked against the member book, which
 /// another process (`muon-runner admit`, `revoke-device`) may change.
@@ -106,6 +108,8 @@ pub struct ChamberHost {
     about: Mutex<HostAbout>,
     /// Company sign-in (docs/multiplayer/sso.md).
     sso: sso::SsoState,
+    /// Members' pictures, in `avatars/`.
+    avatars: avatars::Avatars,
     /// The engine runs a window here (a desktop), which hears project items
     /// as engine events.
     window: bool,
@@ -202,8 +206,10 @@ impl ChamberHost {
             presence: PresenceBook::default(),
             about: Mutex::default(),
             sso: sso::SsoState::default(),
+            avatars: avatars::Avatars::new(dir.join("avatars")),
             window,
         });
+        host.owner_avatar_from_profile();
         tokio::spawn(tell_turn_news(Arc::downgrade(&host), news));
         tokio::spawn(follow_book(Arc::downgrade(&host)));
         tokio::spawn(presence::expire_silent(Arc::downgrade(&host)));
@@ -450,6 +456,7 @@ impl ChamberHost {
             commands: Bucket::new(defaults::commands()),
             refusals: 0,
             next_blob: 1,
+            picture: None,
         };
         let code = loop_.run(&mut outbox).await;
         self.sessions.lock().expect("sessions lock").remove(&id);
@@ -578,6 +585,7 @@ impl ChamberHost {
             "label": member.label,
             "name": member.name,
             "color": member.color,
+            "avatar": member.avatar,
             "projects": projects,
         })
     }
@@ -965,6 +973,8 @@ struct SessionLoop {
     commands: Bucket,
     refusals: u32,
     next_blob: u32,
+    /// The last picture blob a member sent, for the `setAvatar` that names it.
+    picture: Option<(u32, Bytes)>,
 }
 
 /// What woke the loop.
@@ -990,8 +1000,12 @@ impl SessionLoop {
             };
             let step = match woke {
                 Woke::Incoming(Ok(Incoming::Message(message))) => self.received(message).await,
-                // Blobs come with commands that use them; M1 has none.
-                Woke::Incoming(Ok(Incoming::Blob { .. })) => Ok(None),
+                // Blobs come before the commands that use them; only a
+                // member's picture is used so far.
+                Woke::Incoming(Ok(Incoming::Blob { id, purpose, bytes })) => {
+                    self.blob_arrived(id, purpose, bytes);
+                    Ok(None)
+                }
                 Woke::Incoming(Err(_)) | Woke::Out(None) => return close::NORMAL,
                 Woke::Out(Some(out)) => self.handle(out).await,
                 Woke::Frame(Some(frame)) => self.send_frame(&frame).await.map(|()| None),
@@ -1094,6 +1108,11 @@ impl SessionLoop {
                 let left = membership::leave(&self.host, &member.id, &project);
                 self.reply(id, left.map(|()| json!({}).into())).await?;
             }
+            ("setAvatar", Some(member)) => {
+                let answer = self.set_avatar(&member.id, &message);
+                self.reply(id, answer.map(Answer::from)).await?;
+            }
+            ("readAvatar", Some(member)) => self.read_avatar(id, &member.id, &message).await?,
             ("presence", Some(member)) => {
                 // A malformed report is dropped like an extra one.
                 if let Ok(report) = serde_json::from_value::<Report>(message) {
@@ -1501,6 +1520,7 @@ fn info(member: &Member, role: Role) -> MemberInfo {
         name: member.name.clone(),
         color: member.color,
         role,
+        avatar: member.avatar.clone(),
     }
 }
 

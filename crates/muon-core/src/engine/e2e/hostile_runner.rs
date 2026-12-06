@@ -147,6 +147,7 @@ async fn answer(mut socket: TcpStream, stream: String) {
                     id: "c_1".into(),
                     name: "Desktop".into(),
                     role: Role::Owner,
+                    avatar: None,
                 },
                 stream_end: 1000,
             };

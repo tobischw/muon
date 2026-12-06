@@ -549,6 +549,7 @@ impl HubInner {
     ) {
         let project = item.project_id.clone();
         if link.is_shared() {
+            super::avatars::checked_avatars(&mut item);
             if !is_plain_id(&project) || self.project(&project).is_ok() {
                 tracing::error!(
                     "{} sent a project it can't have ({project:?}); ignoring it",

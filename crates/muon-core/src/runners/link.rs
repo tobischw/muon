@@ -131,7 +131,7 @@ impl Link {
     }
 
     /// A shared host said who this device is: keep it, with the label and
-    /// color its project items give that member.
+    /// color its project items give that member, and the picture it has now.
     pub fn welcome(&self, identity: &Identity) {
         let mut people = self.people.lock().expect("people lock");
         let known = people
@@ -139,13 +139,18 @@ impl Link {
             .projects
             .values()
             .find_map(|p| p.members.get(&identity.id))
-            .cloned();
+            .cloned()
+            .map(|known| MemberInfo {
+                avatar: identity.avatar.clone(),
+                ..known
+            });
         let you = known.unwrap_or_else(|| MemberInfo {
             id: identity.id.clone(),
             label: identity.name.clone(),
             name: identity.name.clone(),
             color: 0,
             role: identity.role,
+            avatar: identity.avatar.clone(),
         });
         people.you = Some(you);
     }

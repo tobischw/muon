@@ -31,7 +31,7 @@
         "default-src": "'self'",
         "script-src": "'self'",
         "style-src": "'self' 'unsafe-inline'",
-        "img-src": "'self' data: blob: https: http://localhost:* http://127.0.0.1:*",
+        "img-src": "'self' data: blob: https: http://localhost:* http://127.0.0.1:* muon-avatar: http://muon-avatar.localhost",
         "font-src": "'self' data:",
         "worker-src": "'self'",
         "connect-src": "ipc: http://ipc.localhost",

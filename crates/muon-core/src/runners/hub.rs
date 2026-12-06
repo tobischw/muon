@@ -11,6 +11,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use futures::{FutureExt, StreamExt};
 use serde_json::Value;
 
+use super::avatars::Pictures;
 use super::git_sync;
 use super::http::Http;
 use super::in_process::{FanOut, InProcess};
@@ -52,6 +53,8 @@ pub(super) struct HubInner {
     pub joining: Mutex<HashMap<RunnerId, Joining>>,
     /// Hosts this device is joining with an owner invite: its own runners.
     pub owner_joins: Mutex<HashSet<PublicKey>>,
+    /// People's pictures fetched from shared hosts.
+    pub pictures: Pictures,
 }
 
 impl Hub {
@@ -87,6 +90,7 @@ impl Hub {
             connector,
             joining: Mutex::default(),
             owner_joins: Mutex::default(),
+            pictures: Pictures::new(&root),
         });
         let transport = Arc::new(InProcess::new(local, fan_out));
         let link = Arc::new(Link::new(

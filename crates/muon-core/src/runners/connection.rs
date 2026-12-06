@@ -152,6 +152,7 @@ async fn follow(hub: &Weak<HubInner>, link: &Arc<Link>, wait: &mut Duration) -> 
             *link.about.lock().expect("about lock") = shared.transport.about();
         }
         set_state(&Arc::downgrade(&hub), link, RunnerState::Connected, None);
+        super::avatars::send_picture_if_changed(&hub, link);
         *wait = FIRST_RETRY;
         reconcile(&hub, link, &threads);
         // A shared host's code stays there (git fetch is for later).

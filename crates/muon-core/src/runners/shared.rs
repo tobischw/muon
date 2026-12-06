@@ -50,6 +50,17 @@ pub trait SharedTransport: Transport {
     async fn sign_out(&self) -> Result<()> {
         Err(ChamberError::unsupported("Signing out").into())
     }
+    /// Make this member's picture `picture` (made by `crate::avatar`), or
+    /// none, on the live session; answers the hash the host keeps it by
+    /// (`setAvatar`).
+    async fn set_avatar(&self, _picture: Option<Bytes>) -> Result<Option<String>> {
+        Err(ChamberError::unsupported("Pictures").into())
+    }
+    /// The picture named `hash`, as the host sends it, on the live session
+    /// (`readAvatar`). Nothing about it is checked yet.
+    async fn avatar(&self, _hash: &str) -> Result<Bytes> {
+        Err(ChamberError::unsupported("Pictures").into())
+    }
 }
 
 /// Shows a URL in the system browser: the provider's sign-in page.
@@ -307,6 +318,15 @@ impl HostDirectory {
                     project.policy = policy.clone();
                 }
             }
+            ProjectEvent::AvatarChanged { member, avatar } => {
+                if let Some(info) = self
+                    .projects
+                    .get_mut(id)
+                    .and_then(|p| p.members.get_mut(member))
+                {
+                    info.avatar = avatar.clone();
+                }
+            }
             ProjectEvent::DeviceAdded { .. }
             | ProjectEvent::DeviceRevoked { .. }
             | ProjectEvent::InviteCreated { .. }
@@ -349,6 +369,7 @@ mod tests {
             name: id.into(),
             color: 1,
             role,
+            avatar: None,
         }
     }
 

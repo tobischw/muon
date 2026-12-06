@@ -1,6 +1,7 @@
 //! Tauri shell around `muon-core`: wires the hub's events to the window and
 //! exposes the hub's and engine's methods as commands. No product logic lives here.
 
+mod avatar_scheme;
 mod browser;
 mod commands;
 #[cfg(target_os = "macos")]
@@ -79,6 +80,7 @@ pub fn run() {
             extension_scheme::handle,
         )
         .register_asynchronous_uri_scheme_protocol(preview_scheme::SCHEME, preview_scheme::handle)
+        .register_asynchronous_uri_scheme_protocol(avatar_scheme::SCHEME, avatar_scheme::handle)
         .menu(menu::build)
         .on_menu_event(menu::on_event)
         .setup(|app| {

@@ -75,6 +75,7 @@ mod tests {
             name: "Ana".into(),
             color: 0,
             role: Role::Collaborator,
+            avatar: None,
         }
     }
 
