@@ -56,6 +56,7 @@ impl Registry {
             update: None,
             reloaded_at: ext.reloaded_at,
             pending_permissions: ext.pending_permissions.clone(),
+            by_organization: !ext.is_bundled() && self.managed().lists_extension(&ext.id),
             contributes: package
                 .map(|p| contribution_kinds(&p.manifest.contributes))
                 .unwrap_or_default(),

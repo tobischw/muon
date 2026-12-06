@@ -23,6 +23,7 @@ mod hosting;
 mod extension_host;
 mod extensions;
 mod external;
+mod managed_extensions;
 mod marketplace;
 mod mcp;
 mod mcp_add;
@@ -73,7 +74,7 @@ use crate::history::EventHistory;
 use crate::mcp::McpManager;
 use crate::pending::Pending;
 use crate::permissions::PermissionBroker;
-use crate::preferences::{self, Prefs, keys};
+use crate::preferences::{Prefs, keys};
 use crate::processes::Processes;
 use crate::prompt::{self, PromptInputs, Role};
 use crate::protocol::{
@@ -323,7 +324,7 @@ impl Inner {
     /// Current preferences; read fresh so edits to settings.json apply right away.
     fn prefs(&self) -> Prefs {
         let extensions = self.extensions();
-        preferences::load(&self.store.settings_text(), extensions.global_additions()).prefs
+        self.store.load_prefs(extensions.global_additions()).prefs
     }
 
     fn roots(&self, agent: &Agent) -> Roots {
@@ -839,6 +840,8 @@ impl Engine {
         inner.refresh_models(None);
         #[cfg(not(test))]
         marketplace::start_update_checks(&inner);
+        #[cfg(not(test))]
+        managed_extensions::start(&inner);
         recovery::announce_interrupted(&inner.emitter, &interrupted, quit);
         inner.mark_lost_processes();
         inner.close_interrupted_replies();

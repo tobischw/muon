@@ -1,6 +1,6 @@
 //! Agent defaults and preferences (settings.json).
 
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use serde_json::Value;
 
 use super::Engine;
@@ -18,10 +18,7 @@ impl Engine {
 
     pub fn settings(&self) -> Settings {
         let extensions = self.inner.extensions();
-        let loaded = preferences::load(
-            &self.inner.store.settings_text(),
-            extensions.global_additions(),
-        );
+        let loaded = self.inner.store.load_prefs(extensions.global_additions());
         let defaults = self.inner.default_options();
         Settings {
             // The default model's provider can be used.
@@ -57,7 +54,7 @@ impl Engine {
         let text = self.inner.store.settings_text();
         let extensions = self.inner.extensions();
         let additions = extensions.global_additions();
-        let loaded = preferences::load(&text, additions);
+        let loaded = preferences::load_managed(&text, additions, self.inner.store.managed());
         Preferences {
             path: self
                 .inner
@@ -76,6 +73,7 @@ impl Engine {
                 .into_iter()
                 .chain(self.inner.store.config_problem())
                 .collect(),
+            locked: loaded.locked,
             text,
         }
     }
@@ -125,6 +123,9 @@ impl Engine {
 
     /// Set one setting, or remove it (back to its default) with `None`.
     pub fn set_preference(&self, key: &str, value: Option<Value>) -> Result<Preferences> {
+        if self.inner.store.managed().is_locked(key) {
+            bail!("\"{key}\" is set by your organization");
+        }
         let extensions = self.inner.extensions();
         let additions = extensions.global_additions();
         let text =

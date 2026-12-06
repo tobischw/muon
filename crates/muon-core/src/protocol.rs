@@ -1377,6 +1377,10 @@ pub struct Preferences {
     pub specs: Vec<SettingSpec>,
     /// Ignored entries in the file, as readable messages.
     pub problems: Vec<String>,
+    /// Settings the organization locked (managed.json): shown with a lock,
+    /// and refused by `set_preference`.
+    #[serde(default)]
+    pub locked: Vec<String>,
 }
 
 // ---- Messages sent while an agent works -----------------------------------
@@ -1821,6 +1825,10 @@ pub struct ExtensionSummary {
     /// until they are (`InstallRequest::Dev` asks again).
     #[serde(default)]
     pub pending_permissions: Vec<String>,
+    /// Listed in the organization's managed.json: installed for the user,
+    /// and not uninstallable while listed.
+    #[serde(default)]
+    pub by_organization: bool,
     /// The kinds of contribution it makes, by their manifest `contributes`
     /// keys (`externalAgents`, `themes`, …), for the Contributes filter.
     pub contributes: Vec<String>,

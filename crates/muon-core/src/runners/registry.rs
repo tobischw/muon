@@ -35,7 +35,7 @@ fn is_own(kind: &RunnerKind) -> bool {
 
 fn setting(store: &Store, key: &str) -> Option<Value> {
     // Runner settings are core keys, so extensions' additions don't matter.
-    let loaded = preferences::load(&store.settings_text(), &Additions::default());
+    let loaded = store.load_prefs(&Additions::default());
     loaded.prefs.values().get(key).cloned()
 }
 

@@ -25,6 +25,7 @@ import { usePreferences } from "./store";
 const SettingsJsonEditor = lazy(() => import("./SettingsJsonEditor"));
 
 const NO_SPECS: SettingSpec[] = [];
+const NO_LOCKED: string[] = [];
 /** Sections with views of their own rather than settings.json keys, listed first. */
 const VIEW_SECTIONS = [
   { name: PROVIDERS, terms: PROVIDERS_TERMS, View: ProvidersSection },
@@ -223,6 +224,7 @@ function SearchResults({ views, matches, order, ...sections }: SearchResultsProp
 
 function CategorySection({ group, values, sectionId, onEditJson, query }: { group: SettingGroup | undefined } & SectionsProps) {
   const set = usePreferences((s) => s.set);
+  const locked = usePreferences((s) => s.prefs?.locked ?? NO_LOCKED);
   if (!group) return null;
   const extensionId = groupExtension(group);
   return (
@@ -237,6 +239,7 @@ function CategorySection({ group, values, sectionId, onEditJson, query }: { grou
           onChange={(value) => void set(spec.key, value)}
           onEditJson={onEditJson}
           query={query}
+          locked={locked.includes(spec.key)}
         />
       ))}
       {group.category === APPEARANCE && (

@@ -17,6 +17,7 @@ mod hooks;
 mod http_guard;
 mod image_fit;
 mod layout;
+mod managed;
 mod mcp;
 mod memory;
 mod net;

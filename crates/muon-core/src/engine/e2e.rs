@@ -36,6 +36,7 @@ mod hostile_runner;
 mod interrupt_now;
 mod interruptions;
 mod layouts;
+mod managed;
 mod mcp;
 mod mcp_add;
 mod memory;

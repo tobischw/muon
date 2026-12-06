@@ -458,6 +458,12 @@ impl Engine {
         let ext = registry
             .extension(id)
             .ok_or_else(|| anyhow!("There's no extension \"{id}\""))?;
+        if registry.managed().lists_extension(id) {
+            bail!(
+                "{} is installed by your organization; it can be disabled but not uninstalled",
+                ext.display_name()
+            );
+        }
         let dir = self.inner.store.extensions_dir();
         match ext.source.clone() {
             ExtensionSource::Bundled => {

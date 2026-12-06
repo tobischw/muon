@@ -1,6 +1,6 @@
 // Generated from crates/muon-core/src/protocol.rs by crates/muon-core/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: b6f4423c4a09
+// Source hash: d7598a8157eb
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -885,6 +885,11 @@ export type Preferences = {
    * Ignored entries in the file, as readable messages.
    */
   problems: Array<string>;
+  /**
+   * Settings the organization locked (managed.json): shown with a lock,
+   * and refused by `set_preference`.
+   */
+  locked: Array<string>;
 };
 
 export type MessageMode = "steer" | "queue";
@@ -1122,6 +1127,11 @@ export type ExtensionSummary = {
    */
   pendingPermissions: Array<string>;
   /**
+   * Listed in the organization's managed.json: installed for the user,
+   * and not uninstallable while listed.
+   */
+  byOrganization: boolean;
+  /**
    * The kinds of contribution it makes, by their manifest `contributes`
    * keys (`externalAgents`, `themes`, …), for the Contributes filter.
    */
@@ -1243,6 +1253,11 @@ export type ExtensionDetail = {
    * until they are (`InstallRequest::Dev` asks again).
    */
   pendingPermissions: Array<string>;
+  /**
+   * Listed in the organization's managed.json: installed for the user,
+   * and not uninstallable while listed.
+   */
+  byOrganization: boolean;
   /**
    * The kinds of contribution it makes, by their manifest `contributes`
    * keys (`externalAgents`, `themes`, …), for the Contributes filter.

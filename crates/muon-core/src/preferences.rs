@@ -7,6 +7,7 @@
 
 use serde_json::{Map, Value, json};
 
+use crate::managed::Managed;
 use crate::protocol::{AppliesTo, EnumOption, MarketplaceSource, SettingKind, SettingSpec};
 use crate::provider::ModelProfile;
 
@@ -953,16 +954,44 @@ pub struct Loaded {
     /// Keys explicitly set (and valid) in the file.
     pub explicit: Vec<String>,
     pub problems: Vec<String>,
+    /// Keys the organization locked (managed.json), which the user can't change.
+    pub locked: Vec<String>,
 }
 
+/// settings.json's valid entries over the defaults.
 pub fn load(text: &str, additions: &Additions) -> Loaded {
+    load_managed(text, additions, &Managed::default())
+}
+
+/// [`load`], with the organization's managed settings: their values
+/// replace the defaults, the user's file overrides those that aren't
+/// locked, and a locked key always takes the organization's value (or the
+/// default, when it sets none).
+pub fn load_managed(text: &str, additions: &Additions, managed: &Managed) -> Loaded {
     let specs = specs(additions);
     let mut values: Map<String, Value> = specs
         .iter()
         .map(|s| (s.key.clone(), s.default.clone()))
         .collect();
     let mut explicit = Vec::new();
-    let mut problems = Vec::new();
+    let mut problems: Vec<String> = managed.problem.iter().cloned().collect();
+    for (key, value) in &managed.settings {
+        match specs.iter().find(|s| s.key == *key) {
+            // An extension's setting while the extension is off.
+            None if additions.inactive_keys.iter().any(|(k, _)| k == key) => {}
+            None => problems.push(format!(
+                "Your organization sets \"{key}\", which isn't a setting (ignored)"
+            )),
+            Some(spec) => match check_setting(spec, value) {
+                Ok(()) => {
+                    values.insert(key.clone(), value.clone());
+                }
+                Err(why) => {
+                    problems.push(format!("Your organization's \"{key}\": {why} (ignored)"))
+                }
+            },
+        }
+    }
     let file = match parse_object(text) {
         Ok(file) => file,
         Err(error) => {
@@ -971,6 +1000,10 @@ pub fn load(text: &str, additions: &Additions) -> Loaded {
         }
     };
     for (key, value) in file {
+        if managed.is_locked(&key) {
+            problems.push(format!("\"{key}\" is set by your organization (ignored)"));
+            continue;
+        }
         let owner = additions.inactive_keys.iter().find(|(k, _)| *k == key);
         match (specs.iter().find(|s| s.key == key), owner) {
             (None, Some((_, name))) => {
@@ -986,10 +1019,17 @@ pub fn load(text: &str, additions: &Additions) -> Loaded {
             },
         }
     }
+    let locked = managed
+        .lock
+        .iter()
+        .filter(|key| specs.iter().any(|s| s.key == **key))
+        .cloned()
+        .collect();
     Loaded {
         prefs: Prefs { values },
         explicit,
         problems,
+        locked,
     }
 }
 

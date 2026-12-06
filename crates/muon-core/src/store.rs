@@ -40,7 +40,9 @@ use serde_json::Value;
 pub use self::config::Config;
 use self::config::ConfigFile;
 use crate::history::EventHistory;
+use crate::managed::{self, Managed};
 use crate::permissions::ProjectRules;
+use crate::preferences::{self, Additions, Loaded};
 use crate::protocol::{
     AgentEvent, AgentId, AgentInfo, AgentStatus, Envelope, Project, ProjectContext, ProjectId,
     ThreadFolder,
@@ -107,6 +109,8 @@ pub struct Store {
     /// folder back. Saves hold it for reading while they write, so a delete
     /// waits for a save in progress and every later save sees the tombstone.
     deleted: RwLock<HashSet<AgentId>>,
+    /// The organization's managed settings, read once at open.
+    managed: Managed,
 }
 
 impl Store {
@@ -115,7 +119,13 @@ impl Store {
             .with_context(|| format!("cannot create {}", root.display()))?;
         fs::create_dir_all(root.join("rules"))?;
         restrict_to_owner(&root)?;
+        // Tests keep theirs in the data folder, never the machine's.
+        #[cfg(not(test))]
+        let (managed_file, owner) = managed::location();
+        #[cfg(test)]
+        let (managed_file, owner) = (root.join("managed.json"), managed::Owner::RootOrCurrentUser);
         Ok(Self {
+            managed: managed::read(&managed_file, owner),
             config: ConfigFile::new(root.join("config.json")),
             root,
             logs: Mutex::new(HashMap::new()),
@@ -123,6 +133,16 @@ impl Store {
             rules_lock: Mutex::new(()),
             folders_lock: Mutex::new(()),
         })
+    }
+
+    /// What the organization's managed.json sets.
+    pub fn managed(&self) -> &Managed {
+        &self.managed
+    }
+
+    /// Effective settings: settings.json under the managed settings.
+    pub fn load_prefs(&self, additions: &Additions) -> Loaded {
+        preferences::load_managed(&self.settings_text(), additions, &self.managed)
     }
 
     pub fn default_root() -> PathBuf {

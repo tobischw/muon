@@ -1,3 +1,4 @@
+import { Lock } from "lucide-react";
 import { Highlighted } from "@/components/search/Highlighted";
 import { Button } from "@/components/ui/button";
 import type { JsonValue, SettingSpec } from "@/lib/protocol";
@@ -14,20 +15,26 @@ interface SettingRowProps {
   onEditJson: () => void;
   /** While searching, to mark where the title matches. */
   query?: string;
+  /** Set by the organization's managed.json, so it can't be changed here. */
+  locked?: boolean;
 }
 
-/** One setting: title, dotted key, description and its control. Modified ones get an accent bar and a Reset. */
+/**
+ * One setting: title, dotted key, description and its control. Modified ones get an accent bar and
+ * a Reset; locked ones a lock, "Set by your organization" and a disabled control.
+ */
 export function SettingRow({
   spec,
   value,
   onChange,
   onEditJson,
   query = "",
+  locked = false,
 }: SettingRowProps) {
   const id = `setting-${spec.key}`;
   const labelId = `${id}-label`;
   const descriptionId = `${id}-description`;
-  const modified = isModified(spec, value);
+  const modified = !locked && isModified(spec, value);
   const wide = isWide(spec);
 
   // The container query has to sit on a wrapper: an element's own `@lg:` classes never see its
@@ -52,6 +59,7 @@ export function SettingRow({
               <Highlighted text={spec.title} query={query} />
               {modified && <span className="sr-only"> (modified)</span>}
             </label>
+            {locked && <Lock aria-hidden className="size-3.5 text-muted-foreground" />}
             {modified && (
               <Button
                 variant="ghost"
@@ -76,17 +84,21 @@ export function SettingRow({
               {spec.description}
             </p>
           )}
+          {locked && <p className="mt-1 text-sm text-muted-foreground">Set by your organization</p>}
         </div>
         <div className={cn("min-w-0 @lg:shrink-0", wide && "w-full max-w-xl")}>
-          <SettingControl
-            spec={spec}
-            value={value}
-            onChange={onChange}
-            onEditJson={onEditJson}
-            id={id}
-            labelId={labelId}
-            describedBy={spec.description ? descriptionId : undefined}
-          />
+          {/* A disabled fieldset disables every control inside, whatever its kind. */}
+          <fieldset disabled={locked} className="contents">
+            <SettingControl
+              spec={spec}
+              value={value}
+              onChange={onChange}
+              onEditJson={onEditJson}
+              id={id}
+              labelId={labelId}
+              describedBy={spec.description ? descriptionId : undefined}
+            />
+          </fieldset>
         </div>
       </div>
     </div>

@@ -18,6 +18,7 @@ const extension = (overrides: Partial<ExtensionSummary>): ExtensionSummary => ({
   update: null,
   reloadedAt: null,
   pendingPermissions: [],
+  byOrganization: false,
   contributes: ["hooks"],
   guardOff: null,
   ...overrides,

@@ -1464,6 +1464,7 @@ fn extension_summary() -> ExtensionSummary {
         }),
         reloaded_at: Some(1_700_000_000_000),
         pending_permissions: vec!["shell".into()],
+        by_organization: true,
         contributes: vec!["mcpServers".into(), "themes".into()],
         guard_off: Some(GuardOff {
             reason: "node isn't installed".into(),

@@ -62,10 +62,14 @@ export function DetailActions({ id, installed, market, source, publisher }: Deta
         {hasProject && versionItems && <DropdownMenuSeparator />}
         {versionItems}
       </SplitButton>
-      {!isBundled(installed) && (
-        <Button variant="ghost" className="text-muted-foreground" onClick={() => void uninstall(installed)}>
-          Uninstall
-        </Button>
+      {installed.byOrganization ? (
+        <span className="text-sm text-muted-foreground">Installed by your organization</span>
+      ) : (
+        !isBundled(installed) && (
+          <Button variant="ghost" className="text-muted-foreground" onClick={() => void uninstall(installed)}>
+            Uninstall
+          </Button>
+        )
       )}
     </div>
   );

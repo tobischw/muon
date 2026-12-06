@@ -15,7 +15,7 @@ use super::effective::{self, EffectiveSet};
 use super::state::{Overrides, State};
 use super::validate::{self, Author, Header, Package, camel_name};
 use super::{ExtensionAsset, HOOKS_PERMISSION_PREFIX, USER_MCP, install, subst};
-use crate::preferences::{self, Additions};
+use crate::preferences::Additions;
 use crate::protocol::{EnumOption, ExtensionSource, Millis, ProjectId, ThemeAppearance, now_ms};
 use crate::store::Store;
 
@@ -138,6 +138,11 @@ impl Registry {
         &self.state
     }
 
+    /// The organization's managed settings, with the extensions it installs.
+    pub fn managed(&self) -> &crate::managed::Managed {
+        self.store.managed()
+    }
+
     /// Bundled, then installed (in install order), then dev extensions.
     pub fn extensions(&self) -> &[Extension] {
         &self.extensions
@@ -179,7 +184,7 @@ impl Registry {
     pub fn effective(&self, project: Option<&ProjectId>) -> Arc<EffectiveSet> {
         let active = self.active(&self.overrides(project));
         let additions = self.additions(&active);
-        let prefs = preferences::load(&self.store.settings_text(), &additions).prefs;
+        let prefs = self.store.load_prefs(&additions).prefs;
         // Only `user.mcp` reads secrets, so config.json is read only for it.
         let secrets = match active.iter().any(|e| e.id == USER_MCP) {
             true => self.store.config().mcp_secrets,
@@ -1000,7 +1005,7 @@ mod tests {
         assert_eq!(requires, &["uvx"]);
         assert!(args[0].starts_with("mcp-server-fetch@"), "pinned: {args:?}");
         // The budget is off until the user sets one.
-        let prefs = preferences::load("{}", registry.global_additions()).prefs;
+        let prefs = crate::preferences::load("{}", registry.global_additions()).prefs;
         assert_eq!(prefs.u64("costGuard.dailyBudgetUsd"), 0);
         assert!(!prefs.bool("costGuard.stopOverBudget"));
     }

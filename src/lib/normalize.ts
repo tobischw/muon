@@ -43,6 +43,7 @@ export function normalizeExtension(extension: ExtensionSummary): ExtensionSummar
     runtimeProblems: [],
     contributes: [],
     pendingPermissions: [],
+    byOrganization: false,
     update: null,
     projectOverride: null,
     reloadedAt: null,

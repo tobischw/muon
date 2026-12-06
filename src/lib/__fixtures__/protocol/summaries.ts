@@ -155,6 +155,7 @@ export const extensionSummary = {
   "pendingPermissions": [
     "shell"
   ],
+  "byOrganization": true,
   "contributes": [
     "mcpServers",
     "themes"
@@ -207,6 +208,7 @@ export const extensionList = {
       "pendingPermissions": [
         "shell"
       ],
+      "byOrganization": true,
       "contributes": [
         "mcpServers",
         "themes"

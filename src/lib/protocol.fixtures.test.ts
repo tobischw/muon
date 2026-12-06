@@ -179,8 +179,8 @@ describe("protocol fixtures from Rust", () => {
     ["ExtensionSummary", summaries.extensionSummary, {
       id: true, version: true, displayName: true, description: true, icon: true, categories: true,
       source: true, status: true, enabledGlobally: true, projectOverride: true, problems: true,
-      runtimeProblems: true, update: true, reloadedAt: true, pendingPermissions: true, contributes: true,
-      guardOff: true,
+      runtimeProblems: true, update: true, reloadedAt: true, pendingPermissions: true, byOrganization: true,
+      contributes: true, guardOff: true,
     } satisfies AllKeys<ExtensionSummary>],
     ["MarketplaceQuery", summaries.marketplaceQuery, {
       text: true, category: true, contributes: true, source: true, installedOnly: true,
