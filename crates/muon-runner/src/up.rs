@@ -3,6 +3,7 @@
 //! (docs/remote-runners.md §15). Later runs reuse `<data>/runner.json`.
 
 use std::collections::HashSet;
+use std::io::IsTerminal;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -57,11 +58,14 @@ pub struct Running {
 
 pub fn run(options: UpOptions, ask: &mut dyn Ask) -> Result<()> {
     let runtime = tokio::runtime::Runtime::new()?;
-    runtime.block_on(async {
+    let served = runtime.block_on(async {
         let running = start(&options, ask).await?;
         announce(&running);
         serve(running).await
-    })
+    });
+    // A question to the terminal may still be waiting for a line; don't wait for it.
+    runtime.shutdown_timeout(Duration::from_secs(1));
+    served
 }
 
 /// Set up (asking what isn't remembered or given), open the host, find
@@ -371,7 +375,10 @@ fn announce(running: &Running) {
     println!();
     println!("{}", invite.link);
     println!();
-    if let Some(code) = qr::render(&invite.link) {
+    // Only for a person at a terminal: in a log, it's noise.
+    if std::io::stdout().is_terminal()
+        && let Some(code) = qr::render(&invite.link)
+    {
         println!("{code}");
     }
     let hours = invite.invite.expires.saturating_sub(now_ms()) / 3_600_000;
