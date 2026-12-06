@@ -155,7 +155,7 @@ Once a second person has written in a thread, user messages show who wrote them:
 
 - The name sits where the timestamp already is, with a small dot in the person's color before it; the text itself stays black. Your own messages say **You**.
 - Agent rows are unchanged. The agent is never shown with a person's name or color.
-- Whose Muon ran a turn is in the turn's stats card, on hover: "Ran in Ana's Muon · Sonnet 4.5". It's not repeated on every row. A handover is one muted line: "Sam took over this turn."
+- A turn that ran in someone else's Muon shows their small avatar (initials in their color) at the start of the turn, so it's visible without hovering. Your own turns, and turns on the host's keys, show none. The stats card adds the detail on hover: "Ran in Ana's Muon · Sonnet 4.5". It's not repeated on every row. A handover is one muted line: "Sam took over this turn."
 - Things people do appear as single muted lines in the transcript, the way notices do now: "Sam stopped the agent." "Tobi switched to Opus." "Ana renamed this thread."
 - Queued and steering messages waiting for the agent show their author in the pending list: "Ana · next turn", "Sam · at the next step".
 - Threads in the sidebar don't show who started them unless you hover (the stats card gains "Started by Ana").
@@ -187,7 +187,7 @@ A permission prompt in a shared project looks like today's, with one line added 
 In a project shared from someone's desktop, the agent's model runs on the account of whoever asked. Files, commands and tests are on Tobi's Mac, but your messages use your provider keys and your spending limits.
 
 - **Model picker.** The composer's picker lists your own models, as in your own projects. People in one thread can use different models; each turn's stats card names its model.
-- **No provider yet.** A collaborator who hasn't added a provider sees the composer disabled, with one line: "Add a provider to message agents. Your turns use your own keys." and a link to Settings.
+- **No provider yet.** A collaborator who hasn't added a provider sees the composer disabled, with one line: "Add a provider to message agents. Your turns use your own keys." and a link to Settings. If the owner pays for them (§10, M2), the composer works and its hint says "Your turns use Tobi's keys, up to $5 a day."
 - **Usage.** What you use in a shared project counts towards your own limits, as anywhere else. The members panel shows everyone's usage, marked "reported by their Muon".
 - **Steering someone else's turn.** While Ana's turn runs, the composer says under the send button: "Reaches Ana's turn at the next step, on her account." The mode menu's **Queue** makes it your own turn instead, after hers.
 
@@ -231,6 +231,7 @@ A dock panel, **People**, opened from the title-area glyph, the project menu or 
 ```
 
 - Click a person: their role (admins can change it, within the limits in protocol §4.1), their devices with fingerprints, today's usage (and budget, when this Mac's keys pay), and **Remove from shop-app**.
+- In a project where each person's turns use their own account, the owner also sees **Uses my keys** for each person, with a daily budget beside it ($5 to start). For someone without a provider, such as a family member: their turns then run on this Mac's keys, under that budget. Off by default. (M2.)
 - Members who aren't admins see the list without the controls, and their own usage.
 - Admins also get **Activity**, the audit log as a plain list: "Ana let in Sam · 14:02", "Tobi changed Sam to Approver · 14:10".
 

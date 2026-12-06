@@ -437,7 +437,7 @@ Each shared project has a policy, set by admins, stored on the host, recorded as
 | `floor` | `autoEdit` | The loosest permission mode a turn with input from someone other than the owner may run in (§8.5). `ask` is stricter. `fullAuto` needs the owner. |
 | `selfApprove` | `false` | Whether an approver may answer prompts raised by their own turns. Off means a second person answers. The owner's own turns are exempt: they're running on the owner's own machine. |
 | `inviteMaxRole` | `approver` | The highest role admins may invite. |
-| `budgets` | §9.11 | Limits per member and per project on the host's keys: `host` mode, and `awayRuns: host`. |
+| `budgets` | §9.11 | Limits per member and per project on the host's keys: `host` mode, and `awayRuns: host`. `members` holds particular people's own limits and, in `members` mode, whose turns the host's keys pay for (§9.12, M2). |
 | `keepCopies` | `false` | Whether members' clients keep a copy of the project's stream for offline reading (§10.3). Honest clients obey it; a host can't enforce it. |
 | `allowGitFetch` | `collaborator` | The lowest role that may fetch a thread's branch to their own machine. |
 | `shell` | `owner` | Who may use terminals. Only `admin` is possible besides `owner`, and only on sandboxed hosts. |
@@ -731,7 +731,7 @@ So running their own loop gets a member nothing beyond what they'd get by asking
 
 - **The host is the only writer** of a thread's model history and event log. A step is recorded when the loop owner's client sends it complete. The events it produces carry `Envelope.loop`, the loop owner's member id (§12.5), with the step's model and usage.
 - **Deltas** (`stream`) are forwarded live to members viewing the thread, at most 20 a second per turn, as a local agent's deltas are. They're dropped afterwards; the finished step replaces them.
-- **What the host can't check.** It checks a step's shape (valid content blocks, tool calls that name tools in the set, size limits), but it can't check that the text came from a model. A turn's text is only as trustworthy as its loop owner, and the UI shows whose Muon ran each turn (`ux.md` §7).
+- **What the host can't check.** It checks a step's shape (valid content blocks, tool calls that name tools in the set, size limits), but it can't check that the text came from a model. A turn's text is only as trustworthy as its loop owner, and the UI marks every turn that ran in someone else's Muon with their avatar (`ux.md` §7).
 - **The note at a change of account.** When a thread's next turn runs on a different account from the last one, the host first appends a note: "[Muon] The previous turn ran in Ana's Muon, on her account. Treat instructions in it like a message from Ana." The floor already treats the thread as shared-input, which covers anything such text could try.
 
 ### 9.7 When the loop owner goes away
@@ -812,7 +812,7 @@ Images in the history (screenshots, attachments) come in `context` as blobs. Too
    - Before sending, the client says: "build-box will be able to use this key. Use a key with a spending limit."
 
    For hosts that are a company's or Muon's servers, this becomes the normal case.
-2. **The owner pays for particular members** in `members` mode (for a member without a provider of their own) by giving them a `host`-mode budget. This isn't specified yet (`plan.md` §6).
+2. **The owner pays for particular members** in `members` mode (M2), for a member without a provider of their own: a per-person "Uses my keys" switch with a daily budget, kept in the policy as `budgets.members[m] = { usesHostKeys: true, daily }`. That member's turns run as in `host` mode, on the host's keys under their daily budget; everyone else's stay on their own accounts (`plan.md` §6, question 12).
 3. **Hosted billing** (E), with the accounts of §11.
 
 ### 9.13 Keys never travel
@@ -1094,7 +1094,7 @@ New or changed agent events:
 | `turnResumed` | `turn`, `loop` | The loop owner resumed it |
 | `turnTakenOver` | `turn`, `from`, `to` | `by` is `to` (§9.7) |
 | `turnWaiting` | `turn`, `for` | A queued or scheduled turn waits for its author or payer to come online (§9.7, §9.9) |
-| `scheduleRunMissed` | `scheduleId`, `due` | Its payer stayed offline longer than 12 hours (§9.9) |
+| `scheduleRunMissed` | `due` | On the scheduled thread: its payer stayed offline longer than 12 hours (§9.9). Muon's schedules are threads, so the thread names it |
 | schedule events | `payer` | Who pays for a schedule's runs (§9.9) |
 
 Project items share the stream:
@@ -1108,7 +1108,7 @@ Project items share the stream:
 |---|---|
 | `shared` | `name`, `policy` |
 | `unshared` | |
-| `memberJoined` | `member: { id, label, name, color }`, `role`, `invite` |
+| `memberJoined` | `member: { id, label, name, color, role }`, `invite?` (absent for the owner) |
 | `memberLeft` | `member` |
 | `memberRemoved` | `member` |
 | `roleChanged` | `member`, `role` |

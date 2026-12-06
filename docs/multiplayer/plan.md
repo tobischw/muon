@@ -47,14 +47,16 @@ These change existing code and unblock the rest. One agent does R0 before anythi
 
 ### R0 contents (the contract the packages build against)
 
+R0 has landed. The code is the reference; the signatures below match it. Where it differs from an earlier draft of this section: the tool call result is `ToolCallResult` (protocol `ToolResult` is the transcript row), a turn ends with a `TurnEnd`, `update_roster` returns a `Result`, `Session::send_blob` takes a `BlobPurpose`, `Roster` and `RosterChange` live in `chamber/mod.rs`, and the turn commands ride in `Command::Turn(TurnCommand)` under their own method names.
+
 In `protocol.rs` (all with `#[derive(TS)]`, all optional or defaulted, so old logs replay):
 
 - **Members:** `MemberId = String`; `Role { Viewer, Commenter, Collaborator, Approver, Admin, Owner }` (moved from `runners/auth.rs`, which re-exports it); `MemberInfo { id, label, name, color, role }`.
 - **Authorship fields:** `AgentInfo.started_by: Option<MemberId>`; `UserMessage.mentions` and `MessageQueued.mentions: Vec<MemberId>`; `QuestionRequest.to: Vec<MemberId>`.
 - **`Envelope.loop: Option<MemberId>`**: whose Muon called the model for this event (protocol §9.6).
 - **New agent events:** `Commented`, `CommentRemoved`, `FileEdited`, `WaitingForBudget`, `TurnPaused`, `TurnResumed`, `TurnTakenOver`, `TurnWaiting`, `ScheduleRunMissed`, and `payer` on schedule events (protocol §12.5).
-- **Project events:** `ProjectEvent` (protocol §12.5) and `ProjectEnvelope { seq, project_id, at, by, event }`, with `ProjectPolicy` including `turns: Members | Host` and `away_runs: Wait | Host`.
-- **Runner and engine events:** `RunnerSummary.kind: own | shared` and `RunnerSummary.you: Option<MemberInfo>`; `EngineEvent::Presence { runner, entries }`, `EngineEvent::ProjectEvent { runner, envelope }`, `EngineEvent::Waiting { runner, device, label, role, code }`, `EngineEvent::TurnOffer { runner, agent_id, turn, reason }`.
+- **Project events:** `ProjectEvent` (protocol §12.5) and `ProjectEnvelope { seq, project_id, at, by, event }`, with `ProjectPolicy` including `turns: Members | Host` and `away_runs: Wait | Host`, and `budgets.members` for the per-person "Uses my keys" of question 12 (M2).
+- **Runner and engine events:** `RunnerSummary.kind: own | shared` and `RunnerSummary.you: Option<MemberInfo>`; `EngineEvent::Presence { runner, entries }`, `EngineEvent::ProjectEvent { runner, envelope }`, `EngineEvent::Waiting { runner, project_id, device, label, role, code, expires }`, `EngineEvent::TurnOffer { runner, agent_id, turn, reason }`.
 - **Snapshot:** `Snapshot.project_events: Vec<ProjectEnvelope>`.
 
 In `runners/wire.rs`: `Action::{Comment, Shell}` beside the existing four; `Command` variants for protocol §12.6's new methods, the turn commands among them; `Frame::Project { n, envelope }`.
@@ -69,13 +71,13 @@ pub trait TurnHost: Send + Sync {
     /// System prompt, tool definitions and model history; with `after`, only what's new.
     async fn context(&self, after: Option<u64>) -> Result<TurnContext>;
     /// Authorize one tool call, ask approvers if needed, run it, record it.
-    async fn tool_call(&self, call: ToolCallRequest) -> Result<ToolResult>;
+    async fn tool_call(&self, call: ToolCallRequest) -> Result<ToolCallResult>;
     /// Record a finished step: an assistant message or a compaction marker, with model and usage.
     async fn step(&self, step: Step) -> Result<()>;
     /// Live text and thinking, dropped once the step is recorded.
     fn stream(&self, delta: StreamDelta);
     async fn pause(&self, reason: PauseReason) -> Result<()>;
-    async fn end(&self, stop: StopReason) -> Result<()>;
+    async fn end(&self, end: TurnEnd) -> Result<()>;
 }
 
 /// How a client's remote turns reach their host. WP5 implements it on the hub's connection.
@@ -92,7 +94,7 @@ Engine entry points, in `engine/mod.rs` (one line each; owners in brackets):
 ```rust
 pub async fn run_turn_with(&self, agent: &str, host: Arc<dyn TurnHost>) -> Result<()>;   // [WP3] the loop, against any TurnHost
 pub fn share_project(&self, project: &str, roster: Roster, policy: ProjectPolicy) -> Result<()>; // [WP3]
-pub fn update_roster(&self, project: &str, change: RosterChange);                          // [WP3]
+pub fn update_roster(&self, project: &str, change: RosterChange) -> Result<()>;            // [WP3]
 pub async fn serve_turn(&self, member: &MemberId, cmd: TurnCommand) -> Result<Value>;      // [WP4] host side
 pub async fn claim_remote_turn(&self, link: Arc<dyn TurnLink>, offer: TurnOffer) -> Result<()>; // [WP4] client side
 ```
@@ -113,7 +115,7 @@ pub trait Session: Send {
     fn peer(&self) -> &PublicKey;          // the Ed25519 identity proven in the handshake
     fn handshake_hash(&self) -> [u8; 32];  // for the verification code
     async fn send(&mut self, message: &Message) -> Result<()>;
-    async fn send_blob(&mut self, blob: u32, bytes: &[u8]) -> Result<()>;
+    async fn send_blob(&mut self, id: u32, purpose: BlobPurpose, bytes: &[u8]) -> Result<()>;
     async fn recv(&mut self) -> Result<Incoming>;  // a message or a finished blob
 }
 ```
@@ -381,7 +383,7 @@ Both halves of `members` mode: serving tool calls and steps on the host, and run
 - **UI from `ux.md` §2–5, §7, §9–12 and §14:**
   - the computer indicator everywhere;
   - the share dialog with "Turns use", the join sheet, the waiting room, and letting people in;
-  - authorship in transcript rows and pending messages, and "Ran in Ana's Muon" in stats cards;
+  - authorship in transcript rows and pending messages; a small avatar on each turn that ran in someone else's Muon, and "Ran in Ana's Muon" in its stats card;
   - the composer's own-account hints, and the no-provider state;
   - paused turns with Resume and "Continue on my account", queued turns waiting for their author, and schedule payers and waiting runs;
   - the members panel, leaving and removing, and the offline state.
@@ -461,6 +463,7 @@ Exit criteria:
 - **The approvals experience** (ux §8): whose turn it is, Needs you routing, notifications, the second-approver rule, and the shared-input notice.
 - **Mentions and addressed questions** in the composer and notifications. **Comments** (the `comments` capability).
 - **Usage** in the members panel (reported usage in `members` mode; budgets in `host` mode), and **Activity** (the audit log view).
+- **The owner pays for particular people** in `members` mode (question 12): a per-person "Uses my keys" switch with a daily budget in the members panel (`budgets.members[m].usesHostKeys`, `daily`). Their turns run on the host's keys under WP3's `host`-mode budgets; the engine picks the mode per turn author, not per project.
 - **`muon-relay`** (protocol §3.7, §12.9): a new crate, plus relay support in WP1's client and in the host, and `multiplayer.relays`. Self-hosted only; Muon runs no public relay.
 - **Git fetch for members** (the `git` capability) into `refs/muon/shared/<host>/…`.
 - **Extension API:** read-only `members` and presence for extension panels.
@@ -511,11 +514,22 @@ The coordinator's provisional answers, built into the protocol and UX documents.
 
 **Decided by you:** whose key pays. When sharing from a desktop, each person's turns run on their own keys and budget, with tools on the host (`members` mode). Runners and hosted servers use the host's keys, with per-member and per-project budgets (`host` mode, suggested $5 per person per day). Lent keys are a 0.2 option for `host` mode.
 
-### New, from this revision
+### Answered, from the last revision
 
-12. **Members without a provider.** In `members` mode, a collaborator with no provider can't start turns. Should the owner be able to pay for particular people, for example a family member, by giving them a `host`-mode budget inside a `members`-mode project? Protocol §9.12 leaves room for it, and it isn't specified yet.
-13. **Steering someone else's turn.** A steering message runs on the loop owner's account, the same as with the host's keys. The composer says so and offers Queue instead. Is that enough, or should other people's steering always become a queued turn on the sender's account?
-14. **Missed scheduled runs.** A run that's due while its payer is offline waits up to 12 hours, then is recorded as missed. Several missed runs start once. Are these the right rules?
-15. **Turn text from someone else's Muon.** The host can't check that a loop owner's text came from a model. The design shows whose Muon ran each turn (on hover), and tells the next model at each change of account. Is that enough, or should other people's turns be marked more visibly in the transcript?
-16. **Personal setup in shared turns.** The person's own instructions, MCP servers and skills are left out of shared turns in 0.1, so every turn in a thread sees the same tools and prompt. Agreed?
-17. **The cost of a change of account.** Thinking signatures and other provider state from another person's account are dropped, and the prompt cache starts over. If Anthropic signed thinking turns out to verify across accounts, it could be kept for the same provider. Worth testing before M1, or accept the cost?
+| # | Question | Answer |
+|---|---|---|
+| 12 | Can the owner pay for particular people in a `members`-mode project? | **Yes, in M2.** A per-person "Uses my keys" switch with a daily budget, in the members panel. The types are in place from R0: `ProjectPolicy.budgets.members[m] = { usesHostKeys, daily }`. M1 doesn't build it. |
+| 13 | Is the composer's note enough when steering someone else's turn? | **Yes, as designed.** Steering runs on the loop owner's account; the composer says so and offers Queue. |
+| 14 | Missed scheduled runs | **Yes, as designed.** A run waits up to 12 hours for its payer, then is recorded as missed; several missed runs of one schedule start once. |
+| 15 | Mark other people's turns more visibly? | **Yes.** Each turn that ran in someone else's Muon shows their small avatar at its start, not only on hover (`ux.md` §7). |
+| 16 | Leave the person's own instructions, MCP servers and skills out of shared turns? | **Yes.** Shared turns use only the project's setup in 0.1. |
+| 17 | Keep provider state across a change of account? | **Not tested yet.** For M1, the client drops thinking signatures and other provider state from steps another person's Muon ran, as designed (WP4). The test below is for later. |
+
+**Question 17, the test to run.** It needs two Anthropic accounts in different organizations (A and B) and live calls, so no automated test does it. For each model a shared thread is likely to run on (at least Claude Opus 5.5 and Claude Sonnet 5.5):
+
+1. With A's key, send a request with adaptive thinking (`display: "summarized"`) and one tool, and a prompt that makes the model call it. Keep the whole assistant reply: its `thinking` block with its `signature`, and the `tool_use`.
+2. With B's key, send the same `system`, `tools` and messages, plus a user message with the `tool_result`, and the header `anthropic-beta: thinking-binding-controls-2026-08-01`. This is a takeover in the middle of a turn.
+3. Read `input_transformations` in B's response. `[]`: B's request kept A's block, so signed thinking works across accounts on that model. An entry with `reason: "organization_binding_mismatch"`: the API dropped A's block, which is what Anthropic documents for Claude Sonnet 5.5, Claude Haiku 5.5 and Claude Fable/Mythos 5.2 blocks. A 400: the block is refused, and the client must drop it.
+4. Repeat with the thinking block in an earlier, finished turn and a new user message (a takeover at the start of the next turn).
+
+What to do with the answer: if a model keeps the block in step 3, the WP4 client may keep provider state for the same provider and model across accounts on that model (the prompt cache still starts over). Otherwise keep dropping it. Either way, dropping must happen the same way on every request the client sends, because a history that changes between requests fails Anthropic's history-editing check for the thinking blocks after the change.
