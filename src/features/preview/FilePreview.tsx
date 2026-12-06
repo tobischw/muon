@@ -190,7 +190,7 @@ function MarkdownBody({ agentId, path, version }: BodyProps) {
       {(text) => (
         <div className="h-full overflow-y-auto">
           <div className="mx-auto max-w-3xl px-6 py-5">
-            <Markdown text={text} />
+            <Markdown text={text} html filePath={path} />
           </div>
         </div>
       )}
