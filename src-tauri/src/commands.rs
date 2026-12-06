@@ -81,6 +81,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         sharing_addresses,
         check_reachability,
         list_teams,
+        list_runner_profiles,
         create_invite,
         list_members,
         list_invites,
@@ -501,6 +502,15 @@ async fn sharing_addresses(desktop: State<'_, DesktopHost>) -> Result<Vec<String
 #[tauri::command]
 async fn list_teams(engine: State<'_, Engine>) -> Result<Vec<TeamInfo>> {
     off_main(&engine, |engine| Ok(engine.teams())).await
+}
+
+/// The runner profiles installed extensions add, for Add a runner's
+/// `muon-runner up --profile` line.
+#[tauri::command]
+async fn list_runner_profiles(
+    engine: State<'_, Engine>,
+) -> Result<Vec<muon_core::protocol::RunnerProfile>> {
+    off_main(&engine, |engine| Ok(engine.runner_profiles())).await
 }
 
 /// Who could reach this Mac if it shared now, trying each relay: the share

@@ -1151,6 +1151,15 @@ pub struct RunnerSummary {
     /// this Mac or a runner of your own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub projects: Vec<SharedProjectRef>,
+    /// The runner profile it was set up with, as the runner names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub profile: Option<String>,
+    /// `true` when the host says it runs in a container or VM used for
+    /// nothing else; absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sandboxed: Option<bool>,
 }
 
 /// A shared project, as the runner list names it.
@@ -1937,6 +1946,7 @@ pub struct ContributionSummary {
     pub layout_profiles: Vec<LayoutProfileContribution>,
     pub sharing_presets: Vec<SharingPreset>,
     pub teams: Vec<TeamInfo>,
+    pub runner_profiles: Vec<RunnerProfile>,
     pub composer_actions: Vec<ComposerAction>,
     pub task_list_actions: Vec<TaskListAction>,
     pub status_items: Vec<StatusItem>,
@@ -4068,6 +4078,39 @@ pub struct TeamPolicy {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub daily_budget: Option<f64>,
+}
+
+/// Defaults for setting up a runner (`contributes.runnerProfiles`,
+/// docs/remote-runners.md §15): `muon-runner up --profile <id>` applies one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerProfile {
+    /// `<extensionId>/<profileId>`.
+    pub id: String,
+    pub extension_id: String,
+    pub title: String,
+    pub description: String,
+    /// The folder whose git repositories the runner serves, e.g. `~/projects`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub projects: Option<String>,
+    /// Whose keys pay for its shared projects' turns.
+    pub turns: TurnMode,
+    /// In `host` mode, each person's daily budget in US dollars.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub daily_budget: Option<f64>,
+    /// The runner runs in a container or VM used for nothing else, so
+    /// admins may use terminals there (protocol §4.1, `shell`).
+    pub sandbox: bool,
+    /// The providers whose keys the runner should hold, e.g. `anthropic`.
+    pub providers: Vec<String>,
+    /// Relay addresses the runner registers with, after its own.
+    pub relays: Vec<String>,
+    /// The [`SharingPreset`] its projects are shared and invited with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sharing_preset: Option<String>,
 }
 
 /// One device's presence on a shared host (§7). Live only, never recorded.

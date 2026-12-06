@@ -132,8 +132,9 @@ async fn follow(hub: &Weak<HubInner>, link: &Arc<Link>, wait: &mut Duration) -> 
         let Some(hub) = hub.upgrade() else {
             return Ok(Followed::Ended);
         };
-        if link.is_shared() {
+        if let Some(shared) = &link.shared {
             link.welcome(&hello.identity);
+            *link.about.lock().expect("about lock") = shared.transport.about();
         }
         set_state(&Arc::downgrade(&hub), link, RunnerState::Connected, None);
         *wait = FIRST_RETRY;

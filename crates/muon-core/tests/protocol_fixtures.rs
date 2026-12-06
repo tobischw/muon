@@ -869,6 +869,8 @@ fn engine_event_samples() -> Vec<EngineEvent> {
                     id: "p_shop".into(),
                     name: "shop-app".into(),
                 }],
+                profile: Some("Team server".into()),
+                sandboxed: Some(true),
             },
         },
         EngineEvent::Presence {

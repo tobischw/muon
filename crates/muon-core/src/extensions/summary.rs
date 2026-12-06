@@ -162,6 +162,7 @@ fn contributions(package: &Package) -> ContributionSummary {
         layout_profiles: contributions::layout_profiles(m),
         sharing_presets: super::sharing::presets(&m.id, &m.contributes),
         teams: super::sharing::teams(&m.id, &m.contributes),
+        runner_profiles: super::runner_profiles::profiles(&m.id, &m.contributes),
         status_items: contributions::status_items(m),
         hooks: contributions::hooks(m),
         external_agents: contributions::external_agents(m),

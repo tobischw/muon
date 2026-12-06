@@ -40,6 +40,7 @@ use super::members::{DeviceStatus, Members};
 use super::presence::{PresenceBook, Report};
 use super::redact::{Redactor, refuse_secret_file, skip_secret_files};
 use super::session::{NoiseSession, close};
+use super::wire::HostAbout;
 use super::{
     BlobPurpose, ChamberError, DeviceId, Directory, ErrorCode, Incoming, Member, MemberId, Message,
     Roster, RosterChange, Session,
@@ -98,6 +99,8 @@ pub struct ChamberHost {
     redactor: Mutex<Option<(Instant, Arc<Redactor>)>>,
     /// Who's looking where, in memory only (§7).
     presence: PresenceBook,
+    /// What `welcome` says about this host: a runner's profile and sandbox.
+    about: Mutex<HostAbout>,
     /// The engine runs a window here (a desktop), which hears project items
     /// as engine events.
     window: bool,
@@ -192,6 +195,7 @@ impl ChamberHost {
             answered: Mutex::default(),
             redactor: Mutex::default(),
             presence: PresenceBook::default(),
+            about: Mutex::default(),
             window,
         });
         tokio::spawn(tell_turn_news(Arc::downgrade(&host), news));
@@ -210,6 +214,12 @@ impl ChamberHost {
 
     pub fn key(&self) -> &Arc<KeyPair> {
         &self.key
+    }
+
+    /// Say what this host is in every `welcome` from now on: a runner's
+    /// profile, and whether it's sandboxed.
+    pub fn set_about(&self, about: HostAbout) {
+        *self.about.lock().expect("about lock") = about;
     }
 
     pub fn name(&self) -> &str {
@@ -458,6 +468,7 @@ impl ChamberHost {
 
     /// The welcome message (§12.4) for a device standing as `standing`.
     fn welcome(&self, device: &DeviceId, standing: &Standing) -> Message {
+        let about = self.about.lock().expect("about lock").clone();
         let you = match standing {
             Standing::Stranger => json!({ "status": "stranger", "device": device }),
             Standing::Waiting => {
@@ -483,7 +494,12 @@ impl ChamberHost {
             "t": "welcome",
             "protocol": PROTOCOL,
             "caps": CAPS,
-            "host": { "id": self.key.public().host_id(), "name": self.name },
+            "host": {
+                "id": self.key.public().host_id(),
+                "name": self.name,
+                "profile": about.profile,
+                "sandboxed": about.sandboxed,
+            },
             "you": you,
             "streamEnd": self.journal.end(),
         })

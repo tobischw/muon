@@ -10,6 +10,7 @@ use super::contributions;
 use super::external_agents::{self, ExternalAgentSpec};
 use super::manifest::{Manifest, McpServerDecl};
 use super::registry::Extension;
+use super::runner_profiles;
 use super::sharing;
 use super::subst::{self, Vars};
 use super::validate::Package;
@@ -19,7 +20,9 @@ use crate::mcp::secrets::SecretStore;
 use crate::mcp::{self, ServerOrigin, ServerSpec, ServerTransport};
 use crate::preferences::{Prefs, keys};
 use crate::prompt::Role;
-use crate::protocol::{InstructionRole, PresetContribution, TeamInfo, UiContributions};
+use crate::protocol::{
+    InstructionRole, PresetContribution, RunnerProfile, TeamInfo, UiContributions,
+};
 use crate::provider::{ModelProfile, ServerToolRequest};
 
 /// All enabled extensions' instructions together, at most (§5).
@@ -43,6 +46,7 @@ pub struct EffectiveSet {
     model_profiles: Vec<ExtensionModelProfile>,
     external_agents: Vec<ExternalAgentSpec>,
     teams: Vec<TeamInfo>,
+    runner_profiles: Vec<RunnerProfile>,
     ui: UiContributions,
     problems: Vec<(String, String)>,
 }
@@ -116,6 +120,11 @@ impl EffectiveSet {
     /// Organizations' team profiles, by extension id.
     pub fn teams(&self) -> &[TeamInfo] {
         &self.teams
+    }
+
+    /// Defaults for setting up a runner, in the order extensions load.
+    pub fn runner_profiles(&self) -> &[RunnerProfile] {
+        &self.runner_profiles
     }
 
     pub fn ui(&self) -> &UiContributions {
@@ -258,6 +267,10 @@ pub fn build(
         ));
         set.teams
             .extend(sharing::teams(&ext.id, &package.manifest.contributes));
+        set.runner_profiles.extend(runner_profiles::profiles(
+            &ext.id,
+            &package.manifest.contributes,
+        ));
         add_ui(&mut set.ui, ext, package);
     }
     for (_, package) in &in_install_order {

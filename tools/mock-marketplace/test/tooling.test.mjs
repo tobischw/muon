@@ -97,6 +97,29 @@ test("team extensions pack, with their presets and team as permissions", () => {
   assert.match(problems, /teams\[0\]\.presets\[0\]: "missing" isn't one of this extension's sharingPresets/);
 });
 
+test("runner profiles pack as a permission, and their presets and budgets are checked", () => {
+  // The bundled profiles, under a publisher's own id: "muon." is reserved for the app.
+  const bundled = fileURLToPath(new URL("../../../src-tauri/resources/extensions/muon.runners/", import.meta.url));
+  const folder = mkdtempSync(join(scratch, "runners-"));
+  cpSync(bundled, folder, { recursive: true });
+  const manifestPath = join(folder, "muon-extension.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  manifest.id = "acme.runners";
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  const loaded = loadExtension(folder);
+  assert.deepEqual(loaded.problems, []);
+  assert.deepEqual(computePermissions(loaded.manifest, () => Buffer.from("")), ["runnerProfiles"]);
+
+  manifest.contributes.runnerProfiles[1].dailyBudget = 5;
+  manifest.contributes.runnerProfiles[2].sharingPreset = "missing";
+  manifest.contributes.runnerProfiles[2].id = "personal";
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  const problems = loadExtension(folder).problems.join("\n");
+  assert.match(problems, /runnerProfiles\[1\]\.dailyBudget: only applies/);
+  assert.match(problems, /runnerProfiles\[2\]\.sharingPreset: "missing"/);
+  assert.match(problems, /runnerProfiles\[2\]\.id: used twice/);
+});
+
 test("validate catches a tampered package and an unsafe archive", async () => {
   const root = join(scratch, "tampered");
   cpSync(join(scratch, "v1"), root, { recursive: true });

@@ -190,7 +190,7 @@ pub fn capabilities(manifest: &Manifest, providers: &[String]) -> Vec<Capability
     // mode lets them act on it without asking.
     let agents = CapabilityGroup::Agents;
     let low = CapabilityGroup::Low;
-    let plain: [(&str, bool, CapabilityGroup, &str); 12] = [
+    let plain: [(&str, bool, CapabilityGroup, &str); 13] = [
         (
             "skills",
             !c.skills.is_empty(),
@@ -247,6 +247,12 @@ pub fn capabilities(manifest: &Manifest, providers: &[String]) -> Vec<Capability
             !c.sharing_presets.is_empty(),
             low,
             "Adds ways to share a project: who you invite, for how long, and on whose keys",
+        ),
+        (
+            "runnerProfiles",
+            !c.runner_profiles.is_empty(),
+            low,
+            "Adds runner profiles: defaults for setting up muon-runner on a server",
         ),
     ];
     for (id, present, group, text) in plain {

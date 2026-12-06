@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::external_agents::ExternalAgentDecl;
+use super::runner_profiles::RunnerProfileDecl;
 use super::sharing::{SharingPresetDecl, TeamDecl};
 use crate::protocol::{
     Activation, BuiltinPreview, CommandCwd, HookEvent, InstructionRole, LayoutSpec, PanelPlacement,
@@ -137,6 +138,9 @@ pub struct Contributes {
     /// An organization's relays, servers and sharing defaults.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub teams: Vec<TeamDecl>,
+    /// Defaults for setting up `muon-runner` (docs/remote-runners.md §15).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub runner_profiles: Vec<RunnerProfileDecl>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub hooks: BTreeMap<HookEvent, Vec<HookGroupDecl>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -169,6 +173,7 @@ impl Contributes {
             && self.layout_profiles.is_empty()
             && self.sharing_presets.is_empty()
             && self.teams.is_empty()
+            && self.runner_profiles.is_empty()
             && self.hooks.is_empty()
             && self.composer_actions.is_empty()
             && self.task_list_actions.is_empty()

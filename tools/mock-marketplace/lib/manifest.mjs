@@ -107,6 +107,7 @@ function semanticProblems(manifest, folder, files) {
     });
   }
   problems.push(...sharingProblems(c));
+  problems.push(...runnerProfileProblems(c));
   if ((c.statusItems ?? []).length > 0 && manifest.activation !== "startup") {
     problems.push(`contributes.statusItems: needs "activation": "startup" and a main page`);
   }
@@ -162,6 +163,7 @@ export function computePermissions(manifest, readFile) {
     panels: c.panels,
     modelProfiles: c.modelProfiles,
     sharingPresets: c.sharingPresets,
+    runnerProfiles: c.runnerProfiles,
   };
   for (const [id, list] of Object.entries(implied)) if (list?.length) ids.add(id);
   return [...ids].sort();
@@ -193,6 +195,29 @@ export function sharingProblems(c) {
         problems.push(`contributes.teams[${i}].servers[${j}].hostKey: must be an Ed25519 public key: 32 bytes`);
       }
     });
+  });
+  return problems;
+}
+
+/**
+ * `runnerProfiles` beyond the schema (docs/remote-runners.md §15): ids used once, a budget only
+ * with turns on the runner's keys, and a preset of the extension's own unless it names another's.
+ */
+export function runnerProfileProblems(c) {
+  const problems = [];
+  const ids = new Set();
+  const presets = new Set((c.sharingPresets ?? []).map((p) => p.id));
+  (c.runnerProfiles ?? []).forEach((profile, i) => {
+    const field = `contributes.runnerProfiles[${i}]`;
+    if (ids.has(profile.id)) problems.push(`${field}.id: used twice`);
+    ids.add(profile.id);
+    if (profile.dailyBudget !== undefined && profile.turns === "members") {
+      problems.push(`${field}.dailyBudget: only applies when turns use the runner's keys ("turns": "host")`);
+    }
+    const preset = profile.sharingPreset;
+    if (preset !== undefined && !preset.includes("/") && !presets.has(preset)) {
+      problems.push(`${field}.sharingPreset: "${preset}" isn't one of this extension's sharingPresets`);
+    }
   });
   return problems;
 }

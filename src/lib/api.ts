@@ -58,6 +58,7 @@ import type {
   Project,
   ProjectId,
   RunnerId,
+  RunnerProfile,
   RunnerSummary,
   AwayRuns,
   CreatedInvite,
@@ -404,6 +405,8 @@ export const api = {
     invoke<void>("share_project", { projectId, turns, floor, dailyBudget }),
   /** The organizations' team profiles installed extensions add: relays, servers and sharing defaults. */
   listTeams: () => invoke<TeamInfo[]>("list_teams"),
+  /** Defaults for setting up `muon-runner`, which `up --profile <id>` applies. */
+  listRunnerProfiles: () => invoke<RunnerProfile[]>("list_runner_profiles"),
   /** The addresses invites carry (Tailscale, then relays, then this Mac); before sharing, the ones they would. */
   sharingAddresses: () => invoke<string[]>("sharing_addresses"),
   /** Who could reach this Mac if it shared now: Tailscale, each relay (tried for real), the local network. Takes a few seconds. */

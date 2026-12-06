@@ -1,0 +1,52 @@
+{
+  "$schema": "https://muon.dev/schemas/extension-v1.json",
+  "manifestVersion": 1,
+  "id": "muon.runners",
+  "version": "1.0.0",
+  "engines": {
+    "muon": ">=0.1.0"
+  },
+  "displayName": "Runner profiles",
+  "description": "Defaults for setting up muon-runner: a personal server, a team server and a CI box.",
+  "icon": "lucide:server",
+  "categories": [
+    "other"
+  ],
+  "publisher": {
+    "displayName": "Muon"
+  },
+  "contributes": {
+    "runnerProfiles": [
+      {
+        "id": "personal",
+        "title": "Personal server",
+        "description": "Just you, from your own devices. Turns use this server's keys.",
+        "projects": "~/projects",
+        "turns": "host",
+        "providers": [
+          "anthropic"
+        ]
+      },
+      {
+        "id": "team",
+        "title": "Team server",
+        "description": "Projects your team joins. Each person's turns use their own keys.",
+        "projects": "~/projects",
+        "turns": "members",
+        "sharingPreset": "muon.sharing/small-team"
+      },
+      {
+        "id": "ci-box",
+        "title": "CI box",
+        "description": "A container or VM used for nothing else. Turns use its keys, $20 a day each.",
+        "projects": "~/projects",
+        "turns": "host",
+        "dailyBudget": 20,
+        "sandbox": true,
+        "providers": [
+          "anthropic"
+        ]
+      }
+    ]
+  }
+}

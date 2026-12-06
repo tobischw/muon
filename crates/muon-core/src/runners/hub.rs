@@ -3,7 +3,7 @@
 //! stream the UI folds, and routes each thread command to the thread's runner.
 //! Hosts other people shared projects from are runners too (`sharing.rs`).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -21,6 +21,7 @@ use super::shared::{Connector, DeviceConnector};
 use super::sharing::Joining;
 use super::transport::{LinkError, Transport};
 use super::wire::{Command, Frame, Subject};
+use crate::chamber::PublicKey;
 use crate::engine::{Emitter, Engine, EventSink};
 use crate::protocol::{
     AgentEvent, AgentInfo, Envelope, LOCAL_RUNNER, Project, RunnerId, RunnerKind, RunnerState,
@@ -49,6 +50,8 @@ pub(super) struct HubInner {
     pub connector: Arc<dyn Connector>,
     /// Invites redeemed and waiting to be let in, by the runner id they'll get.
     pub joining: Mutex<HashMap<RunnerId, Joining>>,
+    /// Hosts this device is joining with an owner invite: its own runners.
+    pub owner_joins: Mutex<HashSet<PublicKey>>,
 }
 
 impl Hub {
@@ -83,6 +86,7 @@ impl Hub {
             local: local.clone(),
             connector,
             joining: Mutex::default(),
+            owner_joins: Mutex::default(),
         });
         let transport = Arc::new(InProcess::new(local, fan_out));
         let link = Arc::new(Link::new(
@@ -443,7 +447,8 @@ impl HubInner {
 
     /// Show what was mirrored from a remote runner, then connect to it.
     pub(super) fn attach_remote(self: &Arc<Self>, entry: &RunnerEntry) -> Result<()> {
-        if entry.kind == RunnerKind::Shared {
+        // A Chamber host, someone else's or your own: it's known by its key.
+        if entry.kind == RunnerKind::Shared || entry.host_key.is_some() {
             return self.attach_shared(entry);
         }
         let token = registry::token(self.local.store(), &entry.id).unwrap_or_default();

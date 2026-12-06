@@ -64,13 +64,18 @@ impl Host {
     /// Open the runner's engine on `data` (its own keys, settings,
     /// extensions and threads). Must be called inside a Tokio runtime.
     pub fn open(data: PathBuf, bundled_extensions: PathBuf) -> Result<Arc<Self>> {
+        Self::open_as(data, bundled_extensions, &computer_name())
+    }
+
+    /// Like [`Host::open`], under the name people see it as (`muon-runner up`).
+    pub fn open_as(data: PathBuf, bundled_extensions: PathBuf, name: &str) -> Result<Arc<Self>> {
         std::fs::create_dir_all(&data)
             .with_context(|| format!("cannot create {}", data.display()))?;
         let journal = Arc::new(Journal::open(data.join("stream.jsonl"))?);
         let engine = Engine::open(data.clone(), bundled_extensions, journal.clone())?;
-        let (name, owner) = names();
+        let (_, owner) = names();
         let chamber =
-            ChamberHost::open(engine.clone(), journal.clone(), &data, &name, &owner, false)?;
+            ChamberHost::open(engine.clone(), journal.clone(), &data, name, &owner, false)?;
         Ok(Arc::new(Self {
             upgrader: upgrader(&chamber),
             engine,

@@ -8,13 +8,25 @@ use super::Engine;
 use crate::chamber::relay;
 use crate::extensions::MAX_DAILY_BUDGET;
 use crate::preferences::keys;
-use crate::protocol::{PermissionMode, ProjectPolicy, TeamInfo, TeamPolicy, TurnMode};
+use crate::protocol::{
+    PermissionMode, ProjectPolicy, RunnerProfile, TeamInfo, TeamPolicy, TurnMode,
+};
 
 impl Engine {
     /// The teams of the globally enabled extensions, in the order the
     /// extensions load (bundled, then installed, then dev).
     pub fn teams(&self) -> Vec<TeamInfo> {
         self.inner.extensions().effective(None).teams().to_vec()
+    }
+
+    /// Defaults for setting up a runner (docs/remote-runners.md §15), from
+    /// the globally enabled extensions.
+    pub fn runner_profiles(&self) -> Vec<RunnerProfile> {
+        self.inner
+            .extensions()
+            .effective(None)
+            .runner_profiles()
+            .to_vec()
     }
 
     /// The relays a shared Mac registers with and its invites name: those

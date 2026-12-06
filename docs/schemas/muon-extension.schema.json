@@ -166,6 +166,23 @@
         }
       }
     },
+    "runnerProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "description"],
+      "properties": {
+        "id": { "$ref": "#/$defs/localId" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "description": { "type": "string", "minLength": 1 },
+        "projects": { "description": "Where the runner's projects live: a full path, or one starting with ~/.", "type": "string", "pattern": "^(/|~/)" },
+        "turns": { "$ref": "#/$defs/turnMode", "description": "Whose keys pay for shared projects' turns; host (the runner's) when left out." },
+        "dailyBudget": { "description": "US dollars a day per person; only with turns on the runner's keys.", "type": "number", "minimum": 0, "maximum": 1000 },
+        "sandbox": { "description": "The runner is a container or VM used for nothing else, so admins may use terminals.", "type": "boolean" },
+        "providers": { "description": "Provider ids whose keys muon-runner up asks for.", "type": "array", "items": { "type": "string", "pattern": "^\\S+$" } },
+        "relays": { "type": "array", "items": { "$ref": "#/$defs/websocketUrl" } },
+        "sharingPreset": { "description": "One of this extension's sharingPresets, or <extensionId>/<presetId>.", "type": "string", "minLength": 1 }
+      }
+    },
     "turnMode": { "enum": ["members", "host"] },
     "sharingFloor": { "description": "The loosest permission mode with others' input. fullAuto can't be set by an extension.", "enum": ["ask", "autoEdit"] },
     "websocketUrl": { "description": "wss://, or ws:// to localhost.", "type": "string", "pattern": "^(wss://|ws://(localhost|127\\.0\\.0\\.1|\\[::1\\])([:/]|$))" },
@@ -598,6 +615,11 @@
           "description": "An organization's team profile: relays added to multiplayer.relays, servers people can join, presets shown first and defaults for new shares (docs/multiplayer/teams.md).",
           "type": "array",
           "items": { "$ref": "#/$defs/team" }
+        },
+        "runnerProfiles": {
+          "description": "Defaults for setting up muon-runner: where projects live, whose keys pay, budgets, sandboxing, provider keys, relays and the sharing preset (docs/remote-runners.md §15).",
+          "type": "array",
+          "items": { "$ref": "#/$defs/runnerProfile" }
         },
         "modelProfiles": {
           "description": "Which model serves each smart-models tier, possibly across providers (docs/model-routing.md). Offered as agent.modelProfile, as <extensionId>/<id>.",

@@ -21,7 +21,7 @@ use super::turn_link::{Claim, HubTurnLink};
 use super::wire::{Command, Subject};
 use crate::chamber::host::ChamberHost;
 use crate::chamber::invites::{self, Presented};
-use crate::chamber::{ChamberError, ErrorCode};
+use crate::chamber::{ChamberError, ErrorCode, PublicKey, Role};
 use crate::engine::turns::TurnOffer;
 use crate::protocol::{
     AgentEvent, AgentId, EngineEvent, Envelope, InvitePreview, InviteProblem, JoinStatus,
@@ -47,6 +47,17 @@ fn pinned(server: &TeamServer) -> Result<PinnedHost> {
         key,
         name: server.name.clone(),
     })
+}
+
+/// The host an owner invite (`muon-runner up` or `pair`) is for: joining
+/// with it adds a runner of your own, not someone else's host.
+fn owner_invite_host(text: &str) -> Option<PublicKey> {
+    match invites::parse(text) {
+        Ok(Presented::Link(invite)) if invite.body.role == Role::Owner => {
+            Some(invite.body.host.key)
+        }
+        _ => None,
+    }
 }
 
 /// What a pasted invite says, for the join sheet. A link's signature is
@@ -101,6 +112,13 @@ impl Hub {
             bail!("Say what to call you");
         }
         registry::turn_on_multiplayer(&self.inner.local)?;
+        if let Some(key) = owner_invite_host(invite) {
+            self.inner
+                .owner_joins
+                .lock()
+                .expect("owner lock")
+                .insert(key);
+        }
         let pinned = address.and_then(|a| self.team_server_at(a)).map(|h| h.key);
         let waiting = self
             .inner
@@ -364,11 +382,20 @@ impl HubInner {
             self.announce(&link);
             return Ok(());
         }
+        let owned = self
+            .owner_joins
+            .lock()
+            .expect("owner lock")
+            .remove(&host.key);
         let entry = RunnerEntry {
             id: runner.to_owned(),
             name: host.name,
             url: host.url,
-            kind: RunnerKind::Shared,
+            kind: if owned {
+                RunnerKind::Own
+            } else {
+                RunnerKind::Shared
+            },
             host_key: Some(host.key),
         };
         let store = self.local.store();
@@ -399,13 +426,15 @@ impl HubInner {
         let transport = self.connector.open(&host)?;
         let items = ProjectItems::open(self.runners_dir.join(&entry.id))?;
         let recorded = items.load();
-        let link = Arc::new(Link::shared(
+        let mut link = Link::shared(
             entry.id.clone(),
             entry.name.clone(),
             entry.url.clone(),
             key,
             Shared { transport, items },
-        ));
+        );
+        link.owned = entry.kind == RunnerKind::Own;
+        let link = Arc::new(link);
         for item in recorded {
             self.fold_project_item(&link, item.seq, item, false);
         }

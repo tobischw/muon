@@ -74,6 +74,7 @@ const EMPTY_CONTRIBUTION_SUMMARY: ContributionSummary = {
   layoutProfiles: [],
   sharingPresets: [],
   teams: [],
+  runnerProfiles: [],
   composerActions: [],
   taskListActions: [],
   statusItems: [],

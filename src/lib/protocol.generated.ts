@@ -1,6 +1,6 @@
 // Generated from crates/muon-core/src/protocol.rs by crates/muon-core/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: 264be4e9e697
+// Source hash: 795ac7b37c1e
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -726,6 +726,15 @@ export type RunnerSummary = {
    * this Mac or a runner of your own.
    */
   projects?: Array<SharedProjectRef>;
+  /**
+   * The runner profile it was set up with, as the runner names it.
+   */
+  profile?: string;
+  /**
+   * `true` when the host says it runs in a container or VM used for
+   * nothing else; absent otherwise.
+   */
+  sandboxed?: boolean;
 };
 
 /**
@@ -1289,6 +1298,7 @@ export type ContributionSummary = {
   layoutProfiles: Array<LayoutProfileContribution>;
   sharingPresets: Array<SharingPreset>;
   teams: Array<TeamInfo>;
+  runnerProfiles: Array<RunnerProfile>;
   composerActions: Array<ComposerAction>;
   taskListActions: Array<TaskListAction>;
   statusItems: Array<StatusItem>;
@@ -3234,6 +3244,49 @@ export type TeamServer = {
  * from the `multiplayer.*` settings.
  */
 export type TeamPolicy = { turns?: TurnMode; floor?: PermissionMode; dailyBudget?: number };
+
+/**
+ * Defaults for setting up a runner (`contributes.runnerProfiles`,
+ * docs/remote-runners.md §15): `muon-runner up --profile <id>` applies one.
+ */
+export type RunnerProfile = {
+  /**
+   * `<extensionId>/<profileId>`.
+   */
+  id: string;
+  extensionId: string;
+  title: string;
+  description: string;
+  /**
+   * The folder whose git repositories the runner serves, e.g. `~/projects`.
+   */
+  projects?: string;
+  /**
+   * Whose keys pay for its shared projects' turns.
+   */
+  turns: TurnMode;
+  /**
+   * In `host` mode, each person's daily budget in US dollars.
+   */
+  dailyBudget?: number;
+  /**
+   * The runner runs in a container or VM used for nothing else, so
+   * admins may use terminals there (protocol §4.1, `shell`).
+   */
+  sandbox: boolean;
+  /**
+   * The providers whose keys the runner should hold, e.g. `anthropic`.
+   */
+  providers: Array<string>;
+  /**
+   * Relay addresses the runner registers with, after its own.
+   */
+  relays: Array<string>;
+  /**
+   * The [`SharingPreset`] its projects are shared and invited with.
+   */
+  sharingPreset?: string;
+};
 
 /**
  * One device's presence on a shared host (§7). Live only, never recorded.

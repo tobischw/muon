@@ -281,6 +281,9 @@ impl Checker<'_> {
         for (field, problem) in super::sharing::problems(&manifest.contributes) {
             self.problem(&field, problem);
         }
+        for (field, problem) in super::runner_profiles::problems(&manifest.contributes) {
+            self.problem(&field, problem);
+        }
         self.model_profiles(&manifest);
         self.hooks(&manifest);
         self.chrome(&manifest);
@@ -2157,6 +2160,7 @@ mod tests {
             "muon.layouts",
             "muon.pr-helper",
             "muon.providers",
+            "muon.runners",
             "muon.sharing",
             "muon.stack-presets",
             "muon.themes",

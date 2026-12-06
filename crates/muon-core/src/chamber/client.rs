@@ -30,7 +30,7 @@ use super::noise::{Expect, LocalIdentity, initiate};
 use super::presence::{Heard, Report};
 use super::server::SUBPROTOCOL;
 use super::session::{NoiseSession, Pipe, SessionClosed, close, websocket_config};
-use super::wire::{self, BlobRef, ClientMessage, HostMessage, WelcomeMember, You};
+use super::wire::{self, BlobRef, ClientMessage, HostAbout, HostMessage, WelcomeMember, You};
 use super::{BlobPurpose, Incoming, PublicKey, Role, Session};
 use crate::engine::turns::{StreamDelta, TurnCommand};
 use crate::protocol::{EngineEvent, MemberInfo, ProjectEnvelope, ProjectId, TeamDirectory};
@@ -770,6 +770,12 @@ impl SharedTransport for Chamber {
                 typing: report.typing.clone(),
             }));
         }
+    }
+
+    fn about(&self) -> HostAbout {
+        self.current()
+            .map(|connection| connection.welcome.host.about.clone())
+            .unwrap_or_default()
     }
 
     fn stream(&self, lease: &str, delta: StreamDelta) {

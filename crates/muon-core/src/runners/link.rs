@@ -15,6 +15,7 @@ use super::mirror::{Mirror, ProjectItems};
 use super::shared::{HostDirectory, SharedTransport};
 use super::transport::Transport;
 use crate::chamber::PublicKey;
+use crate::chamber::wire::HostAbout;
 use crate::protocol::{
     AgentId, LOCAL_RUNNER, MemberInfo, Millis, ProjectEnvelope, Role, RunnerId, RunnerKind,
     RunnerState, RunnerSummary, SharedProjectRef,
@@ -72,6 +73,11 @@ pub(super) struct Link {
     /// This device last told a shared host it was looking at something
     /// there, so moving elsewhere tells it once that it's idle (§7).
     pub looking: AtomicBool,
+    /// A Chamber host this device joined with an owner invite: a runner of
+    /// your own, though it's reached like a shared host.
+    pub owned: bool,
+    /// What the host said about itself: its runner profile and sandbox.
+    pub about: Mutex<HostAbout>,
 }
 
 impl Link {
@@ -105,6 +111,8 @@ impl Link {
             creating: AtomicUsize::new(0),
             host_key: None,
             looking: AtomicBool::new(false),
+            owned: false,
+            about: Mutex::default(),
         }
     }
 
@@ -203,6 +211,7 @@ impl Link {
 
     pub fn summary(&self, default: &str) -> RunnerSummary {
         let (state, error) = self.status.lock().expect("status lock").clone();
+        let about = self.about.lock().expect("about lock").clone();
         RunnerSummary {
             id: self.id.clone(),
             name: self.name.clone(),
@@ -211,13 +220,15 @@ impl Link {
             is_default: self.id == default,
             state,
             error,
-            kind: if self.is_shared() {
+            kind: if self.is_shared() && !self.owned {
                 RunnerKind::Shared
             } else {
                 RunnerKind::Own
             },
             you: self.you(),
             projects: self.projects(),
+            profile: about.profile,
+            sandboxed: about.sandboxed.then_some(true),
         }
     }
 

@@ -21,6 +21,7 @@ use super::wire::{Command, Hello};
 use crate::chamber::client::ChamberConnector;
 use crate::chamber::keys::{KeyPair, KeyRole};
 use crate::chamber::presence::Report;
+use crate::chamber::wire::HostAbout;
 use crate::chamber::{ChamberError, PublicKey};
 use crate::engine::turns::StreamDelta;
 use crate::protocol::{
@@ -40,6 +41,10 @@ pub trait SharedTransport: Transport {
     fn presence(&self, report: &Report);
     /// One-way: a live delta for the turn `lease` holds (`stream`, §9.6).
     fn stream(&self, lease: &str, delta: StreamDelta);
+    /// What the host said about itself when this session opened.
+    fn about(&self) -> HostAbout {
+        HostAbout::default()
+    }
 }
 
 /// The host a device joined, as the desktop keeps it: where it is, the key

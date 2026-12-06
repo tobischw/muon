@@ -143,6 +143,21 @@ pub struct Welcome {
 pub struct WelcomeHost {
     pub id: HostId,
     pub name: String,
+    #[serde(default, flatten)]
+    pub about: HostAbout,
+}
+
+/// What a host says about itself in `welcome` (§12.4), for the computer
+/// indicator (ux.md §2): both optional, and only ever shown, never trusted.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostAbout {
+    /// The runner profile it was set up with, by title: "Team server".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// It runs in a container or VM used for nothing else.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sandboxed: bool,
 }
 
 /// Where the connecting device stands.

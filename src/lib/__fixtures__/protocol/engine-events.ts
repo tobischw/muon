@@ -190,7 +190,9 @@ export const engineEvents = [
           "id": "p_shop",
           "name": "shop-app"
         }
-      ]
+      ],
+      "profile": "Team server",
+      "sandboxed": true
     }
   },
   {
