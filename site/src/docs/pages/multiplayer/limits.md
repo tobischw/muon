@@ -1,27 +1,23 @@
 # Known limits
 
-Multiplayer is experimental. These are the gaps we know about today, and what to do instead.
+The gaps we know about, and what to do instead. Most are on the [roadmap](/docs/multiplayer/roadmap).
 
-## Joining and reaching
+## Reaching and joining
 
-- **No local network without Tailscale.** Your Mac's listener doesn't serve TLS, and Muon won't send a session over plain Wi-Fi. Use [Tailscale](/docs/multiplayer/reaching#tailscale) or a [relay](/docs/multiplayer/relays), even in the same room.
-- **No notification for join requests.** They show only in the sidebar's **Wants to join** section, and lapse after 15 minutes.
-- **Keep awake does nothing yet.** **Settings → Multiplayer → Keep awake while shared** has no effect, so a sleeping Mac goes offline for everyone. Keep it awake yourself while people work.
-- **Join lists only a team's servers.** Projects listed for the team show in Join only on servers a [team extension](/docs/multiplayer/teams) names. There's no list of projects on other people's Macs.
-- **Team invites come only from runners.** `muon-runner team-invite` makes one; a Mac can't yet invite people to itself rather than to a project.
+- **No plain local network.** Muon won't send a session over plain Wi-Fi. Use [Tailscale or a relay](/docs/multiplayer/pair#1-make-sure-they-can-reach-you), even in the same room.
+- **Keep awake does nothing yet.** **Settings → Multiplayer → Keep awake while shared** has no effect, so keep your Mac awake yourself while people work.
+- **Join lists only a team's servers,** the ones a [team extension](/docs/multiplayer/teams) names, not projects on other people's Macs.
+- **Team invites come only from runners** (`muon-runner team-invite`). A Mac can't invite people to itself, only to a project.
 
 ## Turns and agents
 
-- **No subagents in turns that run in a member's Muon.** The agent does the work itself. Turns on the host use subagents as usual.
-- **Approvals are bare.** The request doesn't name who can approve, the answer doesn't say who gave it, and requests aren't routed to approvers in particular: everyone sees the thread under Waiting on you.
-- **No hint when steering someone else's turn.** A message sent while Ana's turn runs reaches her turn at its next step, on her account, without saying so.
-- **Budgets reset when the host restarts.** Spending on the host's keys is counted in memory.
+- **No subagents** in turns that run in a member's Muon. The agent does the work itself.
+- **Approvals are bare.** Requests don't name who can approve or say who answered, and they aren't routed to approvers.
+- **No hint when steering someone else's turn.** A message sent while Ana's turn runs reaches it at its next step, on her account, without saying so.
+- **Budgets reset when the host restarts.**
 
 ## Managing a shared project
 
-- **Whose keys pay can't be changed after the first share,** and neither can the floor, the budget, or whether approvers may allow their own turns. Settings in Settings → Multiplayer apply to projects shared afterwards. To choose again, stop sharing and share again: members are kept.
-- **No usage or activity view** in the Multiplayer panel, and no way there to revoke one device of a member. On a runner, `muon-runner revoke-device` does it.
-- **Commenter is the same as Viewer,** since comments aren't built.
-- **No mentions of people,** and no editing of files by people, only by agents.
-
-Most of these are on the [roadmap](/docs/multiplayer/roadmap).
+- **Whose keys pay, the floor, the budget,** and whether approvers may allow their own turns are fixed at the first share. To choose again, stop sharing and share again; members are kept.
+- **No usage or activity view** in the Multiplayer panel, and no way there to revoke one of a member's devices. On a runner, `muon-runner revoke-device` does it.
+- **No comments or mentions yet,** so Commenters differ from Viewers only in suggesting layouts. People can't edit files; only agents can.

@@ -2,7 +2,7 @@
 
 Shared projects run on Chamber, an open protocol for several people working in one project with the same coding agents, written so that others could build a host or a client from it. Muon implements version 0.1. The name comes from the cloud chamber, where you watch particles' tracks as they happen.
 
-In Chamber, one host keeps the project and runs every tool, and members connect from their own client. Hosts and devices each have an Ed25519 key. Sessions are Noise XX inside a WebSocket, end to end encrypted, direct or through a relay. Turns run in `members` mode, where each client calls the model with its own key and sends tool calls to the host, or in `host` mode, where the host calls the model under budgets.
+One host keeps the project and runs every tool. Hosts and devices each have an Ed25519 key, and sessions are Noise XX inside a WebSocket. In `members` mode each client calls the model with its own key; in `host` mode the host does.
 
 ## What it promises
 

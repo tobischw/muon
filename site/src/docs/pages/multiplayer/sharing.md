@@ -1,33 +1,18 @@
 # Sharing a project
 
-You share a project from your Mac by creating an invite. Whoever uses it waits until you let them in, after comparing a code, so a forwarded link can't let a stranger in.
+The Share dialog and what follows it. For a walkthrough, see [Pair with a friend](/docs/multiplayer/pair) or [A small team](/docs/multiplayer/small-team).
 
-## Before you start
+Open it from the project tab's menu (**Share…**, or **Invite…** once shared) or the **Multiplayer** panel. It isn't offered if your organization keeps sharing off with [managed settings](/docs/multiplayer/teams#managed-settings).
 
-- There's nothing to turn on. Sharing turns on **Settings → Multiplayer → Shared projects** by itself, the first time.
-- Others need a way to reach your Mac: [Tailscale](/docs/multiplayer/reaching#tailscale), or a [relay](/docs/multiplayer/relays). The Share dialog checks this for you.
+## The dialog
 
-If your organization keeps shared projects off with [managed settings](/docs/multiplayer/teams#managed-settings), Share isn't offered.
+Enter a **Name** for the person, pick a [preset](#presets) or click **Adjust**, then **Copy link**, or **Show code** for a code to read out loud. The buttons wait until you pick, so you always see the terms. Anyone with the link can ask to join, but only you let them in.
 
-## Create an invite
-
-1. Right-click the project's tab and choose **Share…**, or click **Share…** in the **Multiplayer** panel.
-2. The first time, the dialog opens with a line on [who can reach this Mac](#who-can-reach-this-mac).
-3. Enter a **Name**: what to call the person, like "Ana". It's how they show up everywhere.
-4. Pick a [preset](#presets), or click **Adjust** to set each field yourself.
-5. Click **Copy link**, or **Show code** to read a code like `7KQ4-XM2P-9DRT-Q3VB` out loud, with the address beneath it.
-
-Nothing is picked when the dialog opens, and the buttons wait until you pick a preset or click **Adjust**, so you always see the terms you share on.
-
-Send the link privately: anyone who has it can ask to join, though only you can let them in.
-
-The first time you share a project, the dialog says what that means:
-
-> Everyone you invite sees every thread in the project, including what agents ran and printed. They can't see your other projects, your keys or your settings. Their turns use their own keys. Commands they ask for run on this Mac and wait for an approver.
+The first time, the dialog also checks [who can reach this Mac](#who-can-reach-this-mac), and says that everyone you invite sees every thread, but not your other projects, keys or settings.
 
 ## Presets
 
-A preset fills in the whole dialog in one pick. Muon ships four, in the built-in **Sharing presets** extension:
+Muon ships four, in the built-in **Sharing presets** extension. A [team extension](/docs/multiplayer/teams) can add its own, listed first.
 
 | Preset | Role | Turns use | Invite | Waits for approval |
 |---|---|---|---|---|
@@ -36,78 +21,31 @@ A preset fills in the whole dialog in one pick. Muon ships four, in the built-in
 | Review only | Commenter | Their own keys | 7 days, up to 10 people | As in Settings |
 | Demo or class | Collaborator | This Mac's keys, $2 a day each | 1 hour, up to 30 people | Edits and commands |
 
-A [team extension](/docs/multiplayer/teams) can add its own, listed first. Turn **Sharing presets** off in Extensions and the dialog shows its fields straight away.
-
-**Adjust** shows the fields, filled in from the preset:
-
-- **Role**: starts at **Viewer**, the least access. Each role says in one line what it allows. See [Roles](/docs/multiplayer/roles).
-- **Expires**: 1 hour, 1 day, 7 days or 30 days.
-- **For**: 1 person, or up to 5, 10, 20, 30, 50 or 100 people.
-- **Turns use**: **Each person's own account** or **This Mac's keys**. See [Whose keys pay](/docs/multiplayer/keys).
-- **Daily budget**, with this Mac's keys: per person, per day.
-- **Waits for approval**: **Commands**, or **Edits and commands**. See [Turns](/docs/multiplayer/turns#approvals).
-
-The last three are set the first time a project is shared. After that it keeps them, and invites only choose the role, expiry and number of people.
+**Adjust** shows the same fields to change: the [role](/docs/multiplayer/roles), when the invite expires (1 hour to 30 days), how many people may use it (1 to 100), [whose keys pay](/docs/multiplayer/keys) with a daily budget, and [what waits for approval](/docs/multiplayer/turns#approvals). The last two are fixed at the first share; to change them, stop sharing and share again.
 
 ## Who can reach this Mac
 
-Before a project's first share, Muon checks how others could reach your Mac. It tries each relay for real, and says the result in a line, with at most one fix:
+Before a project's first share, Muon checks how others could reach your Mac, trying each relay for real. It says the result in one line, like "Only people on your tailnet can reach this Mac, through Tailscale.", with at most one fix: **Set up a relay** or **Install Tailscale**. Once shared, the dialog shows **Reachable through** instead. See [the ways in](/docs/multiplayer/pair#1-make-sure-they-can-reach-you).
 
-| The dialog says | Fix offered |
-|---|---|
-| People on other networks can reach this Mac through relay.example.org. | |
-| relay.example.org didn't answer. | **Set up a relay** |
-| Only people on your tailnet can reach this Mac, through Tailscale. | **Set up a relay** |
-| Only people on this Mac's network can reach it. | **Install Tailscale** |
-| Nobody on another computer can reach this Mac yet. | **Install Tailscale** |
+## Letting people in
 
-The check never holds up sharing. Once a project is shared, the dialog shows **Reachable through** instead, like "Tailscale (100.101.1.2)" or "Relay (relay.example.org)", or "Not reachable from other networks yet" with **Set up**.
+A request shows as a toast, in the sidebar and the **Multiplayer** panel, and as a notification while Muon is in the background: "Ana wants to join shop-app as Collaborator", with a six-digit code. Click **Let in** only if Ana reads you the same code. Two people on one link show different codes, which is how a forwarded link gets caught. Requests lapse after 15 minutes.
 
-## Let them in
+## Once it's shared
 
-When someone uses the invite, a **Wants to join** section appears at the top of your sidebar: "Ana wants to join as Collaborator", with a six-digit code.
-
-1. Ask them to read you the code on their screen.
-2. If it matches, click **Let in**. If not, or you don't know who it is, click **Deny**.
-
-If two people wait on one link, both show, with different codes. That's how a forwarded link gets caught. A request lapses after 15 minutes. There's no system notification for it yet, so keep an eye on the sidebar after sending an invite.
-
-## Afterwards
-
-- Invite more people from the same menu, which now reads **Invite…**.
-- The **Multiplayer** panel, in the activity bar or the project tab's menu, lists members and open invites, with **Revoke** for each invite, and **Disconnect** and **Remove** for each person. See [Roles](/docs/multiplayer/roles) and [below](#disconnect-remove-or-stop-sharing).
-- **Listed for the team**, in the Share dialog of a shared project, lets people who are already members of this computer see the project's name and a one-line description in Join, and ask to join it. See [Teams and organizations](/docs/multiplayer/teams#your-teams-servers-in-join).
-- **Settings → Multiplayer** has defaults for newly shared projects: **Permissions with others** and **Daily budget per person**.
+- The **Multiplayer** panel lists members and open invites, with **Revoke** for each invite.
+- **Listed for the team**, in the Share dialog, shows the project in Join to people who are already members of this computer. See [Teams and managed settings](/docs/multiplayer/teams#your-teams-servers-in-join).
+- Nobody's layout changes. Commenters and up can **Suggest to everyone** a layout they applied. See [Layouts](/docs/workspace/layouts#in-a-shared-project).
 
 ## Disconnect, remove or stop sharing
 
-Hover over someone's avatar in the title bar, or find them in the **Multiplayer** panel. The owner, and admins for people below admin, get:
+Hover someone's avatar in the title bar, or find them in the **Multiplayer** panel. The owner, and admins for people below Admin, get:
 
-- **Disconnect** closes their connection now. They stay a member and see "Tobi disconnected you." with **Reconnect**, so it's for a pause, not a goodbye. No confirmation.
-- **Remove from project** takes them out. After one confirmation, their running turns stop, their queued messages are withdrawn and their connection closes. They see "Tobi removed you from shop-app.", the project leaves their sidebar, and they can't reconnect. Their messages stay, under "Ana (removed)".
+- **Disconnect**: closes their connection now. They stay a member and can **Reconnect**.
+- **Remove from project**: after a confirmation, stops their running turns, withdraws their queued messages and closes their connection for good. Their messages stay, under "Ana (removed)".
 
-To end sharing altogether, choose **Stop sharing…** from the menu beside **Share** in the title bar, the project tab's menu, or the bottom of the **Multiplayer** panel. It asks first, then:
+**Stop sharing…**, beside **Share** in the title bar, in the project tab's menu, or at the bottom of the **Multiplayer** panel, disconnects everyone after a confirmation, pauses turns on their accounts and revokes open invites. Members are kept, so sharing again brings them back with their roles. Once nothing on your Mac is shared, it stops listening and leaves its relays.
 
-- Everyone in the project is disconnected at once. Turns running on their accounts pause.
-- Open invites are revoked.
-- Members are kept. Sharing the project again brings them back with their roles, without new invites.
-- They see "Tobi stopped sharing shop-app." and the project leaves their sidebar until you share it again.
-- Once nothing on your Mac is shared, it stops listening and leaves its relays.
+## From a runner
 
-There's no pause: stop sharing and share again instead. Sharing again asks for the terms again, as the first time did.
-
-## Sharing from a runner
-
-A [remote runner](/docs/remote/runners) can host shared projects too, and keeps them available when your Mac is off. Invites come from its command line:
-
-```sh
-muon-runner invite --project shop-app --role collaborator --label Ana --expires 1d
-muon-runner members        # who's in, and who's waiting, with their codes
-muon-runner admit 482913   # or: muon-runner deny 482913
-```
-
-Runners always pay for turns with their own keys, under a daily budget per person. To let a whole team pick projects from a runner, see [Teams and organizations](/docs/multiplayer/teams#your-teams-servers-in-join).
-
-## Layouts
-
-Each person arranges their own panels; sharing a project never changes anyone's layout. Agents' layout suggestions reach everyone in the project, and each person applies them or not. To pass on a layout you like, apply it and click **Suggest to everyone**: the others get it as a suggestion, kept in the thread. See [Layouts](/docs/workspace/layouts#in-a-shared-project).
+A [runner](/docs/remote/runners) shares the same way from Muon, or with `muon-runner invite`, `members` and `admit` on its command line. Whose keys pay comes from its [profile](/docs/remote/runners#profiles).

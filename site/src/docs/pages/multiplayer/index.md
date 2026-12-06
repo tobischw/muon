@@ -2,7 +2,7 @@
 
 Share a project, and other people work in it with you: they follow its threads live and message its agents, usually on their own model key. The project stays on one computer, the host, and every file, command and test runs there. Nobody gets in until you let them in, or their company sign-in vouches for them.
 
-> Multiplayer is **experimental**. Muon stays single-player until you share or join a project. See [Known limits](/docs/multiplayer/limits).
+> Multiplayer is **experimental**: see [Known limits](/docs/multiplayer/limits). Muon stays single-player until you share or join a project.
 
 ## Three ways to use it
 

@@ -1,6 +1,6 @@
 # Company sign-in
 
-People reach a team's server with their company account (Okta, Google Workspace or Microsoft Entra) instead of invites and codes. [A company](/docs/multiplayer/company) walks through the setup; this page has the details.
+People reach a team's server with their company account instead of invites and codes. [A company](/docs/multiplayer/company) walks through the setup.
 
 ## How it works
 
@@ -36,6 +36,6 @@ A team's `sso` block takes `issuer` and `clientId` as on the server, and optiona
 - A Mac's sign-in lasts `sessionHours`, then Muon asks to **Sign in again**.
 - The server checks each person with the provider every `recheckMinutes`, and when they connect. Someone the provider no longer vouches for is removed from the server, with every device.
 - If the provider can't be reached, people keep access until their sign-in runs out.
-- **Sign out** in **Settings → Multiplayer** makes the server forget this Mac. Changing the server's `issuer` removes everyone who signed in with the old one.
+- Changing the server's `issuer` removes everyone who signed in with the old one.
 
 The full design and its security review are in [docs/multiplayer/sso.md](https://github.com/tobischw/muon/blob/main/docs/multiplayer/sso.md).

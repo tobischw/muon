@@ -35,13 +35,13 @@ A preset has an `id`, a `title`, a one-line `description` and these fields; `pol
 | `floor` | `autoEdit` (commands wait for approval) or `ask` (edits and commands do) |
 | `dailyBudget` | US dollars a day per person, only with `"turns": "host"` |
 
-Nothing can go past what the Share dialog offers, and addresses must be `wss://`; an extension that breaks these rules doesn't load. Installing one, or an update that changes these fields, asks first and says what it does: "Adds Acme's relay and servers, and sets defaults for sharing". Hand it out through your marketplace, as a `.tgz` for **Extensions → Install from file…** ([Building an extension](/docs/extensions/building)), or with managed settings.
+Nothing can go past what the Share dialog offers, and addresses must be `wss://`, or the extension doesn't load. Installing one, or an update that changes these fields, asks first. Hand it out through your marketplace, as a `.tgz` for **Extensions → Install from file…** ([Building an extension](/docs/extensions/building)), or with managed settings.
 
 ## Your team's servers in Join
 
-**Join a project…** lists each team server. Until this Mac is a member, the row offers **Ask to join**, and whoever runs the server lets them in; `muon-runner team-invite` makes one link that does the same. Then the row lists the server's projects, each with **Join**, which waits for an admin and starts as Viewer. With company sign-in, the **Team** view takes its place.
+**Join a project…** lists each team server. Until this Mac is a member, the row offers **Ask to join** (or use a `muon-runner team-invite` link); then it lists the server's projects, each with **Join**, which waits for an admin and starts as Viewer. With company sign-in, the **Team** view takes its place.
 
-A server lists projects shared with `muon-runner serve --share <project> --listed`, or every project under the Team server profile, only to its members, and only their names and descriptions.
+A server lists projects shared with `muon-runner serve --share <project> --listed`, or every project under the Team server profile. Only its members see them, and only by name and description.
 
 ## Managed settings
 
@@ -61,7 +61,7 @@ An optional file that sets settings, locks some, and installs extensions.
 }
 ```
 
-- **`settings`** replace Muon's defaults, with the keys of [`settings.json`](/docs/workspace/settings). People can change them unless they're locked. Unknown keys and wrong values are ignored, and shown as problems in Settings.
+- **`settings`** replace Muon's defaults, with the keys of [`settings.json`](/docs/workspace/settings). Unknown keys and wrong values are ignored, and shown as problems in Settings.
 - **`lock`** lists settings people can't change, marked "Set by your organization". Locking `multiplayer.enabled` off hides Share and **Join a project…**.
 - **`extensions`** are installed at launch. `source` is a `.tgz`, a folder, or a marketplace id; without it, the first marketplace that has the extension. People can disable them but not uninstall them.
 - **No secrets.** Managed settings never touch keys or tokens.

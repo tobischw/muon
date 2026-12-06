@@ -1,6 +1,6 @@
 # A small team
 
-A few people sharing projects every day, without IT. Put the projects on a runner, a computer that stays on, so they're there when your laptop sleeps. Everyone needs a way to reach it: Tailscale, or a [relay](/docs/multiplayer/relays).
+A few people sharing projects every day, without IT. Put the projects on a runner, a computer that stays on, so they're there when your laptop sleeps. Everyone reaches it over Tailscale or a [relay](/docs/multiplayer/relays).
 
 ## 1. Set up the runner
 
@@ -12,7 +12,7 @@ sh install-runner.sh
 muon-runner up
 ```
 
-When `up` asks what kind of runner it is, pick **Team server**. Each person's turns then use their own keys, and invites start from the Small team preset: up to 10 people, for a week. Projects are the git repositories in `~/projects`, so `git clone` there to add one. To start it at boot, see [Remote runners](/docs/remote/runners#without-a-terminal-ci-docker-services).
+When `up` asks what kind of runner it is, pick **Team server**: each person's turns use their own keys, and invites start from the Small team preset. Projects are the git repositories in `~/projects`, so `git clone` there to add one. To start it at boot, see [Remote runners](/docs/remote/runners#without-a-terminal-ci-docker-services).
 
 ## 2. Add it to your Muon
 

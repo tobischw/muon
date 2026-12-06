@@ -13,7 +13,7 @@ muon-runner up --profile muon.runners/team --addr wss://muon.acme.dev/chamber
 muon-runner host-key    # the key for the team extension
 ```
 
-Serve that address over TLS from a proxy, such as Caddy [as for a relay](/docs/multiplayer/relays#option-a-behind-caddy). Projects are the git repositories in the runner's projects folder.
+Serve that address over TLS from a proxy, such as Caddy [as for a relay](/docs/multiplayer/relays#option-a-behind-caddy).
 
 ### 2. Register an app at your provider
 
@@ -43,7 +43,7 @@ In `~/.muon-runner/settings.json` on the server:
 }
 ```
 
-`groups` are who may sign in at all, and `rules` which projects they open without asking, as what. Google also needs `"domains": ["acme.com"]`. Save the client secret if there is one, check, and restart the runner:
+`groups` say who may sign in, and `rules` what they open without asking. Google also needs `"domains": ["acme.com"]`. Save the client secret if there is one, check, and restart the runner:
 
 ```sh
 muon-runner sso set-secret < secret.txt

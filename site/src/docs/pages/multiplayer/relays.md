@@ -4,7 +4,7 @@ A relay lets people reach a Mac that can't accept connections, like a laptop beh
 
 ## How it works
 
-While your Mac shares a project, it stays connected to the relay, and people who join connect through it. The session inside is encrypted end to end and checked against your Mac's key, so the relay can't read or change the traffic, or pretend to be your Mac. It keeps nothing on disk. See [who can read what](/docs/multiplayer/security#who-can-read-what).
+While your Mac shares a project, it stays connected to the relay, and people who join connect through it. The session inside is encrypted end to end and checked against your Mac's key, so the relay can't read it or pretend to be your Mac. See [who can read what](/docs/multiplayer/security#who-can-read-what).
 
 ## What you need
 
@@ -68,7 +68,7 @@ sudo apt install -y certbot
 sudo certbot certonly --standalone -d relay.example.org
 ```
 
-Create the service file from Option A with this `[Service]` section instead. It needs systemd 248 or later (Debian 12, Ubuntu 22.04):
+Create the service file from Option A with this `[Service]` section instead. With a certificate, the relay listens on port 443. It needs systemd 248 or later (Debian 12, Ubuntu 22.04):
 
 ```ini
 [Service]
@@ -117,15 +117,13 @@ On the Mac that shares, add `wss://relay.example.org` in **Settings → Multipla
 
 ## Flags
 
-| Flag | Default | What it does |
+Besides the ones above, these set limits:
+
+| Flag | Default | What it limits |
 |---|---|---|
-| `--public-url URL` | required | The `wss://` address Macs and people use |
-| `--listen ADDR` | `0.0.0.0:443` with TLS, else `127.0.0.1:7392` | Where to listen |
-| `--tls-cert PEM`, `--tls-key PEM` | none | Serve TLS with this certificate chain and key |
-| `--trust-forwarded` | off | Take client addresses from `X-Forwarded-For` |
 | `--connections-per-host N` | 32 | Connections to one host at once |
-| `--mb-per-minute N` | 256 | Traffic per host. Beyond it, traffic slows down. |
-| `--idle SECONDS` | 90 | How long a connection may stay silent. Muon pings every 20 seconds. |
+| `--mb-per-minute N` | 256 | Traffic per host; beyond it, traffic slows down |
+| `--idle SECONDS` | 90 | Silence on a connection (Muon pings every 20 seconds) |
 | `--pending-per-ip N` | 8 | Connections from one address waiting for their host |
 
 `RUST_LOG=debug` logs more, never content.
@@ -134,9 +132,9 @@ On the Mac that shares, add `wss://relay.example.org` in **Settings → Multipla
 
 | Problem | Check |
 |---|---|
-| The Share dialog doesn't mention the relay | The address in Settings matches `--public-url` exactly, and the log shows `registered` while you share. |
+| The Share dialog doesn't mention the relay | The address in Settings matches `--public-url` exactly. |
 | "That host isn't connected to this relay" | Your Mac isn't sharing right now, or Muon is closed. |
 | People can't connect, though your Mac registered | Their invite is older than the relay. Send a new one. |
-| "Too many connections waiting" | Many people behind one address. Raise `--pending-per-ip`. |
+| "Too many connections waiting" | Raise `--pending-per-ip`. |
 
-The relay protocol is in [protocol.md §3.7 and §12.9](https://github.com/tobischw/muon/blob/main/docs/multiplayer/protocol.md), and the code in [`crates/muon-relay`](https://github.com/tobischw/muon/tree/main/crates/muon-relay).
+The code is in [`crates/muon-relay`](https://github.com/tobischw/muon/tree/main/crates/muon-relay).

@@ -115,7 +115,7 @@ To run a team server, set it up with the **Team server** profile, and put the ke
 
 ## Reaching it
 
-`up` sets this up, but the options are the same as for [your Mac](/docs/multiplayer/reaching):
+`up` sets this up, but the options are the same as for [your Mac](/docs/multiplayer/pair#1-make-sure-they-can-reach-you):
 - **Tailscale:** the runner listens on its Tailscale address, and invites name it.
 - **A relay:** the runner stays connected to it, and invites name it first.
 - **An SSH tunnel:** the runner listens on `127.0.0.1:7390`. Forward it with `ssh -N -L 7390:127.0.0.1:7390 you@runner-host`.

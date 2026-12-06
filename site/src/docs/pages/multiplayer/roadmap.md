@@ -7,6 +7,8 @@ Where multiplayer stands. "In progress" means part of it is built, but you can't
 - Invites, roles, and who wrote or ran what
 - Turns on each person's own key, or on the host's with a daily budget, and taking over paused turns
 - Presence, and requests to join as a toast and a notification
+- Disconnecting or removing people, and stopping a share
+- Suggesting a layout to everyone
 - `muon-relay`, for Macs behind a router
 - `muon-runner up`, runner profiles, and adding a runner in Muon
 - Sharing presets, team extensions and managed settings
@@ -15,12 +17,10 @@ Where multiplayer stands. "In progress" means part of it is built, but you can't
 
 ## In progress
 
-| Item | Where it stands |
-|---|---|
-| Approvals that name the approvers and say who allowed what | The rules hold on the host; the interface is missing |
-| The owner paying for particular people's turns | Works in the engine, with no switch yet |
-| Activity: the audit log in the Multiplayer panel | Recorded, not shown yet |
-| Prebuilt `muon-runner` for macOS and Linux | Built by the release workflow from the next release |
+- Approvals that name the approvers and say who allowed what. The rules hold on the host; the interface is missing.
+- The owner paying for particular people's turns. It works in the engine, with no switch yet.
+- The audit log in the Multiplayer panel. It's recorded, not shown yet.
+- Prebuilt `muon-runner` for macOS and Linux, from the next release.
 
 ## Planned
 

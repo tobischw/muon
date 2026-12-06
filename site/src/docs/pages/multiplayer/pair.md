@@ -4,10 +4,13 @@ A friend joins a project on your Mac from their own Muon. They follow your threa
 
 ## 1. Make sure they can reach you
 
-- **Tailscale** is easiest. Put both Macs on one [tailnet](https://tailscale.com), or share your Mac with them from Tailscale's admin console.
-- **A relay** works when they can't join your tailnet. See [Running a relay](/docs/multiplayer/relays).
+Muon only connects over links nobody in between can read, and your Mac doesn't serve TLS, so the same Wi-Fi isn't enough, even in the same room. Pick one:
 
-The same Wi-Fi isn't enough: Muon won't send a session over a plain local address, so use Tailscale in the same room too. See [Reaching your Mac](/docs/multiplayer/reaching).
+- **Tailscale** is easiest. Put both Macs on one [tailnet](https://tailscale.com), or share your Mac with them from Tailscale's admin console. Invites then carry your Mac's Tailscale address.
+- **A relay** works when they can't join your tailnet. [Run one](/docs/multiplayer/relays) and add it in **Settings → Multiplayer → Relays** before you share.
+- **An SSH tunnel** works for a quick test with someone who can log in to your Mac: `ssh -N -L 7391:127.0.0.1:7391 you@your-mac`.
+
+The Share dialog says which of these work. Ana can reach you only while your Mac is awake and Muon is open.
 
 ## 2. Share
 
@@ -33,6 +36,4 @@ Ana's own. She needs a provider key to send, but can watch without one. To pay f
 
 ## Stop sharing
 
-Choose **Stop sharing…** from the menu beside **Share** in the title bar. Ana is disconnected at once and open invites are revoked; she stays a member, so sharing again brings her back. To end just her access, hover her avatar and choose **Remove from project**; **Disconnect** only closes her connection. See [Disconnect, remove or stop sharing](/docs/multiplayer/sharing#disconnect-remove-or-stop-sharing).
-
-While your Mac sleeps or Muon is closed, the project is offline for her.
+Choose **Stop sharing…** beside **Share** in the title bar. Ana is disconnected and open invites are revoked, but she stays a member for next time. To end just her access, hover her avatar and choose **Remove from project**. See [Disconnect, remove or stop sharing](/docs/multiplayer/sharing#disconnect-remove-or-stop-sharing).

@@ -12,7 +12,7 @@ A shared project runs its turns one of two ways, set under **Turns use** the fir
 
 ## Each person's own account
 
-When Ana messages an agent, her Muon calls the model with her key, and the tools run on the host. Each person picks from their own models; each turn's card names the model that ran it. If Ana hits her provider's limit, her turn pauses: "Paused · your limit for today is used up".
+Each person picks from their own models, and each turn's card names the model that ran it. If Ana hits her provider's limit, her turn pauses: "Paused · your limit for today is used up".
 
 ## This Mac's keys
 
