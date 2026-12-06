@@ -15,6 +15,7 @@
 //! muon-runner clients
 //! muon-runner revoke  CLIENT_ID
 //! muon-runner set-key PROVIDER                          (reads the key from stdin)
+//! muon-runner host-key                                  (for a team extension's `hostKey`)
 //! ```
 //! Every command takes `--data DIR`. `--relay` adds to the relays in the
 //! runner's `multiplayer.relays` setting (docs/multiplayer/relay.md).
@@ -55,6 +56,7 @@ const USAGE: &str = "usage:
   muon-runner clients
   muon-runner revoke  CLIENT_ID
   muon-runner set-key PROVIDER         (the key is read from stdin)
+  muon-runner host-key                 (the public key a team extension lists as hostKey)
 every command takes --data DIR (default ~/.muon-runner)";
 
 /// The command line, parsed: a command, its one positional argument, and flags.
@@ -156,6 +158,7 @@ fn main() -> Result<()> {
         "clients" => clients(&args),
         "revoke" => revoke(&args),
         "set-key" => set_key(&args),
+        "host-key" => print_host_key(&args),
         _ => bail!("{USAGE}"),
     }
 }
@@ -226,6 +229,16 @@ fn serve(args: &Args) -> Result<()> {
         host.engine().shutdown();
         served
     })
+}
+
+/// This runner's public host key, base64url, as a team extension's
+/// `hostKey` lists it (docs/multiplayer/teams.md), and its fingerprint.
+fn print_host_key(args: &Args) -> Result<()> {
+    let key = KeyPair::load_or_create(&Store::open(args.data.clone())?, KeyRole::Host)?;
+    let public = serde_json::to_value(key.public())?;
+    println!("{}", public.as_str().unwrap_or_default());
+    eprintln!("Fingerprint: {}", key.public().fingerprint());
+    Ok(())
 }
 
 /// The member book, the host key and the audit log, as the running host

@@ -447,6 +447,47 @@ type Entry = string;       // "<providerId>:<model id glob>", e.g. "anthropic:cl
 - Problems: an entry without a provider, a glob that doesn't compile, no tier named, an id used twice.
 - Implied permission (low): "Adds model profiles: which models subagents use, possibly from other providers".
 
+#### `sharingPresets`: SharingPreset[]
+
+Ways to share a project in one pick, listed first in the share dialog (docs/multiplayer/teams.md).
+
+```ts
+interface SharingPreset {
+  id: string;              // local id; offered as "<extId>/<id>"
+  title: string;
+  description: string;     // one line on who it's for
+  role: "viewer" | "commenter" | "collaborator" | "approver" | "admin";
+  inviteExpires: "1h" | "1d" | "7d" | "30d";
+  uses?: number;           // 1 to 100, default 1
+  turns?: "members" | "host";        // first share only
+  floor?: "ask" | "autoEdit";        // first share only
+  dailyBudget?: number;    // US dollars a day per person; only with turns "host"
+}
+```
+
+- A preset holds only what the dialog offers by hand. `owner`, `fullAuto`, other expiries, more than 100 uses and a budget on members' keys are problems.
+- Picking one fills the dialog; nothing is shared until the user copies the link or shows the code.
+- Implied permission (low): "Adds ways to share a project: who you invite, for how long, and on whose keys".
+
+#### `teams`: Team[]
+
+An organization's team profile: relays, servers, presets to show first and defaults for new shares (docs/multiplayer/teams.md).
+
+```ts
+interface Team {
+  id: string;              // local id; listed as "<extId>/<id>"
+  name: string;            // 1 to 40 characters
+  relays?: string[];       // wss:// (ws:// only to localhost)
+  servers?: { name: string; url: string; hostKey: string }[];   // hostKey: Ed25519, base64url, 32 bytes
+  presets?: string[];      // ids of this extension's own sharingPresets
+  policy?: { turns?: "members" | "host"; floor?: "ask" | "autoEdit"; dailyBudget?: number };
+}
+```
+
+- Relays are added after `multiplayer.relays` for registration and invites. A new share's policy is the dialog's choice, then the first team's value, then the setting, field by field.
+- The engine reads teams only through `Engine::teams()` (command `list_teams`, `api.listTeams`).
+- Capability `team:<id>#…` (group "Can change Muon"): "Adds Acme's relay and servers, and sets defaults for sharing". Its detail covers relays, servers with their keys, presets and policy, so changing any asks again.
+
 ### Tier 2: declarative UI chrome, drawn by Muon
 
 #### `composerActions`: `{command, icon?}[]`
@@ -616,6 +657,10 @@ type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 ```
 
 Core commands that code can execute: `muon.newThread`, `muon.openSettings`, `muon.showPanel:<kind>`. Nothing else, and nothing that changes permissions or settings outside the extension's own namespace.
+
+Added with the Git panel (2026-12-06):
+- `muon.createBranch` (needs `shell`) takes `{ threadId?, name? }` and opens Muon's Create branch dialog for that thread (the active one by default), with the name prefilled from `name` or the thread's title. The user picks the name and where it goes and agrees to push it; the call resolves to `{ name, remote, local }`, or null if they cancel. The engine's rules apply: nothing is checked out, and a branch that exists is only moved when the thread made it and the user confirms.
+- A `prompt` command's text may name `{{thread.title}}`, which becomes the title of the thread it goes to (empty when it starts one). The PR helper uses it to name a pull request's branch.
 
 | Permission | Grants | Shown at consent as |
 |---|---|---|
@@ -1697,6 +1742,15 @@ This amends WP-C. `docs/marketplace-protocol.md` is now `muon-marketplace/1.1`: 
 - **Tool:** `engine/suggest_layout.rs`. `suggest_layout { profile? | spec?, title?, reason }` is offered to threads, and to a context agent while it builds a project's document, while the setting `workspace.layoutSuggestions` (default on) is on. It emits the persisted `AgentEvent::LayoutSuggested { suggestion }` and returns at once. A profile or spec already suggested anywhere in the project is refused. The reducer keeps the last one as `AgentState.layoutSuggestion`.
 - **UI:** `src/features/layouts/`. `offer.ts` picks one offer per project tab: the focused thread's suggestion, then the context agent's, then (only while the tab keeps its starting layout) the first profile its files point at. Applied and passed-on offers are remembered per project (`handled-store.ts`). `resolve.ts` turns a spec into panel specs: Threads first in the sidebar, unknown kinds and the groups they empty skipped, splits deeper than 3 flattened, the focused thread always shown, a plain `browser` on the focused thread's running dev server. `apply.ts` builds the result with dockview operations (`placePanel`, `createSidebar`) and keeps panels the spec doesn't mention where they'd open by default; the replaced layout is kept with `saveLayoutBefore` for **Undo layout**. The group panels menu shows the offer (`LayoutGlyph`, title, what changes, **Apply**, **Not now**), **Layout profiles…** and **Undo layout**; ⌘K has "Apply suggested layout", a "Layout profiles" page and "Undo layout".
 - **Bundled:** `muon.layouts` 1.0: Website, Game, Backend / API, Review, Research / writing and Many agents (its README has the table).
+
+### Sharing presets, teams and managed settings as built (2026-12-06)
+
+`contributes.sharingPresets` and `contributes.teams` (§6), and an admin-owned managed settings file. The guide is docs/multiplayer/teams.md.
+- **Engine:** `extensions/sharing.rs` holds the declarations, their checks and the qualified `SharingPreset`/`TeamInfo` wire types; `EffectiveSet::teams()` and `UiContributions.sharingPresets` carry them. `engine/teams.rs` has `Engine::teams()`, `sharing_relays()` (used by `runners/desktop_host.rs`) and `new_share_policy()` (used by `share_project`, which now takes `floor` and `dailyBudget`).
+- **Managed settings:** `managed.rs` reads the file once at launch (root-owned, not group- or world-writable, checked on the open handle). `preferences::load_managed` layers it: managed values over defaults, the user's file over unlocked ones, locked keys always the organization's. `Preferences.locked` lists locked keys; `set_preference` refuses them. `engine/managed_extensions.rs` installs listed extensions at launch; `ExtensionSummary.byOrganization` marks them, and `extension_uninstall` refuses them.
+- **Bundled:** `muon.sharing` 1.0: Pair with someone, Small team, Review only, Demo or class.
+- **UI:** `features/multiplayer/share-presets.ts` (pure, tested) orders presets and fills the dialog; `SharePresets.tsx` draws the list and the Adjust fields. Settings rows show a lock for locked keys.
+- **Example:** `docs/examples/team-extension/`.
 
 ### Extensions on runners (2026-12-05)
 

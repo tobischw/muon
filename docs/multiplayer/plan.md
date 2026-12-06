@@ -471,6 +471,14 @@ Exit criteria:
 
 These split across four agents: presence (host and UI); approvals and mentions (engine and UI); the relay (new crate and client); comments and usage (engine, host and UI).
 
+### Easier setup (2026-12-06)
+
+- **Sharing presets** (`contributes.sharingPresets`, bundled `muon.sharing`): the share dialog starts with a short list of ways to share; Adjust shows the fields (ux §3).
+- **Team profiles** (`contributes.teams`): an organization's relays (merged into registration and invites), servers with their host keys (for Join's directory), presets shown first and defaults for new shares. `Engine::teams()` / `listTeams` is the one way in.
+- **Managed settings** for IT: a root-owned `managed.json` that sets and locks settings and installs extensions; it can't add secrets.
+- Alongside: `muon://join` links, the first-share reachability check, turning multiplayer on when someone shares or joins, and the team server's project directory in Join.
+- Guide: `teams.md`; example: `docs/examples/team-extension/`.
+
 ### M3: live editing, if needed
 
 - An editor for people in the code view, with leases, checked saves, follow mode and the three-way compare (protocol §6.2, ux §13). Agents work around leased files.

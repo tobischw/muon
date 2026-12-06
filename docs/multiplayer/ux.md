@@ -40,16 +40,29 @@ From the project's menu: **Share…**. One dialog, top to bottom:
 Share shop-app
 
   Name        [ Mom                          ]
-  Role        ( Viewer ▾ )      Can see threads, diffs and files.
-  Expires     ( 1 day ▾ )
 
-  Turns use   ( Each person's own account ▾ )
-
-  Reachable through   Tailscale (tobis-mac.tail4a2b.ts.net)    Change
+  ✓ Pair with someone    One person, on their own keys. Commands wait for you.
+    Small team           Up to 10 people for a week, each on their own keys.
+    Review only          See threads, diffs and files, and comment.
+    Demo or class        Up to 30 people for an hour, on this Mac's keys, $2 a day each.
+  Adjust
 
   [ Copy link ]   [ Show code ]
 ```
 
+- **Presets come first** (docs/multiplayer/teams.md): one line each, an installed team's on top, then those of extensions (the bundled `muon.sharing` ships the four above). Picking one fills every field. Nothing is picked at first, and the buttons wait for a pick or for Adjust, so nobody shares by accident with terms they didn't see.
+- **Adjust** shows the fields, filled in from the pick:
+
+```text
+  Role                ( Collaborator ▾ )   Can also message agents, on their own account. …
+  Expires             ( 1 day ▾ )
+  For                 ( 1 person ▾ )
+  Turns use           ( Each person's own account ▾ )     first share only
+  Daily budget        ( $2 ▾ )                            with this Mac's keys
+  Waits for approval  ( Commands ▾ )                      or "Edits and commands"
+```
+
+  Changing a field clears the pick's check. With no presets (the extension is off), the fields show straight away. What a preset leaves out comes from the team's defaults, then the `multiplayer.*` settings.
 - **Role** starts at Viewer, the least access. Each option has one line saying what it allows, in plain words:
 
 | Role | Line under it |
