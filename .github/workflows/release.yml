@@ -88,8 +88,10 @@ jobs:
           args: --target ${{ matrix.target }}
 
   # muon-runner and muon-relay for each machine a runner can run on. Native runners for each
-  # target, so nothing is cross-compiled. This job holds no secrets and can't write to the
-  # repository: it only builds, and hands the tarballs to runner-release as artifacts.
+  # target, so nothing is cross-compiled. The Linux builds use Ubuntu 22.04, whose older glibc
+  # (2.35) lets the binaries run on Debian 12, Ubuntu 22.04 and newer. This job holds no secrets
+  # and can't write to the repository: it only builds, and hands the tarballs to runner-release
+  # as artifacts.
   runners:
     strategy:
       fail-fast: false
@@ -97,9 +99,9 @@ jobs:
         include:
           - platform: macos-latest
             target: aarch64-apple-darwin
-          - platform: ubuntu-24.04
+          - platform: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-          - platform: ubuntu-24.04-arm
+          - platform: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
     runs-on: ${{ matrix.platform }}
     permissions:
