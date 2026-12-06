@@ -28,6 +28,7 @@ mod mcp;
 mod mcp_add;
 mod memory;
 mod model_profiles;
+mod multiplayer;
 mod new_project;
 mod notes;
 mod processes;
@@ -94,6 +95,8 @@ pub(crate) struct Inner {
     /// Every shell command agents ran this session, and the ones still running.
     processes: Processes,
     broker: PermissionBroker,
+    /// Shared projects: who's in them, their policy, and whose turns run.
+    shared: multiplayer::Shared,
     /// Notes waiting for an agent's next step, e.g. that the user talked to one of its subagents.
     notes: notes::Notes,
     /// Questions agents asked with `ask_user`; `None` answers mean the user skipped.
@@ -722,9 +725,9 @@ impl Inner {
             text: message.text.clone(),
             mode,
             attachments: message.attached.attachments.clone(),
-            mentions: Vec::new(),
+            mentions: self.mentions(&agent.info.project_id, &message.text),
         };
-        agent.emit(&self.emitter, event);
+        multiplayer::as_author(message.by.as_ref(), || agent.emit(&self.emitter, event));
         match mode {
             MessageMode::Steer => {
                 agent.steer(message_id, message);
@@ -788,6 +791,7 @@ impl Engine {
             processes: Processes::new(Arc::new(processes::Reporter(emitter.clone()))),
             emitter,
             broker: PermissionBroker::new("perm"),
+            shared: multiplayer::Shared::default(),
             questions: Pending::new("question"),
             widgets: Default::default(),
             tasks: Default::default(),
@@ -944,6 +948,7 @@ impl Engine {
         let id = new_id("t");
         // Saved before the thread exists, so a file that can't be read stops it from starting.
         let mut message = self.inner.user_message(&id, &prompt, &attachments)?;
+        message.by = self.inner.author(&project.id);
         let title = match (&focus_file, attachments.first()) {
             (Some(path), _) => focus::file_title(path),
             (None, Some(file)) if prompt.trim().is_empty() => title_from(&file.name),
@@ -1003,7 +1008,7 @@ impl Engine {
             created_at: now_ms(),
             updates_context: false,
             runner: None,
-            started_by: None,
+            started_by: message.by.clone(),
         };
         let conversation = Conversation {
             base_sha: workspace.base_sha,
@@ -1064,6 +1069,16 @@ impl Engine {
         let mut message = self
             .inner
             .user_message(&agent.info.root_id, &text, &attachments)?;
+        message.by = self.inner.author(&agent.info.project_id);
+        if let Some(by) = &message.by
+            && self.inner.over_budget(&agent.info.project_id, by)
+        {
+            let quota = ChamberError::new(
+                crate::chamber::ErrorCode::QuotaExceeded,
+                "Your daily budget here is used up",
+            );
+            return Err(quota.into());
+        }
         if let Some(path) = &focus_file {
             if agent.info.id != agent.info.root_id {
                 bail!("Only threads can be asked about a file");
@@ -1182,6 +1197,7 @@ impl Engine {
     }
 
     pub fn resolve_permission(&self, request_id: &str, decision: PermissionDecision) -> Result<()> {
+        self.inner.answering_permission(request_id)?;
         if self.inner.broker.resolve(request_id, decision) {
             Ok(())
         } else {
@@ -1283,16 +1299,12 @@ impl Engine {
         roster: Roster,
         policy: ProjectPolicy,
     ) -> Result<()> {
-        // [WP3]
-        let _ = (project, roster, policy);
-        Err(ChamberError::unsupported("Sharing a project").into())
+        self.inner.share_project(project, roster, policy)
     }
 
     /// Someone joined or left a shared project, or their role changed.
     pub fn update_roster(&self, project: &str, change: RosterChange) -> Result<()> {
-        // [WP3]
-        let _ = (project, change);
-        Err(ChamberError::unsupported("Changing a shared project's members").into())
+        self.inner.update_roster(project, change)
     }
 
     /// On the host: one turn command from `member`'s Muon, after the role check.
