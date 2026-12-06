@@ -1,8 +1,22 @@
 <p align="center">
-  <img alt="" src="src-tauri/icons/128x128@2x.png" width="96" height="96" />
+  <img alt="" src="src-tauri/icons/128x128@2x.png" width="128" height="128" />
 </p>
 
 <h1 align="center">Muon</h1>
+
+<p align="center">
+  <b>A development environment where agents write the code, and people follow and work beside them.</b><br />
+  Built with Rust, Tauri 2 and React 19. For macOS on Apple silicon.
+</p>
+
+<p align="center">
+  <a href="https://github.com/tobischw/muon/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/tobischw/muon?style=flat-square&label=release&labelColor=161616&color=2a2a2a" /></a>
+  <a href="https://github.com/tobischw/muon/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/tobischw/muon/total?style=flat-square&label=downloads&labelColor=161616&color=2a2a2a" /></a>
+  <img alt="Platform: macOS, Apple silicon" src="https://img.shields.io/badge/platform-macOS%20%C2%B7%20Apple%20silicon-2a2a2a?style=flat-square&logo=apple&logoColor=white&labelColor=161616" />
+  <img alt="Built with Rust, Tauri 2 and React 19" src="https://img.shields.io/badge/built%20with-Rust%20%C2%B7%20Tauri%202%20%C2%B7%20React%2019-2a2a2a?style=flat-square&labelColor=161616" />
+  <a href="https://github.com/tobischw/muon/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/tobischw/muon/ci.yml?branch=main&style=flat-square&label=CI&labelColor=161616" /></a>
+  <a href="https://github.com/tobischw/muon/actions/workflows/release.yml"><img alt="Release build" src="https://img.shields.io/github/actions/workflow/status/tobischw/muon/release.yml?style=flat-square&label=release%20build&labelColor=161616" /></a>
+</p>
 
 <p align="center">
   <picture>
