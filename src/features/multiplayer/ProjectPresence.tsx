@@ -1,7 +1,6 @@
 import { HoverCard } from "radix-ui";
 import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
-import { agentColor } from "@/features/agents/status";
 import { openView } from "@/features/workspace/open";
 import { useActiveProject } from "@/features/workspace/tabs-store";
 import type { ProjectId } from "@/lib/protocol";
@@ -84,7 +83,10 @@ function PresenceBar({ projectId, computer }: { projectId: ProjectId; computer: 
   );
 }
 
-/** One person: ringed in their color while they're in this project, faded otherwise. Click to go where they are. */
+/**
+ * One person: solid while they're in this project, faded otherwise. A thin ring in the bar's own
+ * color keeps overlapping avatars apart. Click to go where they are.
+ */
 function StackAvatar({ entry, projectId }: { entry: StackPerson; projectId: ProjectId }) {
   const { member, person, where } = entry;
   const thread = person.view?.thread;
@@ -99,8 +101,7 @@ function StackAvatar({ entry, projectId }: { entry: StackPerson; projectId: Proj
           type="button"
           aria-label={`${member.label}: ${line}`}
           onClick={() => goToPerson(projectId, here ? person.view : null)}
-          style={here ? { boxShadow: `0 0 0 2px var(--background), 0 0 0 3.5px ${agentColor(member.color)}` } : undefined}
-          className={cn("relative rounded-full hover:z-10", here ? "z-[1]" : "opacity-50 ring-2 ring-background hover:opacity-100")}
+          className={cn("relative rounded-full ring-2 ring-background hover:z-10", here ? "z-[1]" : "opacity-50 hover:opacity-100")}
         >
           <PersonAvatar name={member.label} color={member.color} size="md" title="" />
         </button>

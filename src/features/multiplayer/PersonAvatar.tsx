@@ -21,7 +21,8 @@ export function PersonAvatar({ name, color, size = "sm", title, className }: Per
       style={color === undefined ? undefined : { backgroundColor: agentColor(color) }}
       className={cn(
         "inline-flex shrink-0 items-center justify-center rounded-full font-medium select-none",
-        color === undefined ? "bg-foreground text-background" : "text-white",
+        // The page's own background color reads on every person color, light or dark.
+        color === undefined ? "bg-foreground text-background" : "text-background",
         size === "sm" ? "size-4 text-[9px]" : "size-6 text-[11px]",
         className,
       )}
