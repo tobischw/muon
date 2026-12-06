@@ -10,6 +10,7 @@ describe("announcing processes", () => {
     expect(announceAtStart(proc({ background: true }))).toBe(true);
     expect(announceAtStart(proc({ background: false }))).toBe(false);
     expect(announceAtStart(proc({ background: true, status: { state: "exited", code: 0 } }))).toBe(false);
+    expect(announceAtStart(proc({ background: true, terminal: true }))).toBe(false);
   });
 
   it("announces foreground commands only once they've run a while", () => {

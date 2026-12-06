@@ -11,6 +11,7 @@ import { useUi } from "@/store/ui";
 import { openPreferences } from "@/features/preferences";
 import { openExtensions } from "@/features/extensions/view";
 import { checkFromMenu } from "@/features/updates/store";
+import { inTerminal } from "@/features/processes/terminal/keys";
 
 /** Must match MENU_COMMAND in src-tauri/src/menu.rs. */
 const MENU_COMMAND = "muon://menu-command";
@@ -24,6 +25,8 @@ let chordStartedAt = -Infinity;
  * ⌘1…9 switch tab · ⌘P find file · ⌘⇧F search code · ⌘⇧E files · ⌘⇧X extensions · ⌘, settings ·
  * Esc stops the focused agent. With the activity bar on, ⌘B hides or shows the sidebar.
  *
+ * Ctrl works like ⌘ except in a focused terminal, where it goes to the program.
+ *
  * Keys are caught in the capture phase, before editors like Monaco (which uses ⌘K for
  * chords) can claim them. ⌘K and ⌘, are also native menu items, so they work where key
  * events never reach the app, such as sandboxed previews; a key handled here is marked
@@ -32,7 +35,8 @@ let chordStartedAt = -Infinity;
 export function useShortcuts() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey) {
+      // In a terminal, Ctrl keys are the program's (^K, ^W, ^P…); ⌘ keys stay the app's.
+      if (e.metaKey || (e.ctrlKey && !inTerminal(e.target))) {
         const action = commandFor(e.key.toLowerCase(), e.shiftKey);
         if (action) {
           e.preventDefault();

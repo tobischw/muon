@@ -4,9 +4,9 @@ import type { ProcessInfo } from "@/lib/protocol";
 /** A foreground command running at least this long counts as long-running (a build, an install). */
 export const LONG_RUNNING_MS = 8_000;
 
-/** Background processes (servers, watchers) are announced as soon as they start. */
+/** Background processes (servers, watchers) are announced as soon as they start; the user's own terminals never are. */
 export function announceAtStart(process: ProcessInfo): boolean {
-  return process.status.state === "running" && process.background;
+  return process.status.state === "running" && process.background && !process.terminal;
 }
 
 /** A foreground command is announced once it has run for `LONG_RUNNING_MS` and still is. */

@@ -14,7 +14,13 @@ function rgba(css: string, alpha = 1): string {
   return `rgba(${r}, ${g}, ${b}, ${((a / 255) * alpha).toFixed(3)})`;
 }
 
-export function terminalTheme(): ITheme {
+/** The app's monospace font stack (`--font-mono`), for the terminal's cells. */
+export function monospaceFont(): string {
+  return getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim() || "ui-monospace, monospace";
+}
+
+/** Colors for the current appearance; the cursor shows only where there's something to type into. */
+export function terminalTheme(interactive: boolean): ITheme {
   const style = getComputedStyle(document.documentElement);
   const token = (name: string, alpha?: number) => rgba(style.getPropertyValue(`--${name}`).trim(), alpha);
   const background = token("background");
@@ -33,8 +39,7 @@ export function terminalTheme(): ITheme {
   return {
     background,
     foreground: token("foreground"),
-    // Output only: the cursor stays out of sight.
-    cursor: background,
+    cursor: interactive ? token("foreground") : background,
     cursorAccent: background,
     selectionBackground: token("muted-foreground", 0.3),
     ...ansi,

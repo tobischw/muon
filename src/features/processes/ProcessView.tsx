@@ -1,11 +1,11 @@
 import { ArrowDown, ArrowUp, Copy, Search, X } from "lucide-react";
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ProcessId, ProcessInfo } from "@/lib/protocol";
 import { useAgents } from "@/store/agents-store";
 import { PanelMessage } from "@/features/inspector/PanelMessage";
-import { sendInput } from "./actions";
+import { resizeTerminal, typeInto } from "./actions";
 import { PortLinks } from "./PortLinks";
 import { ProcessGlyph } from "./ProcessGlyph";
 import { isRunning, statusText } from "./processes";
@@ -15,16 +15,26 @@ import type { TerminalHandle } from "./terminal/Terminal";
 import { TerminalView } from "./terminal/TerminalView";
 import { useProcessFeed } from "./use-process-feed";
 
-/** One process's output as a terminal, following it live, with its command, status and controls above. */
-export function ProcessView({ processId }: { processId: ProcessId }) {
+/**
+ * One process's output as a terminal, following it live, with its command, status and controls
+ * above. A running background process or shell runs on a terminal in the engine, so this one is
+ * its keyboard too: what's typed goes straight to it, and it follows the view's size.
+ */
+export function ProcessView({ processId, autoFocus = false }: { processId: ProcessId; autoFocus?: boolean }) {
   const process = useAgents((s) => s.processes[processId]);
   const [terminal, setTerminal] = useState<TerminalHandle | null>(null);
   const [searching, setSearching] = useState(false);
   useProcessFeed(processId, terminal);
+  const interactive = process !== undefined && process.background && isRunning(process);
+  const type = useMemo(() => typeInto(processId), [processId]);
+  useEffect(() => {
+    if (autoFocus && interactive) terminal?.focus();
+  }, [autoFocus, interactive, terminal]);
   if (!process) return <PanelMessage>This process is no longer around.</PanelMessage>;
 
+  // ⌘F only: Ctrl+F belongs to the program (forward a character in a shell).
   const onKeyDownCapture = (e: KeyboardEvent) => {
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+    if (e.metaKey && e.key.toLowerCase() === "f") {
       e.preventDefault();
       e.stopPropagation();
       setSearching(true);
@@ -36,9 +46,14 @@ export function ProcessView({ processId }: { processId: ProcessId }) {
       <Header process={process} terminal={terminal} onSearch={() => setSearching(true)} />
       {searching && terminal && <SearchBar terminal={terminal} onClose={() => setSearching(false)} />}
       <div className="selectable min-h-0 flex-1">
-        <TerminalView ref={setTerminal} />
+        <TerminalView
+          ref={setTerminal}
+          // Output from a pipe has bare line feeds; a terminal's already has its carriage returns.
+          convertEol={!process.background}
+          onInput={interactive ? type : undefined}
+          onResize={interactive ? (size) => resizeTerminal(processId, size) : undefined}
+        />
       </div>
-      {process.background && isRunning(process) && <InputLine processId={process.id} />}
     </div>
   );
 }
@@ -113,30 +128,6 @@ function SearchBar({ terminal, onClose }: { terminal: TerminalHandle; onClose: (
         <X className="size-3.5" />
       </IconButton>
     </div>
-  );
-}
-
-/** A line of stdin for a running background process; Enter sends it with a newline. */
-function InputLine({ processId }: { processId: ProcessId }) {
-  const input = useRef<HTMLInputElement>(null);
-  return (
-    <form
-      className="border-t px-3 py-1"
-      onSubmit={(e) => {
-        e.preventDefault();
-        const field = input.current;
-        if (!field) return;
-        sendInput(processId, field.value);
-        field.value = "";
-      }}
-    >
-      <input
-        ref={input}
-        placeholder="stdin"
-        aria-label="Send input to the process"
-        className="w-full bg-transparent py-0.5 font-mono text-xs outline-none placeholder:text-muted-foreground/60"
-      />
-    </form>
   );
 }
 

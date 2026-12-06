@@ -5,8 +5,8 @@ import type { TerminalProps } from "./Terminal";
 const Terminal = lazy(() => import("./Terminal"));
 
 /**
- * A terminal (xterm.js) that fills its container, kept free of process specifics so a future
- * interactive shell panel can reuse it. Its handle arrives through `ref` once xterm has opened.
+ * A terminal (xterm.js) that fills its container, kept free of process specifics. Its handle
+ * arrives through `ref` once xterm has opened.
  */
 export function TerminalView(props: TerminalProps) {
   return (

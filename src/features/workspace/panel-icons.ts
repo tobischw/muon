@@ -15,5 +15,6 @@ export const PANEL_ICONS: Record<PanelKind, LucideIcon> = {
   artifacts: Package,
   processes: Terminal,
   process: SquareTerminal,
+  terminal: SquareTerminal,
   extension: Puzzle,
 };

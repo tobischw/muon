@@ -11,7 +11,7 @@ import { ExtensionPanel } from "./ExtensionPanel";
 import { FilePanel } from "./FilePanel";
 import { FileTreePanel } from "./FileTreePanel";
 import { NewThreadPanel } from "./NewThreadPanel";
-import { ProcessesPanel, ProcessPanel } from "./ProcessPanels";
+import { ProcessesPanel, ProcessPanel, TerminalPanel } from "./ProcessPanels";
 import { ProjectPanel } from "./ProjectPanel";
 import { SearchPanel } from "./SearchPanel";
 import { ThreadsPanel } from "./ThreadsPanel";
@@ -30,6 +30,7 @@ const COMPONENTS: Record<PanelKind, FunctionComponent<IDockviewPanelProps>> = {
   artifacts: ArtifactsPanel,
   processes: ProcessesPanel,
   process: ProcessPanel,
+  terminal: TerminalPanel,
   extension: ExtensionPanel,
 };
 

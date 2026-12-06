@@ -8,9 +8,9 @@ import { isPanelParams } from "./panels";
 import { sanitizeLayout } from "./sanitize-layout";
 import { useTabs } from "./tabs-store";
 
-/** The agent a panel shows or works in (agent, file, diff and artifact panels), if any. */
+/** The agent a panel shows or works in (agent, file, diff, artifact and terminal panels), if any. */
 function agentOf(params: unknown): AgentId | null {
-  return isPanelParams(params) && "agentId" in params ? params.agentId : null;
+  return isPanelParams(params) && "agentId" in params ? (params.agentId ?? null) : null;
 }
 
 /**

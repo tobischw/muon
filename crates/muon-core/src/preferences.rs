@@ -508,7 +508,7 @@ fn declarations() -> Vec<Spec> {
             key: "appearance.codeFontSize",
             category: "Appearance",
             title: "Code size",
-            description: "Size of code in editors and diffs, in pixels.",
+            description: "Size of code in editors, diffs and terminals, in pixels.",
             kind: SettingKind::Number {
                 min: Some(10.0),
                 max: Some(20.0),

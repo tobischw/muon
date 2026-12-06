@@ -36,6 +36,11 @@ export type PanelSpec =
   /** One process's output, as a terminal. */
   | { kind: "process"; processId: ProcessId }
   /**
+   * The user's own shell in a thread's folder. Opened without a process, it starts one in the
+   * active thread and keeps both ids; `agentId` (the thread) closes it with its thread.
+   */
+  | { kind: "terminal"; processId?: ProcessId; agentId?: AgentId }
+  /**
    * A panel an extension contributes, in a sandboxed frame. Its scope decides whether it follows
    * the active thread or the tab's project; `title` is the contributed title, for the tab.
    */
@@ -71,11 +76,12 @@ export const PANEL_KINDS: readonly PanelKind[] = [
   "artifacts",
   "processes",
   "process",
+  "terminal",
   "extension",
 ];
 
 /** Kinds that need nothing to show: closed, they can be shown again from ⌘K, a group's + menu or the empty dock. */
-export const STANDALONE_KINDS = ["threads", "fileTree", "changes", "artifacts", "processes", "search", "project"] as const satisfies readonly PanelKind[];
+export const STANDALONE_KINDS = ["threads", "fileTree", "changes", "artifacts", "processes", "search", "project", "terminal"] as const satisfies readonly PanelKind[];
 export type StandaloneKind = (typeof STANDALONE_KINDS)[number];
 
 /** Kinds that open as a reusable preview until kept. */
@@ -97,6 +103,9 @@ export function panelKey(spec: PanelSpec): string {
       return `${spec.kind}:${spec.threadId ?? "active"}`;
     case "process":
       return `process:${spec.processId}`;
+    // Each open from a menu starts another shell, as "New terminal" does elsewhere.
+    case "terminal":
+      return `terminal:${spec.processId ?? "new"}`;
     case "extension":
       return `extension:${spec.extensionId}/${spec.panelId}:${spec.threadId ?? spec.projectId ?? "active"}`;
     case "changes":
@@ -120,6 +129,7 @@ const STATIC_TITLES: Partial<Record<PanelKind, string>> = {
   artifacts: "Artifacts",
   processes: "Processes",
   process: "Process",
+  terminal: "Terminal",
 };
 
 /** A title for places that can't render live state (agent tabs render their own). */

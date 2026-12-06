@@ -6,7 +6,7 @@ const MAIN: readonly PanelKind[] = ["agent", "newThread", "file", "diff", "artif
 const SIDE: readonly PanelKind[] = ["project", "changes", "search"];
 const NAV: readonly PanelKind[] = ["threads", "fileTree"];
 /** Lives in its own group below the side views. */
-const SHELF: readonly PanelKind[] = ["artifacts", "processes"];
+const SHELF: readonly PanelKind[] = ["artifacts", "processes", "terminal"];
 
 export interface OpenOptions {
   /** Opens it kept rather than as a preview, which the next open of its kind replaces. */
@@ -84,7 +84,7 @@ function findPreview(api: DockviewApi, kind: PanelKind): IDockviewPanel | undefi
 
 /**
  * Main content joins the main group, side views the side group, navigation the nav group.
- * Artifacts and processes share a group, else split off below the side views.
+ * Artifacts, processes and terminals share a group, else split off below the side views.
  */
 function defaultPosition(api: DockviewApi, kind: PanelKind): AddPanelPositionOptions | undefined {
   const group = familyGroup(api, kind);
