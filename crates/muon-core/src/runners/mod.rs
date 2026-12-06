@@ -15,6 +15,7 @@ pub mod journal;
 mod link;
 mod mirror;
 mod offers;
+mod presence;
 mod registry;
 pub mod shared;
 mod sharing;

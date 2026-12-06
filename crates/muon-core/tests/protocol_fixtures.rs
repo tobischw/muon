@@ -873,12 +873,14 @@ fn engine_event_samples() -> Vec<EngineEvent> {
                 device: DEVICE.into(),
                 view: Some(PresencePlace {
                     kind: PresenceKind::Thread,
+                    project: Some("project-1".into()),
                     thread: Some("agent-1".into()),
                     path: None,
                     selection: Vec::new(),
                 }),
                 focus: Some(PresencePlace {
                     kind: PresenceKind::File,
+                    project: Some("project-1".into()),
                     thread: Some("agent-1".into()),
                     path: Some("src/cart.ts".into()),
                     selection: vec![[42, 4, 42, 19]],

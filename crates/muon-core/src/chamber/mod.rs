@@ -16,6 +16,7 @@ pub mod keys;
 pub mod limits;
 pub mod members;
 pub mod noise;
+pub mod presence;
 pub mod redact;
 pub mod server;
 pub mod session;

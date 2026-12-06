@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
@@ -68,6 +68,9 @@ pub(super) struct Link {
     pub creating: AtomicUsize,
     /// A shared host's key, pinned when joining.
     pub host_key: Option<PublicKey>,
+    /// This device last told a shared host it was looking at something
+    /// there, so moving elsewhere tells it once that it's idle (§7).
+    pub looking: AtomicBool,
 }
 
 impl Link {
@@ -100,6 +103,7 @@ impl Link {
             sent: Mutex::default(),
             creating: AtomicUsize::new(0),
             host_key: None,
+            looking: AtomicBool::new(false),
         }
     }
 

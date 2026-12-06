@@ -27,9 +27,10 @@ use super::invites::{self, Presented};
 use super::keys::KeyPair;
 use super::members::verification_code;
 use super::noise::{Expect, LocalIdentity, initiate};
+use super::presence::{Heard, Report};
 use super::server::SUBPROTOCOL;
 use super::session::{NoiseSession, Pipe, SessionClosed, close, websocket_config};
-use super::wire::{self, BlobRef, HostMessage, WelcomeMember, You};
+use super::wire::{self, BlobRef, ClientMessage, HostMessage, WelcomeMember, You};
 use super::{BlobPurpose, Incoming, PublicKey, Role, Session};
 use crate::engine::turns::{StreamDelta, TurnCommand};
 use crate::protocol::{EngineEvent, MemberInfo, ProjectId};
@@ -410,6 +411,7 @@ async fn drive(
     let mut next_id = 1u64;
     let mut pending: HashMap<u64, oneshot::Sender<Result<Value>>> = HashMap::new();
     let mut frames: Option<mpsc::UnboundedSender<Result<Frame>>> = None;
+    let mut heard = Heard::default();
     let ended = loop {
         let woke = tokio::select! {
             job = queue.recv() => Ok(job),
@@ -462,7 +464,7 @@ async fn drive(
             }
             Err(Ok(Incoming::Blob { id, bytes, .. })) => blobs.put(id, bytes),
             Err(Ok(Incoming::Message(message))) => {
-                route(message, &mut pending, frames.as_ref(), &news);
+                route(message, &mut pending, frames.as_ref(), &news, &mut heard);
             }
             Err(Err(e)) => break e,
         }
@@ -495,6 +497,7 @@ fn route(
     pending: &mut HashMap<u64, oneshot::Sender<Result<Value>>>,
     frames: Option<&mpsc::UnboundedSender<Result<Frame>>>,
     news: &mpsc::UnboundedSender<News>,
+    heard: &mut Heard,
 ) {
     let message = match wire::decode::<HostMessage>(message) {
         Ok(message) => message,
@@ -532,6 +535,19 @@ fn route(
                 reason,
             },
         },
+        // Presence goes to the hub as the whole list each time (§7).
+        HostMessage::Presence(entry) => {
+            heard.put(entry);
+            heard_frame(heard)
+        }
+        HostMessage::PresenceAll { entries } => {
+            heard.replace(entries);
+            heard_frame(heard)
+        }
+        HostMessage::PresenceGone { device } => {
+            heard.remove(&device);
+            heard_frame(heard)
+        }
         HostMessage::Live { .. } => return,
         HostMessage::Reset { end } => {
             if let Some(frames) = frames {
@@ -547,6 +563,17 @@ fn route(
     };
     if let Some(frames) = frames {
         let _ = frames.send(Ok(frame));
+    }
+}
+
+/// Everyone's presence on the host, as the hub hands it on; it fills in
+/// which runner it came from.
+fn heard_frame(heard: &Heard) -> Frame {
+    Frame::Engine {
+        event: EngineEvent::Presence {
+            runner: String::new(),
+            entries: heard.list(),
+        },
     }
 }
 
@@ -705,6 +732,16 @@ impl SharedTransport for Chamber {
 
     async fn blob(&self, id: u32) -> Result<Bytes> {
         self.connection().await?.blobs.take(id).await
+    }
+
+    fn presence(&self, report: &Report) {
+        if let Some(connection) = self.current() {
+            connection.one_way(wire::encode(&ClientMessage::Presence {
+                view: report.view.clone(),
+                focus: report.focus.clone(),
+                typing: report.typing.clone(),
+            }));
+        }
     }
 
     fn stream(&self, lease: &str, delta: StreamDelta) {

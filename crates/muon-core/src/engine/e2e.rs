@@ -44,6 +44,7 @@ mod multiplayer;
 mod network_retries;
 mod notes;
 mod old_logs;
+mod presence;
 mod processes;
 mod project_model;
 mod provider_limits;

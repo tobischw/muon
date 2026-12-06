@@ -11,9 +11,11 @@
 //! - Removing someone or revoking a device closes their sessions at once.
 //!
 //! Membership commands are in `membership`, what each member sees in
-//! `visibility`, the shared projects in `shared`.
+//! `visibility`, the shared projects in `shared`, who's looking where in
+//! `presence`.
 
 mod membership;
+mod presence;
 mod shared;
 mod visibility;
 
@@ -35,6 +37,7 @@ use super::audit::{AuditEntry, AuditLog};
 use super::keys::{KeyPair, KeyRole};
 use super::limits::{Bucket, Limiter, defaults};
 use super::members::{DeviceStatus, Members};
+use super::presence::{PresenceBook, Report};
 use super::redact::{Redactor, refuse_secret_file, skip_secret_files};
 use super::session::{NoiseSession, close};
 use super::{
@@ -55,9 +58,8 @@ use crate::runners::wire::Frame;
 /// The protocol version this host speaks.
 pub const PROTOCOL: &str = "0.1";
 
-/// What this host offers (§3.3). M1 has none of the optional features but
-/// remote turns.
-const CAPS: &[&str] = &["turns.remote"];
+/// What this host offers (§3.3).
+const CAPS: &[&str] = &["presence", "turns.remote"];
 
 /// How often open sessions are checked against the member book, which
 /// another process (`muon-runner admit`, `revoke-device`) may change.
@@ -94,6 +96,8 @@ pub struct ChamberHost {
     /// loser of a race (`answeredBy`, §5.3).
     answered: Mutex<HashMap<String, MemberId>>,
     redactor: Mutex<Option<(Instant, Arc<Redactor>)>>,
+    /// Who's looking where, in memory only (§7).
+    presence: PresenceBook,
     /// The engine runs a window here (a desktop), which hears project items
     /// as engine events.
     window: bool,
@@ -109,6 +113,8 @@ struct Live {
 /// What other parts of the host hand a session's loop.
 enum Out {
     Message(Message),
+    /// Presence news, for a session that subscribed.
+    Presence(Message),
     /// A call's answer, with its turn context to send as a blob first.
     Answer {
         id: u64,
@@ -185,10 +191,12 @@ impl ChamberHost {
             threads: Mutex::new(Limiter::new([defaults::threads()])),
             answered: Mutex::default(),
             redactor: Mutex::default(),
+            presence: PresenceBook::default(),
             window,
         });
         tokio::spawn(tell_turn_news(Arc::downgrade(&host), news));
         tokio::spawn(follow_book(Arc::downgrade(&host)));
+        tokio::spawn(presence::expire_silent(Arc::downgrade(&host)));
         Ok(host)
     }
 
@@ -400,6 +408,7 @@ impl ChamberHost {
         };
         let code = loop_.run(&mut outbox).await;
         self.sessions.lock().expect("sessions lock").remove(&id);
+        self.presence_closed(&loop_.device);
         // A member admitted during the session counts too.
         if let Some(member) = loop_.member() {
             self.engine
@@ -941,8 +950,12 @@ impl SessionLoop {
                 let left = membership::leave(&self.host, &member.id, &project);
                 self.reply(id, left.map(|()| json!({}).into())).await?;
             }
-            // Presence is M2: nothing is fanned out yet.
-            ("presence", Some(_)) => {}
+            ("presence", Some(member)) => {
+                // A malformed report is dropped like an extra one.
+                if let Ok(report) = serde_json::from_value::<Report>(message) {
+                    self.host.hear_presence(&member.id, &self.device, report);
+                }
+            }
             (_, Some(_)) => {
                 if let Some(id) = id {
                     let refusal = ChamberError::new(
@@ -1019,6 +1032,8 @@ impl SessionLoop {
     async fn handle(&mut self, out: Out) -> Result<Option<u16>> {
         match out {
             Out::Message(message) => self.send(message).await?,
+            Out::Presence(message) if self.feed.is_some() => self.send(message).await?,
+            Out::Presence(_) => {}
             Out::Answer { id, answer } => self.reply(Some(id), answer).await?,
             Out::Admitted(member) => {
                 let card = self.host.member_card(&member);
@@ -1118,7 +1133,9 @@ impl SessionLoop {
         }
         let n = feed.sent();
         self.feed = Some(feed);
-        self.send(json!({ "t": "live", "n": n })).await
+        self.send(json!({ "t": "live", "n": n })).await?;
+        let everyone = self.host.presence_all(member);
+        self.send(everyone).await
     }
 
     /// The live feed fell behind: pick it up again from where it was.

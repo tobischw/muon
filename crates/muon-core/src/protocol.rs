@@ -3980,6 +3980,11 @@ pub struct PresenceEntry {
 #[serde(rename_all = "camelCase")]
 pub struct PresencePlace {
     pub kind: PresenceKind,
+    /// The shared project it's in. The host sets it from the thread when
+    /// there is one, so clients can tell which project people are in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project: Option<ProjectId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub thread: Option<AgentId>,

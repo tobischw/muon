@@ -48,10 +48,18 @@ impl Directory for SharedDirectory {
     }
 }
 
-/// The frames `member` may receive. The owner gets everything.
+/// The frames `member` may receive. The owner gets everything but the
+/// presence their window hears, which their devices get as `presence`.
 pub fn filter(directory: Arc<SharedDirectory>, journal: Arc<Journal>, member: MemberId) -> Filter {
     if directory.is_owner(&member) {
-        return Box::new(|_| true);
+        return Box::new(|frame| {
+            !matches!(
+                frame,
+                Frame::Engine {
+                    event: EngineEvent::Presence { .. }
+                }
+            )
+        });
     }
     Box::new(move |frame| {
         let role = |project: &str| directory.role(&member, project);

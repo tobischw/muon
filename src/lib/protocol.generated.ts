@@ -1,6 +1,6 @@
 // Generated from crates/muon-core/src/protocol.rs by crates/muon-core/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: c6e676bdf19b
+// Source hash: db870dd627aa
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -3130,6 +3130,11 @@ export type PresenceEntry = {
  */
 export type PresencePlace = {
   kind: PresenceKind;
+  /**
+   * The shared project it's in. The host sets it from the thread when
+   * there is one, so clients can tell which project people are in.
+   */
+  project?: string;
   thread?: string;
   /**
    * A file's project-relative path, or a browser page's URL path (no query).

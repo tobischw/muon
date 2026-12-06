@@ -202,10 +202,12 @@ export const engineEvents = [
         "device": "d_k3m9xq2w7hpe4nva5tz6bjy3lc",
         "view": {
           "kind": "thread",
+          "project": "project-1",
           "thread": "agent-1"
         },
         "focus": {
           "kind": "file",
+          "project": "project-1",
           "thread": "agent-1",
           "path": "src/cart.ts",
           "selection": [

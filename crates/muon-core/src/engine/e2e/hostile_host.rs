@@ -159,6 +159,8 @@ impl SharedTransport for FakeHost {
         Ok(Bytes::new())
     }
 
+    fn presence(&self, _: &crate::chamber::presence::Report) {}
+
     fn stream(&self, _: &str, _: StreamDelta) {}
 }
 

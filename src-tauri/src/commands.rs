@@ -3,6 +3,7 @@
 //! strings for the UI. Keep in sync with src/lib/api.ts.
 
 use muon_core::Engine;
+use muon_core::chamber::presence::Report;
 use muon_core::protocol::{
     AgentId, AgentOptions, AttachmentUpload, AutoGroupResult, CodeHookRegistration,
     ExtensionAgentCall, ExtensionCommandOutput, ExtensionDetail, ExtensionList, ExtensionSummary,
@@ -15,8 +16,8 @@ use muon_core::protocol::{
     UiContributions,
 };
 use muon_core::protocol::{
-    AwayRuns, CreatedInvite, InvitePreview, InviteSummary, JoinStatus, MemberEntry, Role, TurnMode,
-    TurnOfferReason,
+    AwayRuns, CreatedInvite, InvitePreview, InviteSummary, JoinStatus, MemberEntry, PresencePlace,
+    Role, TurnMode, TurnOfferReason,
 };
 use muon_core::runners::{Command, DesktopHost, Hub};
 use serde_json::Value;
@@ -72,6 +73,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         join_project,
         await_admission,
         leave_project,
+        report_presence,
         share_project,
         sharing_addresses,
         create_invite,
@@ -401,6 +403,28 @@ async fn await_admission(hub: State<'_, Hub>, runner_id: String) -> Result<Runne
 #[tauri::command]
 async fn leave_project(hub: State<'_, Hub>, project_id: String) -> Result<()> {
     hub.leave_project(&project_id).await.map_err(ui_error)
+}
+
+/// Where the person is looking, for others in shared projects (protocol §7):
+/// to the host of the project, and to this Mac's own host when it shares.
+/// No view is idle.
+#[tauri::command]
+async fn report_presence(
+    hub: State<'_, Hub>,
+    desktop: State<'_, DesktopHost>,
+    view: Option<PresencePlace>,
+    typing: Option<AgentId>,
+) -> Result<()> {
+    let report = Report {
+        view,
+        focus: None,
+        typing,
+    };
+    hub.report_presence(&report);
+    if let Some(chamber) = desktop.chamber().await {
+        chamber.report_owner_presence(report);
+    }
+    Ok(())
 }
 
 /// Share one of this Mac's projects: it starts listening if nothing was shared yet.

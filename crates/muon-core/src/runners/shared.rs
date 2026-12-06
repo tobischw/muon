@@ -20,6 +20,7 @@ use super::transport::{Subscription, Transport};
 use super::wire::{Command, Hello};
 use crate::chamber::client::ChamberConnector;
 use crate::chamber::keys::{KeyPair, KeyRole};
+use crate::chamber::presence::Report;
 use crate::chamber::{ChamberError, PublicKey};
 use crate::engine::turns::StreamDelta;
 use crate::protocol::{
@@ -34,6 +35,8 @@ pub trait SharedTransport: Transport {
     async fn leave(&self, project: &ProjectId) -> Result<()>;
     /// A blob the host announced in an answer, such as a turn's context.
     async fn blob(&self, id: u32) -> Result<Bytes>;
+    /// One-way: where this device is looking (`presence`, §7).
+    fn presence(&self, report: &Report);
     /// One-way: a live delta for the turn `lease` holds (`stream`, §9.6).
     fn stream(&self, lease: &str, delta: StreamDelta);
 }
@@ -154,6 +157,8 @@ impl SharedTransport for Unconnected {
     async fn blob(&self, _: u32) -> Result<Bytes> {
         Err(unconnected())
     }
+
+    fn presence(&self, _: &Report) {}
 
     fn stream(&self, _: &str, _: StreamDelta) {}
 }

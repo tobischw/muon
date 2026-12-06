@@ -95,6 +95,9 @@ fn set_state(hub: &Weak<HubInner>, link: &Link, state: RunnerState, error: Optio
         && let Some(hub) = hub.upgrade()
     {
         hub.announce(link);
+        if state != RunnerState::Connected {
+            hub.forget_presence(link);
+        }
     }
 }
 
