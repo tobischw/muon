@@ -1,6 +1,7 @@
 //! The engine's side of process tracking: reporting process changes as
 //! persisted agent events and their output as transient engine events, the
-//! commands the UI calls, and marking processes Muon lost when it last quit.
+//! commands the UI calls, sharing the user's terminals with a thread's
+//! agents, and marking processes Muon lost when it last quit.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -11,7 +12,7 @@ use anyhow::{Result, anyhow};
 use super::agent::Agent;
 use super::emitter::Emitter;
 use super::{Engine, Inner};
-use crate::processes::{Owner, ProcessObserver, Scope, log_path, read_log, signal_group};
+use crate::processes::{Owner, ProcessObserver, Scope, logs_of, read_log, signal_group};
 use crate::protocol::{
     AgentEvent, EngineEvent, Envelope, ProcessId, ProcessInfo, ProcessLog, ProcessStatus, now_ms,
 };
@@ -75,6 +76,7 @@ impl Inner {
                 .spawn(async move { stop_if_still_ours(&survivor).await });
             process.status = ProcessStatus::Killed;
             process.ended_at = Some(now_ms());
+            process.foreground = None;
             let (thread, agent) = (process.thread_id.clone(), process.agent_id.clone());
             self.emitter
                 .emit(&thread, &agent, AgentEvent::ProcessUpdated { process });
@@ -118,7 +120,7 @@ impl Engine {
             .process_info(id)
             .ok_or_else(|| anyhow!("There's no process {id}"))?;
         let dir = self.inner.store.process_logs_dir(&info.thread_id);
-        Ok(read_log(&log_path(&dir, id)))
+        Ok(read_log(&logs_of(&dir, &info)))
     }
 
     /// Stop a running process and everything it started.
@@ -154,6 +156,47 @@ impl Engine {
             .map_err(|e| anyhow!("Couldn't start a shell: {e}"))?;
         Ok(process.info())
     }
+
+    /// Share one of the user's terminals with its thread's agents, or stop.
+    /// Shared, they can read it and, asking each time, type into it. The
+    /// thread's agent hears about it at its next step; sharing and then
+    /// stopping before that tells it nothing.
+    pub fn share_terminal(&self, id: &str, shared: bool) -> Result<()> {
+        let inner = &self.inner;
+        let Some(terminal) = inner.processes.share(id, shared).map_err(|e| anyhow!(e))? else {
+            return Ok(());
+        };
+        let thread = &terminal.thread_id;
+        let event = AgentEvent::TerminalShared {
+            process_id: id.to_owned(),
+            shared,
+        };
+        inner.emitter.emit(thread, thread, event);
+        let prefix = sharing_note_prefix(id);
+        if !inner.notes.withdraw(&inner.emitter, thread, &prefix) {
+            inner.leave_note(thread, sharing_note(id, shared));
+        }
+        Ok(())
+    }
+}
+
+/// How the notes about sharing terminal `id` start, so an unread one can be
+/// taken back.
+fn sharing_note_prefix(id: &str) -> String {
+    format!("[Muon] Terminal {id}: ")
+}
+
+/// What the thread's agent is told when the user shares a terminal or stops.
+fn sharing_note(id: &str, shared: bool) -> String {
+    let news = match shared {
+        true => {
+            "the user shared their own terminal with you. Read what it printed with \
+             `process_output`, and type a line into it with `terminal_input`; they approve \
+             each line. Leave it as they set it up."
+        }
+        false => "the user stopped sharing their terminal. You can't read it or type into it now.",
+    };
+    format!("{}{news}", sharing_note_prefix(id))
 }
 
 /// How long a lost process gets to exit after `SIGTERM` before `SIGKILL`.
@@ -246,6 +289,8 @@ mod tests {
             cwd: "/".into(),
             background: true,
             terminal: false,
+            shared: false,
+            foreground: None,
             pid: Some(pid),
             started_at,
             ended_at: None,

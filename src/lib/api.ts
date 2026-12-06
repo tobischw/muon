@@ -312,6 +312,8 @@ export const api = {
   resizeProcess: (processId: ProcessId, cols: number, rows: number) => invoke<void>("resize_process", { processId, cols, rows }),
   /** Starts the user's own shell in a thread's folder; it shows with the thread's processes. */
   openTerminal: (threadId: AgentId) => invoke<ProcessInfo>("open_terminal", { threadId }).then(normalizeProcess),
+  /** Shares the user's terminal with its thread's agents, or stops; they hear at their next step. */
+  shareTerminal: (processId: ProcessId, shared: boolean) => invoke<void>("share_terminal", { processId, shared }),
 
   // Code
   listChanges: (agentId: AgentId) => invoke<ChangedFile[]>("list_changes", { agentId }),

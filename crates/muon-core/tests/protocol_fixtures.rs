@@ -225,6 +225,7 @@ fn agent_event_tag(event: &AgentEvent) -> &'static str {
         AgentEvent::StepsCollapsed { .. } => "stepsCollapsed",
         AgentEvent::HookRan { .. } => "hookRan",
         AgentEvent::ProcessUpdated { .. } => "processUpdated",
+        AgentEvent::TerminalShared { .. } => "terminalShared",
         AgentEvent::ParticipantJoined { .. } => "participantJoined",
         AgentEvent::ParticipantLeft { .. } => "participantLeft",
         AgentEvent::MentionSent { .. } => "mentionSent",
@@ -504,6 +505,10 @@ fn agent_event_samples() -> Vec<AgentEvent> {
         },
         AgentEvent::ProcessUpdated {
             process: process_info(),
+        },
+        AgentEvent::TerminalShared {
+            process_id: "proc-1".into(),
+            shared: true,
         },
         AgentEvent::ParticipantJoined {
             participant: Participant {
@@ -1353,6 +1358,8 @@ fn process_info() -> ProcessInfo {
         cwd: "/work/muon".into(),
         background: true,
         terminal: true,
+        shared: true,
+        foreground: Some("vim".into()),
         pid: Some(4242),
         started_at: 1_700_000_000_000,
         ended_at: Some(1_700_000_001_000),

@@ -284,6 +284,79 @@ async fn user_terminals_are_hidden_from_agents() {
 }
 
 #[tokio::test]
+async fn shared_terminals_are_seen_by_every_agent_of_their_thread_only() {
+    let s = setup();
+    let terminal = s.scope("t").open_terminal().unwrap();
+    let id = terminal.id().to_owned();
+    // A subagent works in its thread's scope under its own agent id.
+    let subagent = Scope {
+        owner: Owner {
+            agent: "sub".into(),
+            thread: "t".into(),
+            call: None,
+        },
+        ..s.scope("t")
+    };
+    let other_thread = s.scope("u");
+    assert!(subagent.get(&id).is_none() && subagent.shared_terminal(&id).is_none());
+
+    let shared = s.processes.share(&id, true).unwrap().expect("a change");
+    assert!(shared.shared);
+    assert_eq!(s.processes.share(&id, true), Ok(None));
+    assert!(subagent.shared_terminal(&id).is_some());
+    assert_eq!(subagent.running().len(), 1);
+    assert!(other_thread.get(&id).is_none());
+
+    s.processes.share(&id, false).unwrap();
+    assert!(subagent.get(&id).is_none() && subagent.running().is_empty());
+    let agents_process = s.start("echo hi", false, "t");
+    assert!(s.processes.share(agents_process.id(), true).is_err());
+
+    s.processes.stop(&id).await.unwrap();
+    assert!(s.processes.share(&id, true).is_err());
+    // Its log is kept apart from the agents' processes, which agents read by id.
+    let log_dir = s.dir.path().join("logs");
+    assert_eq!(
+        logs_of(&log_dir, &terminal.info()),
+        log_dir.join("terminals").join(format!("{id}.log"))
+    );
+}
+
+#[tokio::test]
+async fn terminals_report_what_runs_in_their_foreground() {
+    let s = setup();
+    let terminal = s.scope("t").open_terminal().unwrap();
+    let id = terminal.id().to_owned();
+    s.processes.write_input(&id, "sleep 30\n").await.unwrap();
+    let running = || terminal.info().foreground.as_deref() == Some("sleep");
+    for _ in 0..100 {
+        if running() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(running(), "{:?}", terminal.info().foreground);
+    assert!(
+        s.recorder
+            .changes
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|p| p.foreground.is_some())
+    );
+    // ^C ends it; the shell is back at its prompt.
+    s.processes.write_input(&id, "\u{3}").await.unwrap();
+    for _ in 0..100 {
+        if terminal.info().foreground.is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(terminal.info().foreground, None);
+    s.processes.stop(&id).await.unwrap();
+}
+
+#[tokio::test]
 async fn background_commands_keep_their_exit_status() {
     let s = setup();
     let process = s.start("echo hi; exit 4", true, "t");

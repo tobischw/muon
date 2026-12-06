@@ -1,6 +1,7 @@
 //! Following the processes an agent started in the background: reading what
 //! they printed since it last looked, and stopping them. Only the agent's own
-//! thread's processes are visible.
+//! thread's processes are visible, and of the user's terminals only those
+//! they shared, which agents read but never stop.
 
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -27,15 +28,16 @@ impl Tool for ProcessOutput {
         "process_output"
     }
     fn description(&self) -> &'static str {
-        "Read what a process started with `bash` background: true printed since you last read it \
-         (the latest 20 KB at most), with its status and the local ports it announced. Pass `since` \
-         (a byte offset from an earlier read) to read from there instead."
+        "Read what a process printed since you last read it (the latest 20 KB at most), with its \
+         status and the local ports it announced: one started with `bash` background: true, or a \
+         terminal the user shared with you. Pass `since` (a byte offset from an earlier read) to \
+         read from there instead."
     }
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "id": {"type": "string", "description": "The process id bash returned"},
+                "id": {"type": "string", "description": "The process id bash returned, or the shared terminal's"},
                 "since": {"type": "integer", "description": "Byte offset to read from"}
             },
             "required": ["id"]
@@ -135,8 +137,14 @@ impl Tool for StopProcess {
             Ok(i) => i,
             Err(e) => return e,
         };
-        if ctx.processes.get(&input.id).is_none() {
+        let Some(process) = ctx.processes.get(&input.id) else {
             return ToolOutput::error(unknown(&input.id, ctx));
+        };
+        if process.info().terminal {
+            return ToolOutput::error(format!(
+                "{} is the user's own terminal; only they can close it.",
+                input.id
+            ));
         }
         match ctx.processes.processes.stop(&input.id).await {
             Ok(()) => ToolOutput::ok(format!("Stopped process {}.", input.id), "stopped"),
@@ -146,14 +154,17 @@ impl Tool for StopProcess {
 }
 
 /// An unknown id, with the ids that would work.
-fn unknown(id: &str, ctx: &ToolContext) -> String {
+pub(super) fn unknown(id: &str, ctx: &ToolContext) -> String {
     let running = ctx.processes.running();
     if running.is_empty() {
         return format!("There's no process {id} in this thread, and none is running.");
     }
     let listed: Vec<String> = running
         .iter()
-        .map(|p| format!("{} (`{}`)", p.id, p.command))
+        .map(|p| match p.terminal {
+            true => format!("{} (the user's terminal)", p.id),
+            false => format!("{} (`{}`)", p.id, p.command),
+        })
         .collect();
     format!(
         "There's no process {id} in this thread. Running: {}.",
@@ -162,9 +173,16 @@ fn unknown(id: &str, ctx: &ToolContext) -> String {
 }
 
 fn describe(info: &ProcessInfo) -> String {
-    let mut line = format!("Process {}: {}", info.id, status_text(&info.status));
+    let what = match info.terminal {
+        true => "The user's terminal",
+        false => "Process",
+    };
+    let mut line = format!("{what} {}: {}", info.id, status_text(&info.status));
     if let (ProcessStatus::Running, Some(pid)) = (info.status, info.pid) {
         line.push_str(&format!(" (pid {pid})"));
+    }
+    if let Some(program) = &info.foreground {
+        line.push_str(&format!(", `{program}` in the foreground"));
     }
     if !info.ports.is_empty() {
         let ports: Vec<String> = info

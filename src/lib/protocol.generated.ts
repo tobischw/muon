@@ -1,6 +1,6 @@
 // Generated from crates/muon-core/src/protocol.rs by crates/muon-core/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: 692785c6cb93
+// Source hash: 69bc3c12ed6a
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -142,6 +142,7 @@ export type AgentEvent =
       ms: number;
     }
   | { type: "processUpdated"; process: ProcessInfo }
+  | { type: "terminalShared"; processId: string; shared: boolean }
   | { type: "participantJoined"; participant: Participant }
   | { type: "participantLeft"; participantId: string }
   | {
@@ -2308,9 +2309,20 @@ export type ProcessInfo = {
    */
   background: boolean;
   /**
-   * A terminal the user opened: their own shell, which agents can't see.
+   * A terminal the user opened: their own shell, which agents can't see
+   * unless it's `shared`.
    */
   terminal?: boolean;
+  /**
+   * A terminal the user shared with the thread's agents: they can read
+   * it, and type into it with the user's approval for each line.
+   */
+  shared?: boolean;
+  /**
+   * What runs in a terminal's shell right now, by program name (`vim`,
+   * `npm`); `None` while it waits at its prompt.
+   */
+  foreground?: string;
   /**
    * The shell's pid, which is also its process group.
    */

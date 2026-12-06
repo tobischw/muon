@@ -537,6 +537,8 @@ export const processInfo = {
   "cwd": "/work/muon",
   "background": true,
   "terminal": true,
+  "shared": true,
+  "foreground": "vim",
   "pid": 4242,
   "startedAt": 1700000000000,
   "endedAt": 1700000001000,

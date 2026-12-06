@@ -166,6 +166,14 @@ impl Pty {
         Ok(())
     }
 
+    /// The process group in the terminal's foreground: the one keys go to.
+    /// The shell's own while it waits at its prompt; a command's while it runs.
+    pub fn foreground_group(&self) -> Option<libc::pid_t> {
+        // SAFETY: tcgetpgrp only reads the terminal's foreground group.
+        let group = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
+        (group > 0).then_some(group)
+    }
+
     /// Change the terminal's size; the program hears about it (SIGWINCH).
     pub fn resize(&self, size: Size) -> io::Result<()> {
         let winsize = winsize(size);

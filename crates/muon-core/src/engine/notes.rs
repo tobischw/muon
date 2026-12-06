@@ -41,20 +41,20 @@ impl Notes {
     }
 
     /// Leave `note`, dropping unread notes that start with `prefix` (out of
-    /// date). The log can't take notes back, so the ones kept are recorded
-    /// again after marking all of them read.
+    /// date).
     pub fn replace(&self, emitter: &Emitter, agent: &AgentId, prefix: &str, note: String) {
         let mut waiting = self.0.lock().expect("notes lock");
         let pending = waiting.entry(agent.clone()).or_default();
-        if pending.iter().any(|n| n.starts_with(prefix)) {
-            pending.retain(|n| !n.starts_with(prefix));
-            record(emitter, agent, AgentEvent::NotesRead);
-            for kept in pending.iter() {
-                record(emitter, agent, AgentEvent::NoteLeft { note: kept.clone() });
-            }
-        }
+        drop_unread(emitter, agent, pending, prefix);
         record(emitter, agent, AgentEvent::NoteLeft { note: note.clone() });
         pending.push(note);
+    }
+
+    /// Take back the unread notes that start with `prefix`; whether there were any.
+    pub fn withdraw(&self, emitter: &Emitter, agent: &AgentId, prefix: &str) -> bool {
+        let mut waiting = self.0.lock().expect("notes lock");
+        let pending = waiting.entry(agent.clone()).or_default();
+        drop_unread(emitter, agent, pending, prefix)
     }
 
     /// Every note waiting for `agent`, oldest first; they count as read.
@@ -79,6 +79,26 @@ impl Notes {
             .expect("notes lock")
             .retain(|agent, _| !agents.contains(agent));
     }
+}
+
+/// Drop the notes in `pending` that start with `prefix`; whether there were
+/// any. The log can't take notes back, so the ones kept are recorded again
+/// after marking all of them read.
+fn drop_unread(
+    emitter: &Emitter,
+    agent: &AgentId,
+    pending: &mut Vec<String>,
+    prefix: &str,
+) -> bool {
+    if !pending.iter().any(|n| n.starts_with(prefix)) {
+        return false;
+    }
+    pending.retain(|n| !n.starts_with(prefix));
+    record(emitter, agent, AgentEvent::NotesRead);
+    for kept in pending.iter() {
+        record(emitter, agent, AgentEvent::NoteLeft { note: kept.clone() });
+    }
+    true
 }
 
 /// Record `event` for `agent` in its thread's log.

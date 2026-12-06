@@ -18,8 +18,14 @@
 //! jobs it started before exiting, so `server &` inside a background command
 //! stays tracked. A foreground command whose leftovers hold the output after
 //! the shell exits has them stopped (see `bash`).
+//!
+//! The user's terminals are theirs: agents neither see nor read them until
+//! the user shares one (`Processes::share`), and never stop them. What runs
+//! in a terminal's foreground is followed (`foreground`), so a shell idle at
+//! its prompt can be told from one running a command.
 
 mod buffer;
+mod foreground;
 mod log;
 mod plain;
 mod ports;
@@ -76,7 +82,8 @@ enum Kind {
     Foreground,
     /// An agent's command that keeps running, on a terminal.
     Background,
-    /// The user's own interactive shell, on a terminal. Agents don't see it.
+    /// The user's own interactive shell, on a terminal. Agents don't see it
+    /// unless the user shares it.
     Terminal,
 }
 
@@ -132,20 +139,46 @@ impl Scope {
         self.processes.start(self, shell, &program, Kind::Terminal)
     }
 
-    /// One of this thread's agent processes, while its output is still in memory.
+    /// One of this thread's processes its agents may see, while its output
+    /// is still in memory.
     pub fn get(&self, id: &str) -> Option<ProcessHandle> {
         self.processes.get(id).filter(|p| {
             let info = &p.entry.state().info;
-            info.thread_id == self.owner.thread && !info.terminal
+            info.thread_id == self.owner.thread && seen_by_agents(info)
         })
     }
 
-    /// This thread's running agent processes, oldest first.
+    /// One of this thread's terminals that the user shared, while it runs.
+    pub fn shared_terminal(&self, id: &str) -> Option<ProcessHandle> {
+        self.get(id).filter(|p| {
+            let info = p.info();
+            info.terminal && info.status == ProcessStatus::Running
+        })
+    }
+
+    /// This thread's running processes its agents may see, oldest first.
     pub fn running(&self) -> Vec<ProcessInfo> {
         let mut running = self.processes.running(&self.owner.thread);
-        running.retain(|p| !p.terminal);
+        running.retain(seen_by_agents);
         running
     }
+}
+
+/// Agents see their thread's processes, but none of the user's terminals
+/// that the user hasn't shared.
+fn seen_by_agents(info: &ProcessInfo) -> bool {
+    !info.terminal || info.shared
+}
+
+/// Where a process's log goes in a thread's `processes` folder. The user's
+/// terminals log apart, so an agent's read of an ended process's log (which
+/// goes by id) never finds one.
+pub fn logs_of(dir: &std::path::Path, info: &ProcessInfo) -> PathBuf {
+    let dir = match info.terminal {
+        true => dir.join("terminals"),
+        false => dir.to_path_buf(),
+    };
+    log_path(&dir, &info.id)
 }
 
 #[derive(Clone)]
@@ -235,6 +268,8 @@ impl Processes {
             cwd: scope.cwd.to_string_lossy().into_owned(),
             background: kind != Kind::Foreground,
             terminal: kind == Kind::Terminal,
+            shared: false,
+            foreground: None,
             pid: child.id(),
             started_at: now_ms(),
             ended_at: None,
@@ -246,7 +281,7 @@ impl Processes {
             pid: child.id(),
             background: kind != Kind::Foreground,
             state: Mutex::new(State {
-                log: LogWriter::new(log_path(&scope.log_dir, &id)),
+                log: LogWriter::new(logs_of(&scope.log_dir, &info)),
                 info: info.clone(),
                 output: OutputBuffer::default(),
                 pending: Vec::new(),
@@ -266,6 +301,9 @@ impl Processes {
             .insert(id, entry.clone());
         self.shared.observer.changed(&info);
         tokio::spawn(supervise(self.shared.clone(), entry.clone(), child, output));
+        if kind == Kind::Terminal {
+            tokio::spawn(foreground::follow(self.shared.clone(), entry.clone()));
+        }
         Ok(ProcessHandle { entry })
     }
 
@@ -313,6 +351,31 @@ impl Processes {
         let running = self.running(thread);
         let stops = running.iter().map(|info| self.stop(&info.id));
         futures::future::join_all(stops).await;
+    }
+
+    /// Share one of the user's running terminals with its thread's agents, or
+    /// stop. The record as it is now, or `None` when that changes nothing.
+    pub fn share(&self, id: &str, shared: bool) -> Result<Option<ProcessInfo>, String> {
+        let entry = self
+            .shared
+            .entry(id)
+            .ok_or_else(|| format!("There's no terminal {id}."))?;
+        let info = {
+            let mut state = entry.state();
+            if !state.info.terminal {
+                return Err("Only the user's own terminals can be shared.".into());
+            }
+            if state.info.status != ProcessStatus::Running {
+                return Err("That terminal has ended.".into());
+            }
+            if state.info.shared == shared {
+                return Ok(None);
+            }
+            state.info.shared = shared;
+            state.info.clone()
+        };
+        self.shared.observer.changed(&info);
+        Ok(Some(info))
     }
 
     /// Type `text` into a running process's terminal: keys as a terminal
@@ -479,6 +542,7 @@ impl Shared {
                 (None, None) => ProcessStatus::Killed,
             };
             state.info.ended_at = Some(now_ms());
+            state.info.foreground = None;
             state.info.clone()
         };
         // Reported before anyone waiting hears it ended: deleting a thread

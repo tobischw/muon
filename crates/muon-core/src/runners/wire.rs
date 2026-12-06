@@ -251,6 +251,11 @@ pub enum Command {
     OpenTerminal {
         thread_id: AgentId,
     },
+    /// Share one of the user's terminals with its thread's agents, or stop.
+    ShareTerminal {
+        process_id: String,
+        shared: bool,
+    },
     /// The runner's threads, for the desktop to drop mirrored ones that are gone.
     ListThreads,
 
@@ -458,7 +463,8 @@ impl Command {
             ProcessOutput { process_id }
             | StopProcess { process_id }
             | WriteProcessInput { process_id, .. }
-            | ResizeProcess { process_id, .. } => Subject::Pending(process_id),
+            | ResizeProcess { process_id, .. }
+            | ShareTerminal { process_id, .. } => Subject::Pending(process_id),
             ListProcesses { thread_id: None } | ListThreads => Subject::Everyone,
             ListMembers { project }
             | CreateInvite { project, .. }
@@ -545,7 +551,10 @@ impl Command {
             | SetBudget { .. }
             | AuditLog { .. } => Action::Admin,
             // A shell is as much as the host's own account can do.
-            OpenTerminal { .. } | WriteProcessInput { .. } | ResizeProcess { .. } => Action::Shell,
+            OpenTerminal { .. }
+            | WriteProcessInput { .. }
+            | ResizeProcess { .. }
+            | ShareTerminal { .. } => Action::Shell,
             _ => Action::Send,
         }
     }

@@ -144,6 +144,7 @@ async fn run_call(
         access: tool.access(&call.input),
         subject,
         hook_decision,
+        always_asks: tool.always_asks(),
     };
     let output = match authorize(inner, agent, hooks, call, permission, &view, cancel).await {
         Ok(()) => {
@@ -198,6 +199,8 @@ struct Permission<'a> {
     /// A `PreToolUse` hook's `allow` (skip the prompt for this call) or
     /// `ask` (prompt even if the policy allows it). Its `deny` never gets here.
     hook_decision: Option<HookDecision>,
+    /// The tool asks for every call (`Tool::always_asks`).
+    always_asks: bool,
 }
 
 const USER_DENIED: &str = "The user denied this action. Ask them how to proceed if it is needed.";
@@ -236,13 +239,21 @@ async fn authorize(
             suggested_rule: None,
         };
     }
+    let mut hook_decision = permission.hook_decision;
+    // Neither the mode, a rule nor a hook's `allow` skips the user here.
+    if permission.always_asks {
+        policy = Verdict::Ask {
+            suggested_rule: None,
+        };
+        hook_decision = hook_decision.filter(|d| *d != HookDecision::Allow);
+    }
     decide(
         inner,
         agent,
         hooks,
         call,
         policy,
-        permission.hook_decision,
+        hook_decision,
         view,
         cancel,
     )

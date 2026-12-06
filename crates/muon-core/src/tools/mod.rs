@@ -25,6 +25,7 @@ pub use search::search_contents;
 mod shell;
 pub(crate) use shell::output_text as capped_output;
 mod skill;
+mod terminal;
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
@@ -261,6 +262,11 @@ pub trait Tool: Send + Sync {
     fn command<'a>(&self, _input: &'a Value) -> Option<&'a str> {
         None
     }
+    /// Every call asks the user, whatever the agent's mode and rules, and
+    /// can't be always allowed: typing into the user's own shell.
+    fn always_asks(&self) -> bool {
+        false
+    }
     fn view(&self, input: &Value) -> CallView;
     async fn run(&self, input: Value, ctx: &ToolContext) -> ToolOutput;
     /// The definition with efficient reads on, for the few tools it changes.
@@ -308,6 +314,7 @@ impl ToolSet {
             Arc::new(shell::Bash),
             Arc::new(process::ProcessOutput),
             Arc::new(process::StopProcess),
+            Arc::new(terminal::TerminalInput),
             Arc::new(screenshot::Screenshot),
         ];
         if !skills.is_empty() {

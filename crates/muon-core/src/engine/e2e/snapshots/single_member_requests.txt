@@ -262,13 +262,13 @@ tools: #0
   },
   {
     "name": "process_output",
-    "description": "Read what a process started with `bash` background: true printed since you last read it (the latest 20 KB at most), with its status and the local ports it announced. Pass `since` (a byte offset from an earlier read) to read from there instead.",
+    "description": "Read what a process printed since you last read it (the latest 20 KB at most), with its status and the local ports it announced: one started with `bash` background: true, or a terminal the user shared with you. Pass `since` (a byte offset from an earlier read) to read from there instead.",
     "input_schema": {
       "type": "object",
       "properties": {
         "id": {
           "type": "string",
-          "description": "The process id bash returned"
+          "description": "The process id bash returned, or the shared terminal's"
         },
         "since": {
           "type": "integer",
@@ -294,6 +294,28 @@ tools: #0
       },
       "required": [
         "id"
+      ]
+    },
+    "eager_input_streaming": true
+  },
+  {
+    "name": "terminal_input",
+    "description": "Type one line into a terminal the user shared with you and press Return, as if they typed it. It's their own shell, so they approve every line. Read what it printed with `process_output`.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The shared terminal's process id"
+        },
+        "line": {
+          "type": "string",
+          "description": "One line, without the Return"
+        }
+      },
+      "required": [
+        "id",
+        "line"
       ]
     },
     "eager_input_streaming": true
@@ -1688,13 +1710,13 @@ tools: #1
   },
   {
     "name": "process_output",
-    "description": "Read what a process started with `bash` background: true printed since you last read it (the latest 20 KB at most), with its status and the local ports it announced. Pass `since` (a byte offset from an earlier read) to read from there instead.",
+    "description": "Read what a process printed since you last read it (the latest 20 KB at most), with its status and the local ports it announced: one started with `bash` background: true, or a terminal the user shared with you. Pass `since` (a byte offset from an earlier read) to read from there instead.",
     "input_schema": {
       "type": "object",
       "properties": {
         "id": {
           "type": "string",
-          "description": "The process id bash returned"
+          "description": "The process id bash returned, or the shared terminal's"
         },
         "since": {
           "type": "integer",
@@ -1720,6 +1742,28 @@ tools: #1
       },
       "required": [
         "id"
+      ]
+    },
+    "eager_input_streaming": true
+  },
+  {
+    "name": "terminal_input",
+    "description": "Type one line into a terminal the user shared with you and press Return, as if they typed it. It's their own shell, so they approve every line. Read what it printed with `process_output`.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The shared terminal's process id"
+        },
+        "line": {
+          "type": "string",
+          "description": "One line, without the Return"
+        }
+      },
+      "required": [
+        "id",
+        "line"
       ]
     },
     "eager_input_streaming": true
@@ -3291,13 +3335,13 @@ tools: #0
   },
   {
     "name": "process_output",
-    "description": "Read what a process started with `bash` background: true printed since you last read it (the latest 20 KB at most), with its status and the local ports it announced. Pass `since` (a byte offset from an earlier read) to read from there instead.",
+    "description": "Read what a process printed since you last read it (the latest 20 KB at most), with its status and the local ports it announced: one started with `bash` background: true, or a terminal the user shared with you. Pass `since` (a byte offset from an earlier read) to read from there instead.",
     "input_schema": {
       "type": "object",
       "properties": {
         "id": {
           "type": "string",
-          "description": "The process id bash returned"
+          "description": "The process id bash returned, or the shared terminal's"
         },
         "since": {
           "type": "integer",
@@ -3323,6 +3367,28 @@ tools: #0
       },
       "required": [
         "id"
+      ]
+    },
+    "eager_input_streaming": true
+  },
+  {
+    "name": "terminal_input",
+    "description": "Type one line into a terminal the user shared with you and press Return, as if they typed it. It's their own shell, so they approve every line. Read what it printed with `process_output`.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The shared terminal's process id"
+        },
+        "line": {
+          "type": "string",
+          "description": "One line, without the Return"
+        }
+      },
+      "required": [
+        "id",
+        "line"
       ]
     },
     "eager_input_streaming": true

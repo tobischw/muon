@@ -315,6 +315,12 @@ pub enum AgentEvent {
     ProcessUpdated {
         process: ProcessInfo,
     },
+    /// The user shared one of their terminals with the thread's agents, or
+    /// stopped sharing it. The transcript shows a quiet line.
+    TerminalShared {
+        process_id: ProcessId,
+        shared: bool,
+    },
     /// Someone joined the thread: so far, an external agent the user agreed
     /// to share the conversation with (docs/external-agents.md).
     ParticipantJoined {
@@ -2999,9 +3005,19 @@ pub struct ProcessInfo {
     /// Started in the background: it outlives the call that started it.
     /// Background processes run on a terminal, which takes keyboard input.
     pub background: bool,
-    /// A terminal the user opened: their own shell, which agents can't see.
+    /// A terminal the user opened: their own shell, which agents can't see
+    /// unless it's `shared`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub terminal: bool,
+    /// A terminal the user shared with the thread's agents: they can read
+    /// it, and type into it with the user's approval for each line.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared: bool,
+    /// What runs in a terminal's shell right now, by program name (`vim`,
+    /// `npm`); `None` while it waits at its prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub foreground: Option<String>,
     /// The shell's pid, which is also its process group.
     pub pid: Option<u32>,
     pub started_at: Millis,
