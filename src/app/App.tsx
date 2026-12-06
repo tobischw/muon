@@ -29,6 +29,7 @@ import { useActiveTab } from "@/features/workspace/tabs-store";
 import { StaleEngineBanner } from "@/features/handshake/StaleEngineBanner";
 import { followDeletedAgents } from "@/features/workspace/close-deleted";
 import { followTurnedOffExtensions } from "@/features/workspace/close-extension-panels";
+import { followThreadPins } from "@/features/workspace/thread-pins";
 import { Workspace } from "@/features/workspace/Workspace";
 import { cn } from "@/lib/utils";
 import { startSync } from "@/store/sync";
@@ -52,6 +53,7 @@ export function App() {
     const stopClosingDeleted = followDeletedAgents();
     const stopClosingExtensionPanels = followTurnedOffExtensions();
     const stopCheckingForUpdates = followUpdates();
+    const stopFollowingPins = followThreadPins();
     const stopAnnouncingJoinRequests = followJoinRequests();
     const loaded = useWorkspace.getState().load();
     Promise.all([
@@ -86,6 +88,7 @@ export function App() {
       stopClosingDeleted();
       stopClosingExtensionPanels();
       stopCheckingForUpdates();
+      stopFollowingPins();
       stopAnnouncingJoinRequests();
     };
   }, []);

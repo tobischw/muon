@@ -2,11 +2,23 @@
 import type { IDockviewPanelHeaderProps } from "dockview-react";
 import { AppWindow, Columns2, Pin, PinOff, Rows2, Trash2 } from "lucide-react";
 import { requestDeleteArtifact } from "@/features/artifacts/delete";
+import { pinThread } from "@/features/chat/actions";
 import { discardItem, fileChatItems } from "@/features/file-chat/menu";
 import type { MenuGroup } from "@/lib/menu";
+import { useAgents } from "@/store/agents-store";
 import { detachDockPanel } from "./open";
 import type { PanelParams } from "./panels";
 import { isPinnedPanel, setTabPinned } from "./pinned-tabs";
+
+/** Pins or unpins a tab; a thread's tab takes the thread along, so it's pinned in the sidebar too. */
+function pinTab(panel: IDockviewPanelHeaderProps["api"], params: PanelParams, pinned: boolean): void {
+  setTabPinned(panel, params, pinned);
+  if (params.kind !== "agent") return;
+  const agent = useAgents.getState().agents[params.agentId];
+  if (agent && agent.info.kind !== "subagent" && agent.info.kind !== "context" && agent.pinned !== pinned) {
+    void pinThread(params.agentId, pinned);
+  }
+}
 
 export function panelTabMenu(panel: IDockviewPanelHeaderProps["api"], params: PanelParams): MenuGroup[] {
   const others = panel.group.panels.filter((p) => p.id !== panel.id);
@@ -22,8 +34,8 @@ export function panelTabMenu(panel: IDockviewPanelHeaderProps["api"], params: Pa
     [
       params.preview && { label: "Keep open", onSelect: () => panel.updateParameters({ ...params, preview: false }) },
       params.pinned
-        ? { label: "Unpin tab", icon: PinOff, onSelect: () => setTabPinned(panel, params, false) }
-        : { label: "Pin tab", icon: Pin, onSelect: () => setTabPinned(panel, params, true) },
+        ? { label: "Unpin tab", icon: PinOff, onSelect: () => pinTab(panel, params, false) }
+        : { label: "Pin tab", icon: Pin, onSelect: () => pinTab(panel, params, true) },
     ],
     [
       { label: "Split right", icon: Columns2, disabled: alone, onSelect: () => panel.moveTo({ group: panel.group, position: "right" }) },
