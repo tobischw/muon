@@ -3,6 +3,8 @@
 //! people it shares projects with (docs/multiplayer/protocol.md).
 //!
 //! ```text
+//! muon-runner up      [--yes] [--reconfigure] [--name NAME] [--projects DIR] [--profile ID] [--tailscale|--no-tailscale] [--bind ADDR] [--addr URL]... [--relay URL]...
+//! muon-runner service --print [--systemd|--launchd]   (a user service that runs `up --yes`)
 //! muon-runner serve   [--data DIR] [--bind ADDR] [--extensions DIR] [--share PROJECT]... [--listed] [--addr URL]... [--relay URL]...
 //! muon-runner invite  --project P --role R --label L [--uses N] [--expires 1d] [--addr URL]... [--relay URL]...
 //! muon-runner team-invite --label L [--uses N] [--expires 7d] [--addr URL]... [--relay URL]...
@@ -21,8 +23,15 @@
 //! Every command takes `--data DIR`. `--relay` adds to the relays in the
 //! runner's `multiplayer.relays` setting (docs/multiplayer/relay.md).
 
+mod ask;
+mod qr;
+mod service;
+mod setup;
+mod up;
+
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -33,7 +42,7 @@ use muon_core::chamber::invites::{InviteProject, Terms};
 use muon_core::chamber::keys::{KeyPair, KeyRole};
 use muon_core::chamber::members::{CreatedInvite, Members, WaitingEntry};
 use muon_core::chamber::relay;
-use muon_core::chamber::server::computer_name;
+use muon_core::chamber::server;
 use muon_core::chamber::{HostId, Member, Role};
 use muon_core::protocol::{ProjectPolicy, TurnMode, now_ms};
 use muon_core::runners::Host;
@@ -41,10 +50,13 @@ use muon_core::runners::auth::Clients;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
-/// Loopback only: reach it through an SSH tunnel or Tailscale.
-const DEFAULT_BIND: &str = "127.0.0.1:7390";
+use crate::setup::{Choices, DEFAULT_BIND};
 
 const USAGE: &str = "usage:
+  muon-runner up      [--yes] [--reconfigure] [--name NAME] [--projects DIR] [--profile ID]
+                      [--tailscale|--no-tailscale] [--bind ADDR] [--addr URL]... [--relay URL]...
+                      (sets the runner up the first time, then serves it and prints the invite for Muon)
+  muon-runner service --print [--systemd|--launchd]   (a user service that runs `up --yes`)
   muon-runner serve   [--bind ADDR] [--extensions DIR] [--share PROJECT]... [--listed] [--addr URL]... [--relay URL]...
                       (--listed: members of the runner see the shared projects and may ask to join)
   muon-runner invite  --project P --role R --label L [--uses N] [--expires 1d] [--addr URL]... [--relay URL]...
@@ -80,6 +92,15 @@ struct Args {
     addrs: Vec<String>,
     relays: Vec<String>,
     share: Vec<String>,
+    /// `up`: answer nothing, take the flags and what's remembered.
+    yes: bool,
+    reconfigure: bool,
+    projects: Option<PathBuf>,
+    profile: Option<String>,
+    tailscale: Option<bool>,
+    /// `service`: which kind to print, else this OS's.
+    service: Option<service::Kind>,
+    print: bool,
     /// `serve --listed`: the shared projects are listed for the runner's members.
     listed: bool,
 }
@@ -108,6 +129,15 @@ fn parse(mut raw: impl Iterator<Item = String>) -> Result<Args> {
             "--addr" => args.addrs.push(value()?),
             "--relay" => args.relays.push(value()?),
             "--share" => args.share.push(value()?),
+            "--yes" | "-y" => args.yes = true,
+            "--reconfigure" => args.reconfigure = true,
+            "--projects" => args.projects = Some(PathBuf::from(value()?)),
+            "--profile" => args.profile = Some(value()?),
+            "--tailscale" => args.tailscale = Some(true),
+            "--no-tailscale" => args.tailscale = Some(false),
+            "--print" => args.print = true,
+            "--systemd" => args.service = Some(service::Kind::Systemd),
+            "--launchd" => args.service = Some(service::Kind::Launchd),
             "--listed" => args.listed = true,
             other if other.starts_with("--") => bail!("unknown option {other}\n{USAGE}"),
             other if args.positional.is_none() => args.positional = Some(other.to_owned()),
@@ -134,15 +164,59 @@ fn parse_duration(text: &str) -> Result<Duration> {
     Ok(Duration::from_secs(number * seconds))
 }
 
-/// The extensions bundled with the app: `--extensions`, or an `extensions`
+/// The extensions bundled with the app: `--extensions`; else
+/// `share/muon-runner/extensions` beside the binary's `bin` folder, as the
+/// install script and the Docker image lay it out; else an `extensions`
 /// folder next to the binary.
 fn bundled_extensions(args: &Args) -> PathBuf {
-    args.extensions.clone().unwrap_or_else(|| {
-        std::env::current_exe()
-            .ok()
-            .and_then(|exe| exe.parent().map(|dir| dir.join("extensions")))
-            .unwrap_or_else(|| PathBuf::from("extensions"))
-    })
+    if let Some(dir) = &args.extensions {
+        return dir.clone();
+    }
+    let exe = std::env::current_exe().and_then(|exe| exe.canonicalize());
+    let Some(bin) = exe.ok().and_then(|exe| exe.parent().map(Path::to_owned)) else {
+        return PathBuf::from("extensions");
+    };
+    let installed = bin.join("../share/muon-runner/extensions");
+    if installed.is_dir() {
+        return installed;
+    }
+    bin.join("extensions")
+}
+
+/// The name invites carry: the one `up` saved, else this machine's.
+static HOST_NAME: OnceLock<String> = OnceLock::new();
+
+fn computer_name() -> String {
+    HOST_NAME
+        .get()
+        .cloned()
+        .unwrap_or_else(server::computer_name)
+}
+
+/// What `up` saved, under the flags: the name, where the runner listens,
+/// its addresses and relays, and the invite defaults of its profile.
+fn with_setup(mut args: Args) -> Result<Args> {
+    let Some(setup) = setup::load(&args.data)? else {
+        return Ok(args);
+    };
+    let _ = HOST_NAME.set(setup.name.clone());
+    if args.bind == DEFAULT_BIND {
+        args.bind = setup.bind;
+    }
+    if args.addrs.is_empty() {
+        args.addrs = setup.addrs;
+    }
+    args.relays.extend(setup.relays);
+    if let Some(invite) = setup.invite.filter(|_| args.command == "invite") {
+        args.role = args.role.or(serde_json::to_value(invite.role)?
+            .as_str()
+            .map(str::to_owned));
+        args.expires = args
+            .expires
+            .or(Some(Duration::from_millis(invite.expires_in_ms)));
+        args.uses = args.uses.or(Some(invite.uses));
+    }
+    Ok(args)
 }
 
 fn main() -> Result<()> {
@@ -152,7 +226,14 @@ fn main() -> Result<()> {
         )
         .init();
     let args = parse(std::env::args().skip(1))?;
+    // `up` decides on its setup itself; the rest follow what it saved.
+    let args = match args.command.as_str() {
+        "up" => args,
+        _ => with_setup(args)?,
+    };
     match args.command.as_str() {
+        "up" => run_up(args),
+        "service" => print_service(&args),
         "serve" => serve(&args),
         "invite" => invite(&args),
         "team-invite" => team_invite(&args),
@@ -180,7 +261,10 @@ fn addresses(args: &Args, host: &HostId) -> Vec<String> {
         .map(|r| relay::client_address(r, host))
         .collect::<Vec<_>>();
     if args.addrs.is_empty() {
-        let listener = format!("ws://{}/chamber", args.bind);
+        let listener = match args.bind.parse() {
+            Ok(bound) => setup::listener_url(bound),
+            Err(_) => format!("ws://{}/chamber", args.bind),
+        };
         through_relays.into_iter().chain([listener]).collect()
     } else {
         args.addrs.iter().cloned().chain(through_relays).collect()
@@ -203,7 +287,11 @@ fn relays(args: &Args) -> Vec<String> {
 fn serve(args: &Args) -> Result<()> {
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(async {
-        let host = Host::open(args.data.clone(), bundled_extensions(args))?;
+        let host = Host::open_as(
+            args.data.clone(),
+            bundled_extensions(args),
+            &computer_name(),
+        )?;
         let host_id = host.chamber().key().public().host_id();
         host.chamber().set_addrs(addresses(args, &host_id));
         // A runner pays for its shared projects' turns, under budgets (§9.1).
@@ -238,6 +326,37 @@ fn serve(args: &Args) -> Result<()> {
         host.engine().shutdown();
         served
     })
+}
+
+fn run_up(args: Args) -> Result<()> {
+    let options = up::UpOptions {
+        extensions: bundled_extensions(&args),
+        yes: args.yes,
+        reconfigure: args.reconfigure,
+        choices: Choices {
+            name: args.name,
+            projects: args.projects,
+            profile: args.profile,
+            bind: (args.bind != DEFAULT_BIND).then_some(args.bind),
+            addrs: args.addrs,
+            relays: args.relays,
+            tailscale: args.tailscale,
+        },
+        machine: up::machine(),
+        data: args.data,
+    };
+    up::run(options, &mut ask::Terminal)
+}
+
+fn print_service(args: &Args) -> Result<()> {
+    if !args.print {
+        bail!("`muon-runner service --print` prints a user service; it doesn't install one");
+    }
+    let exe = std::env::current_exe()?.canonicalize()?;
+    let data = std::path::absolute(&args.data)?;
+    let kind = args.service.unwrap_or_else(service::Kind::for_this_os);
+    print!("{}", service::print(&kind, &exe, &data));
+    Ok(())
 }
 
 /// This runner's public host key, base64url, as a team extension's
@@ -704,6 +823,75 @@ mod tests {
             Some(Role::Collaborator)
         );
         muon_core::chamber::audit::verify(&dir.path().join("audit.jsonl")).unwrap();
+    }
+
+    #[test]
+    fn up_flags_parse() {
+        let parsed = args(
+            "up --yes --name studio --projects ~/code --profile ci-box --no-tailscale --relay wss://r.example.org",
+            Path::new("/tmp/x"),
+        );
+        assert!(parsed.yes && !parsed.reconfigure);
+        assert_eq!(parsed.name.as_deref(), Some("studio"));
+        assert_eq!(parsed.projects, Some(PathBuf::from("~/code")));
+        assert_eq!(parsed.profile.as_deref(), Some("ci-box"));
+        assert_eq!(parsed.tailscale, Some(false));
+        assert_eq!(parsed.relays, ["wss://r.example.org"]);
+    }
+
+    /// After `up`, `invite` and `pair` use its name, addresses and the
+    /// profile's invite defaults; flags still win.
+    #[test]
+    fn commands_follow_what_up_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let saved = setup::RunnerSetup {
+            name: "build-box".into(),
+            projects: None,
+            profile: None,
+            bind: "0.0.0.0:7400".into(),
+            addrs: Vec::new(),
+            relays: vec!["wss://relay.example.org".into()],
+            turns: TurnMode::Host,
+            floor: None,
+            daily_budget: None,
+            sandbox: false,
+            providers: Vec::new(),
+            invite: Some(setup::InviteDefaults {
+                role: Role::Collaborator,
+                expires_in_ms: 3_600_000,
+                uses: 5,
+            }),
+        };
+        setup::save(dir.path(), &saved).unwrap();
+        let invite = with_setup(args("invite --project p --label Mom", dir.path())).unwrap();
+        assert_eq!(invite.bind, "0.0.0.0:7400");
+        assert_eq!(invite.role.as_deref(), Some("collaborator"));
+        assert_eq!(invite.uses, Some(5));
+        assert_eq!(invite.expires, Some(Duration::from_secs(3600)));
+        let host = book_key(dir.path());
+        assert_eq!(
+            addresses(&invite, &host),
+            [
+                format!("wss://relay.example.org/c/{host}"),
+                "ws://127.0.0.1:7400/chamber".into()
+            ]
+        );
+        assert_eq!(computer_name(), "build-box");
+        let flagged = with_setup(args(
+            "invite --project p --label Mom --role viewer",
+            dir.path(),
+        ))
+        .unwrap();
+        assert_eq!(flagged.role.as_deref(), Some("viewer"));
+    }
+
+    fn book_key(data: &Path) -> HostId {
+        open_book(&args("members", data))
+            .unwrap()
+            .host_key()
+            .unwrap()
+            .public()
+            .host_id()
     }
 
     #[test]
