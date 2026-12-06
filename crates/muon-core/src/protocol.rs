@@ -5,11 +5,14 @@
 //! event stream into its own state. The same events are appended to disk, so
 //! replaying a thread's log reproduces exactly what the user saw live.
 //!
-//! Keep this file in sync with `src/lib/protocol.ts`.
+//! The UI's TypeScript types are generated from these (ts-rs, `#[derive(TS)]`)
+//! into `src/lib/protocol.generated.ts`: run `pnpm gen:protocol` after a change.
+//! Annotate a field with `#[ts(optional)]` when serde skips it while `None`.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 pub type AgentId = String;
 
@@ -28,7 +31,7 @@ pub fn now_ms() -> Millis {
         .unwrap_or(0)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Envelope {
     /// Monotonic across the whole engine; lets the UI order and de-duplicate.
@@ -39,6 +42,7 @@ pub struct Envelope {
     /// local user (docs/remote-runners.md §12): their client id. Absent for
     /// the local user and for what agents do on their own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub by: Option<String>,
     pub event: AgentEvent,
 }
@@ -46,14 +50,14 @@ pub struct Envelope {
 /// The history the UI starts from, and the last `seq` the engine handed out when it was taken.
 /// `last_seq` can exceed every event's own `seq`: merged streaming deltas keep their first `seq`.
 /// Live events at or below it are already in `events`, so the UI drops them.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     pub events: Vec<Envelope>,
     pub last_seq: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -240,6 +244,7 @@ pub enum AgentEvent {
         summary: Option<String>,
         /// Why now. Absent from older events.
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
         reason: Option<CompactionReason>,
         /// Old tool outputs cleared from what the model sees (Muon's own
         /// clearing, for models without server-side context editing).
@@ -247,6 +252,7 @@ pub enum AgentEvent {
         cleared_outputs: u32,
         /// About how many prompt tokens it saved, when known.
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
         saved_tokens: Option<u64>,
     },
     /// How full the agent's context is: after each model reply, and after a
@@ -313,9 +319,11 @@ pub enum AgentEvent {
         /// `agent` when the thread's agent (or a subagent) asked with
         /// `ask_external_agent`, not the user (docs/external-agents.md §9).
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
         initiated_by: Option<Initiator>,
         /// With `initiated_by`: who asked, and what.
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
         question: Option<AgentQuestion>,
     },
     /// An external participant's reply, whole. Carries the agent's own ids so
@@ -327,13 +335,16 @@ pub enum AgentEvent {
         status: ExternalReplyStatus,
         error: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
         context_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
         task_id: Option<String>,
         /// Files it sent, saved as thread artifacts.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         files: Vec<ReceivedFile>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
         initiated_by: Option<Initiator>,
     },
     /// Muon asks before sending files to an external agent: files the user
@@ -348,6 +359,7 @@ pub enum AgentEvent {
         decision: FileShareDecision,
         /// The glob "Always allow" saved for the agent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
         rule: Option<String>,
     },
     /// Files went to an external agent with a message (paths, never contents),
@@ -420,7 +432,7 @@ pub enum AgentEvent {
     },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentInfo {
     pub id: AgentId,
@@ -444,10 +456,11 @@ pub struct AgentInfo {
     /// The runner the thread runs on (docs/remote-runners.md); `None` for
     /// this machine. Set by the desktop's hub, never by an engine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub runner: Option<RunnerId>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentKind {
     Thread,
@@ -457,14 +470,14 @@ pub enum AgentKind {
     Context,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ForkOrigin {
     pub agent_id: AgentId,
     pub turn: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentStatus {
     /// The model is generating.
@@ -489,7 +502,7 @@ impl AgentStatus {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentOptions {
     pub model: String,
@@ -497,7 +510,7 @@ pub struct AgentOptions {
     pub mode: PermissionMode,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum Effort {
     Low,
@@ -507,7 +520,7 @@ pub enum Effort {
     Max,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum PermissionMode {
     /// Ask before edits and before any command that is not known to be safe.
@@ -520,21 +533,21 @@ pub enum PermissionMode {
 
 /// A run of streamed text or thinking, by its length in UTF-16 code units
 /// (how the UI counts string length).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct StreamedPart {
     pub kind: StreamedKind,
     pub length: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum StreamedKind {
     Text,
     Thinking,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolCall {
     pub id: String,
@@ -547,7 +560,7 @@ pub struct ToolCall {
     pub child_agent_id: Option<AgentId>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolResult {
     pub call_id: String,
@@ -566,15 +579,16 @@ pub struct ToolResult {
 }
 
 /// A web page an agent drew on: a search result, a page it read, a citation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct WebSource {
     pub url: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub title: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Patch {
     pub path: String,
@@ -583,7 +597,7 @@ pub struct Patch {
     pub after: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PermissionRequest {
     pub id: String,
@@ -598,17 +612,18 @@ pub struct PermissionRequest {
     pub rule_runs_project_code: bool,
     /// Set when an agent wants to ask an external agent (docs/external-agents.md §9).
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub external_ask: Option<ExternalAskRequest>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct QuestionRequest {
     pub id: String,
     pub questions: Vec<Question>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Question {
     pub question: String,
@@ -618,14 +633,14 @@ pub struct Question {
     pub multi_select: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct QuestionOption {
     pub label: String,
     pub description: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct QuestionAnswer {
     pub question: String,
@@ -635,7 +650,7 @@ pub struct QuestionAnswer {
     pub other: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum PermissionDecision {
     AllowOnce,
@@ -644,7 +659,7 @@ pub enum PermissionDecision {
 }
 
 /// Why earlier context was compacted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum CompactionReason {
     /// The prompt reached `context.compactAtTokens` (or 80% of the window).
@@ -664,7 +679,7 @@ fn is_zero(n: &u32) -> bool {
 }
 
 /// How full an agent's context is, for the model it runs on.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ContextUsage {
     /// The model it was measured for.
@@ -684,7 +699,7 @@ pub struct ContextUsage {
     pub compact_at: u64,
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Usage {
     pub input_tokens: u64,
@@ -702,7 +717,7 @@ impl Usage {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Outcome {
     Done { summary: String },
@@ -712,7 +727,7 @@ pub enum Outcome {
 
 // ---- Non-event types returned by commands --------------------------------
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Project {
     pub id: ProjectId,
@@ -722,18 +737,19 @@ pub struct Project {
     /// The model for new threads in this project, as `provider:model`.
     /// Their subagents take it from the thread. `None` uses the global default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub default_model: Option<String>,
 }
 
 /// A project Muon created from a prompt, and the thread it started on it.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct NewProject {
     pub project: Project,
     pub thread_id: AgentId,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelInfo {
     /// Qualified as `<providerId>:<modelId>`.
@@ -750,7 +766,7 @@ pub struct ModelInfo {
 }
 
 /// USD per million tokens. Cost of a turn: each `Usage` count times its price.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ModelPricing {
     #[serde(default)]
@@ -764,7 +780,7 @@ pub struct ModelPricing {
 }
 
 /// The wire protocol a provider speaks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum ProviderApi {
     AnthropicMessages,
@@ -775,7 +791,9 @@ pub enum ProviderApi {
     Bedrock,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Where a provider's key comes from: the keychain, an environment variable,
+/// nowhere, or not needed (local models).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum KeyStatus {
     Saved,
@@ -785,7 +803,7 @@ pub enum KeyStatus {
     NotNeeded,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderSummary {
     pub id: String,
@@ -807,7 +825,7 @@ pub struct ProviderSummary {
 
 /// A model profile for the picker, with the model each tier resolves to now
 /// (docs/model-routing.md).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelProfileSummary {
     /// `<extensionId>/<profileId>`, or `user/<id>` for the user's own: the
@@ -820,7 +838,7 @@ pub struct ModelProfileSummary {
     pub fast: ProfileTierChoice,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileTierChoice {
     /// Qualified. `None` when none of the tier's entries resolves now, so
@@ -831,7 +849,7 @@ pub struct ProfileTierChoice {
 }
 
 /// One rate limit, as the provider's last reply reported it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct RateLimit {
     /// From the provider file, e.g. "Tokens".
@@ -843,7 +861,7 @@ pub struct RateLimit {
 
 /// The credit a provider's key has, in USD. `None` means the provider
 /// doesn't say.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Balance {
     pub remaining: Option<f64>,
@@ -852,7 +870,7 @@ pub struct Balance {
 }
 
 /// What a provider last said about the room that is left.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderLimits {
     pub provider_id: String,
@@ -867,7 +885,7 @@ pub struct ProviderLimits {
 }
 
 /// Engine-wide news that isn't about any agent. Never persisted.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -966,7 +984,7 @@ pub type RunnerId = String;
 pub const LOCAL_RUNNER: &str = "local";
 
 /// A runner threads can run on, and how the desktop's link to it is doing.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct RunnerSummary {
     pub id: RunnerId,
@@ -979,10 +997,11 @@ pub struct RunnerSummary {
     pub state: RunnerState,
     /// Why it's unreachable or refused us.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum RunnerState {
     Connected,
@@ -992,7 +1011,7 @@ pub enum RunnerState {
     AuthFailed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum RuntimeSetupPhase {
     Downloading,
@@ -1000,17 +1019,26 @@ pub enum RuntimeSetupPhase {
     Failed,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangedFile {
     pub path: String,
-    /// One of "added", "modified", "deleted", "renamed".
-    pub status: String,
+    pub status: FileStatus,
     pub additions: u32,
     pub deletions: u32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// How a file changed; copies count as added and type changes as modified.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum FileStatus {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FileVersions {
     pub path: String,
@@ -1022,7 +1050,7 @@ pub struct FileVersions {
 
 /// A folder in the threads sidebar, for grouping a project's threads. Nests
 /// through `parent_id`; `order` sorts it among its siblings.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadFolder {
     pub id: String,
@@ -1032,7 +1060,7 @@ pub struct ThreadFolder {
 }
 
 /// Outcome of an on-demand auto-group pass on a project's threads.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AutoGroupResult {
     pub moved: usize,
@@ -1040,7 +1068,7 @@ pub struct AutoGroupResult {
 }
 
 /// What every agent in a project knows about it up front.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectContext {
     pub text: String,
@@ -1056,7 +1084,7 @@ pub struct ProjectContext {
     pub reason: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ArtifactFile {
     /// Always starts with [`ARTIFACT_PREFIX`].
@@ -1065,7 +1093,7 @@ pub struct ArtifactFile {
     pub modified_at: Millis,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchHit {
     pub path: String,
@@ -1073,14 +1101,14 @@ pub struct SearchHit {
     pub text: String,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchOptions {
     pub regex: bool,
     pub case_sensitive: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub has_api_key: bool,
@@ -1092,7 +1120,7 @@ pub struct Settings {
 // ---- Preferences (~/.muon/settings.json) ---------------------------------
 
 /// One setting, declared once in `preferences.rs`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingSpec {
     /// Dotted key as written in settings.json, e.g. `agent.defaultMode`.
@@ -1108,7 +1136,7 @@ pub struct SettingSpec {
     pub extension_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -1140,7 +1168,7 @@ pub enum SettingKind {
     Json,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct EnumOption {
     pub value: String,
@@ -1148,14 +1176,14 @@ pub struct EnumOption {
     pub description: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum AppliesTo {
     Engine,
     Ui,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Preferences {
     pub path: String,
@@ -1170,7 +1198,7 @@ pub struct Preferences {
 
 // ---- Messages sent while an agent works -----------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum MessageMode {
     /// Delivered at the agent's next step, without stopping it.
@@ -1182,7 +1210,7 @@ pub enum MessageMode {
 // ---- Attachments ----------------------------------------------------------
 
 /// A file the user attached to a message, as the UI sends it.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AttachmentUpload {
     pub name: String,
@@ -1196,7 +1224,7 @@ pub struct AttachmentUpload {
 }
 
 /// A file attached to a user message, saved with the thread's artifacts.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Attachment {
     /// The file's name as the user attached it.
@@ -1207,7 +1235,7 @@ pub struct Attachment {
     pub bytes: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum AttachmentKind {
     Image,
@@ -1221,9 +1249,9 @@ pub enum AttachmentKind {
 //
 // A small, fixed vocabulary agents use to show interactive UI in a thread
 // (the `show_widget` tool). Field names are single words so the JSON is the
-// same for the model and the UI. Keep in sync with src/lib/protocol.ts.
+// same for the model and the UI.
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Widget {
     pub id: String,
@@ -1237,7 +1265,7 @@ pub struct Widget {
     pub version: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum WidgetSize {
     Sm,
@@ -1245,7 +1273,7 @@ pub enum WidgetSize {
     Lg,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum WidgetTone {
     Default,
@@ -1255,7 +1283,7 @@ pub enum WidgetTone {
     Danger,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum ButtonStyle {
     Primary,
@@ -1263,13 +1291,13 @@ pub enum ButtonStyle {
     Ghost,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct WidgetChoiceOption {
     pub label: String,
     pub description: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum WidgetNode {
     Row {
@@ -1368,7 +1396,7 @@ pub enum WidgetNode {
     },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WidgetAction {
     OpenUrl {
@@ -1400,12 +1428,11 @@ pub enum WidgetAction {
 //
 // Each agent's own plan (the `tasks` tool), editable by the user too. The same
 // ops come from the model and from the UI, so field names are single words.
-// Keep in sync with src/lib/protocol.ts.
 
 /// Task ids are small numbers, unique within one agent's list.
 pub type TaskId = u32;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Task {
     pub id: TaskId,
     pub title: String,
@@ -1415,7 +1442,7 @@ pub struct Task {
     pub note: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskStatus {
     Pending,
@@ -1428,7 +1455,7 @@ pub enum TaskStatus {
     Cancelled,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum TaskEditor {
     User,
@@ -1436,8 +1463,9 @@ pub enum TaskEditor {
 }
 
 /// One edit to a task list. A batch applies in order, all or nothing.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "op", rename_all = "snake_case")]
+#[ts(optional_fields)]
 pub enum TaskOp {
     /// Replace the whole list; ids start again from 1.
     Set { tasks: Vec<NewTask> },
@@ -1471,7 +1499,8 @@ pub enum TaskOp {
     },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(optional_fields)]
 pub struct NewTask {
     pub title: String,
     pub detail: Option<String>,
@@ -1518,7 +1547,7 @@ mod task_ids {
 // writing styles (the form settings store).
 
 /// Where an installed extension came from.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -1546,7 +1575,7 @@ pub enum ExtensionSource {
     Managed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ExtensionStatus {
     Active,
@@ -1559,14 +1588,14 @@ pub enum ExtensionStatus {
     Missing,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ProjectOverride {
     Enabled,
     Disabled,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeProblem {
     pub at: Millis,
@@ -1575,7 +1604,7 @@ pub struct RuntimeProblem {
     pub message: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionUpdate {
     pub version: String,
@@ -1583,7 +1612,7 @@ pub struct ExtensionUpdate {
     pub new_permissions: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionSummary {
     pub id: String,
@@ -1619,7 +1648,7 @@ pub struct ExtensionSummary {
 
 /// Why an extension's guard hooks (hooks with `failClosed`) can't run.
 /// Meanwhile the calls they guard are blocked and the rest run unchecked.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct GuardOff {
     /// Short, for a one-line notice: "node isn't installed".
@@ -1629,7 +1658,7 @@ pub struct GuardOff {
 }
 
 /// Everything the Extensions view lists, for one project or none.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionList {
     pub generation: u64,
@@ -1643,7 +1672,7 @@ pub struct ExtensionList {
 
 /// How far a capability reaches, for grouping consent by risk. Every group
 /// but `low` is high risk and gets the "Install it only if you trust …" notice.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum CapabilityGroup {
     /// Can change what agents do: hooks that block, rewrite or auto-approve;
@@ -1661,7 +1690,7 @@ pub enum CapabilityGroup {
 
 /// One thing an extension can do, in plain words, e.g. "Runs before every
 /// `bash` command and can block it or change it".
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Capability {
     /// The permission id it comes from (see §18), e.g. `mcp:fetch`,
@@ -1674,10 +1703,11 @@ pub struct Capability {
     /// In an update's plan, for a capability the installed version has
     /// with other details: what `detail` was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub previous_detail: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionDetail {
     #[serde(flatten)]
@@ -1692,7 +1722,7 @@ pub struct ExtensionDetail {
 }
 
 /// Everything an extension contributes, for its Contributions tab.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ContributionSummary {
     pub skills: Vec<SkillContribution>,
@@ -1715,21 +1745,21 @@ pub struct ContributionSummary {
     pub main: Option<MainContribution>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillContribution {
     pub name: String,
     pub description: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum InstructionRole {
     Thread,
     Subagent,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct InstructionContribution {
     pub id: String,
@@ -1739,7 +1769,7 @@ pub struct InstructionContribution {
     pub text: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct WritingStyleContribution {
     /// Qualified: `<extensionId>/<styleId>`, the `building.writingStyle` value.
@@ -1748,7 +1778,7 @@ pub struct WritingStyleContribution {
     pub description: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderContribution {
     pub id: String,
@@ -1757,14 +1787,14 @@ pub struct ProviderContribution {
     pub models: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum McpTransport {
     Stdio,
     Http,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct McpServerContribution {
     /// The server key, after any rename for a clash (`<extName>_<server>`).
@@ -1777,7 +1807,7 @@ pub struct McpServerContribution {
 
 /// An agent outside Muon that the extension lets the user @-mention
 /// (docs/external-agents.md §5), with its URL as written.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ExternalAgentContribution {
     /// Its own id, without the extension's.
@@ -1792,7 +1822,7 @@ pub struct ExternalAgentContribution {
 
 /// One MCP server a project's threads get, from an active extension or the
 /// project's own `.mcp.json`, for the project overview and extension pages.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct McpServerStatus {
     /// The server key; tools are `mcp__<name>__<tool>`.
@@ -1810,7 +1840,7 @@ pub struct McpServerStatus {
 }
 
 /// One line of what a project MCP server's approval covers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct McpServerDetail {
     /// E.g. "Header Authorization: Bearer ${API_KEY}: sends the value of $API_KEY to example.com".
@@ -1821,7 +1851,7 @@ pub struct McpServerDetail {
 
 /// Where an added MCP server goes: the project's `.mcp.json`, or `user.mcp`,
 /// the extension Muon keeps for servers every project gets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum McpScope {
     Project,
@@ -1832,7 +1862,7 @@ pub enum McpScope {
 /// `.mcp.json` entry; its env and header values may name secrets as
 /// `${secret:NAME}`, whose values are in `secrets` and are saved only in
 /// `config.json`.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct McpServerAdd {
     pub name: String,
@@ -1881,7 +1911,7 @@ fn mcp_server_add_debug_shows_no_values() {
 
 /// An agent's `add_mcp_server` call. It never carries secret values: the
 /// user types those into the card.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct McpServerProposal {
     pub id: String,
@@ -1895,7 +1925,7 @@ pub struct McpServerProposal {
     pub details: Vec<McpServerDetail>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -1923,7 +1953,7 @@ pub enum McpServerState {
     },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandContribution {
     /// Qualified: `<extensionId>.<id>`.
@@ -1939,7 +1969,7 @@ pub struct CommandContribution {
 
 /// What choosing a command does. Only `shell` goes through the engine
 /// (`extension_run_command`); the UI handles the others itself.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -1963,7 +1993,7 @@ pub enum CommandAction {
     Code { name: String },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum CommandCwd {
     /// The active thread's worktree.
@@ -1971,7 +2001,7 @@ pub enum CommandCwd {
     Project,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ThemeContribution {
     /// Qualified: `<extensionId>/<themeId>`, the `appearance.colorTheme` value.
@@ -1983,7 +2013,7 @@ pub struct ThemeContribution {
 }
 
 /// Validated colors. A token that's missing falls back to Muon's own.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ThemeVariant {
     /// CSS color tokens (`background`, `status-working`, `agent-3`, …).
@@ -1992,7 +2022,7 @@ pub struct ThemeVariant {
     pub editor: BTreeMap<String, String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ThemeAppearance {
     Light,
@@ -2000,7 +2030,7 @@ pub enum ThemeAppearance {
 }
 
 /// How an editor theme file is written, detected by the engine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum EditorThemeFormat {
     /// Monaco's `IStandaloneThemeData`: `base`, `inherit`, `rules`, `colors`.
@@ -2010,7 +2040,7 @@ pub enum EditorThemeFormat {
     Vscode,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct EditorThemeContribution {
     /// Qualified: `<extensionId>/<themeId>`, an `editor.theme` value.
@@ -2025,7 +2055,7 @@ pub struct EditorThemeContribution {
     pub theme: serde_json::Value,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ComposerAction {
     pub extension_id: String,
@@ -2038,7 +2068,7 @@ pub struct ComposerAction {
 /// A button next to an agent's task list, above its composer. It runs a
 /// `panel` or `code` command for that agent: the panel opens with
 /// `params: { agentId }`, the code command gets `args: { agentId }`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskListAction {
     pub extension_id: String,
@@ -2051,7 +2081,7 @@ pub struct TaskListAction {
 }
 
 /// Text in the title bar, set at runtime with `muon.ui.setStatus`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct StatusItem {
     pub extension_id: String,
@@ -2062,7 +2092,7 @@ pub struct StatusItem {
 }
 
 /// The built-in renderers a mapping can point a file type at.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum BuiltinPreview {
     Markdown,
@@ -2073,7 +2103,7 @@ pub enum BuiltinPreview {
     Code,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum PreviewPriority {
     /// The default renderer for its file types, ahead of built-ins.
@@ -2082,7 +2112,7 @@ pub enum PreviewPriority {
     Option,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(
     tag = "form",
     rename_all = "camelCase",
@@ -2111,7 +2141,7 @@ pub enum PreviewContribution {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum PanelScope {
     Global,
@@ -2122,14 +2152,14 @@ pub enum PanelScope {
 }
 
 /// Where a panel belongs in the workspace, besides wherever the user drags it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum PanelPlacement {
     /// One of the activity bar's views, shown in the primary sidebar.
     Sidebar,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PanelContribution {
     pub extension_id: String,
@@ -2143,7 +2173,7 @@ pub struct PanelContribution {
     pub placement: Option<PanelPlacement>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum Activation {
     /// Created when one of the extension's `code` commands first runs.
@@ -2153,7 +2183,7 @@ pub enum Activation {
 }
 
 /// An extension's hidden background page.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct MainContribution {
     pub extension_id: String,
@@ -2162,7 +2192,7 @@ pub struct MainContribution {
     pub activation: Activation,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PresetContribution {
     pub id: String,
@@ -2176,7 +2206,7 @@ pub struct PresetContribution {
 }
 
 /// A preset whose `detect` file exists in the asked-about project.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PresetSuggestion {
     pub extension_id: String,
@@ -2188,7 +2218,7 @@ pub struct PresetSuggestion {
 /// The effective set's UI contributions for one project (or none), as the
 /// UI consumes them. Engine-side contributions (skills, instructions,
 /// providers, MCP servers, settings) don't appear here.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct UiContributions {
     pub generation: u64,
@@ -2207,7 +2237,7 @@ pub struct UiContributions {
 }
 
 /// What to install, for `extension_plan_install`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -2232,7 +2262,7 @@ pub enum InstallRequest {
 }
 
 /// What an install would do, for the consent dialog. Valid for 10 minutes.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallPlan {
     pub plan_id: String,
@@ -2256,7 +2286,7 @@ pub struct InstallPlan {
     pub replaces: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum InstallPhase {
     Downloading,
@@ -2267,7 +2297,7 @@ pub enum InstallPhase {
 }
 
 /// The outcome of a `shell` command.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionCommandOutput {
     /// `None` when it was killed (timeout or signal).
@@ -2278,7 +2308,7 @@ pub struct ExtensionCommandOutput {
 }
 
 /// A code extension's storage call (`muon.storage`), at most 1 MB per extension.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum StorageOp {
     Get {
@@ -2295,20 +2325,22 @@ pub enum StorageOp {
 }
 
 /// A code extension's `muon.net.fetch`, allowed only to granted origins.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct FetchRequest {
     pub url: String,
     /// Defaults to GET.
     #[serde(default)]
     pub method: Option<String>,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub headers: BTreeMap<String, String>,
     #[serde(default)]
     pub body: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FetchResponse {
     pub status: u16,
@@ -2320,7 +2352,7 @@ pub struct FetchResponse {
 /// for `extension_agents`. The engine checks the permission each one needs:
 /// `tasks` needs `agents:read`, `send` and `startThread` need
 /// `agents:write`, the rest `agents:control`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(
     tag = "method",
     rename_all = "camelCase",
@@ -2331,6 +2363,7 @@ pub enum ExtensionAgentCall {
         agent_id: AgentId,
         text: String,
         #[serde(default)]
+        #[ts(optional = nullable)]
         mode: Option<MessageMode>,
     },
     /// Returns the new thread's id.
@@ -2339,6 +2372,7 @@ pub enum ExtensionAgentCall {
         prompt: String,
         /// Defaults to the user's default model.
         #[serde(default)]
+        #[ts(optional = nullable)]
         model: Option<String>,
     },
     Stop {
@@ -2364,6 +2398,8 @@ pub enum ExtensionAgentCall {
     /// Changes only the given fields of the agent's options.
     Configure {
         agent_id: AgentId,
+        /// Only the fields to change.
+        #[ts(type = "Partial<AgentOptions>")]
         options: serde_json::Map<String, serde_json::Value>,
     },
     /// Returns the agent's task list.
@@ -2381,7 +2417,7 @@ pub enum ExtensionAgentCall {
 // (docs/schemas/marketplace-index.schema.json). The list is the
 // `extensions.marketplaces` setting.
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct MarketplaceSource {
     pub id: String,
@@ -2391,7 +2427,7 @@ pub struct MarketplaceSource {
     pub enabled: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct MarketplaceSourceSummary {
     #[serde(flatten)]
@@ -2403,7 +2439,7 @@ pub struct MarketplaceSourceSummary {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum MarketplaceSort {
     #[default]
@@ -2417,7 +2453,7 @@ pub enum MarketplaceSort {
 
 /// A source's star rating summary for one extension. Sources differ, so
 /// each entry carries its own source's.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct MarketplaceRating {
     /// 1 to 5, to one decimal.
@@ -2426,7 +2462,7 @@ pub struct MarketplaceRating {
 }
 
 /// Another source's rating of the same extension.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceRating {
     /// The [`MarketplaceSource`] id.
@@ -2437,19 +2473,25 @@ pub struct SourceRating {
 /// A search over every enabled source: static sources' cached indexes and
 /// the servers of sources with the search API, merged into one list. Empty
 /// text with the default sort lists featured entries first.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
+#[ts(optional_fields = nullable)]
 pub struct MarketplaceQuery {
+    #[ts(optional = nullable)]
     pub text: String,
     pub category: Option<String>,
     /// Only entries that contribute at least one of these kinds, by their
     /// manifest `contributes` keys (`externalAgents`, `themes`, …). Empty:
     /// no filter.
+    #[ts(optional = nullable)]
     pub contributes: Vec<String>,
     /// Only this [`MarketplaceSource`] id.
     pub source: Option<String>,
+    #[ts(optional = nullable)]
     pub installed_only: bool,
+    #[ts(optional = nullable)]
     pub compatible_only: bool,
+    #[ts(optional = nullable)]
     pub sort: MarketplaceSort,
     /// Where to continue: the previous page's
     /// [`MarketplaceResults::next_cursor`]. `None`: the first page.
@@ -2475,7 +2517,7 @@ impl Default for MarketplaceQuery {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct MarketplaceResults {
     pub entries: Vec<MarketplaceEntry>,
@@ -2486,7 +2528,7 @@ pub struct MarketplaceResults {
     pub next_cursor: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct MarketplacePublisher {
     pub id: String,
@@ -2495,7 +2537,7 @@ pub struct MarketplacePublisher {
 }
 
 /// One extension in one source. The same id in two sources is two entries.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct MarketplaceEntry {
     pub id: String,
@@ -2527,7 +2569,7 @@ pub struct MarketplaceEntry {
     pub rating: Option<MarketplaceRating>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct MarketplaceVersion {
     pub version: String,
@@ -2541,7 +2583,7 @@ pub struct MarketplaceVersion {
     pub yanked: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct MarketplaceDetail {
     #[serde(flatten)]
@@ -2567,7 +2609,7 @@ pub struct MarketplaceDetail {
 // read them unchanged; outputs use Muon's flat camelCase shape (Claude Code's
 // nested `hookSpecificOutput` is also accepted from command hooks).
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
 pub enum HookEvent {
     /// A thread starts or resumes.
     SessionStart,
@@ -2590,7 +2632,7 @@ pub enum HookEvent {
 /// `deny` and `ask` for `PreToolUse`; `allow` and `deny` for
 /// `PermissionRequest`; `block` for `UserPromptSubmit`, `PostToolUse`,
 /// `Stop` and `SubagentStop`. The first `deny` or `block` wins.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum HookDecision {
     Allow,
@@ -2601,7 +2643,7 @@ pub enum HookDecision {
 
 /// What a hook receives: JSON on stdin for command hooks, the handler's
 /// argument for code hooks.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct HookInput {
     /// The thread (Claude Code's name for it).
     pub session_id: AgentId,
@@ -2614,7 +2656,7 @@ pub struct HookInput {
     pub event: HookEventInput,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "hook_event_name")]
 pub enum HookEventInput {
     SessionStart {
@@ -2655,14 +2697,14 @@ pub enum HookEventInput {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionSource {
     Startup,
     Resume,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum NotificationKind {
     /// Waiting on a permission prompt, a question or a widget.
@@ -2670,7 +2712,7 @@ pub enum NotificationKind {
     Finished,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct HookToolResponse {
     pub is_error: bool,
     /// The one-line summary the transcript shows.
@@ -2680,8 +2722,9 @@ pub struct HookToolResponse {
 }
 
 /// What a hook returns. Every field is optional; `{}` means proceed.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
+#[ts(optional_fields = nullable)]
 pub struct HookOutput {
     pub decision: Option<HookDecision>,
     /// Why; shown to the user and, for `block` and `deny`, to the agent.
@@ -2695,7 +2738,7 @@ pub struct HookOutput {
 }
 
 /// A command hook from a manifest's `contributes.hooks`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct HookContribution {
     pub event: HookEvent,
@@ -2707,7 +2750,7 @@ pub struct HookContribution {
 }
 
 /// A code hook a `main` page registered with `muon.hooks.on`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CodeHookRegistration {
     /// Assigned by the frame bridge; comes back in `ExtensionHookCall`.
@@ -2719,7 +2762,7 @@ pub struct CodeHookRegistration {
 /// A project file that defines hooks (`.muon/hooks.json`,
 /// `.claude/settings.json`, `.claude/settings.local.json`). Its hooks run
 /// only once the user approves them as written.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectHookFileStatus {
     /// Relative to the project.
@@ -2729,7 +2772,7 @@ pub struct ProjectHookFileStatus {
     pub state: ProjectHooksState,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ProjectHooksState {
     /// New, or changed since the user decided.
@@ -2741,7 +2784,7 @@ pub enum ProjectHooksState {
 pub type ProcessId = String;
 
 /// A shell command an agent (or a widget button) ran, tracked from start to exit.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProcessInfo {
     pub id: ProcessId,
@@ -2763,7 +2806,7 @@ pub struct ProcessInfo {
     pub ports: Vec<u16>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum ProcessStatus {
     Running,
@@ -2777,7 +2820,7 @@ pub enum ProcessStatus {
 
 /// What a process printed (stdout and stderr together), for opening its view.
 /// Long output keeps its start and its latest part.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProcessLog {
     pub head: String,
@@ -2793,7 +2836,7 @@ pub struct ProcessLog {
 
 /// Someone in a thread besides the user: the thread's agent (implicit), an
 /// external agent, or (later) another Muon user.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Participant {
     pub id: String,
@@ -2803,13 +2846,14 @@ pub struct Participant {
     pub icon: Option<String>,
     /// `#rgb` or `#rrggbb`, as the agent declares; the UI picks one when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub color: Option<String>,
     /// Where its messages come from, e.g. the agent's host.
     pub source: String,
     pub extension_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ParticipantKind {
     Agent,
@@ -2818,7 +2862,7 @@ pub enum ParticipantKind {
 }
 
 /// What an external agent is sent when mentioned.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ShareMode {
     /// The whole visible conversation.
@@ -2828,7 +2872,7 @@ pub enum ShareMode {
     SinceLastMention,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ExternalReplyStatus {
     Done,
@@ -2840,7 +2884,7 @@ pub enum ExternalReplyStatus {
     Interrupted,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ExternalAuthStatus {
     /// It needs no credentials.
@@ -2851,7 +2895,7 @@ pub enum ExternalAuthStatus {
 }
 
 /// An external agent the user can mention, for the composer and Settings.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ExternalAgentSummary {
     pub id: String,
@@ -2887,7 +2931,7 @@ pub struct ExternalAgentSummary {
 // ---- Agent cards (docs/external-agents.md §10) -------------------------------
 
 /// What an agent's card says, as Muon read it and what it makes of it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentCardInfo {
     pub card_url: String,
@@ -2926,14 +2970,14 @@ pub struct AgentCardInfo {
     pub moved_endpoint: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentProviderInfo {
     pub organization: String,
     pub url: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentInterfaceInfo {
     pub url: String,
@@ -2942,14 +2986,14 @@ pub struct AgentInterfaceInfo {
     pub tenant: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentExtensionInfo {
     pub uri: String,
     pub required: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSkillInfo {
     pub id: String,
@@ -2962,7 +3006,7 @@ pub struct AgentSkillInfo {
 }
 
 /// The credential a card asks for.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CardAuth {
     /// "an API key in the X-Api-Key header"; `None` when it needs none.
@@ -2971,7 +3015,7 @@ pub struct CardAuth {
     pub supported: bool,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ExtendedCardState {
     /// It has none.
@@ -2983,7 +3027,7 @@ pub enum ExtendedCardState {
     Failed,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum SignatureState {
     #[default]
@@ -2995,7 +3039,7 @@ pub enum SignatureState {
     Invalid,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CardSignature {
     pub state: SignatureState,
@@ -3004,7 +3048,7 @@ pub struct CardSignature {
 }
 
 /// A card field that breaks the spec. Fatal ones keep Muon from using it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CardProblem {
     /// e.g. `skills[2].tags`; empty for the card as a whole.
@@ -3014,7 +3058,7 @@ pub struct CardProblem {
 }
 
 /// An agent found from a URL, before it's added (`discover_external_agent`).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct DiscoveredAgent {
     /// An id for `~/.muon/agents/<id>.json`, free to use.
@@ -3027,7 +3071,7 @@ pub struct DiscoveredAgent {
 // ---- Files and external agents (docs/external-agents.md §8) -----------------
 
 /// Whether an external agent may be sent files from a thread.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum FileAccess {
     /// Ask each time, except for files an "Always allow" glob covers.
@@ -3041,7 +3085,7 @@ pub enum FileAccess {
 
 /// An agent's file access in one project: what its declaration says, the
 /// user's own rule (which wins), and the result.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ExternalFilePolicy {
     pub access: FileAccess,
@@ -3055,7 +3099,7 @@ pub struct ExternalFilePolicy {
     pub user_globs: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FileShareRequest {
     pub id: String,
@@ -3071,7 +3115,7 @@ pub struct FileShareRequest {
     pub suggested_glob: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FileShareEntry {
     /// Worktree-relative, or an `artifact:` path.
@@ -3081,7 +3125,7 @@ pub struct FileShareEntry {
     pub secret: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum FileRequester {
     /// Paths the user wrote or attached.
@@ -3092,7 +3136,7 @@ pub enum FileRequester {
     ThreadAgent,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum FileShareDecision {
     /// The files that aren't secrets, this time.
@@ -3104,14 +3148,14 @@ pub enum FileShareDecision {
     Deny,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SharedFile {
     pub path: String,
     pub bytes: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SkippedFile {
     /// A path, or a pattern that matched nothing.
@@ -3121,7 +3165,7 @@ pub struct SkippedFile {
 }
 
 /// A file an external agent sent, saved with the thread's artifacts.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ReceivedFile {
     /// `artifact:external/<agent>/<name>`.
@@ -3133,7 +3177,7 @@ pub struct ReceivedFile {
 
 /// Whether the thread's agent may ask an external agent on its own, with
 /// `ask_external_agent`. Separate from the user's @mentions.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentContact {
     /// A card asks the user before each call.
@@ -3147,7 +3191,7 @@ pub enum AgentContact {
 
 /// An agent's `agentInitiated` setting in one project: its declaration, the
 /// user's choice (which wins), and the result.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentContactPolicy {
     pub contact: AgentContact,
@@ -3156,14 +3200,14 @@ pub struct AgentContactPolicy {
 }
 
 /// Who started an exchange with an external agent, when it wasn't the user.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum Initiator {
     Agent,
 }
 
 /// What an agent asked an external agent.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentQuestion {
     /// The thread, or the subagent that asked.
@@ -3174,7 +3218,7 @@ pub struct AgentQuestion {
 }
 
 /// The card shown before an agent asks an external agent.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ExternalAskRequest {
     pub participant_id: String,
@@ -3194,7 +3238,7 @@ pub struct ExternalAskRequest {
 // ---- Scheduled threads (docs/scheduled-threads.md) ------------------------
 
 /// A thread that waits for its trigger before it runs its prompt.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Schedule {
     /// What the thread is asked to do once it starts.
@@ -3204,15 +3248,17 @@ pub struct Schedule {
     pub state: ScheduleState,
     /// Why it waits for the user, while `state` is `blocked`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub blocked_reason: Option<String>,
     /// What its worktree is planned to start from; decided again when it fires.
     pub base: ScheduleBase,
     /// The thread whose agent scheduled it; `None` when the user did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub scheduled_by: Option<AgentId>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -3228,14 +3274,14 @@ pub enum ScheduleCondition {
     At { time: Millis },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum WaitFor {
     AllDone,
     AnyDone,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ScheduleState {
     Waiting,
@@ -3245,7 +3291,7 @@ pub enum ScheduleState {
 }
 
 /// What a scheduled thread's worktree starts from.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduleBase {
     /// The one dependency whose unmerged branch it builds on; `None`: the
@@ -3256,7 +3302,7 @@ pub struct ScheduleBase {
 }
 
 /// An agent's `schedule_thread` call, waiting for the user to confirm.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduleProposal {
     pub id: String,
@@ -3267,19 +3313,21 @@ pub struct ScheduleProposal {
 }
 
 /// A new scheduled thread, from the composer.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduleRequest {
     pub prompt: String,
     pub trigger: Vec<ScheduleCondition>,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub title: Option<String>,
     pub options: AgentOptions,
 }
 
 /// Changes to a schedule or a proposal; absent fields stay as they are.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct ScheduleEdit {
     #[serde(default)]
     pub title: Option<String>,
@@ -3291,7 +3339,7 @@ pub struct ScheduleEdit {
 
 /// A message for the user once its trigger is met, set by a thread's agent.
 /// The scheduler notifies the user and starts nothing (docs/scheduled-threads.md §8).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Reminder {
     pub id: String,
@@ -3302,12 +3350,13 @@ pub struct Reminder {
     pub state: ScheduleState,
     /// Why it waits for the user, while `state` is `blocked`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub blocked_reason: Option<String>,
 }
 
 /// What the running engine was built from (`engine_info`). The UI compares `protocol` with the
 /// fingerprint it was served with to notice an engine older than itself.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct EngineInfo {
     /// The protocol fingerprint (`muon_core::build_info::PROTOCOL`).

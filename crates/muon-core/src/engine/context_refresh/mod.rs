@@ -33,7 +33,7 @@ use super::agent::Agent;
 use super::project_context::BUILD_REQUEST;
 use crate::git;
 use crate::preferences::keys;
-use crate::protocol::{AgentId, AgentKind, Project, ProjectId, now_ms};
+use crate::protocol::{AgentId, AgentKind, FileStatus, Project, ProjectId, now_ms};
 use crate::tools::truncate_middle;
 
 /// How often each project's branch is checked for commits made outside Muon.
@@ -452,7 +452,7 @@ impl Inner {
         let before: HashSet<String> = before.into_iter().collect();
         let written: Vec<String> = changed
             .iter()
-            .filter(|f| f.status != "deleted")
+            .filter(|f| f.status != FileStatus::Deleted)
             .map(|f| f.path.clone())
             .collect();
         let paths: Vec<String> = changed.into_iter().map(|f| f.path).collect();

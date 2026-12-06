@@ -1,16 +1,16 @@
-//! Keeps `src/lib/protocol.ts` honest: one sample of every `AgentEvent` and
-//! `EngineEvent` variant, and of the central summary types, serialized the
-//! way the engine sends them and written as TypeScript modules under
-//! `src/lib/__fixtures__/protocol/`. Each module ends in `satisfies <TsType>`,
-//! so `tsc` rejects any tag or field the TS mirror lacks, and
+//! Checks the TypeScript types generated from `protocol.rs` against real
+//! serialization: one sample of every `AgentEvent` and `EngineEvent` variant,
+//! and of the central summary types, serialized the way the engine sends them
+//! and written as TypeScript modules under `src/lib/__fixtures__/protocol/`.
+//! Each module ends in `satisfies <TsType>`, so `tsc` rejects any tag or field
+//! the generated types get wrong (a missed `#[ts(optional)]`, say), and
 //! `src/lib/protocol.fixtures.test.ts` checks the tags at runtime.
 //!
 //! The fixtures are TS, not JSON, because a JSON import widens every string to
 //! `string`, which would let any `type` tag and any extra field through.
 //!
 //! This test fails when the checked-in fixtures differ from what Rust
-//! serializes now. Regenerate them with
-//! `MUON_WRITE_FIXTURES=1 cargo test -p muon-core --test protocol_fixtures`.
+//! serializes now. `pnpm gen:protocol` regenerates them with the types.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -20,7 +20,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-const REGENERATE: &str = "MUON_WRITE_FIXTURES=1 cargo test -p muon-core --test protocol_fixtures";
+const REGENERATE: &str = "pnpm gen:protocol";
 
 #[test]
 fn protocol_fixtures_match_rust() {
@@ -56,8 +56,7 @@ fn protocol_fixtures_match_rust() {
             .unwrap_or_else(|_| panic!("{} is missing. Run `{REGENERATE}`.", path.display()));
         if let Some(diff) = first_difference(&on_disk, &text) {
             panic!(
-                "{} is out of date with protocol.rs ({diff}). Run `{REGENERATE}`, then mirror \
-                 the change in src/lib/protocol.ts.",
+                "{} is out of date with protocol.rs ({diff}). Run `{REGENERATE}`.",
                 path.display()
             );
         }

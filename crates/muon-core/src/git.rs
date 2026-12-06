@@ -11,7 +11,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use tokio::process::Command;
 
-use crate::protocol::ChangedFile;
+use crate::protocol::{ChangedFile, FileStatus};
 
 pub mod bundle;
 
@@ -405,14 +405,14 @@ fn parse_name_status(out: &str) -> Vec<ChangedFile> {
         }
         let Some(path) = fields.next() else { break };
         let status = match code.as_bytes()[0] {
-            b'A' => "added",
-            b'D' => "deleted",
-            b'R' => "renamed",
-            _ => "modified",
+            b'A' => FileStatus::Added,
+            b'D' => FileStatus::Deleted,
+            b'R' => FileStatus::Renamed,
+            _ => FileStatus::Modified,
         };
         files.push(ChangedFile {
             path: path.to_owned(),
-            status: status.into(),
+            status,
             additions: 0,
             deletions: 0,
         });
@@ -585,9 +585,15 @@ mod tests {
         let changed = changes_between(p, &base, &turn).await.unwrap();
         let summary: Vec<_> = changed
             .iter()
-            .map(|f| (f.path.as_str(), f.status.as_str(), f.additions))
+            .map(|f| (f.path.as_str(), f.status, f.additions))
             .collect();
-        assert_eq!(summary, [("a.txt", "modified", 1), ("new.txt", "added", 1)]);
+        assert_eq!(
+            summary,
+            [
+                ("a.txt", FileStatus::Modified, 1),
+                ("new.txt", FileStatus::Added, 1)
+            ]
+        );
 
         restore_path(p, &base, "a.txt").await.unwrap();
         restore_path(p, &base, "new.txt").await.unwrap();
@@ -608,13 +614,13 @@ mod tests {
         assert_eq!(changed.len(), 2);
         let a = changed.iter().find(|f| f.path == "a.txt").unwrap();
         assert_eq!(
-            (a.status.as_str(), a.additions, a.deletions),
-            ("modified", 1, 0)
+            (a.status, a.additions, a.deletions),
+            (FileStatus::Modified, 1, 0)
         );
         assert!(
             changed
                 .iter()
-                .any(|f| f.path == "new.txt" && f.status == "added")
+                .any(|f| f.path == "new.txt" && f.status == FileStatus::Added)
         );
 
         let sha = checkpoint(p, "refs/muon/test/1", "checkpoint")
@@ -644,7 +650,7 @@ mod tests {
         std::fs::rename(p.join("old name.txt"), p.join("new name.txt")).unwrap();
         std::fs::write(p.join("new name.txt"), "a\nb\nc\nd\ne\n").unwrap();
 
-        let mut changed: Vec<(String, String, u32)> = changes(p, &base)
+        let mut changed: Vec<(String, FileStatus, u32)> = changes(p, &base)
             .await
             .unwrap()
             .into_iter()
@@ -654,8 +660,8 @@ mod tests {
         assert_eq!(
             changed,
             vec![
-                ("new name.txt".into(), "renamed".into(), 1),
-                ("ünïcode \"quoted\".txt".into(), "added".into(), 1),
+                ("new name.txt".into(), FileStatus::Renamed, 1),
+                ("ünïcode \"quoted\".txt".into(), FileStatus::Added, 1),
             ]
         );
         assert!(
