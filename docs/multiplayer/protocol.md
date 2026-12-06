@@ -557,8 +557,8 @@ Presence is who's here and where they're looking. It is **ephemeral**: kept in t
   "typing": "t_8f2k" }
 ```
 
-  `view.kind` is `project`, `thread`, `file`, `diff` or `page` (a page in Muon's browser panel, with the URL path only, no query string). `selection` is `[startLine, startColumn, endLine, endColumn]` ranges, 1-based. `typing` is the thread whose composer has text being typed, or absent.
-- The host fans each update out, with `member` and `device` added, to the other members of the project who can see the thing being viewed. It sends `presenceAll` with everyone's current state after `subscribe`, and `presenceGone { device }` when a device disconnects or is silent for 30 seconds.
+  `view.kind` is `project`, `thread`, `file`, `diff` or `page` (a page in Muon's browser panel, with the URL path only, no query string). A place without a thread names its `project`. `selection` is `[startLine, startColumn, endLine, endColumn]` ranges, 1-based. `typing` is the thread whose composer has text being typed, or absent. No `view` means idle: here, but not looking at anything. Clients send it again at least every 30 seconds while the window is focused, and idle when it loses focus.
+- The host fans each update out, with `member`, `device` and `at` added and `project` set from the thread, to the other members of the project who can see the thing being viewed. Members who share only another project with the person get the entry without `view`, `focus` and `typing`: that they're here, not where. A view in a project the person can't see is kept as idle, and focus or typing outside the viewed project is dropped. It sends `presenceAll` with everyone's current state after `subscribe`, and `presenceGone { device }` when a device disconnects or is silent for 30 seconds, or to a member who could see its last entry and can't see the new one.
 - Each device of a member has its own presence; clients show a member once, with the most recent view.
 - Presence is not authorization: a client can lie about where it's looking. Nothing relies on it.
 
