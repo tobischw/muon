@@ -5,11 +5,7 @@
   "baseUrl": "https://api.inceptionlabs.ai/v1",
   "auth": { "env": "INCEPTION_API_KEY", "header": "Authorization", "prefix": "Bearer " },
   "preferred": ["mercury-3*", "mercury-2.5*", "mercury-2"],
-  "tiers": {
-    "frontier": ["mercury-3*", "mercury-2.5*"],
-    "standard": ["mercury-3*", "mercury-2.5*"],
-    "fast": ["mercury-3*", "mercury-2.5*"]
-  },
+  "tiers": { "fast": ["mercury-3*", "mercury-2.5*"] },
   "modelHints": [
     { "match": "mercury-*", "reasoning": true, "efforts": ["low", "medium", "high"] },
     { "match": "mercury-3", "label": "Mercury 3", "note": "Best" },

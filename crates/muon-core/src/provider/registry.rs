@@ -842,7 +842,7 @@ mod tests {
     }
 
     #[test]
-    fn inception_offers_mercury_3_first_and_for_every_tier() {
+    fn inception_offers_mercury_3_first_as_its_fast_model() {
         use crate::protocol::Effort;
 
         let registry = registry(
@@ -867,12 +867,14 @@ mod tests {
             registry.default_model().as_deref(),
             Some("inception:mercury-3")
         );
-        for tier in [Tier::Frontier, Tier::Standard, Tier::Fast] {
-            assert_eq!(
-                registry.tier_model("inception:mercury-2", tier).as_deref(),
-                Some("inception:mercury-3")
-            );
-        }
+        // Mercury is quick and cheap: fast only, so a profile can give it quick work under any model.
+        assert_eq!(
+            registry
+                .tier_model("inception:mercury-2", Tier::Fast)
+                .as_deref(),
+            Some("inception:mercury-3")
+        );
+        assert_eq!(registry.model_tier("inception:mercury-3"), Some(Tier::Fast));
         let (entry, _) = registry.resolve("inception:mercury-3").unwrap();
         let mercury = &entry.models[0];
         assert!(mercury.reasoning);

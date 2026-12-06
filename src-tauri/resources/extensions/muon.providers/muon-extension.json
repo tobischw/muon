@@ -90,6 +90,16 @@
         }
       },
       {
+        "id": "claude-mercury",
+        "title": "Claude, Mercury for quick work",
+        "description": "Claude Opus and Sonnet, and Mercury for quick work.",
+        "tiers": {
+          "frontier": "anthropic:claude-opus-*",
+          "standard": "anthropic:claude-sonnet-*",
+          "fast": ["inception:mercury-3*", "inception:mercury-2.5*"]
+        }
+      },
+      {
         "id": "claude-gemini-lite",
         "title": "Claude, Gemini for quick work",
         "description": "Claude Opus and Sonnet, and Gemini Flash-Lite for quick work.",

@@ -479,6 +479,29 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_gives_quick_work_to_mercury_under_sonnet() {
+        let registry = Arc::new(testing::registry(
+            &[],
+            &[("anthropic", "a"), ("inception", "i")],
+            &[
+                ("anthropic", &["claude-haiku-5-5", "claude-sonnet-5-5"]),
+                ("inception", &["mercury-3"]),
+            ],
+        ));
+        // Named exactly, as the test list has no prices; Inception's live list does.
+        let mercury = profile(serde_json::json!({ "fast": "inception:mercury-3" }));
+        assert_eq!(
+            with_profile(
+                &registry,
+                &mercury,
+                "anthropic:claude-sonnet-5-5",
+                Tier::Fast
+            ),
+            "inception:mercury-3"
+        );
+    }
+
+    #[test]
     fn across_providers_an_unknown_price_counts_as_too_high_unless_named_exactly() {
         let registry = two_providers();
         let family = profile(serde_json::json!({ "fast": "local:small-*" }));

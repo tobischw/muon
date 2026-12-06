@@ -29,7 +29,7 @@ Model ids have the form `<providerId>:<model>`, for example `openai:gpt-6.2-sol`
 
 ## Model profiles
 
-With smart models on, subagents doing everyday or quick work run on a smaller model. A model profile says which model that is for each tier, and it can mix providers. This extension adds five:
+With smart models on, subagents doing everyday or quick work run on a smaller model. A model profile says which model that is for each tier, and it can mix providers. This extension adds six:
 
 | Profile | Hard work | Everyday | Quick |
 |---|---|---|---|
@@ -38,6 +38,7 @@ With smart models on, subagents doing everyday or quick work run on a smaller mo
 | OpenAI | GPT Astra | GPT Sol | GPT Luna, else Terra |
 | Mercury | Mercury 3, else 2.5 | Mercury 3, else 2.5 | Mercury 3, else 2.5 |
 | Claude, Gemini for quick work | Claude Opus | Claude Sonnet | Gemini Flash-Lite |
+| Claude, Mercury for quick work | Claude Opus | Claude Sonnet | Mercury 3, else 2.5 |
 
 The Claude profile uses Bedrock when Anthropic has no key. Each entry is a glob such as `anthropic:claude-sonnet-*`, and the newest listed match is used, so new versions are picked up without an update.
 
