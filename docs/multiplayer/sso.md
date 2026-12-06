@@ -187,7 +187,7 @@ Redirect URI to register everywhere: `http://127.0.0.1/callback` (any port), or 
 
 **Rules** say which projects people may open without asking, at what role. A person's entitlement in a project is the highest role any of their rules gives there. Rules name shared projects; a rule's project that isn't shared does nothing.
 
-**Opening** a project a rule covers joins it at once (`requestJoin` answers `member` instead of `waiting`), recorded as `memberJoined` with `by` the host, and in the audit log as `ssoJoined` with the rule. Projects no rule covers go through the waiting room, unchanged. `listJoinable` returns the projects listed for the team plus the ones a rule covers, even unlisted, each with `role` when a rule covers it.
+**Opening** a project a rule covers joins it at once (`requestJoin` answers `member` instead of `waiting`), recorded as `memberJoined` by the person, and in the audit log as `ssoJoined` with the rule. Projects no rule covers go through the waiting room, unchanged. `listJoinable` returns the projects listed for the team plus the ones a rule covers, even unlisted, each with `role` when a rule covers it.
 
 **Rules aren't memberships until opened.** A rule for `["*"]` doesn't put forty projects in everyone's sidebar; the projects show as ones they can open.
 
@@ -199,7 +199,7 @@ Redirect URI to register everywhere: `http://127.0.0.1/callback` (any port), or 
 
 | What | How long | Then |
 |---|---|---|
-| A device's sign-in | `sessionHours`, 168 (a week) by default | The device must sign in again: it connects as a stranger, and Muon shows **Sign in again**. The provider usually remembers the person, so it's one click. Its open sessions close with notice `signInAgain`. |
+| A device's sign-in | `sessionHours`, 168 (a week) by default | The device must sign in again: it connects as a stranger (`welcome` says `signInAgain: true`), and Muon shows **Sign in again**. The provider usually remembers the person, so it's one click. Its open sessions close with notice `signInAgain`. |
 | A person's standing with the provider | checked every `recheckMinutes` (60) while they're connected, and when they connect if the last check is older | The server refreshes the person's token at the provider and verifies the new ID token like the first (except the nonce, which refreshed tokens don't carry). Their groups are read again and the rules reconciled (§5). |
 | The refresh token | The provider's policy | Kept in the server's `config.json`, one per person, replaced whenever the provider rotates it. Without one (the provider didn't issue it), there's no check in between, and `sessionHours` is the only limit: set it short. |
 

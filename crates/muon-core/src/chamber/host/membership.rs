@@ -278,8 +278,10 @@ fn is_listed(host: &ChamberHost, project: &str) -> bool {
 const MAX_DESCRIPTION: usize = 140;
 
 /// `listJoinable`: the projects listed for the team that `member` isn't in,
-/// by name, with only their name and description (protocol §4.4).
+/// and those a company sign-in rule lets them open, with the rule's role,
+/// by name, with only their name and description (protocol §4.4, §2.10).
 fn joinable(host: &ChamberHost, member: &MemberId) -> Vec<JoinableProject> {
+    let covered = host.rule_roles(member);
     let mut listed: Vec<JoinableProject> = host
         .shared
         .ids()
@@ -287,7 +289,8 @@ fn joinable(host: &ChamberHost, member: &MemberId) -> Vec<JoinableProject> {
         .filter(|project| host.directory.role(member, project).is_none())
         .filter_map(|project| {
             let shared = host.shared.get(&project)?;
-            shared.policy.discoverable.then(|| JoinableProject {
+            let role = covered.get(&project).copied();
+            (shared.policy.discoverable || role.is_some()).then(|| JoinableProject {
                 description: shared
                     .policy
                     .description
@@ -295,6 +298,7 @@ fn joinable(host: &ChamberHost, member: &MemberId) -> Vec<JoinableProject> {
                     .filter(|d| !d.is_empty()),
                 id: project,
                 name: shared.name,
+                role,
             })
         })
         .collect();

@@ -32,6 +32,10 @@ pub struct Config {
     /// identify: `host` when sharing, `device` when joining (`chamber::keys`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub chamber_keys: BTreeMap<String, String>,
+    /// Company sign-in, on a computer that hosts for a team
+    /// (docs/multiplayer/sso.md).
+    #[serde(default, skip_serializing_if = "SsoSecrets::is_empty")]
+    pub sso: SsoSecrets,
     /// The Anthropic key from before there were other providers; moved to
     /// `api_keys` when read.
     #[serde(default, skip_serializing)]
@@ -59,7 +63,43 @@ impl fmt::Debug for Config {
                 "chamber_keys",
                 &self.chamber_keys.keys().collect::<Vec<_>>(),
             )
+            .field("sso", &self.sso)
             .field("api_key", &self.api_key.as_ref().map(|_| HIDDEN))
+            .finish()
+    }
+}
+
+/// What a host keeps to sign people in with their company's provider.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SsoSecrets {
+    /// The app registration's secret, for a confidential client.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_secret: Option<String>,
+    /// Each signed-in person's refresh token, by member id, for the host's
+    /// checks with the provider.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub refresh_tokens: BTreeMap<String, String>,
+}
+
+impl SsoSecrets {
+    fn is_empty(&self) -> bool {
+        self.client_secret.is_none() && self.refresh_tokens.is_empty()
+    }
+}
+
+/// Says whether there's a secret and whose tokens are kept, never a value.
+impl fmt::Debug for SsoSecrets {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SsoSecrets")
+            .field(
+                "client_secret",
+                &self.client_secret.as_ref().map(|_| "[redacted]"),
+            )
+            .field(
+                "refresh_tokens",
+                &self.refresh_tokens.keys().collect::<Vec<_>>(),
+            )
             .finish()
     }
 }

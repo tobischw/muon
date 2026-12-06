@@ -3,7 +3,7 @@
 //! defaults for sharing. Presets hold only what the share dialog itself
 //! offers, so picking one never allows more than picking by hand would.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -13,8 +13,10 @@ use serde::{Deserialize, Serialize};
 use super::manifest::Contributes;
 use super::validate::is_local_id;
 use crate::chamber::invites::MAX_USES;
+use crate::chamber::sso::browser::RESERVED_PARAMS;
+use crate::chamber::sso::secure_url;
 use crate::protocol::{
-    PermissionMode, Role, SharingPreset, TeamInfo, TeamPolicy, TeamServer, TurnMode,
+    PermissionMode, Role, SharingPreset, TeamInfo, TeamPolicy, TeamServer, TeamSso, TurnMode,
 };
 
 /// The most a preset or team may set as each person's daily budget, as
@@ -80,6 +82,42 @@ pub struct TeamDecl {
     pub presets: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy: Option<TeamPolicyDecl>,
+    /// The company's identity provider (docs/multiplayer/sso.md §4.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sso: Option<TeamSsoDecl>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct TeamSsoDecl {
+    pub issuer: String,
+    pub client_id: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scopes: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redirect_port: Option<u16>,
+}
+
+impl TeamSsoDecl {
+    fn to_sso(&self) -> TeamSso {
+        TeamSso {
+            issuer: self.issuer.clone(),
+            client_id: self.client_id.clone(),
+            scopes: self.scopes.clone(),
+            params: self.params.clone(),
+            redirect_port: self.redirect_port,
+        }
+    }
+
+    /// The provider's host, as people know it: `acme.okta.com`.
+    fn provider_name(&self) -> String {
+        Url::parse(&self.issuer)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_owned))
+            .unwrap_or_else(|| self.issuer.clone())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -184,6 +222,40 @@ pub fn problems(c: &Contributes) -> Vec<(String, String)> {
                 problem("policy.dailyBudget", why);
             }
         }
+        if let Some(sso) = &team.sso {
+            for (inner, why) in sso_problems(sso) {
+                problem(&format!("sso.{inner}"), why);
+            }
+        }
+    }
+    out
+}
+
+/// What's wrong with a team's sign-in, as (field, message).
+fn sso_problems(sso: &TeamSsoDecl) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    if secure_url(&sso.issuer).is_err() {
+        out.push((
+            "issuer".into(),
+            format!(
+                "\"{}\" must start with https:// (http:// only to this computer)",
+                sso.issuer
+            ),
+        ));
+    }
+    if sso.client_id.trim().is_empty() {
+        out.push(("clientId".into(), "must not be empty".into()));
+    }
+    for key in sso.params.keys() {
+        if RESERVED_PARAMS.contains(&key.as_str()) {
+            out.push((
+                format!("params.{key}"),
+                "is set by the sign-in itself".into(),
+            ));
+        }
+    }
+    if sso.redirect_port.is_some_and(|p| p < 1024) {
+        out.push(("redirectPort".into(), "must be from 1024 to 65535".into()));
     }
     out
 }
@@ -280,6 +352,7 @@ pub fn teams(id: &str, c: &Contributes) -> Vec<TeamInfo> {
                 .as_ref()
                 .map(TeamPolicyDecl::to_policy)
                 .unwrap_or_default(),
+            sso: t.sso.as_ref().map(TeamSsoDecl::to_sso),
         })
         .collect()
 }
@@ -297,15 +370,31 @@ pub fn team_sentence(team: &TeamDecl) -> String {
         .map(|(n, what)| plural(n, what))
         .collect();
     let sets = team.policy.is_some() || !team.presets.is_empty();
-    match (adds.is_empty(), sets) {
-        (false, true) => format!(
-            "Adds {}'s {}, and sets defaults for sharing",
-            team.name,
-            adds.join(" and ")
-        ),
-        (false, false) => format!("Adds {}'s {}", team.name, adds.join(" and ")),
-        (true, _) => format!("Sets {}'s defaults for sharing", team.name),
+    let mut clauses = Vec::new();
+    if !adds.is_empty() {
+        clauses.push(format!("Adds {}'s {}", team.name, adds.join(" and ")));
     }
+    if let Some(sso) = &team.sso {
+        clauses.push(format!("signs in with {}", sso.provider_name()));
+    }
+    if sets {
+        clauses.push(match clauses.is_empty() {
+            true => format!("Sets {}'s defaults for sharing", team.name),
+            false => "sets defaults for sharing".into(),
+        });
+    }
+    match clauses.split_last() {
+        None => format!("Sets {}'s defaults for sharing", team.name),
+        Some((only, [])) => upper_first(only),
+        Some((last, rest)) => upper_first(&format!("{}, and {last}", rest.join(", "))),
+    }
+}
+
+fn upper_first(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
 }
 
 /// Everything a team's consent covers, one item a line: a change to any
@@ -325,6 +414,12 @@ pub fn team_detail(team: &TeamDecl) -> String {
     }
     if !team.presets.is_empty() {
         lines.push(format!("Presets: {}", team.presets.join(", ")));
+    }
+    if let Some(sso) = &team.sso {
+        lines.push(format!(
+            "Sign-in: {}",
+            serde_json::to_string(sso).unwrap_or_default()
+        ));
     }
     lines.join("\n")
 }
@@ -353,7 +448,9 @@ mod tests {
                     "servers": [{ "name": "Acme build server", "url": "wss://muon.acme.dev/chamber",
                                   "hostKey": URL_SAFE_NO_PAD.encode([9u8; 32]) }],
                     "presets": ["acme-default"],
-                    "policy": { "turns": "members", "floor": "autoEdit", "dailyBudget": 10 }
+                    "policy": { "turns": "members", "floor": "autoEdit", "dailyBudget": 10 },
+                    "sso": { "issuer": "https://acme.okta.com", "clientId": "0oa8f2kq1xYbZ9w3h5d7",
+                             "scopes": ["groups"] }
                 }]
             }
         })
@@ -385,6 +482,11 @@ mod tests {
         assert_eq!(teams[0].id, "acme.team/acme");
         assert_eq!(teams[0].presets, ["acme.team/acme-default"]);
         assert_eq!(teams[0].policy.daily_budget, Some(10.0));
+        let sso = teams[0].sso.as_ref().unwrap();
+        assert_eq!(
+            (sso.issuer.as_str(), sso.scopes.as_slice()),
+            ("https://acme.okta.com", ["groups".to_owned()].as_slice())
+        );
     }
 
     #[test]
@@ -453,6 +555,36 @@ mod tests {
                 "teams[0].presets[0]: \"other\" isn't one of this extension's sharingPresets",
             ),
             (
+                "sign-in over plain http",
+                Box::new(|m| {
+                    m["contributes"]["teams"][0]["sso"]["issuer"] = json!("http://acme.okta.com")
+                }),
+                "teams[0].sso.issuer: \"http://acme.okta.com\" must start with https://",
+            ),
+            (
+                "sign-in without a client",
+                Box::new(|m| m["contributes"]["teams"][0]["sso"]["clientId"] = json!("")),
+                "teams[0].sso.clientId: must not be empty",
+            ),
+            (
+                "sign-in that sets its own redirect",
+                Box::new(|m| {
+                    m["contributes"]["teams"][0]["sso"]["params"] =
+                        json!({ "redirect_uri": "https://evil.example" })
+                }),
+                "teams[0].sso.params.redirect_uri: is set by the sign-in itself",
+            ),
+            (
+                "sign-in on a privileged port",
+                Box::new(|m| m["contributes"]["teams"][0]["sso"]["redirectPort"] = json!(80)),
+                "teams[0].sso.redirectPort: must be from 1024",
+            ),
+            (
+                "sign-in with a secret",
+                Box::new(|m| m["contributes"]["teams"][0]["sso"]["clientSecret"] = json!("shh")),
+                "clientSecret",
+            ),
+            (
                 "team id used twice",
                 Box::new(|m| {
                     let team = m["contributes"]["teams"][0].clone();
@@ -485,6 +617,7 @@ mod tests {
                 .collect(),
             presets: vec![],
             policy: policy.then(TeamPolicyDecl::default),
+            sso: None,
         }
     }
 
@@ -498,6 +631,22 @@ mod tests {
         assert_eq!(
             team_sentence(&team(0, 0, true)),
             "Sets Acme's defaults for sharing"
+        );
+        let mut signs_in = team(0, 1, true);
+        signs_in.sso = Some(TeamSsoDecl {
+            issuer: "https://acme.okta.com/oauth2/default".into(),
+            client_id: "muon".into(),
+            scopes: vec![],
+            params: BTreeMap::new(),
+            redirect_port: None,
+        });
+        assert_eq!(
+            team_sentence(&signs_in),
+            "Adds Acme's server, signs in with acme.okta.com, and sets defaults for sharing"
+        );
+        assert!(
+            team_detail(&signs_in)
+                .contains("Sign-in: {\"issuer\":\"https://acme.okta.com/oauth2/default\"")
         );
     }
 

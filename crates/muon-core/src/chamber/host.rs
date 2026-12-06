@@ -12,11 +12,12 @@
 //!
 //! Membership commands are in `membership`, what each member sees in
 //! `visibility`, the shared projects in `shared`, who's looking where in
-//! `presence`.
+//! `presence`, and company sign-in in `sso`.
 
 mod membership;
 mod presence;
 mod shared;
+mod sso;
 mod visibility;
 
 use std::collections::HashMap;
@@ -31,6 +32,7 @@ use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc};
 
 pub use shared::{SharedProject, SharedProjects};
+pub use sso::Checked;
 pub use visibility::SharedDirectory;
 
 use super::audit::{AuditEntry, AuditLog};
@@ -101,6 +103,8 @@ pub struct ChamberHost {
     presence: PresenceBook,
     /// What `welcome` says about this host: a runner's profile and sandbox.
     about: Mutex<HostAbout>,
+    /// Company sign-in (docs/multiplayer/sso.md).
+    sso: sso::SsoState,
     /// The engine runs a window here (a desktop), which hears project items
     /// as engine events.
     window: bool,
@@ -196,11 +200,13 @@ impl ChamberHost {
             redactor: Mutex::default(),
             presence: PresenceBook::default(),
             about: Mutex::default(),
+            sso: sso::SsoState::default(),
             window,
         });
         tokio::spawn(tell_turn_news(Arc::downgrade(&host), news));
         tokio::spawn(follow_book(Arc::downgrade(&host)));
         tokio::spawn(presence::expire_silent(Arc::downgrade(&host)));
+        tokio::spawn(sso::keep_checking(Arc::downgrade(&host)));
         Ok(host)
     }
 
@@ -369,11 +375,20 @@ impl ChamberHost {
         let device = session.peer().device_id();
         let (out, mut outbox) = mpsc::unbounded_channel();
         let id = self.next_session.fetch_add(1, Ordering::Relaxed);
+        // Someone who signed in with their company is checked with the
+        // provider first, when it's due (sso.md §6).
+        if let DeviceStatus::Member(member) = self.members.status(&device)
+            && self.check_due(&member.id)
+        {
+            let _ = tokio::time::timeout(sso::CHECK_ON_CONNECT, self.recheck(&member.id)).await;
+        }
         let standing = match self.members.status(&device) {
             DeviceStatus::Member(member) if self.sessions_of(&member.id) >= MAX_SESSIONS => {
                 close_now(&mut session, close::RATE_LIMITED, "tooManySessions").await;
                 return;
             }
+            // Its sign-in ran out: a stranger until it signs in again.
+            DeviceStatus::Member(_) if self.sign_in_lapsed(&device) => Standing::Stranger,
             DeviceStatus::Member(member) if self.may_connect(&member.id) => {
                 Standing::Member(member)
             }
@@ -470,6 +485,10 @@ impl ChamberHost {
     fn welcome(&self, device: &DeviceId, standing: &Standing) -> Message {
         let about = self.about.lock().expect("about lock").clone();
         let you = match standing {
+            // A device whose company sign-in ran out hears so (sso.md §6).
+            Standing::Stranger if self.sign_in_lapsed(device) => {
+                json!({ "status": "stranger", "device": device, "signInAgain": true })
+            }
             Standing::Stranger => json!({ "status": "stranger", "device": device }),
             Standing::Waiting => {
                 let entry = self
@@ -490,16 +509,20 @@ impl ChamberHost {
                 "member": self.member_card(member),
             }),
         };
+        let mut host = json!({
+            "id": self.key.public().host_id(),
+            "name": self.name,
+            "profile": about.profile,
+            "sandboxed": about.sandboxed,
+        });
+        if let Some(sso) = self.sso_welcome() {
+            host["sso"] = sso;
+        }
         json!({
             "t": "welcome",
             "protocol": PROTOCOL,
             "caps": CAPS,
-            "host": {
-                "id": self.key.public().host_id(),
-                "name": self.name,
-                "profile": about.profile,
-                "sandboxed": about.sandboxed,
-            },
+            "host": host,
             "you": you,
             "streamEnd": self.journal.end(),
         })
@@ -781,6 +804,8 @@ impl ChamberHost {
         };
         for (device, member) in sessions {
             match (self.members.status(&device), member) {
+                // A lapsed sign-in waits to sign in again, not to be let in.
+                (DeviceStatus::Member(_), None) if self.sign_in_lapsed(&device) => {}
                 (DeviceStatus::Member(joined), None) => {
                     for project in self.directory.projects_of(&joined.id) {
                         let Some(role) = self.directory.role(&joined.id, &project) else {
@@ -935,6 +960,15 @@ impl SessionLoop {
             ("pong", _) => {}
             ("redeem", _) => self.redeem(id, &message).await?,
             ("requestJoin", _) => self.request_join(id, &message).await?,
+            ("signIn", _) => self.sign_in(id, &message).await?,
+            ("signOut", Some(member)) => {
+                let out = self.host.sign_out(&member.id, &self.device);
+                let done = out.is_ok();
+                self.reply(id, out.map(|()| json!({}).into())).await?;
+                if done {
+                    return Ok(Some(close::NORMAL));
+                }
+            }
             (_, None) => {
                 if let Some(id) = id {
                     let refusal =
@@ -1127,6 +1161,17 @@ impl SessionLoop {
     /// devices wait.
     async fn request_join(&mut self, id: Option<u64>, message: &Message) -> Result<()> {
         let project = message.get("project").and_then(Value::as_str);
+        // A project a sign-in rule covers opens at once (sso.md §5).
+        if let (Standing::Member(member), Some(project)) = (&self.standing, project) {
+            match self.host.join_by_rule(member, project) {
+                Ok(None) => {}
+                Ok(Some(card)) => {
+                    let joined = json!({ "status": "member", "member": card });
+                    return self.reply(id, Ok(joined.into())).await;
+                }
+                Err(e) => return self.reply(id, Err(e)).await,
+            }
+        }
         let name = match (&self.standing, message.get("name").and_then(Value::as_str)) {
             (Standing::Member(member), _) => member.label.clone(),
             (_, name) => name.unwrap_or_default().to_owned(),
@@ -1143,6 +1188,46 @@ impl SessionLoop {
             )
         };
         self.now_waiting(id, answer).await
+    }
+
+    /// `signIn` (sso.md §3): a stranger, or a device whose sign-in lapsed,
+    /// brings back the code from the browser; once the host has checked it
+    /// with the provider, the session is a member's.
+    async fn sign_in(&mut self, id: Option<u64>, message: &Message) -> Result<()> {
+        let answer = match sso::SignInRequest::from_message(message) {
+            _ if matches!(self.standing, Standing::Member(_)) => Err(ChamberError::new(
+                ErrorCode::AlreadyMember,
+                "This device is already signed in.",
+            )
+            .into()),
+            _ if self.over_redeem_limit() => Err(too_many_attempts()),
+            None => Err(ChamberError::new(ErrorCode::Invalid, "Not a sign-in.").into()),
+            Some(request) => {
+                let hash = self.session.handshake_hash();
+                self.host
+                    .sign_in(self.session.peer(), &hash, &request)
+                    .await
+            }
+        };
+        let answer = answer.map(|signed_in| {
+            let member = signed_in.member;
+            if let Some(live) = self
+                .host
+                .sessions
+                .lock()
+                .expect("sessions lock")
+                .get_mut(&self.id)
+            {
+                live.member = Some(member.id.clone());
+            }
+            self.host
+                .engine
+                .turn_device_connected(&member.id, &self.device);
+            let card = self.host.member_card(&member);
+            self.standing = Standing::Member(member);
+            json!({ "status": "member", "member": card, "email": signed_in.email }).into()
+        });
+        self.reply(id, answer).await
     }
 
     /// Answer a redemption or a request with the waiting room's code; a

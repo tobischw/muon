@@ -3,9 +3,11 @@
 //! them from, and what they add to sharing.
 
 use anyhow::{Result, bail};
+use serde_json::Value;
 
 use super::Engine;
 use crate::chamber::relay;
+use crate::chamber::sso::config::SsoConfig;
 use crate::extensions::MAX_DAILY_BUDGET;
 use crate::preferences::keys;
 use crate::protocol::{
@@ -34,6 +36,14 @@ impl Engine {
     pub fn sharing_relays(&self) -> Vec<String> {
         let own = relay::usable(self.inner.prefs().values().get(keys::MULTIPLAYER_RELAYS));
         merge_relays(own, &self.teams())
+    }
+
+    /// What this computer accepts for company sign-in when it hosts
+    /// (`multiplayer.sso`, docs/multiplayer/sso.md): `None` without it.
+    pub fn sso_config(&self) -> Result<Option<SsoConfig>> {
+        let prefs = self.inner.prefs();
+        let value = prefs.values().get(keys::MULTIPLAYER_SSO);
+        SsoConfig::from_setting(value.unwrap_or(&Value::Null))
     }
 
     /// The defaults for a newly shared project: the first team's policy,
@@ -124,6 +134,7 @@ mod tests {
             servers: vec![],
             presets: vec![],
             policy,
+            sso: None,
         }
     }
 

@@ -22,6 +22,7 @@ use unicode_normalization::char::is_combining_mark;
 
 use super::invites::{self, InviteAuthor, InviteBody, Presented, Terms};
 use super::keys::{KeyPair, Purpose, Signature, random_id};
+use super::sso::rules::Person;
 use super::{
     ChamberError, DeviceId, Directory, ErrorCode, InviteId, Member, MemberId, MemberInfo,
     ProjectId, PublicKey, Role,
@@ -80,6 +81,37 @@ pub struct MemberRecord {
     /// Removed from the host: kept so their past work stays attributed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub removed: Option<Millis>,
+    /// Signed in with the company's provider (docs/multiplayer/sso.md).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sso: Option<SsoLink>,
+}
+
+/// Who a member is at the company's provider, and what the host last heard.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SsoLink {
+    pub issuer: String,
+    /// The provider's id for them: who they are, unlike their email.
+    pub subject: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    /// What the rules read, as the provider last said.
+    #[serde(default)]
+    pub person: Person,
+    /// When the provider last vouched for them.
+    pub checked: Millis,
+    /// Projects they joined because a rule let them, with the role it gave
+    /// (sso.md §5).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub joined: BTreeMap<ProjectId, Role>,
+}
+
+/// A device signed in with the company's provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Enrolled {
+    pub member: Member,
+    /// Whether the person is new to the host.
+    pub new_member: bool,
 }
 
 impl MemberRecord {
@@ -115,6 +147,10 @@ pub struct DeviceRecord {
     pub added: Millis,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revoked: Option<Millis>,
+    /// When it last signed in with the company's provider; its sign-in
+    /// lasts the host's `sessionHours` from then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_in: Option<Millis>,
 }
 
 /// An invite as the host files it: the exact body it signed, hashes of
@@ -323,6 +359,7 @@ impl Members {
             joined: self.now(),
             team: false,
             removed: None,
+            sso: None,
         };
         let member = record.member();
         loaded.book.members.push(record);
@@ -735,6 +772,7 @@ impl Members {
                     joined: now,
                     team: to_host,
                     removed: None,
+                    sso: None,
                 });
                 id
             }
@@ -752,6 +790,7 @@ impl Members {
                 key: entry.key,
                 added: now,
                 revoked: None,
+                signed_in: None,
             });
         }
         if let Some(project) = &entry.project {
@@ -928,6 +967,192 @@ impl Members {
         live_record(&loaded.book, member)
             .map(|m| m.live_devices().cloned().collect())
             .unwrap_or_default()
+    }
+
+    /// Enroll the device that proved `key` for the person the company's
+    /// provider vouched for as `link` (sso.md §5): another device of their
+    /// member if they have one, else a new member of the host itself,
+    /// called `name`, or their email when someone already goes by it. A
+    /// device that's someone else's, or that was revoked, isn't enrolled.
+    pub fn enroll(&self, key: &PublicKey, link: SsoLink, name: &str) -> Result<Enrolled> {
+        let mut loaded = self.current();
+        let now = self.now();
+        let device = key.device_id();
+        let book = &loaded.book;
+        let theirs = book
+            .members
+            .iter()
+            .find(|m| {
+                m.removed.is_none()
+                    && m.sso
+                        .as_ref()
+                        .is_some_and(|s| s.issuer == link.issuer && s.subject == link.subject)
+            })
+            .map(|m| m.id.clone());
+        if let Some(other) = member_of_device(book, &device)
+            && Some(&other.id) != theirs.as_ref()
+        {
+            let mut refused = ChamberError::new(
+                ErrorCode::AlreadyMember,
+                format!("This device is already {}'s here.", other.label),
+            );
+            refused
+                .details
+                .insert("label".into(), other.label.clone().into());
+            return Err(refused.into());
+        }
+        let revoked = book
+            .members
+            .iter()
+            .filter(|m| m.removed.is_none())
+            .any(|m| {
+                m.devices
+                    .iter()
+                    .any(|d| d.id == device && d.revoked.is_some())
+            });
+        if revoked {
+            return Err(coded(ErrorCode::Forbidden, "This device was revoked here."));
+        }
+        let new_member = theirs.is_none();
+        let member_id = match theirs {
+            Some(id) => id,
+            None => {
+                let label = [Some(name.trim()), link.email.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .find(|l| !l.is_empty() && check_label_free(book, l, None).is_ok())
+                    .ok_or_else(|| {
+                        coded(
+                            ErrorCode::Conflict,
+                            format!("Someone here already goes by {}.", name.trim()),
+                        )
+                    })?
+                    .to_owned();
+                let id = random_id('m')?;
+                loaded.book.members.push(MemberRecord {
+                    color: color_of(&id),
+                    id: id.clone(),
+                    name: label.clone(),
+                    label,
+                    devices: Vec::new(),
+                    projects: BTreeMap::new(),
+                    joined: now,
+                    team: true,
+                    removed: None,
+                    sso: None,
+                });
+                id
+            }
+        };
+        let record = live_record_mut(&mut loaded.book, &member_id)?;
+        let joined = record.sso.take().map(|s| s.joined).unwrap_or_default();
+        record.sso = Some(SsoLink { joined, ..link });
+        record.team = true;
+        match record.devices.iter_mut().find(|d| d.id == device) {
+            Some(known) => known.signed_in = Some(now),
+            None => record.devices.push(DeviceRecord {
+                id: device,
+                key: *key,
+                added: now,
+                revoked: None,
+                signed_in: Some(now),
+            }),
+        }
+        let member = record.member();
+        self.save(&mut loaded)?;
+        Ok(Enrolled { member, new_member })
+    }
+
+    /// A member's link to the company's provider, if they signed in with it.
+    pub fn sso_link(&self, member: &MemberId) -> Option<SsoLink> {
+        live_record(&self.current().book, member).and_then(|m| m.sso.clone())
+    }
+
+    /// Change a member's link, as a check with the provider found them.
+    pub fn update_sso(&self, member: &MemberId, change: impl FnOnce(&mut SsoLink)) -> Result<()> {
+        let mut loaded = self.current();
+        let record = live_record_mut(&mut loaded.book, member)?;
+        let link = record
+            .sso
+            .as_mut()
+            .ok_or_else(|| coded(ErrorCode::NotFound, "They didn't sign in with SSO."))?;
+        change(link);
+        self.save(&mut loaded)
+    }
+
+    /// When `device` last signed in with the company's provider, if it ever
+    /// did and its member still goes by that sign-in.
+    pub fn signed_in(&self, device: &DeviceId) -> Option<Millis> {
+        let loaded = self.current();
+        let member = member_of_device(&loaded.book, device)?;
+        member.sso.as_ref()?;
+        member
+            .live_devices()
+            .find(|d| &d.id == device)
+            .and_then(|d| d.signed_in)
+    }
+
+    /// Add `member` to `project` at `role` because a rule lets them in
+    /// (sso.md §5), and remember it was the rule's doing.
+    pub fn join_by_rule(&self, member: &MemberId, project: &str, role: Role) -> Result<MemberInfo> {
+        if role == Role::Owner {
+            return Err(coded(ErrorCode::Forbidden, "Nobody can be made an owner."));
+        }
+        let mut loaded = self.current();
+        let record = live_record_mut(&mut loaded.book, member)?;
+        if record.projects.contains_key(project) {
+            return Err(coded(ErrorCode::AlreadyMember, "Already in this project."));
+        }
+        let link = record
+            .sso
+            .as_mut()
+            .ok_or_else(|| coded(ErrorCode::NotFound, "They didn't sign in with SSO."))?;
+        link.joined.insert(project.to_owned(), role);
+        record.projects.insert(project.to_owned(), role);
+        let info = record.info(role);
+        self.save(&mut loaded)?;
+        Ok(info)
+    }
+
+    /// A member's roles in the projects they're in.
+    pub fn roles_of(&self, member: &MemberId) -> BTreeMap<ProjectId, Role> {
+        live_record(&self.current().book, member)
+            .map(|m| m.projects.clone())
+            .unwrap_or_default()
+    }
+
+    /// Forget `device`, which signed out: unlike a revoked one, it may sign
+    /// in again.
+    pub fn forget_device(&self, device: &DeviceId) -> Result<MemberId> {
+        let mut loaded = self.current();
+        for record in loaded
+            .book
+            .members
+            .iter_mut()
+            .filter(|m| m.removed.is_none())
+        {
+            let before = record.devices.len();
+            record
+                .devices
+                .retain(|d| &d.id != device || d.revoked.is_some());
+            if record.devices.len() != before {
+                let member = record.id.clone();
+                self.save(&mut loaded)?;
+                return Ok(member);
+            }
+        }
+        Err(coded(ErrorCode::NotFound, "No such device."))
+    }
+
+    /// The members who signed in with the company's provider.
+    pub fn sso_members(&self) -> Vec<MemberId> {
+        self.current()
+            .book
+            .members
+            .iter()
+            .filter(|m| m.removed.is_none() && m.sso.is_some())
+            .map(|m| m.id.clone())
+            .collect()
     }
 }
 

@@ -4064,6 +4064,31 @@ pub struct TeamInfo {
     /// [`SharingPreset`] ids, shown first in the share dialog.
     pub presets: Vec<String>,
     pub policy: TeamPolicy,
+    /// The company's identity provider, for signing in to the team's
+    /// servers without invites (docs/multiplayer/sso.md §4.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sso: Option<TeamSso>,
+}
+
+/// A team's company sign-in: the provider people sign in with, as the
+/// team's servers expect. Nothing in it is secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamSso {
+    /// The provider's issuer URL, as its discovery document says it.
+    pub issuer: String,
+    pub client_id: String,
+    /// Scopes beyond `openid email profile`.
+    #[serde(default)]
+    pub scopes: Vec<String>,
+    /// Extra parameters for the provider's sign-in page, such as Google's `hd`.
+    #[serde(default)]
+    pub params: BTreeMap<String, String>,
+    /// A fixed port for the browser to come back to, else any free one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub redirect_port: Option<u16>,
 }
 
 /// A host an organization runs, such as a build server.
@@ -4262,6 +4287,11 @@ pub struct JoinableProject {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub description: Option<String>,
+    /// The role a company sign-in rule gives here: opening it joins at
+    /// once (docs/multiplayer/sso.md §5). Absent means asking an admin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub role: Option<Role>,
 }
 
 /// Who can reach this Mac when it shares a project, as the share dialog's

@@ -1,6 +1,6 @@
 // Generated from crates/muon-core/src/protocol.rs by crates/muon-core/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: 4a512949a94d
+// Source hash: 18f949ae1c6e
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -3230,6 +3230,35 @@ export type TeamInfo = {
    */
   presets: Array<string>;
   policy: TeamPolicy;
+  /**
+   * The company's identity provider, for signing in to the team's
+   * servers without invites (docs/multiplayer/sso.md §4.2).
+   */
+  sso?: TeamSso;
+};
+
+/**
+ * A team's company sign-in: the provider people sign in with, as the
+ * team's servers expect. Nothing in it is secret.
+ */
+export type TeamSso = {
+  /**
+   * The provider's issuer URL, as its discovery document says it.
+   */
+  issuer: string;
+  clientId: string;
+  /**
+   * Scopes beyond `openid email profile`.
+   */
+  scopes: Array<string>;
+  /**
+   * Extra parameters for the provider's sign-in page, such as Google's `hd`.
+   */
+  params: { [key in string]: string };
+  /**
+   * A fixed port for the browser to come back to, else any free one.
+   */
+  redirectPort?: number;
 };
 
 /**
@@ -3419,7 +3448,16 @@ export type TeamDirectory = {
 /**
  * A project a host lists for its members to ask to join: what it is, and nothing of what's in it.
  */
-export type JoinableProject = { id: string; name: string; description?: string };
+export type JoinableProject = {
+  id: string;
+  name: string;
+  description?: string;
+  /**
+   * The role a company sign-in rule gives here: opening it joins at
+   * once (docs/multiplayer/sso.md §5). Absent means asking an admin.
+   */
+  role?: Role;
+};
 
 /**
  * Who can reach this Mac when it shares a project, as the share dialog's

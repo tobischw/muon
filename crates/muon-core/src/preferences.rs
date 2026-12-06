@@ -110,6 +110,7 @@ pub mod keys {
     pub const MULTIPLAYER_DEFAULT_DAILY_BUDGET: &str = "multiplayer.defaultDailyBudget";
     pub const MULTIPLAYER_RUN_MY_SCHEDULES: &str = "multiplayer.runMySchedules";
     pub const MULTIPLAYER_KEEP_AWAKE: &str = "multiplayer.keepAwake";
+    pub const MULTIPLAYER_SSO: &str = "multiplayer.sso";
 }
 
 struct Spec {
@@ -694,6 +695,15 @@ fn declarations() -> Vec<Spec> {
             description: "Keep this Mac awake while a project it shares has agents running.",
             kind: SettingKind::Boolean,
             default: json!(true),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::MULTIPLAYER_SSO,
+            category: "Multiplayer",
+            title: "Company sign-in",
+            description: "For a computer that hosts for a team: the identity provider people sign in with ({ issuer, clientId, domains, groups, rules }), so they get in without invites. See docs/multiplayer/sso.md. A client secret goes in with `muon-runner sso set-secret`, never here.",
+            kind: SettingKind::Json,
+            default: json!({}),
             applies_to: Engine,
         },
         Spec {

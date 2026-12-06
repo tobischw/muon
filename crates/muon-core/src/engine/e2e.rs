@@ -55,6 +55,7 @@ mod remote_turns;
 mod runners;
 mod schedule;
 mod sharing_setup;
+mod sso;
 mod team_directory;
 mod smart_models;
 mod teams;
