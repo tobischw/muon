@@ -39,6 +39,13 @@ export function useRole(projectId: ProjectId | null | undefined): Role | null {
   return useRunners((s) => (projectId ? roleIn(projectId, s.list, project) : null));
 }
 
+/** Whether another person wrote a message: it then sits on the left, like a chat with them. */
+export function useWrittenByOthers(projectId: ProjectId, by: string | undefined): boolean {
+  const enabled = useMultiplayerEnabled();
+  const author = useAuthor(projectId, by);
+  return enabled && author.kind === "person";
+}
+
 /** Who wrote something in a project, from this desktop's point of view. */
 export function useAuthor(projectId: ProjectId, by: string | undefined): Author {
   const you = useYou(projectId);

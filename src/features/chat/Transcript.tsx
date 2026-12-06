@@ -1,10 +1,10 @@
 import { CircleCheck, Clock } from "lucide-react";
-import { memo, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, type ComponentProps, type ReactNode } from "react";
 import { Collapse } from "@/components/Collapse";
 import { ContextMenuFor } from "@/components/ContextMenuFor";
 import { useSeenKeys } from "@/hooks/use-seen-keys";
 import { useStickToBottom } from "@/hooks/use-stick-to-bottom";
-import type { AgentInfo, Participant } from "@/lib/protocol";
+import type { AgentInfo, MemberId, Participant, ProjectId } from "@/lib/protocol";
 import { isActive, type AgentState, type TranscriptItem } from "@/store/agents";
 import type { Citation } from "@/store/citations";
 import { useFocus } from "@/store/focus";
@@ -22,6 +22,7 @@ import { DiffOriginContext } from "@/features/diffs/origin";
 import { FocusRow } from "@/features/file-chat/FocusRow";
 import { MessageAuthor, SharedNotice, TurnLoopAvatar } from "@/features/multiplayer/TranscriptPeople";
 import { TypingLine } from "@/features/multiplayer/TypingLine";
+import { useWrittenByOthers } from "@/features/multiplayer/use-people";
 import { forkAt, resumeTurn, retryTurn, stopAgent } from "./actions";
 import { timeLabel } from "./sent-at";
 import { COLUMN, COLUMN_INSET } from "./column";
@@ -199,6 +200,12 @@ interface ItemProps extends ItemFacts {
   isFirst: boolean;
 }
 
+/** A person's message: yours on the right, someone else's on the left. */
+function PersonsMessage({ projectId, by, ...props }: ComponentProps<typeof UserMessage> & { projectId: ProjectId; by: MemberId | undefined }) {
+  const fromOthers = useWrittenByOthers(projectId, by);
+  return <UserMessage {...props} fromOthers={fromOthers} />;
+}
+
 const Item = memo(function Item({ item, info, everJoined, isFirst, ...facts }: ItemProps) {
   const id = info.id;
   switch (item.kind) {
@@ -206,8 +213,10 @@ const Item = memo(function Item({ item, info, everJoined, isFirst, ...facts }: I
       const canBranch = info.kind !== "subagent" && facts.canBranch;
       return (
         <>
-          <UserMessage
+          <PersonsMessage
             agentId={id}
+            projectId={info.projectId}
+            by={item.by}
             at={item.at}
             text={item.text}
             attachments={item.attachments}
