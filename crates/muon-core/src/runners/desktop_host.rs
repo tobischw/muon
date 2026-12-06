@@ -8,6 +8,7 @@
 //! When the last project stops being shared, the listener closes and its
 //! sessions end. Nothing listens otherwise (protocol §10.6).
 
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
@@ -42,7 +43,7 @@ struct Serving {
     /// Stops the listener and the journal's feed.
     stop: CancellationToken,
     /// Where it listens, for invite links.
-    addr: String,
+    addrs: Vec<String>,
 }
 
 impl DesktopHost {
@@ -111,10 +112,14 @@ impl DesktopHost {
         chamber.call_as_owner(command).await
     }
 
-    /// Where the desktop listens while it shares.
-    pub async fn address(&self) -> Option<String> {
+    /// Where the desktop listens while it shares (`host:port`), its
+    /// Tailscale address first.
+    pub async fn addresses(&self) -> Vec<String> {
         let serving = self.serving.lock().await;
-        serving.as_ref().map(|s| s.addr.clone())
+        serving
+            .as_ref()
+            .map(|s| s.addrs.clone())
+            .unwrap_or_default()
     }
 
     /// Stop serving, at quit.
@@ -139,29 +144,45 @@ impl DesktopHost {
             .and_then(Value::as_str)
             .unwrap_or(DEFAULT_LISTEN)
             .to_owned();
-        let listener = TcpListener::bind(&listen)
-            .await
-            .with_context(|| format!("Couldn't listen on {listen}"))?;
-        let addr = listener.local_addr()?.to_string();
-        host.chamber().set_addrs(vec![addr.clone()]);
+        let mut listeners = vec![
+            TcpListener::bind(&listen)
+                .await
+                .with_context(|| format!("Couldn't listen on {listen}"))?,
+        ];
+        let port = listeners[0].local_addr()?.port();
+        // People on other machines reach it over Tailscale, when there is one.
+        if let Some(tailscale) = tailscale_address() {
+            match TcpListener::bind(SocketAddr::new(tailscale, port)).await {
+                Ok(listener) => listeners.insert(0, listener),
+                Err(e) => tracing::warn!("couldn't listen on Tailscale ({tailscale}): {e}"),
+            }
+        }
+        let addrs: Vec<String> = listeners
+            .iter()
+            .filter_map(|l| l.local_addr().ok())
+            .map(|a| a.to_string())
+            .collect();
+        host.chamber().set_addrs(addrs.clone());
         let stop = CancellationToken::new();
         self.record_into(journal, stop.clone()).await?;
-        let served = host.clone();
-        let stopped = stop.clone();
-        tokio::spawn(async move {
-            tokio::select! {
-                () = stopped.cancelled() => {}
-                result = served.serve(listener) => {
-                    if let Err(e) = result {
-                        tracing::error!("stopped sharing: {e:#}");
+        for listener in listeners {
+            let served = host.clone();
+            let stopped = stop.clone();
+            tokio::spawn(async move {
+                tokio::select! {
+                    () = stopped.cancelled() => {}
+                    result = served.serve(listener) => {
+                        if let Err(e) = result {
+                            tracing::error!("stopped sharing: {e:#}");
+                        }
                     }
                 }
-            }
-        });
+            });
+        }
         *serving = Some(Serving {
             host: host.clone(),
             stop,
-            addr,
+            addrs,
         });
         Ok(host)
     }
@@ -186,6 +207,37 @@ impl DesktopHost {
         });
         Ok(())
     }
+}
+
+/// This Mac's address on Tailscale (100.64.0.0/10), if it's on one.
+fn tailscale_address() -> Option<IpAddr> {
+    let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
+    // SAFETY: getifaddrs fills `list` with a linked list we free below.
+    if unsafe { libc::getifaddrs(&mut list) } != 0 {
+        return None;
+    }
+    let mut found = None;
+    let mut entry = list;
+    while !entry.is_null() && found.is_none() {
+        // SAFETY: `entry` is a node of the list getifaddrs returned.
+        let ifaddr = unsafe { &*entry };
+        if !ifaddr.ifa_addr.is_null()
+            // SAFETY: checked non-null; every sockaddr starts with its family.
+            && i32::from(unsafe { (*ifaddr.ifa_addr).sa_family }) == libc::AF_INET
+        {
+            // SAFETY: an AF_INET address is a sockaddr_in.
+            let addr = unsafe { &*(ifaddr.ifa_addr as *const libc::sockaddr_in) };
+            let ip = Ipv4Addr::from(u32::from_be(addr.sin_addr.s_addr));
+            let [a, b, ..] = ip.octets();
+            if a == 100 && b & 0xc0 == 64 {
+                found = Some(IpAddr::V4(ip));
+            }
+        }
+        entry = ifaddr.ifa_next;
+    }
+    // SAFETY: `list` came from getifaddrs and is freed once.
+    unsafe { libc::freeifaddrs(list) };
+    found
 }
 
 fn stop(serving: Option<Serving>) {

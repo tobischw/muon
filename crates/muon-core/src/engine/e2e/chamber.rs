@@ -2,9 +2,9 @@
 //! with a scripted model, people joining it with invites, and what each of
 //! them receives.
 //!
-//! Sessions are in-memory pairs here: the session layer (WP1) has its own
+//! Most sessions are in-memory pairs: the session layer (WP1) has its own
 //! tests, and these are about what the host does with a session once it's
-//! authenticated.
+//! authenticated. One test runs the whole way over a localhost WebSocket.
 
 use std::collections::VecDeque;
 use std::net::IpAddr;
@@ -20,10 +20,13 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::{git, reply, tool_use, use_model};
+use crate::chamber::client::{Target, connect};
 use crate::chamber::host::ChamberHost;
 use crate::chamber::keys::KeyPair;
 use crate::chamber::members::verification_code;
-use crate::chamber::{BlobPurpose, Incoming, Message, PublicKey, Session};
+use crate::chamber::noise::Expect;
+use crate::chamber::session::{NoiseSession, SessionClosed, close};
+use crate::chamber::{BlobPurpose, Directory, Incoming, Message, PublicKey, Session};
 use crate::protocol::{AgentStatus, PermissionMode, Project, ProjectPolicy, Role, TurnMode};
 use crate::provider::{
     ModelRequest, ModelResponse, Provider, ProviderError, StopReason, StreamEvent,
@@ -681,4 +684,202 @@ async fn the_first_answer_wins_and_the_other_is_told_who_answered() {
     assert_eq!(lost["code"], "conflict");
     assert_eq!(lost["details"]["answeredBy"], ana.member());
     setup.wait_idle(&thread).await;
+}
+
+/// The next message of a real session, skipping blobs.
+async fn next_message(session: &mut NoiseSession) -> Value {
+    loop {
+        let incoming = tokio::time::timeout(PATIENCE, Session::recv(session))
+            .await
+            .expect("the host answered")
+            .unwrap();
+        if let Incoming::Message(message) = incoming {
+            return message;
+        }
+    }
+}
+
+async fn next_matching(session: &mut NoiseSession, found: impl Fn(&Value) -> bool) -> Value {
+    loop {
+        let message = next_message(session).await;
+        if found(&message) {
+            return message;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_member_joins_and_follows_a_thread_over_a_real_localhost_session() {
+    let setup = Setup::new(Arc::new(Echoes)).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/chamber", listener.local_addr().unwrap());
+    tokio::spawn(setup.host.clone().serve(listener));
+    let link = setup.invite(&setup.shop, Role::Collaborator, "Ana").await;
+
+    let target = Target {
+        url,
+        expect: Expect::Pinned(*setup.chamber.key().public()),
+        device: Arc::new(KeyPair::generate().unwrap()),
+    };
+    let mut session = connect(&target).await.unwrap();
+    let welcome = next_message(&mut session).await;
+    assert_eq!(welcome["you"]["status"], "stranger");
+    let redeem = json!({ "t": "redeem", "id": 1, "invite": link, "name": "Ana" });
+    Session::send(&mut session, &redeem).await.unwrap();
+    let waiting = next_matching(&mut session, |m| m["id"] == 1).await;
+    assert_eq!(
+        waiting["value"]["code"],
+        verification_code(&Session::handshake_hash(&session))
+    );
+    let device = target.device.public().device_id();
+    setup
+        .chamber
+        .call_as_owner(Command::Admit { device })
+        .await
+        .unwrap();
+    next_matching(&mut session, |m| m["t"] == "admitted").await;
+
+    let subscribe = json!({ "t": "subscribe", "id": 2, "after": 0 });
+    Session::send(&mut session, &subscribe).await.unwrap();
+    next_matching(&mut session, |m| m["t"] == "live").await;
+    let create = json!({ "t": "call", "id": 3, "cmd": {
+        "method": "createThread", "projectId": setup.shop.id, "prompt": "over the wire",
+        "options": { "model": "test", "effort": "low", "mode": "autoEdit" },
+    }});
+    Session::send(&mut session, &create).await.unwrap();
+    let created = next_matching(&mut session, |m| m["id"] == 3).await;
+    let thread = created["value"].as_str().unwrap().to_owned();
+    next_matching(&mut session, |m| is_idle(m, &thread)).await;
+
+    // Removed, the session closes with 4003.
+    let member = setup
+        .chamber
+        .members()
+        .member_of(&target.device.public().device_id())
+        .unwrap()
+        .id;
+    setup
+        .chamber
+        .call_as_owner(Command::RemoveMember {
+            project: setup.shop.id.clone(),
+            member,
+        })
+        .await
+        .unwrap();
+    let ended = loop {
+        match tokio::time::timeout(PATIENCE, Session::recv(&mut session)).await {
+            Ok(Ok(_)) => continue,
+            Ok(Err(e)) => break e,
+            Err(_) => panic!("the session stayed open"),
+        }
+    };
+    let closed = ended.downcast_ref::<SessionClosed>().expect("a close");
+    assert_eq!(closed.code, close::REVOKED);
+}
+
+#[tokio::test]
+async fn a_desktop_serves_what_it_shares_and_stops_listening_when_nothing_is() {
+    let home = tempfile::tempdir().unwrap();
+    let settings = r#"{ "context.projectContext": false, "multiplayer.enabled": true,
+                        "multiplayer.listen": "127.0.0.1:0" }"#;
+    std::fs::write(home.path().join("settings.json"), settings).unwrap();
+    let hub = crate::runners::Hub::open(
+        home.path().to_path_buf(),
+        super::bundled_extensions(),
+        Arc::new(super::Recorder::default()),
+    )
+    .unwrap();
+    use_model(hub.local(), Arc::new(Echoes));
+    let repo = tempfile::tempdir().unwrap();
+    init_repo(repo.path()).await;
+    let project = hub
+        .local()
+        .add_project(repo.path().to_str().unwrap())
+        .await
+        .unwrap();
+    // A thread from before sharing, which joiners see.
+    let earlier = hub
+        .local()
+        .create_thread(crate::engine::NewThread {
+            project_id: project.id.clone(),
+            prompt: "from-before-sharing".into(),
+            options: crate::protocol::AgentOptions {
+                model: "test".into(),
+                effort: crate::protocol::Effort::Low,
+                mode: PermissionMode::AutoEdit,
+            },
+            attachments: Vec::new(),
+            share_with: Vec::new(),
+            focus_file: None,
+        })
+        .await
+        .unwrap();
+
+    let desktop = crate::runners::DesktopHost::new(hub.clone());
+    assert!(
+        desktop.addresses().await.is_empty(),
+        "nothing listens before sharing"
+    );
+    let policy = ProjectPolicy {
+        turns: TurnMode::Host,
+        ..ProjectPolicy::default()
+    };
+    desktop.share(&project.id, policy).await.unwrap();
+    let addr = desktop.addresses().await.pop().unwrap();
+    let chamber = desktop.chamber().await.unwrap();
+    let invite = desktop
+        .call_as_owner(Command::CreateInvite {
+            project: project.id.clone(),
+            role: Role::Viewer,
+            label: "Ana".into(),
+            expires_in: None,
+            uses: None,
+            admit: None,
+            member: None,
+        })
+        .await
+        .unwrap();
+
+    let target = Target {
+        url: format!("ws://{addr}/chamber"),
+        expect: Expect::Pinned(*chamber.key().public()),
+        device: Arc::new(KeyPair::generate().unwrap()),
+    };
+    let mut session = connect(&target).await.unwrap();
+    next_message(&mut session).await;
+    let redeem = json!({ "t": "redeem", "id": 1, "invite": invite["link"], "name": "Ana" });
+    Session::send(&mut session, &redeem).await.unwrap();
+    next_matching(&mut session, |m| m["id"] == 1).await;
+    let device = target.device.public().device_id();
+    desktop
+        .call_as_owner(Command::Admit { device })
+        .await
+        .unwrap();
+    next_matching(&mut session, |m| m["t"] == "admitted").await;
+    let subscribe = json!({ "t": "subscribe", "id": 2, "after": 0 });
+    Session::send(&mut session, &subscribe).await.unwrap();
+    let mut history = Vec::new();
+    loop {
+        let message = next_message(&mut session).await;
+        if message["t"] == "live" {
+            break;
+        }
+        history.push(message);
+    }
+    let text = Value::Array(history).to_string();
+    assert!(text.contains(&earlier), "{text}");
+    assert!(text.contains("from-before-sharing"), "{text}");
+
+    desktop.unshare(&project.id).await.unwrap();
+    assert!(desktop.addresses().await.is_empty());
+    let ended = loop {
+        match tokio::time::timeout(PATIENCE, Session::recv(&mut session)).await {
+            Ok(Ok(_)) => continue,
+            Ok(Err(e)) => break e,
+            Err(_) => panic!("the session stayed open"),
+        }
+    };
+    let closed = ended.downcast_ref::<SessionClosed>().expect("a close");
+    assert_eq!(closed.code, close::REVOKED);
+    hub.shutdown();
 }

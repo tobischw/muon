@@ -36,6 +36,7 @@ use super::keys::{KeyPair, KeyRole};
 use super::limits::{Bucket, Limiter, defaults};
 use super::members::{DeviceStatus, Members};
 use super::redact::{Redactor, refuse_secret_file, skip_secret_files};
+use super::session::{NoiseSession, close};
 use super::{
     BlobPurpose, ChamberError, DeviceId, Directory, ErrorCode, Incoming, Member, MemberId, Message,
     Roster, Session,
@@ -58,15 +59,6 @@ pub const PROTOCOL: &str = "0.1";
 /// remote turns.
 const CAPS: &[&str] = &["turns.remote"];
 
-/// Close codes (§12.8).
-pub mod close {
-    pub const NORMAL: u16 = 1000;
-    pub const REMOVED: u16 = 4003;
-    pub const DENIED: u16 = 4004;
-    pub const RATE_LIMITED: u16 = 4008;
-    pub const GOING_AWAY: u16 = 4011;
-}
-
 /// Refused commands in a row before a session is closed for abuse.
 const MAX_REFUSALS: u32 = 100;
 
@@ -81,7 +73,7 @@ pub struct ChamberHost {
     directory: Arc<SharedDirectory>,
     shared: Arc<SharedProjects>,
     audit: AuditLog,
-    key: KeyPair,
+    key: Arc<KeyPair>,
     name: String,
     /// Where the host is reached, for invite links.
     addrs: Mutex<Vec<String>>,
@@ -158,7 +150,7 @@ impl ChamberHost {
         window: bool,
     ) -> Result<Arc<Self>> {
         std::fs::create_dir_all(dir)?;
-        let key = KeyPair::load_or_create(engine.store(), KeyRole::Host)?;
+        let key = Arc::new(KeyPair::load_or_create(engine.store(), KeyRole::Host)?);
         let members = Arc::new(Members::open(dir.join("members.json"))?);
         members.ensure_owner(owner)?;
         let shared = Arc::new(SharedProjects::open(dir.join("shared.json"))?);
@@ -192,8 +184,12 @@ impl ChamberHost {
         &self.shared
     }
 
-    pub fn key(&self) -> &KeyPair {
+    pub fn key(&self) -> &Arc<KeyPair> {
         &self.key
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     /// The host's owner, as a member.
@@ -327,6 +323,11 @@ impl ChamberHost {
         Ok(self.call(&owner.id, &device, command).await?.value)
     }
 
+    /// Serve one session of the WebSocket server (`chamber::server`).
+    pub async fn serve_noise(self: Arc<Self>, session: NoiseSession, ip: IpAddr) {
+        self.serve(Box::new(session), Some(ip)).await;
+    }
+
     /// Serve one session until it ends. `ip` is where it came from, for
     /// rate limits and the audit log.
     pub async fn serve(self: Arc<Self>, mut session: Box<dyn Session>, ip: Option<IpAddr>) {
@@ -338,7 +339,7 @@ impl ChamberHost {
                 Standing::Member(member)
             }
             DeviceStatus::Member(_) => {
-                close_now(&mut session, close::REMOVED, "removed").await;
+                close_now(&mut session, close::REVOKED, "removed").await;
                 return;
             }
             DeviceStatus::Waiting(_) => Standing::Waiting,
@@ -601,7 +602,7 @@ impl ChamberHost {
         self.each_session(
             |_| true,
             || Out::Close {
-                code: close::GOING_AWAY,
+                code: close::SHUTTING_DOWN,
                 notice: Some(("hostShuttingDown", "The host stopped sharing.".into())),
             },
         );
@@ -664,7 +665,7 @@ impl ChamberHost {
         } else {
             self.close_member(
                 member,
-                close::REMOVED,
+                close::REVOKED,
                 why,
                 "You're no longer in any project here.",
             );

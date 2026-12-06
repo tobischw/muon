@@ -8,11 +8,12 @@ use std::time::Duration;
 use anyhow::Result;
 use serde_json::{Value, json};
 
-use super::{ChamberHost, Out, close, visible};
+use super::{ChamberHost, Out, visible};
 use crate::chamber::audit::AuditEntry;
 use crate::chamber::invites::{InviteProject, Terms};
 use crate::chamber::keys::Signature;
 use crate::chamber::members::WaitingEntry;
+use crate::chamber::session::close;
 use crate::chamber::{
     ChamberError, DeviceId, Directory, ErrorCode, MemberId, PublicKey, RosterChange,
 };
@@ -514,7 +515,7 @@ fn revoke_device(host: &ChamberHost, member: &MemberId, device: &DeviceId) -> Re
     );
     host.close_device(
         device,
-        close::REMOVED,
+        close::REVOKED,
         "revoked",
         "This device was revoked.",
     );

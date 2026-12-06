@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::convert::Infallible;
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -26,6 +27,8 @@ use super::journal::{Feed, Journal, everything};
 use super::transport::LinkError;
 use super::wire::{Action, Command, Frame, Hello, PROTOCOL};
 use crate::chamber::host::ChamberHost;
+use crate::chamber::noise::LocalIdentity;
+use crate::chamber::server::Upgrader;
 use crate::engine::Engine;
 
 type Body = UnsyncBoxBody<Bytes, Infallible>;
@@ -48,6 +51,7 @@ pub struct Host {
     journal: Arc<Journal>,
     /// Chamber sessions, at `/chamber` (docs/multiplayer/protocol.md).
     chamber: Arc<ChamberHost>,
+    upgrader: Arc<Upgrader>,
     /// HTTP v1's paired clients. A desktop has none: it serves only Chamber.
     clients: Clients,
     repos: RunnerRepos,
@@ -68,6 +72,7 @@ impl Host {
         let chamber =
             ChamberHost::open(engine.clone(), journal.clone(), &data, &name, &owner, false)?;
         Ok(Arc::new(Self {
+            upgrader: upgrader(&chamber),
             engine,
             journal,
             chamber,
@@ -85,6 +90,7 @@ impl Host {
         let chamber =
             ChamberHost::open(engine.clone(), journal.clone(), &dir, &name, &owner, true)?;
         Ok(Arc::new(Self {
+            upgrader: upgrader(&chamber),
             clients: Clients::open(dir.join("clients.json"))?,
             repos: RunnerRepos::new(dir.join("repos")),
             engine,
@@ -124,24 +130,39 @@ impl Host {
         let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
         loop {
             let slot = slots.clone().acquire_owned().await?;
-            let (stream, _) = listener.accept().await?;
+            let (stream, peer) = listener.accept().await?;
             let host = self.clone();
             tokio::spawn(async move {
                 let _slot = slot;
                 let service = service_fn(move |request| {
                     let host = host.clone();
-                    async move { Ok::<_, Infallible>(host.handle(request).await) }
+                    async move { Ok::<_, Infallible>(host.answer(request, peer.ip()).await) }
                 });
+                // Upgraded Chamber connections leave the slot to the session.
                 let served = hyper::server::conn::http1::Builder::new()
                     .timer(TokioTimer::new())
                     .header_read_timeout(HEADER_TIMEOUT)
                     .serve_connection(TokioIo::new(stream), service)
+                    .with_upgrades()
                     .await;
                 if let Err(e) = served {
                     tracing::debug!("connection ended: {e}");
                 }
             });
         }
+    }
+
+    /// `/chamber` (a WebSocket for a Chamber session), or HTTP v1.
+    async fn answer(self: Arc<Self>, request: Request<Incoming>, peer: IpAddr) -> Response<Body> {
+        if !Upgrader::wants(&request) {
+            return self.handle(request).await;
+        }
+        let chamber = self.chamber.clone();
+        self.upgrader
+            .upgrade(request, peer, move |session| {
+                chamber.serve_noise(session, peer)
+            })
+            .map(BodyExt::boxed_unsync)
     }
 
     async fn handle(self: Arc<Self>, request: Request<Incoming>) -> Response<Body> {
@@ -336,6 +357,14 @@ async fn forward(
 fn event(frame: &Frame) -> Bytes {
     let json = serde_json::to_string(frame).unwrap_or_default();
     Bytes::from(format!("data: {json}\n\n"))
+}
+
+/// What answers `/chamber`: the WebSocket upgrade and the host's side of
+/// the handshake, as `chamber`'s host key.
+fn upgrader(chamber: &ChamberHost) -> Arc<Upgrader> {
+    let software = format!("Muon {}", crate::build_info::VERSION);
+    let identity = LocalIdentity::host(chamber.key().clone(), chamber.name(), &software);
+    Arc::new(Upgrader::new(identity))
 }
 
 /// This computer's name and its user's, until people name them: what
