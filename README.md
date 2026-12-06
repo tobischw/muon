@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <sub>Parallel threads, nested subagents, live task lists, worktree diffs, and artifacts in one window.</sub>
+  <sub>Threads and scheduled work in the sidebar, subagents at work, folded tool calls, docked widgets, processes and tasks, and the thread's changes and artifacts.</sub>
 </p>
 
 Muon is a desktop app for running coding agents. Each task gets its own thread, with its own git branch, subagents, and event log, so you can run several at once and still see what each one is doing and when it's done.
