@@ -35,10 +35,11 @@ pub fn opened(app: &AppHandle, urls: &[tauri::Url]) {
         .rev()
         .find_map(|url| invites::join_link(url.as_str()))
     else {
-        tracing::info!(
-            "ignored {} opened URL(s) that aren't invite links",
-            urls.len()
-        );
+        // Files and folders are opened_folders.rs's.
+        let others = urls.iter().filter(|url| url.scheme() != "file").count();
+        if others > 0 {
+            tracing::info!("ignored {others} opened URL(s) that aren't invite links");
+        }
         return;
     };
     *app.state::<JoinLinks>().0.lock().expect("join links lock") = Some(link);

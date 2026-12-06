@@ -11,6 +11,7 @@ import { followModelChanges } from "@/features/providers";
 import { MultiplayerDialogs } from "@/features/multiplayer/MultiplayerDialogs";
 import { followMultiplayer } from "@/features/multiplayer/store";
 import { usePresenceReport } from "@/features/multiplayer/use-presence-report";
+import { AddRunnerDialog } from "@/features/runners/AddRunnerDialog";
 import { followRunners } from "@/features/runners/store";
 import { followUpdates } from "@/features/updates/store";
 import { DeleteArtifactDialog } from "@/features/artifacts/DeleteArtifactDialog";
@@ -19,6 +20,7 @@ import { GitDialogs } from "@/features/git/GitDialogs";
 import { ExtensionDialogs, ExtensionsPage, GuardOffBanner, useExtensionsRuntime } from "@/features/extensions";
 import { ExtensionHost } from "@/features/extensions/host";
 import { CommandPalette } from "@/features/palette/CommandPalette";
+import { followOpenedFolders } from "@/features/projects/opened-folders";
 import { StartScreen } from "@/features/projects/StartScreen";
 import { PreferencesPage, useApplyPreferences } from "@/features/preferences";
 import { useKeptDockTabs } from "@/features/workspace/kept-tabs";
@@ -49,17 +51,21 @@ export function App() {
     const stopClosingDeleted = followDeletedAgents();
     const stopClosingExtensionPanels = followTurnedOffExtensions();
     const stopCheckingForUpdates = followUpdates();
+    const loaded = useWorkspace.getState().load();
     Promise.all([
-      useWorkspace.getState().load(),
+      loaded,
       startSync(notifyOnEvent),
       followModelChanges(),
       followProcessOutput(),
       followExternalAgents(),
       followRunners(),
       followMultiplayer(),
+      // After the projects load, so a folder that's already a project is recognised.
+      loaded.then(followOpenedFolders),
     ])
-      .then(([, unlistenAgents, unlistenModels, unlistenOutput, unlistenExternal, unlistenRunners, unlistenMultiplayer]) => {
+      .then(([, unlistenAgents, unlistenModels, unlistenOutput, unlistenExternal, unlistenRunners, unlistenMultiplayer, unlistenFolders]) => {
         const unlisten = () => {
+          unlistenFolders();
           unlistenAgents();
           unlistenModels();
           unlistenOutput();
@@ -99,6 +105,7 @@ export function App() {
         <DiscardFileDialog />
         <GitDialogs />
         <MultiplayerDialogs />
+        <AddRunnerDialog />
       </OnboardingGate>
       <Toaster position="bottom-right" />
     </TooltipProvider>

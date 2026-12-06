@@ -71,6 +71,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         set_default_runner,
         parse_invite,
         take_join_link,
+        take_opened_folders,
         join_project,
         await_admission,
         team_directory,
@@ -401,6 +402,12 @@ fn parse_invite(text: String) -> InvitePreview {
 #[tauri::command]
 fn take_join_link(links: State<'_, crate::join_links::JoinLinks>) -> Option<String> {
     links.take()
+}
+
+/// Folders dropped on the Dock icon since the window last asked, once.
+#[tauri::command]
+fn take_opened_folders(folders: State<'_, crate::opened_folders::OpenedFolders>) -> Vec<String> {
+    folders.take()
 }
 
 /// Redeem an invite; answers the code to read to the inviter.

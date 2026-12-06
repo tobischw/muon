@@ -8,6 +8,7 @@ mod dock;
 mod extension_scheme;
 mod handshake;
 mod join_links;
+mod opened_folders;
 mod menu;
 mod navigation;
 mod preview_scheme;
@@ -66,6 +67,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(join_links::JoinLinks::default())
+        .manage(opened_folders::OpenedFolders::default())
         .plugin(navigation::guard())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -128,9 +130,12 @@ pub fn run() {
                     let _ = window.set_focus();
                 }
             }
-            // `muon://join#…` links (docs/multiplayer/ux.md §4).
+            // `muon://join#…` links (docs/multiplayer/ux.md §4), and folders dropped on the Dock icon.
             #[cfg(target_os = "macos")]
-            tauri::RunEvent::Opened { urls } => join_links::opened(app, &urls),
+            tauri::RunEvent::Opened { urls } => {
+                join_links::opened(app, &urls);
+                opened_folders::opened(app, &urls);
+            }
             tauri::RunEvent::Exit => {
                 tauri::async_runtime::block_on(app.state::<DesktopHost>().shutdown());
                 app.state::<Hub>().shutdown();

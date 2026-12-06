@@ -123,6 +123,13 @@ export function onJoinLink(handler: () => void): Promise<UnlistenFn> {
   return listen(JOIN_LINK_CHANNEL, () => handler());
 }
 
+/** Folders were dropped on the Dock icon; `takeOpenedFolders` has them. Must match src-tauri/src/opened_folders.rs. */
+export const OPENED_FOLDERS_CHANNEL = "muon://opened-folders";
+
+export function onOpenedFolders(handler: () => void): Promise<UnlistenFn> {
+  return listen(OPENED_FOLDERS_CHANNEL, () => handler());
+}
+
 /** Browser panel pages (src-tauri/src/browser). Must match PAGE_EVENT there. */
 export const BROWSER_PAGE_EVENT = "muon://browser";
 
@@ -388,6 +395,8 @@ export const api = {
   parseInvite: (text: string) => invoke<InvitePreview>("parse_invite", { text }),
   /** The invite link Muon was last opened with, once; null when there's none. Checked, never redeemed. */
   takeJoinLink: () => invoke<string | null>("take_join_link"),
+  /** Folders dropped on the Dock icon since last asked; each is taken once. */
+  takeOpenedFolders: () => invoke<string[]>("take_opened_folders"),
   /** Redeems an invite (a link, or a code with the host's `address`); answers the code to read out. */
   joinProject: (invite: string, name: string, address: string | null = null) =>
     invoke<JoinStatus>("join_project", { invite, name, address }),

@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- Merged into the app's Info.plist by Tauri. `muon://join#…` invite links open Muon
-     (docs/multiplayer/ux.md §4); src/join_links.rs handles them. -->
+     (docs/multiplayer/ux.md §4); src/join_links.rs handles them. Folders dropped on the Dock
+     icon open as projects (src/opened_folders.rs); rank None keeps Muon from ever becoming
+     the default app for folders. -->
 <plist version="1.0">
 <dict>
   <key>CFBundleURLTypes</key>
@@ -12,6 +14,21 @@
       <key>CFBundleURLSchemes</key>
       <array>
         <string>muon</string>
+      </array>
+    </dict>
+  </array>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>Folder</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>LSHandlerRank</key>
+      <string>None</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.folder</string>
       </array>
     </dict>
   </array>
