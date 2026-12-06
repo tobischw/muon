@@ -4,11 +4,11 @@ import { checkpointScene, parallelScene, threadsScene, worktreeScene } from "./p
 import { connectScene, gaugeScene, type Scene } from "./scenes.ts";
 
 /** The one-line pitch. */
-export const HEADLINE = "Run many agents. Follow every one.";
+export const HEADLINE = "The next generation of the IDE.";
 
 /** What Muon is, under the headline. */
 export const SUMMARY =
-  "Muon is a desktop app for building software with AI agents. Each task gets its own thread, branch and subagents, and you can see what every one of them is doing right now.";
+  "Muon is a development environment where agents write the code. You describe the work, follow every agent while it builds, and review the result. You never type code here.";
 
 export interface Pillar {
   scene: Scene;

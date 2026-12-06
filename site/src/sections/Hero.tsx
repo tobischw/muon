@@ -14,7 +14,7 @@ export function Hero() {
           <p className="mt-6 text-lg leading-relaxed text-muted-foreground text-pretty">{SUMMARY}</p>
           <div className="mt-9 flex flex-wrap items-center gap-3">
             <DownloadButton />
-            <a href="#threads" className="inline-flex h-11 items-center rounded-lg border px-5 text-[15px] font-medium hover:bg-accent">
+            <a href="#idea" className="inline-flex h-11 items-center rounded-lg border px-5 text-[15px] font-medium hover:bg-accent">
               How it works
             </a>
           </div>
