@@ -16,7 +16,8 @@ use super::emitter::Emitter;
 use crate::attachments::Attached;
 use crate::extensions::external_agents::ExternalAgentSpec;
 use crate::protocol::{
-    AgentEvent, AgentInfo, AgentOptions, AgentStatus, Millis, Reminder, Schedule, Usage, now_ms,
+    AgentEvent, AgentInfo, AgentOptions, AgentStatus, MemberId, Millis, Reminder, Schedule, Usage,
+    now_ms,
 };
 use crate::store::ThreadRecord;
 use crate::tools::{ReadLedger, ToolSet};
@@ -133,6 +134,9 @@ pub(crate) struct UserMessage {
     pub attached: Attached,
     /// External agents it also mentioned, who answer before the agent does.
     pub ask_first: Vec<ExternalAgentSpec>,
+    /// Who sent it, on a shared host: whose turn it starts. `None` is this
+    /// machine's own person.
+    pub by: Option<MemberId>,
 }
 
 impl From<String> for UserMessage {

@@ -66,9 +66,10 @@ pub(crate) async fn run_thread_turn(inner: &Arc<Inner>, agent: &Arc<Agent>, mess
     let ask_first = std::mem::take(&mut message.ask_first);
     let asked = (!ask_first.is_empty())
         .then(|| (message.text.clone(), message.attached.attachments.clone()));
+    inner.begin_turn(&agent.info.id, message.by.clone());
     let turn = {
         let mut conversation = agent.conversation.lock().await;
-        conversation.push_user_message(&message);
+        super::turns::local::push_message(inner, agent, &mut conversation, &mut message);
         for note in &notes {
             conversation.push_user_text(note);
         }

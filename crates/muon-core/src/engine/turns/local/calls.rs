@@ -13,6 +13,7 @@ use crate::engine::Inner;
 use crate::engine::agent::Agent;
 use crate::engine::external::tool as ask_external;
 use crate::engine::hook_points;
+use crate::engine::multiplayer::{self, as_author};
 use crate::engine::{
     ask, collapse, delegate, mcp_add, memory, schedule, scout, suggest_layout, tasks, widgets,
 };
@@ -20,8 +21,8 @@ use crate::hooks::Hooks;
 use crate::permissions::{self, Rule, Subject, Verdict};
 use crate::preferences::keys;
 use crate::protocol::{
-    AgentEvent, AgentStatus, HookDecision, NotificationKind, PermissionDecision, PermissionRequest,
-    ToolCall, ToolResult,
+    AgentEvent, AgentStatus, HookDecision, MemberId, NotificationKind, PermissionDecision,
+    PermissionRequest, ToolCall, ToolResult,
 };
 use crate::tools::{Access, CallView, ToolContext, ToolOutput, truncate_middle};
 
@@ -219,12 +220,22 @@ async fn authorize(
     rules
         .commands
         .extend(inner.prefs().strings(keys::ALLOWED_COMMANDS));
-    let policy = permissions::evaluate(
-        agent.options().mode,
-        permission.access,
-        permission.subject,
-        &rules,
-    );
+    // A shared-input turn runs no looser than the project's floor, and its
+    // network tools and reads of secret-looking files ask (protocol §8.5).
+    let shared_input = inner.shared_input(agent);
+    let mode = match &shared_input {
+        Some(shared) => permissions::no_looser_than(agent.options().mode, shared.policy.floor),
+        None => agent.options().mode,
+    };
+    let access = permission.access;
+    let mut policy = permissions::evaluate(mode, access, permission.subject, &rules);
+    let risky = multiplayer::is_network_tool(&call.name)
+        || (access == Access::Read && multiplayer::reads_secret_file(&call.input));
+    if shared_input.is_some() && risky && policy == Verdict::Allow {
+        policy = Verdict::Ask {
+            suggested_rule: None,
+        };
+    }
     decide(
         inner,
         agent,
@@ -263,6 +274,7 @@ pub(crate) async fn decide(
     };
 
     let (request_id, decision) = inner.broker.register();
+    inner.asked_permission(&request_id, agent);
     let request = PermissionRequest {
         id: request_id.clone(),
         tool: call.name.clone(),
@@ -298,15 +310,16 @@ pub(crate) async fn decide(
             PermissionDecision::Deny
         }
     };
-    agent.emit(
-        &inner.emitter,
-        AgentEvent::PermissionResolved {
-            request_id,
-            decision,
-        },
-    );
+    let by = inner.take_answer(&request_id);
+    let resolved = AgentEvent::PermissionResolved {
+        request_id,
+        decision,
+    };
+    as_author(by.as_ref(), || agent.emit(&inner.emitter, resolved));
 
+    // In a shared project a rule changes everyone's: below admin, it's allowed once.
     if decision == PermissionDecision::AllowAlways
+        && inner.may_save_rules(project, by.as_ref())
         && let Some(rule) = suggested_rule
     {
         let saved = inner
@@ -320,7 +333,18 @@ pub(crate) async fn decide(
         agent.report_running(&inner.emitter);
     }
     match decision {
-        PermissionDecision::Deny => Err(USER_DENIED.into()),
+        PermissionDecision::Deny => Err(denied(inner, project, by.as_ref())),
         _ => Ok(()),
+    }
+}
+
+/// What the agent is told of a denial: in a project with people, who gave it.
+fn denied(inner: &Inner, project: &str, by: Option<&MemberId>) -> String {
+    match (inner.project_with_people(project), by) {
+        (Some(shared), Some(by)) => format!(
+            "{}: the action was denied. Ask how to proceed if it is needed.",
+            multiplayer::answered_by(&shared.member(by))
+        ),
+        _ => USER_DENIED.into(),
     }
 }

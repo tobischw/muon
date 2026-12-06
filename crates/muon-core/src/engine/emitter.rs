@@ -45,10 +45,18 @@ tokio::task_local! {
     /// The client a runner is running a command for (docs/remote-runners.md
     /// §12). Events emitted while it runs say who caused them.
     pub(crate) static ACTOR: String;
+
+    /// The member whose Muon runs the remote turn being recorded
+    /// (docs/multiplayer/protocol.md §9.6): its events carry `loop`.
+    pub(crate) static LOOP: String;
 }
 
 fn current_actor() -> Option<String> {
     ACTOR.try_with(Clone::clone).ok()
+}
+
+fn current_loop() -> Option<String> {
+    LOOP.try_with(Clone::clone).ok()
 }
 
 /// What the emit lock guards.
@@ -100,7 +108,8 @@ impl Emitter {
 
     /// Publish `event` for `agent`, recorded in the log of `thread`.
     pub fn emit(&self, thread: &AgentId, agent: &AgentId, event: AgentEvent) {
-        self.publish(thread, agent.clone(), now_ms(), current_actor(), event);
+        let (by, loop_owner) = (current_actor(), current_loop());
+        self.publish(thread, agent.clone(), now_ms(), by, loop_owner, event);
     }
 
     /// Publish an envelope a runner sent, under the next local `seq` but
@@ -111,6 +120,7 @@ impl Emitter {
             agent_id,
             at,
             by,
+            loop_owner,
             event,
             ..
         } = envelope;
@@ -118,7 +128,7 @@ impl Emitter {
             AgentEvent::Deleted => {
                 self.forget_thread(thread, at, by);
             }
-            event => self.publish(thread, agent_id, at, by, event),
+            event => self.publish(thread, agent_id, at, by, loop_owner, event),
         }
     }
 
@@ -128,6 +138,7 @@ impl Emitter {
         agent: AgentId,
         at: u64,
         by: Option<String>,
+        loop_owner: Option<String>,
         event: AgentEvent,
     ) {
         let envelope = {
@@ -146,7 +157,7 @@ impl Emitter {
                 agent_id: agent,
                 at,
                 by,
-                loop_owner: None,
+                loop_owner,
                 event,
             };
             // Fails only once the delivery thread is gone (shutting down).

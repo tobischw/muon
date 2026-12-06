@@ -95,6 +95,21 @@ pub enum Verdict {
     Ask { suggested_rule: Option<Rule> },
 }
 
+/// `mode`, or `floor` where that's stricter: the multiplayer floor, the
+/// loosest mode a shared-input turn may run in (docs/multiplayer/protocol.md §8.5).
+pub fn no_looser_than(mode: PermissionMode, floor: PermissionMode) -> PermissionMode {
+    let looseness = |mode| match mode {
+        PermissionMode::Ask => 0,
+        PermissionMode::AutoEdit => 1,
+        PermissionMode::FullAuto => 2,
+    };
+    if looseness(mode) > looseness(floor) {
+        floor
+    } else {
+        mode
+    }
+}
+
 pub fn evaluate(
     mode: PermissionMode,
     access: Access,
