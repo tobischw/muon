@@ -5,7 +5,7 @@ Defaults for setting up `muon-runner` on a machine that stays on. `muon-runner u
 | Profile | Projects | Turns use | Terminals |
 |---|---|---|---|
 | Personal server (`muon.runners/personal`) | `~/projects` | The server's keys | Only you |
-| Team server (`muon.runners/team`) | `~/projects` | Each person's own keys; invites start from the Small team preset | Only you |
+| Team server (`muon.runners/team`) | `~/projects`, listed for the server's members | Each person's own keys; invites start from the Small team preset | Only you |
 | CI box (`muon.runners/ci-box`) | `~/projects` | The server's keys, $20 a day per person | You and admins; pick it only for a container or VM used for nothing else |
 
 A profile is only applied on a runner whose owner picks it. Muon shows which profile each runner uses in Settings → Computers.
@@ -29,6 +29,7 @@ Any extension can contribute `runnerProfiles`:
 | `turns` | `host` (the runner's keys) or `members` (each person's) | `host` |
 | `dailyBudget` | US dollars a day per person, 0 to 1000; only with `host` | none |
 | `sandbox` | `true` when the runner is a container or VM used for nothing else | `false` |
+| `listed` | `true` to list its projects for the runner's members, who may ask to join them | `false` |
 | `providers` | provider ids whose keys `up` asks for | none |
 | `relays` | `wss://` relay addresses, after the runner's own | none |
 | `sharingPreset` | one of the extension's `sharingPresets`, or `<extensionId>/<presetId>` | none |

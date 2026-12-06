@@ -41,6 +41,9 @@ pub struct RunnerSetup {
     pub daily_budget: Option<f64>,
     #[serde(default)]
     pub sandbox: bool,
+    /// Its projects are listed for the runner's members.
+    #[serde(default)]
+    pub listed: bool,
     /// Providers whose keys `up` checks for.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub providers: Vec<String>,
@@ -197,6 +200,7 @@ fn bare(machine: &Machine) -> RunnerSetup {
         floor: None,
         daily_budget: None,
         sandbox: false,
+        listed: false,
         providers: Vec::new(),
         invite: None,
     }
@@ -223,6 +227,7 @@ fn from_profile(
             .daily_budget
             .filter(|_| profile.turns == TurnMode::Host),
         sandbox: profile.sandbox,
+        listed: profile.listed,
         providers: profile.providers.clone(),
         invite: preset.map(|p| InviteDefaults {
             role: p.role,
@@ -276,6 +281,7 @@ impl RunnerSetup {
             } else {
                 Role::Owner
             },
+            discoverable: self.listed,
             ..defaults
         }
     }
@@ -339,6 +345,7 @@ mod tests {
             turns,
             daily_budget: Some(20.0),
             sandbox: id == "ci-box",
+            listed: id == "team",
             providers: vec!["anthropic".into()],
             relays: vec!["wss://relay.example.org".into()],
             sharing_preset: Some("muon.sharing/small-team".into()),
@@ -394,6 +401,7 @@ mod tests {
         let setup = resolve(None, &Choices::default(), Some(&team), None, &machine(None));
         let policy = setup.share_policy();
         assert_eq!(policy.turns, TurnMode::Members);
+        assert!(policy.discoverable, "a team server lists its projects");
         assert_eq!(policy.budgets.member_daily, None);
         assert_eq!(policy.shell, Role::Owner);
         assert_eq!(policy.floor, ProjectPolicy::default().floor);

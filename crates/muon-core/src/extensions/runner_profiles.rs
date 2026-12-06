@@ -29,6 +29,9 @@ pub struct RunnerProfileDecl {
     pub daily_budget: Option<f64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sandbox: bool,
+    /// The projects are listed for the runner's members (a team server).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub listed: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub providers: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -141,6 +144,7 @@ pub fn profiles(id: &str, c: &Contributes) -> Vec<RunnerProfile> {
             turns: p.turns.unwrap_or(TurnMode::Host),
             daily_budget: p.daily_budget,
             sandbox: p.sandbox,
+            listed: p.listed,
             providers: p.providers.clone(),
             relays: p.relays.clone(),
             sharing_preset: p.sharing_preset.as_ref().map(|preset| match preset {

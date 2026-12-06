@@ -855,6 +855,7 @@ mod tests {
             floor: None,
             daily_budget: None,
             sandbox: false,
+            listed: false,
             providers: Vec::new(),
             invite: Some(setup::InviteDefaults {
                 role: Role::Collaborator,

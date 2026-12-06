@@ -178,6 +178,7 @@
         "turns": { "$ref": "#/$defs/turnMode", "description": "Whose keys pay for shared projects' turns; host (the runner's) when left out." },
         "dailyBudget": { "description": "US dollars a day per person; only with turns on the runner's keys.", "type": "number", "minimum": 0, "maximum": 1000 },
         "sandbox": { "description": "The runner is a container or VM used for nothing else, so admins may use terminals.", "type": "boolean" },
+        "listed": { "description": "Its projects are listed for the runner's members, who may ask to join them: a team server.", "type": "boolean" },
         "providers": { "description": "Provider ids whose keys muon-runner up asks for.", "type": "array", "items": { "type": "string", "pattern": "^\\S+$" } },
         "relays": { "type": "array", "items": { "$ref": "#/$defs/websocketUrl" } },
         "sharingPreset": { "description": "One of this extension's sharingPresets, or <extensionId>/<presetId>.", "type": "string", "minLength": 1 }

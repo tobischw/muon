@@ -1,6 +1,6 @@
 // Generated from crates/muon-core/src/protocol.rs by crates/muon-core/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: 795ac7b37c1e
+// Source hash: 13fa1b7524f8
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -3274,6 +3274,11 @@ export type RunnerProfile = {
    * admins may use terminals there (protocol §4.1, `shell`).
    */
   sandbox: boolean;
+  /**
+   * Its projects are listed for the runner's members, who may ask to
+   * join them (`discoverable`, protocol §12.6 `listJoinable`).
+   */
+  listed: boolean;
   /**
    * The providers whose keys the runner should hold, e.g. `anthropic`.
    */

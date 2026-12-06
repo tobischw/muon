@@ -9,6 +9,7 @@ const profile = (id: string, title: string): RunnerProfile => ({
   description: "",
   turns: "host",
   sandbox: false,
+  listed: false,
   providers: [],
   relays: [],
 });

@@ -33,6 +33,7 @@
         "description": "Projects your team joins. Each person's turns use their own keys.",
         "projects": "~/projects",
         "turns": "members",
+        "listed": true,
         "sharingPreset": "muon.sharing/small-team"
       },
       {

@@ -4103,6 +4103,9 @@ pub struct RunnerProfile {
     /// The runner runs in a container or VM used for nothing else, so
     /// admins may use terminals there (protocol §4.1, `shell`).
     pub sandbox: bool,
+    /// Its projects are listed for the runner's members, who may ask to
+    /// join them (`discoverable`, protocol §12.6 `listJoinable`).
+    pub listed: bool,
     /// The providers whose keys the runner should hold, e.g. `anthropic`.
     pub providers: Vec<String>,
     /// Relay addresses the runner registers with, after its own.
