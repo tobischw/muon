@@ -18,6 +18,7 @@ import { openTerminal } from "@/features/processes/actions";
 import { ExtensionPaletteGroups } from "@/features/extensions/contributions/PaletteGroups";
 import { LayoutCommandItems, LayoutProfilesPage } from "@/features/layouts/LayoutPalette";
 import { openMultiplayerDialog } from "@/features/multiplayer/dialogs";
+import { useOffersSharing } from "@/features/multiplayer/use-people";
 import { browseContributions } from "@/features/extensions/view";
 import { openPreferences } from "@/features/preferences";
 import { openFolder } from "@/features/projects/open-folder";
@@ -111,6 +112,7 @@ function ThreadSearch({ close }: { close: () => void }) {
 
 function Commands({ close, openPage }: { close: () => void; openPage: (page: PalettePage) => void }) {
   const projectId = useActiveProject();
+  const sharing = useOffersSharing();
   const panels = usePanelEntries();
   const projects = useWorkspace((s) => s.projects);
   const threadId = useActiveThreadId();
@@ -145,11 +147,13 @@ function Commands({ close, openPage }: { close: () => void; openPage: (page: Pal
             <FolderOpen />
             Open folder…
           </CommandItem>
-          {/* Always offered: joining turns shared projects on (docs/multiplayer/ux.md §4). */}
-          <CommandItem onSelect={run(() => openMultiplayerDialog({ kind: "join" }))}>
-            <UserPlus />
-            Join a project…
-          </CommandItem>
+          {/* Offered while shared projects are off too: joining turns them on (docs/multiplayer/ux.md §4). */}
+          {sharing && (
+            <CommandItem onSelect={run(() => openMultiplayerDialog({ kind: "join" }))}>
+              <UserPlus />
+              Join a project…
+            </CommandItem>
+          )}
           <CommandItem onSelect={run(openPreferences)}>
             <Settings />
             Settings

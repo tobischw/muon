@@ -3,7 +3,7 @@
 //! are runners too, with the host key pinned when joining (docs/multiplayer/
 //! protocol.md §2.6); the device key is Chamber's, in config.json.
 
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -52,11 +52,18 @@ fn set_setting(store: &Store, key: &str, value: Value) -> Result<()> {
 
 /// Sharing or joining a project turns shared projects on: the person said
 /// yes in the dialog (docs/multiplayer/ux.md §3–4). Until then Muon stays
-/// single-player; Settings keeps the switch to turn them off. A setting
-/// that managed settings hold off can't be changed, so this fails then.
+/// single-player; Settings keeps the switch to turn them off. When the
+/// organization's managed settings hold them off, nothing turns them on.
 pub fn turn_on_multiplayer(engine: &Engine) -> Result<()> {
     if engine.preference_on(keys::MULTIPLAYER_ENABLED) {
         return Ok(());
+    }
+    if engine
+        .store()
+        .managed()
+        .is_locked(keys::MULTIPLAYER_ENABLED)
+    {
+        bail!("Your organization turned shared projects off on this Mac.");
     }
     engine.set_preference(keys::MULTIPLAYER_ENABLED, Some(Value::Bool(true)))?;
     Ok(())

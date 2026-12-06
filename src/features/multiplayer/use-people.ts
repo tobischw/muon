@@ -5,6 +5,7 @@ import { usePreferences } from "@/features/preferences/store";
 import { useRunners } from "@/features/runners/store";
 import { useAgents } from "@/store/agents-store";
 import type { SharedProject } from "@/store/shared-projects";
+import { offersSharing } from "./access";
 import { approvalControls, authorOf, computerOf, hasSeveralAuthors, roleIn, type ApprovalControls, type Author, type Computer } from "./people";
 
 const MULTIPLAYER_ENABLED = "multiplayer.enabled";
@@ -12,6 +13,11 @@ const MULTIPLAYER_ENABLED = "multiplayer.enabled";
 /** Shared projects are off until someone shares or joins: everything here hides while they are. */
 export function useMultiplayerEnabled(): boolean {
   return usePreferences((s) => s.prefs?.values[MULTIPLAYER_ENABLED] === true);
+}
+
+/** Whether Share and Join are offered: always, unless an organization keeps shared projects off. */
+export function useOffersSharing(): boolean {
+  return usePreferences((s) => offersSharing(s.prefs));
 }
 
 /** The computer a shared project runs on; null for a project nobody shares. */

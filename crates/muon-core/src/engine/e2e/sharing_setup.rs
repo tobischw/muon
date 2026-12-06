@@ -25,7 +25,10 @@ struct Desktop {
 
 impl Desktop {
     async fn new(settings: serde_json::Value) -> Self {
-        let home = tempfile::tempdir().unwrap();
+        Self::in_home(tempfile::tempdir().unwrap(), settings).await
+    }
+
+    async fn in_home(home: tempfile::TempDir, settings: serde_json::Value) -> Self {
         std::fs::write(home.path().join("settings.json"), settings.to_string()).unwrap();
         let hub = Hub::open(
             home.path().to_path_buf(),
@@ -100,6 +103,38 @@ async fn joining_turns_shared_projects_on_before_it_reaches_the_host() {
         .await;
     assert!(refused.is_err());
     assert!(mac.hub.local().preference_on(keys::MULTIPLAYER_ENABLED));
+}
+
+#[tokio::test]
+async fn an_organization_can_keep_shared_projects_off() {
+    let home = tempfile::tempdir().unwrap();
+    let managed = serde_json::json!({
+        "settings": { "multiplayer.enabled": false },
+        "lock": ["multiplayer.enabled"],
+    });
+    std::fs::write(home.path().join("managed.json"), managed.to_string()).unwrap();
+    let mac = Desktop::in_home(home, quiet()).await;
+    let refused = mac
+        .desktop
+        .share(&mac.project.id, ProjectPolicy::default())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "Your organization turned shared projects off on this Mac."
+    );
+    let refused = mac
+        .hub
+        .join_project(
+            "7KQ4-XM2P-9DRT-Q3VB",
+            Some("ws://127.0.0.1:9/chamber"),
+            "Ana",
+        )
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("organization"), "{refused}");
+    assert!(!mac.hub.local().preference_on(keys::MULTIPLAYER_ENABLED));
+    assert!(mac.desktop.chamber().await.is_none(), "nothing listens");
 }
 
 /// A `muon-relay` on localhost; its address.
