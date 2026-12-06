@@ -17,4 +17,9 @@ describe("pendingActions", () => {
   it("keeps interrupting but not editing for a message with attachments", () => {
     expect(pendingActions("working", withFile)).toEqual(["interrupt", "cancel"]);
   });
+
+  it("leaves someone else's message to them, apart from an approver cancelling it", () => {
+    expect(pendingActions("working", plain, "theirs")).toEqual([]);
+    expect(pendingActions("working", plain, "theirs, you approve")).toEqual(["cancel"]);
+  });
 });
