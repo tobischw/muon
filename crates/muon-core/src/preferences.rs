@@ -102,6 +102,13 @@ pub mod keys {
     pub const MAX_AGENT_CALLS_PER_TURN: &str = "externalAgents.maxAgentCallsPerTurn";
     pub const DOCK_BADGE: &str = "notifications.dockBadge";
     pub const LAYOUT_SUGGESTIONS: &str = "workspace.layoutSuggestions";
+    pub const MULTIPLAYER_ENABLED: &str = "multiplayer.enabled";
+    pub const MULTIPLAYER_LISTEN: &str = "multiplayer.listen";
+    pub const MULTIPLAYER_RELAYS: &str = "multiplayer.relays";
+    pub const MULTIPLAYER_DEFAULT_FLOOR: &str = "multiplayer.defaultFloor";
+    pub const MULTIPLAYER_DEFAULT_DAILY_BUDGET: &str = "multiplayer.defaultDailyBudget";
+    pub const MULTIPLAYER_RUN_MY_SCHEDULES: &str = "multiplayer.runMySchedules";
+    pub const MULTIPLAYER_KEEP_AWAKE: &str = "multiplayer.keepAwake";
 }
 
 struct Spec {
@@ -608,6 +615,84 @@ fn declarations() -> Vec<Spec> {
             description: "\"local\" for this computer, or a runner's id.",
             kind: SettingKind::String { multiline: false },
             default: json!(crate::protocol::LOCAL_RUNNER),
+            applies_to: Engine,
+        },
+        // Shared projects (docs/multiplayer/). A project's own policy is
+        // shared state on its host, not a setting.
+        Spec {
+            key: keys::MULTIPLAYER_ENABLED,
+            category: "Multiplayer",
+            title: "Shared projects",
+            description: "Experimental. Share projects with other people and join theirs. Shows Share and Join, and lets this Mac host the projects you share.",
+            kind: SettingKind::Boolean,
+            default: json!(false),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::MULTIPLAYER_LISTEN,
+            category: "Multiplayer",
+            title: "Listen on",
+            description: "The address and port this Mac listens on while it shares a project, as host:port. Its Tailscale address is added when it has one.",
+            kind: SettingKind::String { multiline: false },
+            default: json!("127.0.0.1:7391"),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::MULTIPLAYER_RELAYS,
+            category: "Multiplayer",
+            title: "Relays",
+            description: "wss:// addresses of self-hosted relays that let people reach this Mac from other networks.",
+            kind: SettingKind::StringList,
+            default: json!([]),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::MULTIPLAYER_DEFAULT_FLOOR,
+            category: "Multiplayer",
+            title: "Permissions with others",
+            description: "For newly shared projects: the most a thread may do without asking once someone other than you has written in it.",
+            kind: SettingKind::Enum {
+                options: vec![
+                    option(
+                        "autoEdit",
+                        "Auto-edit",
+                        "Edit freely; ask an approver before commands that aren't read-only",
+                    ),
+                    option("ask", "Ask", "Ask an approver before edits and commands"),
+                ],
+                open: false,
+            },
+            default: json!("autoEdit"),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::MULTIPLAYER_DEFAULT_DAILY_BUDGET,
+            category: "Multiplayer",
+            title: "Daily budget per person",
+            description: "For newly shared projects whose turns use this Mac's keys: what each person may spend a day, in US dollars.",
+            kind: SettingKind::Number {
+                min: Some(0.0),
+                max: Some(1000.0),
+            },
+            default: json!(5),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::MULTIPLAYER_RUN_MY_SCHEDULES,
+            category: "Multiplayer",
+            title: "Run my scheduled threads",
+            description: "Run the scheduled threads you set up in shared projects on your account when they're due and this Mac is on.",
+            kind: SettingKind::Boolean,
+            default: json!(true),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::MULTIPLAYER_KEEP_AWAKE,
+            category: "Multiplayer",
+            title: "Keep awake while shared",
+            description: "Keep this Mac awake while a project it shares has agents running.",
+            kind: SettingKind::Boolean,
+            default: json!(true),
             applies_to: Engine,
         },
         Spec {
