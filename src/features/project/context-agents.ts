@@ -27,20 +27,6 @@ function newest(agents: AgentState[]): AgentState | undefined {
   return agents.reduce<AgentState | undefined>((latest, a) => (!latest || a.info.createdAt > latest.info.createdAt ? a : latest), undefined);
 }
 
-/**
- * Changes whenever a context agent ends a turn or finishes, which is when the
- * engine saves the document. Used to refetch it.
- */
-export function selectContextVersion(state: AgentsState, projectId: ProjectId): number {
-  let version = 0;
-  for (const agent of contextAgents(state, projectId)) {
-    for (const item of agent.transcript) {
-      if (item.kind === "turnEnd" || item.kind === "outcome") version++;
-    }
-  }
-  return version;
-}
-
 /** Top-level threads (not context agents) and how many agents of the project are running. */
 export function selectProjectCounts(state: AgentsState, projectId: ProjectId): { threads: number; running: number } {
   let threads = 0;

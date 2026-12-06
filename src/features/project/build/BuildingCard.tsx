@@ -11,8 +11,15 @@ import { BuildStats } from "./BuildStats";
 import { ExploreSteps } from "./ExploreSteps";
 import { PhaseStepper } from "./PhaseStepper";
 
+interface BuildingCardProps {
+  agent: AgentState;
+  progress: ContextProgress;
+  /** Whether you may stop it: not as a viewer of a project someone shares with you. */
+  canStop: boolean;
+}
+
 /** Live progress of a context agent: what it is doing, how far along, and a way to follow or stop it. */
-export function BuildingCard({ agent, progress }: { agent: AgentState; progress: ContextProgress }) {
+export function BuildingCard({ agent, progress, canStop }: BuildingCardProps) {
   const exploring = progress.phase === "exploring";
   const running = isActive(agent.status);
 
@@ -35,7 +42,7 @@ export function BuildingCard({ agent, progress }: { agent: AgentState; progress:
           <ArrowUpRight />
           Open agent
         </Button>
-        {running && (
+        {running && canStop && (
           <Button size="xs" variant="ghost" onClick={() => void stopAgent(agent.info.id)}>
             <Square />
             Stop

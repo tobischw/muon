@@ -3,8 +3,7 @@ import { toast } from "sonner";
 import { useLoad, type Load } from "@/hooks/use-load";
 import { api } from "@/lib/api";
 import type { ProjectContext, ProjectId } from "@/lib/protocol";
-import { useAgents } from "@/store/agents-store";
-import { selectContextVersion } from "./context-agents";
+import { useProjectNews } from "./use-project-news";
 
 interface ProjectContextState {
   load: Load<ProjectContext | null>;
@@ -12,10 +11,13 @@ interface ProjectContextState {
   save: (text: string) => Promise<boolean>;
 }
 
-/** The project's context document, refetched whenever a context agent saves a new one. */
+/**
+ * The project's context document, refetched whenever it's saved: by a context agent or someone's
+ * edit, here or on the host of a project someone shares with you.
+ */
 export function useProjectContext(projectId: ProjectId): ProjectContextState {
-  const version = useAgents((s) => selectContextVersion(s, projectId));
-  const fetched = useLoad(`${projectId}:${version}`, () => api.projectContext(projectId));
+  const news = useProjectNews(projectId, "contextChanged");
+  const fetched = useLoad(news, () => api.projectContext(projectId));
   const [saved, setSaved] = useState<ProjectContext | null>(null);
 
   const save = async (text: string) => {

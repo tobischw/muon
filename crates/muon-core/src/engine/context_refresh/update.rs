@@ -219,6 +219,7 @@ mod tests {
             agent_id: None,
             base_sha: base.map(str::to_owned),
             reason: None,
+            by: None,
         }
     }
 

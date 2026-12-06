@@ -22,6 +22,10 @@ use crate::tools::{self, CallView, ToolOutput};
 const REMEMBER: &str = "remember";
 const FORGET: &str = "forget";
 
+const PRIVATE_IN_SHARED: &str = "This project is shared, so its agents work for several people \
+     and keep nobody's private memory. Save facts the whole team should know to shared memory; \
+     leave personal preferences out.";
+
 /// Agents that work for the user get memory tools; context agents and
 /// scouts run unattended and read-only.
 pub(crate) fn offered(agent: &Agent) -> bool {
@@ -108,6 +112,12 @@ pub(crate) async fn run(
     } else {
         Change::Remove { text: input.text }
     };
+    // Several people's turns share a shared project's agents: one person's
+    // preference would be taken as everyone's, and the entries would reach them.
+    if input.scope == MemoryScope::Private && inner.shared_project(&agent.info.project_id).is_some()
+    {
+        return ToolOutput::error(PRIVATE_IN_SHARED);
+    }
     let project = match inner.project(&agent.info.project_id) {
         Ok(project) => project,
         Err(e) => return ToolOutput::error(e.to_string()),

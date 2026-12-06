@@ -27,11 +27,13 @@ export function SavedCard({ agent, progress }: { agent: AgentState; progress: Co
 interface EndedCardProps {
   agent: AgentState;
   progress: ContextProgress;
+  /** Whether you may start it again: only where the project is yours. */
+  canRetry: boolean;
   onDismiss: () => void;
 }
 
 /** A build that failed or was stopped, calmly, with a way to try again. */
-export function EndedCard({ agent, progress, onDismiss }: EndedCardProps) {
+export function EndedCard({ agent, progress, canRetry, onDismiss }: EndedCardProps) {
   const failed = progress.phase === "failed";
   const Icon = failed ? X : CircleSlash;
   return (
@@ -51,10 +53,12 @@ export function EndedCard({ agent, progress, onDismiss }: EndedCardProps) {
         </Button>
       </div>
       <div className="-mx-1.5 flex items-center gap-1">
-        <Button size="xs" variant="ghost" onClick={() => void rebuildContext(agent.info.projectId)}>
-          <RefreshCw />
-          Retry
-        </Button>
+        {canRetry && (
+          <Button size="xs" variant="ghost" onClick={() => void rebuildContext(agent.info.projectId)}>
+            <RefreshCw />
+            Retry
+          </Button>
+        )}
         <Button size="xs" variant="ghost" onClick={() => openAgent(agent.info.id)}>
           <ArrowUpRight />
           Open agent

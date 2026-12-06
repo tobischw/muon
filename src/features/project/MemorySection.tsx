@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import type { MemoryScope, ProjectId } from "@/lib/protocol";
 import { changeMemory } from "./actions";
 import { commitDraft, type MemoryDraft, type MemoryOp } from "./memory";
+import type { ProjectAccess } from "./project-access";
 import { useProjectMemory } from "./use-project-memory";
 
 const GROUPS: { scope: MemoryScope; title: string; hint: string }[] = [
@@ -12,11 +13,15 @@ const GROUPS: { scope: MemoryScope; title: string; hint: string }[] = [
   { scope: "private", title: "Private", hint: "Only you, kept outside the repository" },
 ];
 
-/** What agents remember about the project, in both scopes, with inline edit, delete and Add. */
-export function MemorySection({ projectId }: { projectId: ProjectId }) {
+/**
+ * What agents remember about the project, with inline edit, delete and Add where `access` allows.
+ * A shared project has shared memory only.
+ */
+export function MemorySection({ projectId, access }: { projectId: ProjectId; access: ProjectAccess }) {
   const { load, refresh } = useProjectMemory(projectId);
   const [draft, setDraft] = useState<MemoryDraft | null>(null);
   if (load.status !== "ready") return null;
+  const groups = GROUPS.filter((g) => g.scope === "shared" || access.privateMemory);
 
   const run = async (op: MemoryOp | null) => {
     if (op && (await changeMemory(projectId, op))) refresh();
@@ -29,8 +34,9 @@ export function MemorySection({ projectId }: { projectId: ProjectId }) {
 
   return (
     <section aria-label="Memory" className="flex max-h-[35%] shrink-0 flex-col gap-3 overflow-y-auto border-b px-4 py-3">
-      {GROUPS.map(({ scope, title, hint }) => {
+      {groups.map(({ scope, title, hint }) => {
         const entries = load.data[scope];
+        const editable = scope === "private" || access.editMemory;
         const adding = draft?.scope === scope && draft.original === null;
         return (
           <div key={scope}>
@@ -39,10 +45,12 @@ export function MemorySection({ projectId }: { projectId: ProjectId }) {
                 {title} memory
               </h2>
               <span className="flex-1" />
-              <Button size="xs" variant="ghost" onClick={() => setDraft({ scope, original: null, text: "" })}>
-                <Plus />
-                Add
-              </Button>
+              {editable && (
+                <Button size="xs" variant="ghost" onClick={() => setDraft({ scope, original: null, text: "" })}>
+                  <Plus />
+                  Add
+                </Button>
+              )}
             </div>
             <ul className="flex flex-col gap-0.5">
               {entries.map((entry) =>
@@ -52,8 +60,8 @@ export function MemorySection({ projectId }: { projectId: ProjectId }) {
                   <EntryRow
                     key={entry}
                     text={entry}
-                    onEdit={() => setDraft({ scope, original: entry, text: entry })}
-                    onDelete={() => void run({ op: "remove", scope, text: entry })}
+                    onEdit={editable ? () => setDraft({ scope, original: entry, text: entry }) : null}
+                    onDelete={editable ? () => void run({ op: "remove", scope, text: entry }) : null}
                   />
                 ),
               )}
@@ -67,18 +75,27 @@ export function MemorySection({ projectId }: { projectId: ProjectId }) {
   );
 }
 
-function EntryRow({ text, onEdit, onDelete }: { text: string; onEdit: () => void; onDelete: () => void }) {
+interface EntryRowProps {
+  text: string;
+  /** Null where you may only read the entry. */
+  onEdit: (() => void) | null;
+  onDelete: (() => void) | null;
+}
+
+function EntryRow({ text, onEdit, onDelete }: EntryRowProps) {
   return (
     <li className="group flex min-h-7 items-center gap-1 text-sm">
       <span className="selectable min-w-0 flex-1">{text}</span>
-      <span className="flex shrink-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-        <Button size="icon-xs" variant="ghost" aria-label="Edit" className="text-muted-foreground" onClick={onEdit}>
-          <Pencil />
-        </Button>
-        <Button size="icon-xs" variant="ghost" aria-label="Delete" className="text-muted-foreground" onClick={onDelete}>
-          <Trash2 />
-        </Button>
-      </span>
+      {onEdit && onDelete && (
+        <span className="flex shrink-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+          <Button size="icon-xs" variant="ghost" aria-label="Edit" className="text-muted-foreground" onClick={onEdit}>
+            <Pencil />
+          </Button>
+          <Button size="icon-xs" variant="ghost" aria-label="Delete" className="text-muted-foreground" onClick={onDelete}>
+            <Trash2 />
+          </Button>
+        </span>
+      )}
     </li>
   );
 }

@@ -646,6 +646,12 @@ impl HubInner {
         let runner = link.id.clone();
         match event {
             EngineEvent::ProcessOutput { .. } => self.emitter.engine_event(event),
+            EngineEvent::ContextChanged { ref project_id }
+            | EngineEvent::MemoryChanged { ref project_id }
+                if link.has_project(project_id) =>
+            {
+                self.emitter.engine_event(event)
+            }
             EngineEvent::Presence { entries, .. } => {
                 self.emitter
                     .engine_event(EngineEvent::Presence { runner, entries });

@@ -10,6 +10,7 @@ use super::auth::{Caller, Identity, authorize, looseness, not_found};
 use super::wire::{Action, Command, Subject};
 use crate::chamber::{ChamberError, ErrorCode};
 use crate::engine::{Engine, NewMessage, NewThread, as_actor};
+use crate::protocol::{MemoryScope, ProjectMemory};
 
 /// Check that `identity` may run `command`, then run it as them.
 pub async fn dispatch(engine: &Engine, identity: &Identity, command: Command) -> Result<Value> {
@@ -146,6 +147,15 @@ fn visible_only(engine: &Engine, caller: &Caller, mut value: Value) -> Value {
 
 fn json(value: impl Serialize) -> Result<Value> {
     Ok(serde_json::to_value(value)?)
+}
+
+/// A project's memory as it may leave the host: `MEMORY.md`'s entries.
+/// Private memory is its owner's alone (protocol §4.4).
+fn shared_only(memory: ProjectMemory) -> ProjectMemory {
+    ProjectMemory {
+        shared: memory.shared,
+        private: Vec::new(),
+    }
 }
 
 async fn run(engine: &Engine, command: Command) -> Result<Value> {
@@ -302,6 +312,24 @@ async fn run(engine: &Engine, command: Command) -> Result<Value> {
         ListThreads => json(engine.hosted_threads()),
         // The turn waiting for its offline author goes to the end (§9.7).
         MoveQueuedToEnd { agent_id, .. } => json(engine.move_waiting_turn_to_end(&agent_id)?),
+        ProjectContext { project } => json(engine.project_context(&project)),
+        SetProjectContext { project, text } => json(engine.set_project_context(&project, &text)?),
+        ProjectMemory { project } => json(shared_only(engine.project_memory(&project)?)),
+        SaveMemory {
+            project,
+            text,
+            replaces,
+        } => json(shared_only(engine.save_memory(
+            &project,
+            MemoryScope::Shared,
+            &text,
+            replaces.as_deref(),
+        )?)),
+        RemoveMemory { project, text } => json(shared_only(engine.remove_memory(
+            &project,
+            MemoryScope::Shared,
+            &text,
+        )?)),
         // Shared projects (docs/multiplayer/plan.md): WP2 routes these to
         // the members directory, the turn commands to `Engine::serve_turn`.
         ListMembers { .. }

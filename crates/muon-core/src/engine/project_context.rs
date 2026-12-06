@@ -11,8 +11,8 @@ use super::context_refresh::{ContextRun, UpdateReply, compare, parse_update_repl
 use super::{Engine, Inner, new_id};
 use crate::preferences::keys;
 use crate::protocol::{
-    AgentEvent, AgentId, AgentInfo, AgentKind, AgentOptions, Effort, Project, ProjectContext,
-    now_ms,
+    AgentEvent, AgentId, AgentInfo, AgentKind, AgentOptions, Effort, EngineEvent, Project,
+    ProjectContext, now_ms,
 };
 use crate::provider::Tier;
 
@@ -23,6 +23,8 @@ impl Engine {
         self.inner.store.project_context(&project_id.to_owned())
     }
 
+    /// Save `text` as the document, written by whoever is acting: in a
+    /// shared project, a member or its owner.
     pub fn set_project_context(&self, project_id: &str, text: &str) -> Result<ProjectContext> {
         let project = self.inner.project(project_id)?;
         // The user's edit doesn't move the base: changes since it still need folding in.
@@ -37,10 +39,9 @@ impl Engine {
             agent_id: None,
             base_sha,
             reason: None,
+            by: self.inner.author(&project.id),
         };
-        self.inner
-            .store
-            .save_project_context(&project.id, &context)?;
+        self.inner.save_context(&project.id, &context)?;
         Ok(context)
     }
 
@@ -62,6 +63,16 @@ impl Engine {
 }
 
 impl Inner {
+    /// Save the project's document and say so, to the UI and to the
+    /// members of a shared project, who read it again.
+    fn save_context(&self, project_id: &str, context: &ProjectContext) -> Result<()> {
+        let project_id = project_id.to_owned();
+        self.store.save_project_context(&project_id, context)?;
+        self.emitter
+            .engine_event(EngineEvent::ContextChanged { project_id });
+        Ok(())
+    }
+
     /// Build the project's document from scratch.
     pub(super) async fn start_context_agent(self: &Arc<Self>, project_id: &str) -> Result<AgentId> {
         let project = self.project(project_id)?;
@@ -201,6 +212,7 @@ impl Inner {
                 let context = ProjectContext {
                     agent_id: Some(agent.info.id.clone()),
                     base_sha: run.head.clone(),
+                    by: None,
                     ..current
                 };
                 (context, None)
@@ -212,11 +224,12 @@ impl Inner {
                     agent_id: Some(agent.info.id.clone()),
                     base_sha: run.head.clone(),
                     reason: run.reason.clone(),
+                    by: None,
                 };
                 (context, Some(summary))
             }
         };
-        if let Err(e) = self.store.save_project_context(project_id, &context) {
+        if let Err(e) = self.save_context(project_id, &context) {
             tracing::error!("failed to save project context: {e:#}");
             return;
         }

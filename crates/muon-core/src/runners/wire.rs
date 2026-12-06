@@ -341,6 +341,32 @@ pub enum Command {
         #[serde(default)]
         limit: Option<u32>,
     },
+    /// The project's context document, which every agent in it starts
+    /// with; `null` until one is built or written.
+    ProjectContext {
+        project: ProjectId,
+    },
+    SetProjectContext {
+        project: ProjectId,
+        text: String,
+    },
+    /// The entries of `MEMORY.md` in the project's checkout. Private
+    /// memory is each person's own and never crosses the wire.
+    ProjectMemory {
+        project: ProjectId,
+    },
+    /// Add an entry to the project's shared memory, or put it in place of
+    /// the entry `replaces`.
+    SaveMemory {
+        project: ProjectId,
+        text: String,
+        #[serde(default)]
+        replaces: Option<String>,
+    },
+    RemoveMemory {
+        project: ProjectId,
+        text: String,
+    },
     AddComment {
         agent_id: AgentId,
         target: CommentTarget,
@@ -491,7 +517,12 @@ impl Command {
             | SetProjectPolicy { project, .. }
             | SetBudget { project, .. }
             | Usage { project, .. }
-            | AuditLog { project, .. } => Subject::Project(project),
+            | AuditLog { project, .. }
+            | ProjectContext { project }
+            | SetProjectContext { project, .. }
+            | ProjectMemory { project }
+            | SaveMemory { project, .. }
+            | RemoveMemory { project, .. } => Subject::Project(project),
             AddComment { agent_id, .. }
             | RemoveComment { agent_id, .. }
             | ShareLayout { agent_id, .. }
@@ -540,6 +571,8 @@ impl Command {
             | ProcessOutput { .. }
             | ListThreads
             | ListMembers { .. }
+            | ProjectContext { .. }
+            | ProjectMemory { .. }
             // Any member of the host; it lists no project's contents.
             | ListJoinable
             | FetchBranch { .. }
@@ -571,7 +604,11 @@ impl Command {
             | RevokeDevice { .. }
             | SetProjectPolicy { .. }
             | SetBudget { .. }
-            | AuditLog { .. } => Action::Admin,
+            | AuditLog { .. }
+            // What every agent in the project reads, the owner's included.
+            | SetProjectContext { .. }
+            | SaveMemory { .. }
+            | RemoveMemory { .. } => Action::Admin,
             // A shell is as much as the host's own account can do.
             OpenTerminal { .. }
             | WriteProcessInput { .. }

@@ -115,6 +115,7 @@ const ENGINE_EVENT_TAGS: Record<EngineEvent["type"], true> = {
   extensionProblem: true,
   mcpServersChanged: true,
   memoryChanged: true,
+  contextChanged: true,
   marketplacesChanged: true,
   processOutput: true,
   foldersChanged: true,

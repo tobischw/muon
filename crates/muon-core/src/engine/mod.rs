@@ -456,7 +456,7 @@ impl Inner {
         let memory = matches!(role, Role::Thread | Role::Subagent)
             .then(|| self.project(project).ok())
             .flatten()
-            .map(|p| self.current_memory(&p));
+            .map(|p| self.memory_for_agents(&p));
         let prompt = prompt::system_prompt(&PromptInputs {
             role,
             cwd,

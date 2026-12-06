@@ -628,6 +628,7 @@ impl ChamberHost {
             _ => None,
         };
         let searched = command.clone();
+        let edited = guidance_edit(&command);
         let mut value = match dispatch_as(&self.engine, &caller, command).await {
             Ok(value) => value,
             Err(e) => match answering {
@@ -643,6 +644,9 @@ impl ChamberHost {
         }
         if below_admin {
             skip_secret_files(&searched, &mut value);
+        }
+        if let (Some(action), Some(project)) = (edited, &project) {
+            self.audit(AuditEntry::new(member, action).project(project));
         }
         Ok(value.into())
     }
@@ -956,6 +960,16 @@ impl ChamberHost {
                 let _ = live.out.send(out());
             }
         }
+    }
+}
+
+/// The audit log's action for an edit of what every agent in a project
+/// reads: its context document or shared memory (§10.4).
+fn guidance_edit(command: &Command) -> Option<&'static str> {
+    match command {
+        Command::SetProjectContext { .. } => Some("contextEdited"),
+        Command::SaveMemory { .. } | Command::RemoveMemory { .. } => Some("memoryEdited"),
+        _ => None,
     }
 }
 

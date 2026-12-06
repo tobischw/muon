@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { ProjectContext } from "@/lib/protocol";
-import { splitCode, updateReason } from "./context-byline";
+import type { MemberInfo, ProjectContext } from "@/lib/protocol";
+import { splitCode, updateReason, writerName } from "./context-byline";
 
 const HOUR = 3_600_000;
 const context = (reason: string | null): ProjectContext => ({ text: "# App", updatedAt: 0, agentId: "c1", baseSha: "abc", reason });
@@ -27,5 +27,16 @@ describe("splitCode", () => {
       { text: " and ", code: false },
       { text: "b", code: true },
     ]);
+  });
+});
+
+describe("writerName", () => {
+  const sam: MemberInfo = { id: "m_sam", label: "Sam", name: "Sam Lee", color: 3, role: "admin" };
+
+  it("says you for your own edit, and the person's label for someone else's", () => {
+    expect(writerName({ kind: "you" })).toBe("you");
+    expect(writerName({ kind: "person", member: sam, removed: false })).toBe("Sam");
+    expect(writerName({ kind: "person", member: sam, removed: true })).toBe("Sam (removed)");
+    expect(writerName({ kind: "unknown" })).toBe("Someone");
   });
 });

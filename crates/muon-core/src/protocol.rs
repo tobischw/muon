@@ -1033,6 +1033,9 @@ pub enum EngineEvent {
     /// A project's memory changed: saved by an agent or the user, or its
     /// files edited by hand. The UI refetches `project_memory`.
     MemoryChanged { project_id: ProjectId },
+    /// A project's context document was saved: built by an agent or written
+    /// by someone. The UI refetches `project_context`.
+    ContextChanged { project_id: ProjectId },
     /// Marketplace sources were added, removed, toggled or refetched.
     MarketplacesChanged {
         sources: Vec<MarketplaceSourceSummary>,
@@ -1317,6 +1320,11 @@ pub struct ProjectContext {
     /// "merging `muon/fix-tabs`". `None` for builds and the user's edits.
     #[serde(default)]
     pub reason: Option<String>,
+    /// Who wrote it by hand in a shared project: their member id there.
+    /// Absent for agents' builds and outside shared projects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub by: Option<MemberId>,
 }
 
 /// Where a project memory entry is kept: `MEMORY.md` in the project's

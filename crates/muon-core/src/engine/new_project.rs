@@ -269,6 +269,7 @@ fn seed_context(prompt: &str) -> ProjectContext {
         agent_id: None,
         base_sha: None,
         reason: None,
+        by: None,
     }
 }
 

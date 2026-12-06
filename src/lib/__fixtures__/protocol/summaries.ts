@@ -562,6 +562,15 @@ export const projectContext = {
   "reason": "merging `muon/fix-tabs`"
 } satisfies ProjectContext;
 
+export const projectContextWritten = {
+  "text": "A desktop harness",
+  "updatedAt": 1700000000000,
+  "agentId": null,
+  "baseSha": "abc123",
+  "reason": null,
+  "by": "m_4kqzv7hx2w6pe3na"
+} satisfies ProjectContext;
+
 export const projectMemory = {
   "shared": [
     "We deploy with fly"

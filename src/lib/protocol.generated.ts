@@ -1,6 +1,6 @@
 // Generated from crates/muon-core/src/protocol.rs by crates/muon-core/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: 04d5ef48f96d
+// Source hash: 5a2dec042d80
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -625,6 +625,7 @@ export type EngineEvent =
   | { type: "extensionProblem"; id: string; message: string }
   | { type: "mcpServersChanged"; projectId: string }
   | { type: "memoryChanged"; projectId: string }
+  | { type: "contextChanged"; projectId: string }
   | { type: "marketplacesChanged"; sources: Array<MarketplaceSourceSummary> }
   | {
       type: "processOutput";
@@ -829,6 +830,11 @@ export type ProjectContext = {
    * "merging `muon/fix-tabs`". `None` for builds and the user's edits.
    */
   reason: string | null;
+  /**
+   * Who wrote it by hand in a shared project: their member id there.
+   * Absent for agents' builds and outside shared projects.
+   */
+  by?: string;
 };
 
 /**

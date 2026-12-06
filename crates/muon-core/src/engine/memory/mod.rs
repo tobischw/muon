@@ -122,6 +122,17 @@ impl Inner {
         now
     }
 
+    /// The memory agents in `project` are told about. A shared project's
+    /// agents work for several people, so nobody's private memory is theirs
+    /// to use there: only `MEMORY.md`.
+    pub(super) fn memory_for_agents(&self, project: &Project) -> ProjectMemory {
+        let mut memory = self.current_memory(project);
+        if self.shared_project(&project.id).is_some() {
+            memory.private.clear();
+        }
+        memory
+    }
+
     /// Notice hand edits to the memory of `project_id`, if it's still open.
     pub(super) fn notice_memory_edits(&self, project_id: &str) {
         if let Ok(project) = self.project(project_id) {
@@ -178,12 +189,25 @@ impl Inner {
     }
 
     /// Leave each of the project's threads (except `by`) a note about
-    /// `edits`, and tell the UI.
+    /// `edits`, and tell the UI. A shared project's threads hear only of
+    /// shared memory, as their prompts hold only that.
     fn memory_changed(&self, project: &ProjectId, edits: &[Edit], by: Option<&AgentId>) {
         if edits.is_empty() {
             return;
         }
-        let note = note(edits);
+        self.emitter.engine_event(EngineEvent::MemoryChanged {
+            project_id: project.clone(),
+        });
+        let shared = self.shared_project(project).is_some();
+        let told: Vec<Edit> = edits
+            .iter()
+            .filter(|e| !shared || e.scope == MemoryScope::Shared)
+            .cloned()
+            .collect();
+        if told.is_empty() {
+            return;
+        }
+        let note = note(&told);
         let threads: Vec<AgentId> = self
             .agents
             .lock()
@@ -196,9 +220,6 @@ impl Inner {
         for thread in threads {
             self.leave_note(&thread, note.clone());
         }
-        self.emitter.engine_event(EngineEvent::MemoryChanged {
-            project_id: project.clone(),
-        });
     }
 
     fn read_memory(&self, project: &Project) -> ProjectMemory {

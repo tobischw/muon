@@ -11,11 +11,13 @@ import { Loaded } from "@/features/artifacts/Loaded";
 import { Markdown } from "@/features/chat/items/Markdown";
 import { PanelMessage } from "@/features/inspector/PanelMessage";
 import { openAgent } from "@/features/workspace/open";
+import { useAuthor, useComputer, useRole } from "@/features/multiplayer/use-people";
 import { rebuildContext, updateContext } from "./actions";
 import { ContextBuildCard } from "./build/ContextBuildCard";
-import { updateReason } from "./context-byline";
+import { updateReason, writerName } from "./context-byline";
 import { DraftView } from "./build/DraftView";
 import { MemorySection } from "./MemorySection";
+import { projectAccess, type ProjectAccess } from "./project-access";
 import { ProjectHeader } from "./ProjectHeader";
 import { ProjectScreenshots } from "./ProjectScreenshots";
 import { ToolsAndHooks } from "./ToolsAndHooks";
@@ -24,10 +26,14 @@ import { useProjectContext } from "./use-project-context";
 
 const ContextEditor = lazy(() => import("./ContextEditor"));
 
-/** The project at a glance, what agents remember about it, and the context document every agent starts with. */
+/**
+ * The project at a glance, what agents remember about it, and the context document every agent
+ * starts with. In a project someone shares with you, both come from its host.
+ */
 export function ProjectOverview({ projectId }: { projectId: ProjectId }) {
   const project = useWorkspace((s) => s.projects.find((p) => p.id === projectId));
   const { load, save } = useProjectContext(projectId);
+  const access = projectAccess(useComputer(projectId), useRole(projectId));
   const [editing, setEditing] = useState(false);
   if (!project) return <PanelMessage>This project is no longer open.</PanelMessage>;
 
@@ -36,7 +42,7 @@ export function ProjectOverview({ projectId }: { projectId: ProjectId }) {
       <ProjectHeader project={project} />
       <ToolsAndHooks projectId={projectId} />
       <ProjectScreenshots projectId={projectId} />
-      <MemorySection projectId={projectId} />
+      <MemorySection projectId={projectId} access={access} />
       <Loaded load={load} failed="Couldn't read the project context.">
         {(context) =>
           editing ? (
@@ -44,7 +50,7 @@ export function ProjectOverview({ projectId }: { projectId: ProjectId }) {
               <ContextEditor initial={context?.text ?? ""} onSave={save} onClose={() => setEditing(false)} />
             </Suspense>
           ) : (
-            <ContextDocument projectId={projectId} context={context} onEdit={() => setEditing(true)} />
+            <ContextDocument projectId={projectId} context={context} access={access} onEdit={() => setEditing(true)} />
           )
         }
       </Loaded>
@@ -55,32 +61,41 @@ export function ProjectOverview({ projectId }: { projectId: ProjectId }) {
 interface ContextDocumentProps {
   projectId: ProjectId;
   context: ProjectContext | null;
+  access: ProjectAccess;
   onEdit: () => void;
 }
 
 /** The document, or the draft replacing it while a context agent writes, under the build's progress. */
-function ContextDocument({ projectId, context, onEdit }: ContextDocumentProps) {
+function ContextDocument({ projectId, context, access, onEdit }: ContextDocumentProps) {
   const { build, dismiss } = useContextBuild(projectId, context);
   const building = build !== null && isActive(build.agent.status);
   const draft = build?.card === "building" && build.progress.phase !== "exploring" ? build.progress.draft : null;
 
   return (
     <>
-      {build && <ContextBuildCard build={build} onDismiss={dismiss} />}
+      {build && <ContextBuildCard build={build} access={access} onDismiss={dismiss} />}
       <div className="flex h-9 shrink-0 items-center gap-1 border-b px-4 text-xs text-muted-foreground">
-        {draft !== null ? <DraftLabel replacing={context !== null} /> : context ? <Byline context={context} /> : <span>Project context</span>}
+        {draft !== null ? (
+          <DraftLabel replacing={context !== null} />
+        ) : context ? (
+          <Byline projectId={projectId} context={context} />
+        ) : (
+          <span>Project context</span>
+        )}
         <span className="flex-1" />
-        <Button
-          size="xs"
-          variant="ghost"
-          disabled={building}
-          title={building ? "Available once the build is done" : undefined}
-          onClick={onEdit}
-        >
-          <Pencil />
-          Edit
-        </Button>
-        {context && (
+        {access.editContext && (
+          <Button
+            size="xs"
+            variant="ghost"
+            disabled={building}
+            title={building ? "Available once the build is done" : undefined}
+            onClick={onEdit}
+          >
+            <Pencil />
+            Edit
+          </Button>
+        )}
+        {context && access.buildContext && (
           <>
             <Button size="xs" variant="ghost" disabled={building} onClick={() => void updateContext(projectId)}>
               <RefreshCcwDot />
@@ -104,7 +119,7 @@ function ContextDocument({ projectId, context, onEdit }: ContextDocumentProps) {
           ) : building ? (
             <p className="px-4 py-4 text-sm text-muted-foreground">The document appears here as the agent writes it.</p>
           ) : (
-            !build && <EmptyContext onBuild={() => void rebuildContext(projectId)} />
+            !build && <EmptyContext onBuild={access.buildContext ? () => void rebuildContext(projectId) : null} />
           )}
         </div>
       )}
@@ -121,7 +136,7 @@ function DraftLabel({ replacing }: { replacing: boolean }) {
   );
 }
 
-function Byline({ context }: { context: ProjectContext }) {
+function Byline({ projectId, context }: { projectId: ProjectId; context: ProjectContext }) {
   const now = useNow(true);
   const reason = updateReason(context, now);
   if (reason) {
@@ -141,9 +156,15 @@ function Byline({ context }: { context: ProjectContext }) {
   }
   return (
     <span className="min-w-0 truncate">
-      Updated {formatRelative(context.updatedAt, now)} · by {context.agentId ? <AgentLink agentId={context.agentId} /> : "you"}
+      Updated {formatRelative(context.updatedAt, now)} · by{" "}
+      {context.agentId ? <AgentLink agentId={context.agentId} /> : <Writer projectId={projectId} by={context.by} />}
     </span>
   );
+}
+
+/** Whoever wrote the document by hand: you, or someone in a shared project. */
+function Writer({ projectId, by }: { projectId: ProjectId; by: string | undefined }) {
+  return <>{writerName(useAuthor(projectId, by))}</>;
 }
 
 function AgentLink({ agentId }: { agentId: AgentId }) {
@@ -156,13 +177,16 @@ function AgentLink({ agentId }: { agentId: AgentId }) {
   );
 }
 
-function EmptyContext({ onBuild }: { onBuild: () => void }) {
+/** `onBuild` is null where you can't start a build: in a project someone shares with you. */
+function EmptyContext({ onBuild }: { onBuild: (() => void) | null }) {
   return (
     <div className="flex flex-col items-start gap-3 px-4 py-4 text-sm text-muted-foreground">
       <p>No project context yet.</p>
-      <Button size="sm" variant="outline" onClick={onBuild}>
-        Build context
-      </Button>
+      {onBuild && (
+        <Button size="sm" variant="outline" onClick={onBuild}>
+          Build context
+        </Button>
+      )}
     </div>
   );
 }

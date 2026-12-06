@@ -84,6 +84,10 @@ pub fn filter(directory: Arc<SharedDirectory>, journal: Arc<Journal>, member: Me
                 | EngineEvent::WaitingEnded { project_id, .. } => {
                     role(project_id).is_some_and(|r| r >= Role::Admin)
                 }
+                // Only that it changed: members read the text with a command,
+                // which checks their role and redacts it.
+                EngineEvent::ContextChanged { project_id }
+                | EngineEvent::MemoryChanged { project_id } => role(project_id).is_some(),
                 // The rest describes the host's own settings, extensions and
                 // models, which members never see (§4.4); offers go to their
                 // devices directly.

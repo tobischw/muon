@@ -775,6 +775,7 @@ fn engine_event_tag(event: &EngineEvent) -> &'static str {
         EngineEvent::ExtensionProblem { .. } => "extensionProblem",
         EngineEvent::McpServersChanged { .. } => "mcpServersChanged",
         EngineEvent::MemoryChanged { .. } => "memoryChanged",
+        EngineEvent::ContextChanged { .. } => "contextChanged",
         EngineEvent::MarketplacesChanged { .. } => "marketplacesChanged",
         EngineEvent::ProcessOutput { .. } => "processOutput",
         EngineEvent::FoldersChanged { .. } => "foldersChanged",
@@ -832,6 +833,9 @@ fn engine_event_samples() -> Vec<EngineEvent> {
             project_id: "project-1".into(),
         },
         EngineEvent::MemoryChanged {
+            project_id: "project-1".into(),
+        },
+        EngineEvent::ContextChanged {
             project_id: "project-1".into(),
         },
         EngineEvent::MarketplacesChanged {
@@ -1296,6 +1300,19 @@ fn summary_samples() -> Vec<(&'static str, &'static str, Value)> {
                 agent_id: Some("agent-9".into()),
                 base_sha: Some("abc123".into()),
                 reason: Some("merging `muon/fix-tabs`".into()),
+                by: None,
+            }),
+        ),
+        (
+            "projectContextWritten",
+            "ProjectContext",
+            to_value(&ProjectContext {
+                text: "A desktop harness".into(),
+                updated_at: 1_700_000_000_000,
+                agent_id: None,
+                base_sha: Some("abc123".into()),
+                reason: None,
+                by: Some("m_4kqzv7hx2w6pe3na".into()),
             }),
         ),
         (

@@ -282,9 +282,16 @@ async fn create_project(
 
 #[tauri::command]
 async fn project_context(
+    hub: State<'_, Hub>,
     engine: State<'_, Engine>,
     project_id: String,
 ) -> Result<Option<ProjectContext>> {
+    let command = Command::ProjectContext {
+        project: project_id.clone(),
+    };
+    if let Some(answer) = on_joined(&hub, command).await {
+        return answer;
+    }
     off_main(&engine, move |engine| {
         Ok(engine.project_context(&project_id))
     })
@@ -293,10 +300,18 @@ async fn project_context(
 
 #[tauri::command]
 async fn set_project_context(
+    hub: State<'_, Hub>,
     engine: State<'_, Engine>,
     project_id: String,
     text: String,
 ) -> Result<ProjectContext> {
+    let command = Command::SetProjectContext {
+        project: project_id.clone(),
+        text: text.clone(),
+    };
+    if let Some(answer) = on_joined(&hub, command).await {
+        return answer;
+    }
     off_main(&engine, move |engine| {
         engine.set_project_context(&project_id, &text)
     })
@@ -323,18 +338,37 @@ async fn update_project_context(
 }
 
 #[tauri::command]
-async fn project_memory(engine: State<'_, Engine>, project_id: String) -> Result<ProjectMemory> {
+async fn project_memory(
+    hub: State<'_, Hub>,
+    engine: State<'_, Engine>,
+    project_id: String,
+) -> Result<ProjectMemory> {
+    let command = Command::ProjectMemory {
+        project: project_id.clone(),
+    };
+    if let Some(answer) = on_joined(&hub, command).await {
+        return answer;
+    }
     off_main(&engine, move |engine| engine.project_memory(&project_id)).await
 }
 
 #[tauri::command]
 async fn save_memory(
+    hub: State<'_, Hub>,
     engine: State<'_, Engine>,
     project_id: String,
     scope: MemoryScope,
     text: String,
     replaces: Option<String>,
 ) -> Result<ProjectMemory> {
+    let command = Command::SaveMemory {
+        project: project_id.clone(),
+        text: text.clone(),
+        replaces: replaces.clone(),
+    };
+    if let Some(answer) = on_joined_memory(&hub, scope, command).await {
+        return answer;
+    }
     off_main(&engine, move |engine| {
         engine.save_memory(&project_id, scope, &text, replaces.as_deref())
     })
@@ -343,15 +377,49 @@ async fn save_memory(
 
 #[tauri::command]
 async fn remove_memory(
+    hub: State<'_, Hub>,
     engine: State<'_, Engine>,
     project_id: String,
     scope: MemoryScope,
     text: String,
 ) -> Result<ProjectMemory> {
+    let command = Command::RemoveMemory {
+        project: project_id.clone(),
+        text: text.clone(),
+    };
+    if let Some(answer) = on_joined_memory(&hub, scope, command).await {
+        return answer;
+    }
     off_main(&engine, move |engine| {
         engine.remove_memory(&project_id, scope, &text)
     })
     .await
+}
+
+/// A command about a project someone else shares with this Mac goes to its
+/// host, which checks the role; `None` for this Mac's own projects.
+async fn on_joined<T: serde::de::DeserializeOwned>(
+    hub: &Hub,
+    command: Command,
+) -> Option<Result<T>> {
+    if !hub.is_for_shared_host(&command) {
+        return None;
+    }
+    let answer = on_runner(hub, command).await;
+    Some(answer.and_then(|value| serde_json::from_value(value).map_err(|e| e.to_string())))
+}
+
+/// A memory change in a project someone else shares: only its shared
+/// memory travels; nobody keeps private memory in a shared project.
+async fn on_joined_memory(
+    hub: &Hub,
+    scope: MemoryScope,
+    command: Command,
+) -> Option<Result<ProjectMemory>> {
+    if scope == MemoryScope::Private && hub.is_for_shared_host(&command) {
+        return Some(Err("A shared project keeps no private memory.".into()));
+    }
+    on_joined(hub, command).await
 }
 
 /// Copies the whole history under the emit lock, so it's kept off the main thread.
