@@ -28,6 +28,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
+use futures::FutureExt;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc};
 
@@ -129,10 +130,10 @@ enum Out {
     },
     /// Admitted from the waiting room: a member from now on.
     Admitted(Member),
-    /// Say `notice` (a code and a message), then close with `code`.
+    /// Say `notice`, then close with `code`.
     Close {
         code: u16,
-        notice: Option<(&'static str, String)>,
+        notice: Option<Message>,
     },
 }
 
@@ -280,15 +281,21 @@ impl ChamberHost {
                     policy: policy.clone(),
                 },
             );
-            let member = info(&owner, Role::Owner);
-            self.record(
-                project,
-                &owner.id,
-                ProjectEvent::MemberJoined {
+            // The owner first, then whoever was kept from an earlier share,
+            // so everyone's list of the project is whole again.
+            let kept = self
+                .members
+                .list(project)
+                .into_iter()
+                .map(|l| l.info)
+                .filter(|m| m.id != owner.id);
+            for member in std::iter::once(info(&owner, Role::Owner)).chain(kept) {
+                let joined = ProjectEvent::MemberJoined {
                     member,
                     invite: None,
-                },
-            );
+                };
+                self.record(project, &owner.id, joined);
+            }
         }
         if let Err(e) = self
             .engine
@@ -300,18 +307,30 @@ impl ChamberHost {
         Ok(())
     }
 
-    /// Stop sharing `project`. Its members' sessions get a notice; those
-    /// left in no shared project are closed.
+    /// Stop sharing `project`: its open invites are revoked, and everyone
+    /// in it is told and disconnected at once, unless another project keeps
+    /// them here. Members stay in the book, so sharing it again brings them
+    /// back; until then they can't connect for it.
     pub fn unshare(&self, project: &str) -> Result<()> {
-        if !self.shared.remove(project)? {
+        if !self.shared.is_shared(project) {
             return Ok(());
         }
         let owner = self.owner();
+        let revoked = membership::revoke_open_invites(self, project)?;
+        if !self.shared.remove(project)? {
+            return Ok(());
+        }
         self.record(project, &owner.id, ProjectEvent::Unshared);
         self.engine.unshare_project(project);
-        self.audit(AuditEntry::new(&owner.id, "unshared").project(project));
+        self.audit(
+            AuditEntry::new(&owner.id, "unshared")
+                .project(project)
+                .details(json!({ "invitesRevoked": revoked })),
+        );
         for listed in self.members.list(project) {
-            self.left_project(&listed.info.id, project, "unshared");
+            if listed.info.id != owner.id {
+                self.out_of_project(&listed.info.id, project, "unshared", Some(&owner.id));
+            }
         }
         Ok(())
     }
@@ -392,8 +411,9 @@ impl ChamberHost {
             DeviceStatus::Member(member) if self.may_connect(&member.id) => {
                 Standing::Member(member)
             }
-            DeviceStatus::Member(_) => {
-                close_now(&mut session, close::REVOKED, "removed").await;
+            DeviceStatus::Member(member) => {
+                let (code, why) = self.shut_out(&member.id);
+                close_now(&mut session, code, why).await;
                 return;
             }
             DeviceStatus::Waiting(_) => Standing::Waiting,
@@ -479,6 +499,18 @@ impl ChamberHost {
         self.directory.is_owner(member)
             || self.members.on_team(member)
             || !self.directory.projects_of(member).is_empty()
+    }
+
+    /// How a member who may not connect is turned away, with the notice's
+    /// code: still in a project that isn't shared now, as by a host that
+    /// stopped sharing, so their Muon keeps trying and sharing it again
+    /// brings them back (4011); in none, as removed (4003).
+    fn shut_out(&self, member: &MemberId) -> (u16, &'static str) {
+        if self.members.projects_of(member).is_empty() {
+            (close::REVOKED, "removed")
+        } else {
+            (close::SHUTTING_DOWN, "unshared")
+        }
     }
 
     /// The welcome message (§12.4) for a device standing as `standing`.
@@ -708,11 +740,12 @@ impl ChamberHost {
 
     /// Close every session: the host stops serving.
     pub fn close_all(&self) {
+        let notice = notice("hostShuttingDown", "The host stopped sharing.");
         self.each_session(
             |_| true,
             || Out::Close {
                 code: close::SHUTTING_DOWN,
-                notice: Some(("hostShuttingDown", "The host stopped sharing.".into())),
+                notice: Some(notice.clone()),
             },
         );
     }
@@ -744,41 +777,97 @@ impl ChamberHost {
     }
 
     /// Close every session of `member`.
-    fn close_member(&self, member: &MemberId, code: u16, notice: &'static str, message: &str) {
+    fn close_member(&self, member: &MemberId, code: u16, why: &'static str, message: &str) {
+        self.close_member_saying(member, code, notice(why, message));
+    }
+
+    /// Close every session of `member`, saying `notice` first.
+    fn close_member_saying(&self, member: &MemberId, code: u16, notice: Message) {
         self.each_session(
             |s| s.member.as_ref() == Some(member),
             || Out::Close {
                 code,
-                notice: Some((notice, message.to_owned())),
+                notice: Some(notice.clone()),
             },
         );
     }
 
     /// Close every session of `device`.
-    fn close_device(&self, device: &DeviceId, code: u16, notice: &'static str, message: &str) {
+    fn close_device(&self, device: &DeviceId, code: u16, why: &'static str, message: &str) {
+        let notice = notice(why, message);
         self.each_session(
             |s| &s.device == device,
             || Out::Close {
                 code,
-                notice: Some((notice, message.to_owned())),
+                notice: Some(notice.clone()),
             },
         );
+    }
+
+    /// Close `member`'s sessions now, saying `by` did it (close 4005).
+    /// They stay a member, and come back when they reconnect.
+    fn disconnect(&self, member: &MemberId, by: &MemberId) {
+        let by = self.label_of(by);
+        let mut notice = notice("disconnected", &format!("{by} disconnected you."));
+        notice["byName"] = json!(by);
+        self.close_member_saying(member, close::DISCONNECTED, notice);
     }
 
     /// `member` is out of `project`. Their sessions are told, and closed if
     /// that was their last shared project.
     fn left_project(&self, member: &MemberId, project: &str, why: &'static str) {
+        self.out_of_project(member, project, why, None);
+    }
+
+    /// `member` is out of `project` (`why`: left, removed or unshared), by
+    /// `by` when someone did it. Their sessions hear it, naming the project
+    /// and who, and close if they may no longer connect.
+    fn out_of_project(
+        &self,
+        member: &MemberId,
+        project: &str,
+        why: &'static str,
+        by: Option<&MemberId>,
+    ) {
+        let name = self.project_name(project);
+        let by = by.map(|by| self.label_of(by));
+        let message = match (why, &by) {
+            ("removed", Some(by)) => format!("{by} removed you from {name}."),
+            ("removed", None) => format!("You were removed from {name}."),
+            ("unshared", Some(by)) => format!("{by} stopped sharing {name}."),
+            _ => format!("You're no longer in {name}."),
+        };
+        let mut notice = notice(why, &message);
+        notice["project"] = json!(project);
+        notice["projectName"] = json!(name);
+        if let Some(by) = by {
+            notice["byName"] = json!(by);
+        }
         if self.may_connect(member) {
-            let notice = json!({ "t": "notice", "code": why, "message": "You're no longer in a project.", "project": project });
             self.to_member(member, notice);
         } else {
-            self.close_member(
-                member,
-                close::REVOKED,
-                why,
-                "You're no longer in any project here.",
-            );
+            let (code, _) = self.shut_out(member);
+            self.close_member_saying(member, code, notice);
         }
+    }
+
+    /// A project's name as it was shared, or as this computer calls it.
+    fn project_name(&self, project: &str) -> String {
+        self.shared
+            .get(project)
+            .map(|p| p.name)
+            .or_else(|| {
+                let mut projects = self.engine.projects().into_iter();
+                projects.find(|p| p.id == project).map(|p| p.name)
+            })
+            .unwrap_or_else(|| project.to_owned())
+    }
+
+    /// What people here call `member`.
+    fn label_of(&self, member: &MemberId) -> String {
+        self.members
+            .record(member)
+            .map_or_else(|| "Someone".to_owned(), |r| r.label)
     }
 
     /// `device` was admitted as `member`: its waiting sessions become theirs.
@@ -828,11 +917,12 @@ impl ChamberHost {
                     self.let_in(&device, &joined);
                 }
                 (DeviceStatus::Member(member), Some(_)) if !self.may_connect(&member.id) => {
+                    let (code, why) = self.shut_out(&member.id);
                     self.close_device(
                         &device,
-                        close::REVOKED,
-                        "removed",
-                        "You're no longer in any project here.",
+                        code,
+                        why,
+                        "You're no longer in any shared project here.",
                     );
                 }
                 (DeviceStatus::Member(_) | DeviceStatus::Waiting(_), _) => {}
@@ -1108,15 +1198,30 @@ impl SessionLoop {
                     .await?;
             }
             Out::Close { code, notice } => {
-                if let Some((notice, message)) = notice {
-                    let _ = self
-                        .send(json!({ "t": "notice", "code": notice, "message": message }))
-                        .await;
+                // What the stream holds already goes first: someone removed
+                // hears it as an item too, and their Muon drops the project.
+                self.send_waiting_frames().await;
+                if let Some(notice) = notice {
+                    let _ = self.send(notice).await;
                 }
                 return Ok(Some(code));
             }
         }
         Ok(None)
+    }
+
+    /// Send the live frames already waiting, without waiting for more.
+    async fn send_waiting_frames(&mut self) {
+        while let Some(frame) = self
+            .feed
+            .as_mut()
+            .and_then(|feed| feed.next_live().now_or_never())
+            .flatten()
+        {
+            if self.send_frame(&frame).await.is_err() {
+                return;
+            }
+        }
     }
 
     /// Whether this session's address tried to get in too often (§10.5):
@@ -1370,10 +1475,16 @@ fn too_many_attempts() -> anyhow::Error {
 }
 
 /// Say why, then end a session that may not go on.
-async fn close_now(session: &mut Box<dyn Session>, code: u16, notice: &str) {
-    let message = json!({ "t": "notice", "code": notice, "message": "This device can't connect." });
-    let _ = session.send(&message).await;
+async fn close_now(session: &mut Box<dyn Session>, code: u16, why: &str) {
+    let _ = session
+        .send(&notice(why, "This device can't connect."))
+        .await;
     let _ = session.close(code).await;
+}
+
+/// A `notice` (§12.7): a code, and a line for the person.
+fn notice(code: &str, message: &str) -> Message {
+    json!({ "t": "notice", "code": code, "message": message })
 }
 
 fn member_id(standing: &Standing) -> Option<MemberId> {

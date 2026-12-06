@@ -787,6 +787,7 @@ fn engine_event_tag(event: &EngineEvent) -> &'static str {
         EngineEvent::Waiting { .. } => "waiting",
         EngineEvent::WaitingEnded { .. } => "waitingEnded",
         EngineEvent::TurnOffer { .. } => "turnOffer",
+        EngineEvent::HostNotice { .. } => "hostNotice",
     }
 }
 
@@ -951,6 +952,13 @@ fn engine_event_samples() -> Vec<EngineEvent> {
             agent_id: "agent-1".into(),
             turn: 4,
             reason: TurnOfferReason::Message,
+        },
+        EngineEvent::HostNotice {
+            runner: "r_1".into(),
+            kind: HostNoticeKind::Removed,
+            project_id: Some("project-1".into()),
+            project_name: Some("shop-app".into()),
+            by: Some("Tobi".into()),
         },
     ]
 }

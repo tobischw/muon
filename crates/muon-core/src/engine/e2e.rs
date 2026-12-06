@@ -32,6 +32,7 @@ mod external;
 mod file_focus;
 mod git_panel;
 mod hooks;
+mod host_controls;
 mod hostile_host;
 mod hostile_runner;
 mod interrupt_now;

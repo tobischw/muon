@@ -1,4 +1,4 @@
-import { RemoveMemberDialog, LeaveDialog } from "./ConfirmDialogs";
+import { RemoveMemberDialog, LeaveDialog, StopSharingDialog } from "./ConfirmDialogs";
 import { closeMultiplayerDialog, useMultiplayerDialog } from "./dialogs";
 import { JoinDialog } from "./JoinDialog";
 import { ShareDialog } from "./ShareDialog";
@@ -17,5 +17,7 @@ export function MultiplayerDialogs() {
       return <LeaveDialog projectId={open.projectId} onClose={closeMultiplayerDialog} />;
     case "remove":
       return <RemoveMemberDialog projectId={open.projectId} member={open.member} onClose={closeMultiplayerDialog} />;
+    case "stopSharing":
+      return <StopSharingDialog projectId={open.projectId} onClose={closeMultiplayerDialog} />;
   }
 }

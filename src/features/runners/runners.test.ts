@@ -124,6 +124,11 @@ describe("a shared host", () => {
     expect(sendBlocked(host)).toBe("Tobi's Mac is offline.");
     expect(connectionNotice(host)).toEqual({ text: "Tobi's Mac is offline.", repair: false });
   });
+  it("offers to reconnect after the host disconnected this Mac", () => {
+    const dropped = { ...host, state: "disconnected" as const };
+    expect(connectionNotice(dropped)).toEqual({ text: "Disconnected from Tobi's Mac.", repair: false, reconnect: true });
+    expect(sendBlocked(dropped)).toBe("Disconnected from Tobi's Mac.");
+  });
   it("says why it refused us, with no pairing to repair", () => {
     const changed = { ...host, state: "authFailed" as const, error: "This isn't the computer you joined. Ask Tobi for a new invite." };
     expect(connectionNotice(changed)?.text).toBe(changed.error);

@@ -1,13 +1,15 @@
 // Follows shared hosts' engine news: project items go to the agents store, waiting people and
 // turn offers to the requests list, presence to its store (docs/multiplayer/ux.md §5, §6, §9).
 import type { UnlistenFn } from "@tauri-apps/api/event";
+import { toast } from "sonner";
 import { create } from "zustand";
 import { api, onEngineEvent } from "@/lib/api";
-import type { AgentId, DeviceId, ProjectId } from "@/lib/protocol";
+import type { AgentId, DeviceId, EngineEvent, ProjectId } from "@/lib/protocol";
 import { useAgents } from "@/store/agents-store";
 import { useWorkspace } from "@/store/workspace";
 import { openView } from "@/features/workspace/open";
 import { useTabs } from "@/features/workspace/tabs-store";
+import { hostNoticeLine } from "./host-controls";
 import { followJoinLinks } from "./join-links";
 import { applyPresence } from "./presence-store";
 import { NO_REQUESTS, reduceRequests, type RequestsAction, type Requests, type TurnOfferRequest } from "./requests";
@@ -35,12 +37,29 @@ export async function followMultiplayer(): Promise<UnlistenFn> {
       dispatch({ type: "event", event, at: Date.now() });
     } else if (event.type === "presence") {
       applyPresence(event.runner, event.entries);
+    } else if (event.type === "hostNotice") {
+      heardFromHost(event);
     }
   });
   return () => {
     unlistenLinks();
     unlistenEvents();
   };
+}
+
+/**
+ * A host removed this person, stopped sharing, or disconnected them: one line says so. A project
+ * they're out of closes; a disconnect offers to reconnect.
+ */
+function heardFromHost(notice: Extract<EngineEvent, { type: "hostNotice" }>): void {
+  const line = hostNoticeLine(notice);
+  if (notice.kind === "disconnected") {
+    toast(line, { action: { label: "Reconnect", onClick: () => void api.reconnectRunner(notice.runner) } });
+    return;
+  }
+  toast(line);
+  const tab = useTabs.getState().tabs.find((t) => t.kind === "project" && t.projectId === notice.projectId);
+  if (tab) useTabs.getState().close(tab.id);
 }
 
 export async function admit(device: DeviceId): Promise<void> {

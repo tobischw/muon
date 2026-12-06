@@ -301,6 +301,12 @@ pub enum Command {
         project: ProjectId,
         member: MemberId,
     },
+    /// Close a member's sessions now; they stay a member and reconnect when
+    /// they choose (close 4005).
+    DisconnectMember {
+        project: ProjectId,
+        member: MemberId,
+    },
     RevokeDevice {
         device: DeviceId,
     },
@@ -481,6 +487,7 @@ impl Command {
             | ListInvites { project }
             | SetRole { project, .. }
             | RemoveMember { project, .. }
+            | DisconnectMember { project, .. }
             | SetProjectPolicy { project, .. }
             | SetBudget { project, .. }
             | Usage { project, .. }
@@ -559,6 +566,7 @@ impl Command {
             | Deny { .. }
             | SetRole { .. }
             | RemoveMember { .. }
+            | DisconnectMember { .. }
             // Your own device: any role (the caller checks).
             | RevokeDevice { .. }
             | SetProjectPolicy { .. }

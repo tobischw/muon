@@ -1,5 +1,6 @@
 import { COLUMN, COLUMN_INSET } from "@/features/chat/column";
 import { openPreferencesAt } from "@/features/preferences/host";
+import { api } from "@/lib/api";
 import type { RunnerId } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
 import { connectionNotice } from "./runners";
@@ -23,6 +24,14 @@ export function RunnerNotice({ runnerId }: { runnerId: RunnerId | undefined }) {
               className="text-foreground underline-offset-2 hover:underline"
             >
               Pair again in Settings
+            </button>
+          </>
+        )}
+        {notice.reconnect && runnerId && (
+          <>
+            {" "}
+            <button type="button" onClick={() => void api.reconnectRunner(runnerId)} className="text-foreground underline-offset-2 hover:underline">
+              Reconnect
             </button>
           </>
         )}

@@ -8,6 +8,7 @@ import type { ProjectId } from "@/lib/protocol";
 import { useAgents } from "@/store/agents-store";
 import { offersSharing } from "./access";
 import { openMultiplayerDialog } from "./dialogs";
+import { canStopSharing } from "./host-controls";
 import { atLeast, computerOf, roleIn } from "./people";
 
 /** Share is offered for your own projects even while shared projects are off: sharing turns them on (ux §3). */
@@ -21,5 +22,6 @@ export function projectSharingItems(projectId: ProjectId): MenuGroup {
     canShare && { label: computer ? "Invite…" : "Share…", icon: Share2, onSelect: () => openMultiplayerDialog({ kind: "share", projectId }) },
     computer && { label: "Multiplayer", icon: Users, onSelect: () => openPanel({ kind: "people", projectId }) },
     computer && !computer.mine && { label: "Leave project…", destructive: true, onSelect: () => openMultiplayerDialog({ kind: "leave", projectId }) },
+    canStopSharing(computer) && { label: "Stop sharing…", destructive: true, onSelect: () => openMultiplayerDialog({ kind: "stopSharing", projectId }) },
   ];
 }

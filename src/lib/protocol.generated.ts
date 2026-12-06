@@ -1,6 +1,6 @@
 // Generated from crates/muon-core/src/protocol.rs by crates/muon-core/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: 438e0239ab94
+// Source hash: e1acf684ad06
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -701,7 +701,23 @@ export type EngineEvent =
       yours?: boolean;
     }
   | { type: "waitingEnded"; runner: string; projectId: string; device: string }
-  | { type: "turnOffer"; runner: string; agentId: string; turn: number; reason: TurnOfferReason };
+  | { type: "turnOffer"; runner: string; agentId: string; turn: number; reason: TurnOfferReason }
+  | {
+      type: "hostNotice";
+      runner: string;
+      kind: HostNoticeKind;
+      projectId?: string;
+      projectName?: string;
+      /**
+       * Who did it, by their label on the host.
+       */
+      by?: string;
+    };
+
+/**
+ * What a shared host did that ended this device's access, or its session.
+ */
+export type HostNoticeKind = "removed" | "unshared" | "disconnected";
 
 /**
  * A runner threads can run on, and how the desktop's link to it is doing.
@@ -754,7 +770,8 @@ export type SharedProjectRef = { id: string; name: string };
 
 export type RunnerKind = "own" | "shared";
 
-export type RunnerState = "connected" | "connecting" | "unreachable" | "authFailed" | "signInAgain";
+export type RunnerState =
+  "connected" | "connecting" | "unreachable" | "authFailed" | "signInAgain" | "disconnected";
 
 export type RuntimeSetupPhase = "downloading" | "ready" | "failed";
 

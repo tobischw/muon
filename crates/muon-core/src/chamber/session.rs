@@ -36,6 +36,9 @@ pub mod close {
     pub const AUTH_FAILED: u16 = 4001;
     pub const REVOKED: u16 = 4003;
     pub const DENIED: u16 = 4004;
+    /// An admin closed this member's sessions; they're still a member, and
+    /// reconnect when they choose to, never on their own.
+    pub const DISCONNECTED: u16 = 4005;
     pub const RATE_LIMITED: u16 = 4008;
     pub const REPLACED: u16 = 4009;
     pub const VERSION: u16 = 4010;

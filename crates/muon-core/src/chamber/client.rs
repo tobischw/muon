@@ -36,7 +36,7 @@ use super::wire::{self, BlobRef, ClientMessage, HostAbout, HostMessage, WelcomeM
 use super::{BlobPurpose, Incoming, PublicKey, Role, Session};
 use crate::engine::turns::{StreamDelta, TurnCommand};
 use crate::protocol::{
-    EngineEvent, MemberInfo, ProjectEnvelope, ProjectId, TeamDirectory, TeamSso,
+    EngineEvent, HostNoticeKind, MemberInfo, ProjectEnvelope, ProjectId, TeamDirectory, TeamSso,
 };
 use crate::runners::auth::Identity;
 use crate::runners::shared::{Admission, Connector, OpenUrl, PinnedHost, SharedTransport, Waiting};
@@ -244,6 +244,7 @@ fn link_error(error: anyhow::Error) -> anyhow::Error {
     match closed.code {
         close::HOST_KEY_MISMATCH => LinkError::HostKeyChanged.into(),
         close::REVOKED => LinkError::Removed.into(),
+        close::DISCONNECTED => LinkError::Disconnected.into(),
         close::AUTH_FAILED | close::DENIED => LinkError::Refused.into(),
         _ => LinkError::Unreachable(closed.reason.clone()).into(),
     }
@@ -336,10 +337,15 @@ impl Connection {
             let Incoming::Message(message) = first else {
                 bail!("The host sent a blob before welcome");
             };
-            let HostMessage::Welcome(welcome) = wire::decode(message)? else {
-                bail!("The host didn't start with welcome");
-            };
-            Ok((session, welcome))
+            match wire::decode(message)? {
+                HostMessage::Welcome(welcome) => Ok((session, welcome)),
+                // Turned away: the close that follows says how.
+                HostMessage::Notice { .. } => {
+                    session.recv().await?;
+                    bail!("The host didn't start with welcome")
+                }
+                _ => bail!("The host didn't start with welcome"),
+            }
         };
         let (session, welcome) = tokio::time::timeout(CONNECT_TIMEOUT, opening)
             .await
@@ -502,6 +508,7 @@ fn copy(error: &anyhow::Error) -> anyhow::Error {
         Some(LinkError::Refused) => LinkError::Refused.into(),
         Some(LinkError::HostKeyChanged) => LinkError::HostKeyChanged.into(),
         Some(LinkError::Removed) => LinkError::Removed.into(),
+        Some(LinkError::Disconnected) => LinkError::Disconnected.into(),
         Some(LinkError::SignInAgain) => LinkError::SignInAgain.into(),
         Some(LinkError::MissingPrerequisites) => LinkError::MissingPrerequisites.into(),
         Some(LinkError::Unreachable(why)) => LinkError::Unreachable(why.clone()).into(),
@@ -581,6 +588,36 @@ fn route(
             heard.remove(&device);
             heard_frame(heard)
         }
+        // Removed, unshared or disconnected: the window says so, in order
+        // with the items before it and the close after.
+        HostMessage::Notice {
+            code,
+            message,
+            project,
+            project_name,
+            by_name,
+        } => {
+            let Some(kind) = host_notice_kind(&code) else {
+                let notice = HostMessage::Notice {
+                    code,
+                    message,
+                    project,
+                    project_name,
+                    by_name,
+                };
+                let _ = news.send(News::Message(Box::new(notice)));
+                return;
+            };
+            Frame::Engine {
+                event: EngineEvent::HostNotice {
+                    runner: String::new(),
+                    kind,
+                    project_id: project,
+                    project_name,
+                    by: by_name,
+                },
+            }
+        }
         HostMessage::Live { .. } => return,
         HostMessage::Reset { end } => {
             if let Some(frames) = frames {
@@ -596,6 +633,16 @@ fn route(
     };
     if let Some(frames) = frames {
         let _ = frames.send(Ok(frame));
+    }
+}
+
+/// A notice about this person's access, as the window hears it.
+fn host_notice_kind(code: &str) -> Option<HostNoticeKind> {
+    match code {
+        "removed" => Some(HostNoticeKind::Removed),
+        "unshared" => Some(HostNoticeKind::Unshared),
+        "disconnected" => Some(HostNoticeKind::Disconnected),
+        _ => None,
     }
 }
 

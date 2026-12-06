@@ -422,6 +422,8 @@ export const api = {
   /** Shares one of this Mac's projects; this Mac starts listening if nothing was shared yet. */
   shareProject: (projectId: ProjectId, turns: TurnMode, floor: PermissionMode | null = null, dailyBudget: number | null = null) =>
     invoke<void>("share_project", { projectId, turns, floor, dailyBudget }),
+  /** Stops sharing one of this Mac's projects: everyone in it is disconnected and open invites are revoked; members are kept for sharing again. */
+  stopSharing: (projectId: ProjectId) => invoke<void>("stop_sharing", { projectId }),
   /** The organizations' team profiles installed extensions add: relays, servers and sharing defaults. */
   listTeams: () => invoke<TeamInfo[]>("list_teams"),
   /** Defaults for setting up `muon-runner`, which `up --profile <id>` applies. */
@@ -440,6 +442,10 @@ export const api = {
   deny: (device: DeviceId) => invoke<void>("deny", { device }),
   setRole: (projectId: ProjectId, member: MemberId, role: Role) => invoke<void>("set_role", { projectId, member, role }),
   removeMember: (projectId: ProjectId, member: MemberId) => invoke<void>("remove_member", { projectId, member }),
+  /** Closes a member's sessions now; they stay a member and may reconnect. */
+  disconnectMember: (projectId: ProjectId, member: MemberId) => invoke<void>("disconnect_member", { projectId, member }),
+  /** Connects again to a shared host that disconnected this device. */
+  reconnectRunner: (runnerId: RunnerId) => invoke<void>("reconnect_runner", { runnerId }),
   revokeInvite: (invite: InviteId) => invoke<void>("revoke_invite", { invite }),
   /** Continues someone's paused or waiting turn on your own account. */
   takeOverTurn: (agentId: AgentId, turn: number) => invoke<void>("take_over_turn", { agentId, turn }),

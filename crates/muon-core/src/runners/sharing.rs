@@ -291,6 +291,12 @@ impl Hub {
         }
     }
 
+    /// Connect again to a shared host that disconnected this device.
+    pub fn reconnect(&self, runner: &str) -> Result<()> {
+        self.inner.link(runner)?.retry.notify_one();
+        Ok(())
+    }
+
     /// Leave a project someone shared with you. Turns running on your
     /// account pause on the host; your threads there stay. Leaving the last
     /// project on a host forgets the host.
@@ -685,6 +691,21 @@ impl HubInner {
                 reason,
                 ..
             } => self.offered(link, agent_id, turn, reason),
+            EngineEvent::HostNotice {
+                kind,
+                project_id,
+                project_name,
+                by,
+                ..
+            } if project_id.as_deref().is_none_or(is_plain_id) => {
+                self.emitter.engine_event(EngineEvent::HostNotice {
+                    runner,
+                    kind,
+                    project_id,
+                    project_name,
+                    by,
+                });
+            }
             other => tracing::debug!("{} sent news it can't send: {other:?}", link.name),
         }
     }

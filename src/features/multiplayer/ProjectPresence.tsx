@@ -1,13 +1,18 @@
+import { ChevronDown } from "lucide-react";
 import { HoverCard } from "radix-ui";
 import { useMemo } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { openView } from "@/features/workspace/open";
 import { useActiveProject } from "@/features/workspace/tabs-store";
+import { api } from "@/lib/api";
 import type { ProjectId } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
 import { useAgents } from "@/store/agents-store";
 import { openMultiplayerDialog } from "./dialogs";
 import { goToPerson } from "./go-to-person";
+import { canStopSharing, personActions, type PersonActions } from "./host-controls";
 import { requestsLabel } from "./join-requests";
 import { memberControls, ROLE_LABEL, type Computer } from "./people";
 import { PersonAvatar } from "./PersonAvatar";
@@ -60,7 +65,8 @@ function PresenceBar({ projectId, computer }: { projectId: ProjectId; computer: 
       {stack.shown.length > 0 && (
         <div className="flex items-center -space-x-1.5">
           {stack.shown.map((entry) => (
-            <StackAvatar key={entry.member.id} entry={entry} projectId={projectId} />
+            // Everyone in the stack is connected, and it leaves you out.
+            <StackAvatar key={entry.member.id} entry={entry} projectId={projectId} actions={personActions(role, entry.member, false, true)} />
           ))}
         </div>
       )}
@@ -79,15 +85,35 @@ function PresenceBar({ projectId, computer }: { projectId: ProjectId; computer: 
           {share}
         </Button>
       )}
+      {canStopSharing(computer) && <SharingMenu projectId={projectId} />}
     </div>
+  );
+}
+
+/** Beside Share on the Mac that shares the project: what else the owner can do with the share. */
+function SharingMenu({ projectId }: { projectId: ProjectId }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="icon-xs" variant="ghost" aria-label="Sharing" title="Sharing" className="-ml-1.5 text-muted-foreground">
+          <ChevronDown />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem variant="destructive" onSelect={() => openMultiplayerDialog({ kind: "stopSharing", projectId })}>
+          Stop sharing…
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
 /**
  * One person: solid while they're in this project, faded otherwise. A thin ring in the bar's own
- * color keeps overlapping avatars apart. Click to go where they are.
+ * color keeps overlapping avatars apart. Click to go where they are; the owner and admins can
+ * disconnect or remove them from the hover card.
  */
-function StackAvatar({ entry, projectId }: { entry: StackPerson; projectId: ProjectId }) {
+function StackAvatar({ entry, projectId, actions }: { entry: StackPerson; projectId: ProjectId; actions: PersonActions }) {
   const { member, person, where } = entry;
   const thread = person.view?.thread;
   const title = useAgents((s) => (thread ? s.agents[thread]?.info.title : undefined));
@@ -112,14 +138,36 @@ function StackAvatar({ entry, projectId }: { entry: StackPerson; projectId: Proj
           align="end"
           sideOffset={8}
           collisionPadding={12}
-          className="z-50 flex w-64 items-center gap-2.5 rounded-lg border bg-popover p-3 text-sm text-popover-foreground shadow-md outline-none"
+          className="z-50 flex w-64 flex-col gap-2 rounded-lg border bg-popover p-3 text-sm text-popover-foreground shadow-md outline-none"
         >
-          <PersonAvatar name={member.label} color={member.color} size="md" />
-          <span className="min-w-0">
-            <span className="block truncate font-medium">{member.label}</span>
-            <span className="block truncate text-xs text-muted-foreground">{[ROLE_LABEL[member.role], devices].filter(Boolean).join(" · ")}</span>
-            <span className="block truncate text-xs text-muted-foreground">{line}</span>
+          <span className="flex items-center gap-2.5">
+            <PersonAvatar name={member.label} color={member.color} size="md" />
+            <span className="min-w-0">
+              <span className="block truncate font-medium">{member.label}</span>
+              <span className="block truncate text-xs text-muted-foreground">{[ROLE_LABEL[member.role], devices].filter(Boolean).join(" · ")}</span>
+              <span className="block truncate text-xs text-muted-foreground">{line}</span>
+            </span>
           </span>
+          {(actions.disconnect || actions.remove) && (
+            <span className="-mx-1.5 -mb-1 flex justify-end gap-1">
+              {actions.disconnect && (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() =>
+                    void api.disconnectMember(projectId, member.id).catch((err) => toast.error("Couldn't disconnect them", { description: String(err) }))
+                  }
+                >
+                  Disconnect
+                </Button>
+              )}
+              {actions.remove && (
+                <Button size="xs" variant="ghost" onClick={() => openMultiplayerDialog({ kind: "remove", projectId, member })}>
+                  Remove from project
+                </Button>
+              )}
+            </span>
+          )}
         </HoverCard.Content>
       </HoverCard.Portal>
     </HoverCard.Root>

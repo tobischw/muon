@@ -313,6 +313,7 @@ async fn run(engine: &Engine, command: Command) -> Result<Value> {
         | Deny { .. }
         | SetRole { .. }
         | RemoveMember { .. }
+        | DisconnectMember { .. }
         | RevokeDevice { .. }
         | RotateDeviceKey { .. }
         | SetProjectPolicy { .. }

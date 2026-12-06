@@ -1136,6 +1136,36 @@ pub enum EngineEvent {
         turn: u32,
         reason: TurnOfferReason,
     },
+    /// A shared host removed this device's person from a project, stopped
+    /// sharing it, or disconnected them (docs/multiplayer/ux.md §11). The
+    /// names are the host's, for the one line the window shows.
+    HostNotice {
+        runner: RunnerId,
+        kind: HostNoticeKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        project_id: Option<ProjectId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        project_name: Option<String>,
+        /// Who did it, by their label on the host.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        by: Option<String>,
+    },
+}
+
+/// What a shared host did that ended this device's access, or its session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum HostNoticeKind {
+    /// Out of the project; reconnecting is refused.
+    Removed,
+    /// The project isn't shared any more; still a member, so sharing it
+    /// again brings them back.
+    Unshared,
+    /// Sessions closed; still a member, back when they reconnect.
+    Disconnected,
 }
 
 /// Names a runner: `local` for this machine, or an id from `runners.list`.
@@ -1211,6 +1241,9 @@ pub enum RunnerState {
     /// This device's company sign-in to a team's server ran out; signing in
     /// again brings it back (docs/multiplayer/sso.md §6).
     SignInAgain,
+    /// A shared host's owner or an admin disconnected this device. It's
+    /// still a member, and reconnects only when the person asks.
+    Disconnected,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

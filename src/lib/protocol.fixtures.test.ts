@@ -127,6 +127,7 @@ const ENGINE_EVENT_TAGS: Record<EngineEvent["type"], true> = {
   waiting: true,
   waitingEnded: true,
   turnOffer: true,
+  hostNotice: true,
 };
 
 const PROJECT_EVENT_TAGS: Record<ProjectEvent["type"], true> = {

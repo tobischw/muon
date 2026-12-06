@@ -9,6 +9,7 @@ import { useAgents } from "@/store/agents-store";
 import { useWorkspace } from "@/store/workspace";
 import { Choice } from "./Choice";
 import { openMultiplayerDialog } from "./dialogs";
+import { canStopSharing, personActions } from "./host-controls";
 import { canManage, memberControls, ROLE_LABEL } from "./people";
 import { PersonAvatar } from "./PersonAvatar";
 import { memberDevices, memberStatus, statusLine, type MemberStatus } from "./presence";
@@ -68,6 +69,8 @@ export function People({ projectId }: { projectId: ProjectId }) {
   const setRole = (member: string, next: Role) =>
     void api.setRole(projectId, member, next).catch((err) => toast.error("Couldn't change the role", { description: String(err) }));
   const revoke = (invite: string) => void api.revokeInvite(invite).catch((err) => toast.error("Couldn't revoke it", { description: String(err) }));
+  const disconnect = (member: string) =>
+    void api.disconnectMember(projectId, member).catch((err) => toast.error("Couldn't disconnect them", { description: String(err) }));
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto p-4 text-sm">
@@ -86,6 +89,7 @@ export function People({ projectId }: { projectId: ProjectId }) {
           const manage = !isYou && canManage(role, member);
           const person = here.find((p) => p.member === member.id);
           const status = isYou ? "online" : memberStatus(person, member.online, now);
+          const actions = personActions(role, member, isYou, status !== "offline");
           const devices = isYou ? [] : memberDevices(person?.devices ?? [], member.devices ?? []);
           return (
             <li key={member.id} className="flex flex-col gap-0.5 py-1">
@@ -103,7 +107,12 @@ export function People({ projectId }: { projectId: ProjectId }) {
                   ) : (
                     ROLE_LABEL[member.role]
                   )}
-                  {manage && (
+                  {actions.disconnect && (
+                    <Button size="xs" variant="ghost" onClick={() => disconnect(member.id)}>
+                      Disconnect
+                    </Button>
+                  )}
+                  {actions.remove && (
                     <Button size="xs" variant="ghost" onClick={() => openMultiplayerDialog({ kind: "remove", projectId, member })}>
                       Remove
                     </Button>
@@ -143,6 +152,11 @@ export function People({ projectId }: { projectId: ProjectId }) {
       {!computer.mine && (
         <Button size="xs" variant="ghost" className="self-start text-muted-foreground" onClick={() => openMultiplayerDialog({ kind: "leave", projectId })}>
           Leave {name}
+        </Button>
+      )}
+      {canStopSharing(computer) && (
+        <Button size="xs" variant="ghost" className="self-start text-muted-foreground" onClick={() => openMultiplayerDialog({ kind: "stopSharing", projectId })}>
+          Stop sharing…
         </Button>
       )}
     </div>

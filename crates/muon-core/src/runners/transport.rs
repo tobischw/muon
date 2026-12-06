@@ -31,6 +31,10 @@ pub enum LinkError {
     /// A shared host removed this member or revoked this device (close 4003).
     #[error("You were removed")]
     Removed,
+    /// An admin of a shared host disconnected this member (close 4005).
+    /// Tried again only when the person reconnects.
+    #[error("You were disconnected")]
+    Disconnected,
     /// This device's company sign-in ran out (docs/multiplayer/sso.md §6).
     /// Tried again with backoff, so it's back as soon as the person signs in.
     #[error("Sign in again")]

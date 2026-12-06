@@ -265,5 +265,13 @@ export const engineEvents = [
     "agentId": "agent-1",
     "turn": 4,
     "reason": "message"
+  },
+  {
+    "type": "hostNotice",
+    "runner": "r_1",
+    "kind": "removed",
+    "projectId": "project-1",
+    "projectName": "shop-app",
+    "by": "Tobi"
   }
 ] satisfies EngineEvent[];

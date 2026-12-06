@@ -121,10 +121,17 @@ pub enum HostMessage {
         claimed_by: Option<MemberId>,
     },
     /// Something the person should hear, often before a close: `removed`,
-    /// `roleChanged`, `hostShuttingDown`.
+    /// `unshared`, `disconnected`, `roleChanged`, `hostShuttingDown`. One
+    /// about a project names it, and who did it when someone did.
     Notice {
         code: String,
         message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<ProjectId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project_name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by_name: Option<String>,
     },
 }
 

@@ -82,6 +82,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         leave_project,
         report_presence,
         share_project,
+        stop_sharing,
         sharing_addresses,
         check_reachability,
         list_teams,
@@ -93,6 +94,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         deny,
         set_role,
         remove_member,
+        disconnect_member,
+        reconnect_runner,
         revoke_invite,
         take_over_turn,
         claim_offer,
@@ -541,6 +544,14 @@ async fn share_project(
     desktop.share(&project_id, policy).await.map_err(ui_error)
 }
 
+/// Stop sharing one of this Mac's projects: everyone in it is disconnected,
+/// its open invites are revoked, and the listener stops once nothing is
+/// shared. Members are kept, so sharing it again brings them back.
+#[tauri::command]
+async fn stop_sharing(desktop: State<'_, DesktopHost>, project_id: String) -> Result<()> {
+    desktop.unshare(&project_id).await.map_err(ui_error)
+}
+
 /// Where others reach this Mac while it shares, for the share dialog.
 #[tauri::command]
 async fn sharing_addresses(desktop: State<'_, DesktopHost>) -> Result<Vec<String>> {
@@ -679,6 +690,27 @@ async fn remove_member(
         member,
     };
     on_shared(&hub, &desktop, command).await.map(drop)
+}
+
+/// Close a member's sessions now; they stay a member and may reconnect.
+#[tauri::command]
+async fn disconnect_member(
+    hub: State<'_, Hub>,
+    desktop: State<'_, DesktopHost>,
+    project_id: String,
+    member: String,
+) -> Result<()> {
+    let command = Command::DisconnectMember {
+        project: project_id,
+        member,
+    };
+    on_shared(&hub, &desktop, command).await.map(drop)
+}
+
+/// Connect again to a shared host that disconnected this device.
+#[tauri::command]
+fn reconnect_runner(hub: State<'_, Hub>, runner_id: String) -> Result<()> {
+    hub.reconnect(&runner_id).map_err(ui_error)
 }
 
 #[tauri::command]

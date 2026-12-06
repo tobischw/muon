@@ -120,6 +120,10 @@ pub(super) async fn run(
             project,
             member: target,
         } => remove_member(host, caller, member, project, target)?,
+        DisconnectMember {
+            project,
+            member: target,
+        } => disconnect_member(host, caller, member, project, target)?,
         RevokeDevice { device: target } => revoke_device(host, member, target)?,
         RotateDeviceKey { new_key, sig } => {
             let bad = || ChamberError::new(ErrorCode::Invalid, "Not a key and signature.");
@@ -575,8 +579,62 @@ fn remove_member(
             .details(json!({ "member": target })),
     );
     tell_engine(host, project, RosterChange::Removed(target.clone()));
-    host.left_project(target, project, "removed");
+    host.out_of_project(target, project, "removed", Some(member));
     Ok(json!({}))
+}
+
+/// `disconnectMember`: their sessions close now, and they stay a member, to
+/// come back when they reconnect. Who may is as for removing (§4.1).
+fn disconnect_member(
+    host: &ChamberHost,
+    caller: &Caller,
+    member: &MemberId,
+    project: &str,
+    target: &MemberId,
+) -> Result<Value> {
+    authorize(caller, Some(project), Action::Admin)?;
+    let mine = visible(&host.directory, member, project)?;
+    if target == member {
+        return Err(
+            ChamberError::new(ErrorCode::Forbidden, "Nobody can disconnect themselves.").into(),
+        );
+    }
+    let theirs = host.directory.role(target, project).ok_or_else(not_found)?;
+    outranks(mine, theirs)?;
+    host.audit(
+        AuditEntry::new(member, "memberDisconnected")
+            .project(project)
+            .details(json!({ "member": target })),
+    );
+    host.disconnect(target, member);
+    Ok(json!({}))
+}
+
+/// Revoke `project`'s open invites as it stops being shared; whoever waits
+/// on one is turned away. Answers their ids, for the audit log.
+pub(super) fn revoke_open_invites(host: &ChamberHost, project: &str) -> Result<Vec<String>> {
+    let open: Vec<String> = host
+        .members
+        .invites(Some(project))
+        .into_iter()
+        .filter(|i| i.revoked.is_none())
+        .map(|i| i.id)
+        .collect();
+    let project_id = project.to_owned();
+    for invite in &open {
+        let waiting = waiting_on(host, invite);
+        host.members.revoke_invite(invite)?;
+        for device in waiting {
+            announce_waiting_ended(host, Some(&project_id), &device);
+            host.close_device(
+                &device,
+                close::DENIED,
+                "inviteRevoked",
+                "The invite was revoked.",
+            );
+        }
+    }
+    Ok(open)
 }
 
 /// `revokeDevice`: one's own, or as an admin of a project its member is in

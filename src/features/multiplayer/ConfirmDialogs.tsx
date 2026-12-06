@@ -5,11 +5,9 @@ import { useTabs } from "@/features/workspace/tabs-store";
 import { api } from "@/lib/api";
 import type { MemberInfo, ProjectId } from "@/lib/protocol";
 import { useWorkspace } from "@/store/workspace";
+import { removeConfirm, stopSharingConfirm, type ConfirmText } from "./host-controls";
 
-interface ConfirmProps {
-  title: string;
-  lines: string[];
-  action: string;
+interface ConfirmProps extends ConfirmText {
   run: () => Promise<void>;
   onClose: () => void;
 }
@@ -75,16 +73,11 @@ export function LeaveDialog({ projectId, onClose }: { projectId: ProjectId; onCl
 /** Removing someone from a project (ux §11). */
 export function RemoveMemberDialog({ projectId, member, onClose }: { projectId: ProjectId; member: MemberInfo; onClose: () => void }) {
   const name = useProjectName(projectId);
-  return (
-    <Confirm
-      title={`Remove ${member.label} from ${name}?`}
-      lines={[
-        `Agents working on ${member.label}'s messages stop, and their queued messages are withdrawn.`,
-        "Their threads stay. They keep what they have already seen.",
-      ]}
-      action="Remove"
-      run={() => api.removeMember(projectId, member.id)}
-      onClose={onClose}
-    />
-  );
+  return <Confirm {...removeConfirm(member.label, name)} run={() => api.removeMember(projectId, member.id)} onClose={onClose} />;
+}
+
+/** Stopping sharing one of this Mac's projects (ux §11). */
+export function StopSharingDialog({ projectId, onClose }: { projectId: ProjectId; onClose: () => void }) {
+  const name = useProjectName(projectId);
+  return <Confirm {...stopSharingConfirm(name)} run={() => api.stopSharing(projectId)} onClose={onClose} />;
 }

@@ -937,8 +937,9 @@ async fn a_desktop_serves_what_it_shares_and_stops_listening_when_nothing_is() {
             Err(_) => panic!("the session stayed open"),
         }
     };
+    // As by a host that stopped sharing: she's kept, and back if it shares again.
     let closed = ended.downcast_ref::<SessionClosed>().expect("a close");
-    assert_eq!(closed.code, close::REVOKED);
+    assert_eq!(closed.code, close::SHUTTING_DOWN);
     hub.shutdown();
 }
 

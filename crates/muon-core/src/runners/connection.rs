@@ -41,6 +41,16 @@ pub(super) fn start(hub: Weak<HubInner>, link: Arc<Link>) {
                 Err(e) if matches!(e.downcast_ref(), Some(LinkError::SignInAgain)) => {
                     set_state(&hub, &link, RunnerState::SignInAgain, None);
                 }
+                // Disconnected by an admin: back only when the person says.
+                Err(e) if matches!(e.downcast_ref(), Some(LinkError::Disconnected)) => {
+                    set_state(&hub, &link, RunnerState::Disconnected, None);
+                    tokio::select! {
+                        () = link.stop.cancelled() => return,
+                        () = link.retry.notified() => {}
+                    }
+                    wait = FIRST_RETRY;
+                    continue;
+                }
                 Err(e) if refused_for_good(&e) => {
                     let why = refusal(&hub, &link, &e);
                     set_state(&hub, &link, RunnerState::AuthFailed, Some(why));

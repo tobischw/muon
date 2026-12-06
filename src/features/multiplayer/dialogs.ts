@@ -7,7 +7,8 @@ export type MultiplayerDialog =
   /** `invite`: a link Muon was opened with, filled in. */
   | { kind: "join"; invite?: string }
   | { kind: "leave"; projectId: ProjectId }
-  | { kind: "remove"; projectId: ProjectId; member: MemberInfo };
+  | { kind: "remove"; projectId: ProjectId; member: MemberInfo }
+  | { kind: "stopSharing"; projectId: ProjectId };
 
 export const useMultiplayerDialog = create<{ open: MultiplayerDialog | null }>(() => ({ open: null }));
 

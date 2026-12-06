@@ -8,7 +8,7 @@ use std::sync::Arc;
 use super::shared::SharedProjects;
 use crate::chamber::members::Members;
 use crate::chamber::{DeviceId, Directory, Member, MemberId, ProjectId, Role};
-use crate::protocol::{EngineEvent, ProjectEvent};
+use crate::protocol::{EngineEvent, ProjectEnvelope, ProjectEvent};
 use crate::runners::journal::{Filter, Journal};
 use crate::runners::wire::Frame;
 
@@ -74,6 +74,7 @@ pub fn filter(directory: Arc<SharedDirectory>, journal: Arc<Journal>, member: Me
                     Role::Viewer
                 };
                 role(&envelope.project_id).is_some_and(|r| r >= needed)
+                    || tells_them_they_are_out(&directory, &member, envelope)
             }
             Frame::Engine { event } => match event {
                 EngineEvent::ProcessOutput { thread_id, .. } => journal
@@ -90,6 +91,21 @@ pub fn filter(directory: Arc<SharedDirectory>, journal: Arc<Journal>, member: Me
             },
         }
     })
+}
+
+/// An item that ends `member`'s place in a project, which they hear though
+/// they're no longer in it: their own removal, or the project no longer
+/// shared while they stay in the book for it. It tells them nothing new.
+fn tells_them_they_are_out(
+    directory: &SharedDirectory,
+    member: &MemberId,
+    item: &ProjectEnvelope,
+) -> bool {
+    match &item.event {
+        ProjectEvent::MemberRemoved { member: removed } => removed == member,
+        ProjectEvent::Unshared => directory.members.role(member, &item.project_id).is_some(),
+        _ => false,
+    }
 }
 
 /// Project items only admins see (§12.5).

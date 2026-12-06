@@ -82,6 +82,7 @@ export const RUNNER_STATE_LABEL: Record<RunnerState, string> = {
   unreachable: "Unreachable",
   authFailed: "Token refused",
   signInAgain: "Sign in again",
+  disconnected: "Disconnected",
 };
 
 /** The status dot's color: the agent status colors, by what each state means for its threads. */
@@ -91,11 +92,12 @@ export const RUNNER_STATE_DOT: Record<RunnerState, string> = {
   unreachable: "bg-status-failed",
   authFailed: "bg-status-failed",
   signInAgain: "bg-status-waiting",
+  disconnected: "bg-status-waiting",
 };
 
 /** Its threads can't be reached and won't be until something changes. */
 export function isDown(runner: RunnerSummary): boolean {
-  return runner.state === "unreachable" || runner.state === "authFailed" || runner.state === "signInAgain";
+  return runner.state === "unreachable" || runner.state === "authFailed" || runner.state === "signInAgain" || runner.state === "disconnected";
 }
 
 /** "Studio · Unreachable": where a thread runs, for a tooltip. */
@@ -112,6 +114,7 @@ export function sendBlocked(runner: RunnerSummary | undefined): string | null {
   const name = runnerName(runner);
   // Nothing is queued for a shared host: a message sent hours later could act on a project that moved on.
   if (runner.state === "signInAgain") return `Sign in again to use ${name}.`;
+  if (runner.state === "disconnected") return `Disconnected from ${name}.`;
   if (runner.kind === "shared") return runner.state === "connecting" ? `Connecting to ${name}` : runner.state === "authFailed" ? (runner.error ?? `${name} refused this Mac`) : `${name} is offline.`;
   switch (runner.state) {
     case "connecting":
@@ -128,12 +131,15 @@ export interface ConnectionNotice {
   text: string;
   /** Pairing again is the fix: link to Settings → Computers. */
   repair: boolean;
+  /** Reconnecting is the fix: the host disconnected this Mac, and waits for the person to come back. */
+  reconnect?: boolean;
 }
 
 export function connectionNotice(runner: RunnerSummary | undefined): ConnectionNotice | null {
   if (!runner) return null;
   const name = runnerName(runner);
   if (runner.state === "signInAgain") return { text: `Sign in again to use ${name}.`, repair: false };
+  if (runner.state === "disconnected") return { text: `Disconnected from ${name}.`, repair: false, reconnect: true };
   if (runner.kind === "shared" && runner.state !== "connected") {
     if (runner.state === "connecting") return { text: `Connecting to ${name}…`, repair: false };
     return { text: runner.state === "authFailed" ? (runner.error ?? `${name} refused this Mac.`) : `${name} is offline.`, repair: false };
