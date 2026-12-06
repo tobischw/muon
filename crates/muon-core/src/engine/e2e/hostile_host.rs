@@ -269,6 +269,11 @@ fn event_frame(n: u64, agent: &str, event: AgentEvent) -> Frame {
 }
 
 fn thread(id: &str, project: &str) -> AgentEvent {
+    thread_on(id, project, &format!("muon/{id}"))
+}
+
+/// A thread on `branch`: a shared host's threads can be on any, since nothing is fetched from it.
+fn thread_on(id: &str, project: &str, branch: &str) -> AgentEvent {
     AgentEvent::Spawned {
         agent: AgentInfo {
             id: id.into(),
@@ -280,7 +285,7 @@ fn thread(id: &str, project: &str) -> AgentEvent {
             color: 0,
             options: options(),
             cwd: "/".into(),
-            branch: Some(format!("muon/{id}")),
+            branch: Some(branch.into()),
             forked_from: None,
             created_at: 0,
             updates_context: false,
@@ -479,6 +484,33 @@ async fn a_shared_host_cannot_reach_this_desktops_files_projects_or_threads() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect::<Vec<_>>();
     assert_eq!(kept, ["projects.jsonl"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shared_hosts_threads_show_whatever_their_branch() {
+    let desktop = desktop().await;
+    let frames = vec![
+        project_frame(1, "p_shop", shared("shop-app")),
+        // A new project's first thread works on `main`; another thread on a plain branch.
+        event_frame(2, "t_first", thread_on("t_first", "p_shop", "main")),
+        event_frame(
+            3,
+            "t_other",
+            thread_on("t_other", "p_shop", "feature/login"),
+        ),
+    ];
+    let _runner = desktop.join(frames).await;
+    desktop
+        .window
+        .wait_for("both threads", |w| {
+            let spawned = |id: &str| {
+                w.events()
+                    .iter()
+                    .any(|e| e.agent_id == id && matches!(e.event, AgentEvent::Spawned { .. }))
+            };
+            spawned("t_first") && spawned("t_other")
+        })
+        .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

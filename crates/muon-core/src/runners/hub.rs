@@ -570,8 +570,10 @@ impl HubInner {
     /// Whether a remote runner's new agent can be shown. Its ids become
     /// folder and ref names here, so they must have the engine's own shape;
     /// they must not be an agent of this machine or another runner, whose
-    /// thread a later `deleted` would then remove; and its branch must be a
-    /// `muon/` one no other thread has, since pulls and deletes write it.
+    /// thread a later `deleted` would then remove; and, for a runner of your
+    /// own, its branch must be a `muon/` one no other thread has, since pulls
+    /// and deletes write it. A shared host's code is never fetched here, so
+    /// its threads may be on any branch, like `main` for a new project's first.
     fn check_remote_agent(&self, link: &Link, agent: &AgentInfo) -> Result<(), &'static str> {
         let ids = [
             Some(&agent.id),
@@ -590,7 +592,9 @@ impl HubInner {
         if self.emitter.info_of(&agent.id).is_some() && owner.as_deref() != Some(&link.id) {
             return Err("the id of an agent it doesn't run");
         }
-        if let Some(branch) = &agent.branch {
+        if let Some(branch) = &agent.branch
+            && !link.is_shared()
+        {
             let taken = self.emitter.read(|events| {
                 events.iter().any(|e| match &e.event {
                     AgentEvent::Spawned { agent: other } => {
