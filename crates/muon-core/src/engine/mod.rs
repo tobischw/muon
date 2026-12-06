@@ -1248,9 +1248,7 @@ impl Engine {
 
     /// Run `agent`'s turn against any [`TurnHost`]: this engine, or a Chamber host.
     pub async fn run_turn_with(&self, agent: &str, host: Arc<dyn TurnHost>) -> Result<()> {
-        // [WP3]
-        let _ = (agent, host);
-        Err(ChamberError::unsupported("Running a turn against another host").into())
+        runner::run_turn_with(&self.inner, agent, host).await
     }
 
     /// Start sharing `project` with `roster`, under `policy`.

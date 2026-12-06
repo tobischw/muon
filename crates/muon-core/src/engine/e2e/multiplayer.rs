@@ -2,7 +2,8 @@
 //!
 //! First, that the seam between the loop and the project changes nothing
 //! for people who never share: a single-member thread's model requests are
-//! byte-identical to a recorded snapshot.
+//! byte-identical to a recorded snapshot, and the loop runs against any
+//! [`TurnHost`].
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -12,11 +13,17 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::{Recorder, SkipsTitles, bundled_extensions, is_idle, tool_use, wait_for_turns};
+use crate::engine::turns::{
+    LocalTurnHost, PauseReason, Step, StreamDelta, ToolCallRequest, ToolCallResult, TurnContext,
+    TurnEnd, TurnHost,
+};
 use crate::engine::{Engine, NewMessage, NewThread, compaction};
 use crate::protocol::{
     AgentEvent, AgentOptions, Effort, MessageMode, PermissionDecision, PermissionMode, Usage,
 };
-use crate::provider::{ModelRequest, ModelResponse, Provider, ProviderError, StopReason, StreamEvent};
+use crate::provider::{
+    ModelRequest, ModelResponse, Provider, ProviderError, StopReason, StreamEvent,
+};
 
 const SNAPSHOT: &str = "src/engine/e2e/snapshots/single_member_requests.txt";
 
@@ -38,8 +45,14 @@ impl Requests {
         let mut out = String::new();
         out.push_str(&format!("model: {}\n", request.model));
         out.push_str(&format!("effort: {:?}\n", request.effort));
-        out.push_str(&format!("compact_at_tokens: {:?}\n", request.compact_at_tokens));
-        out.push_str(&format!("clear_tool_outputs: {:?}\n", request.clear_tool_outputs));
+        out.push_str(&format!(
+            "compact_at_tokens: {:?}\n",
+            request.compact_at_tokens
+        ));
+        out.push_str(&format!(
+            "clear_tool_outputs: {:?}\n",
+            request.clear_tool_outputs
+        ));
         out.push_str(&format!("long_cache: {}\n", request.long_cache));
         out.push_str(&format!("cache_key: {:?}\n", request.cache_key));
         out.push_str(&format!("max_tokens: {:?}\n", request.max_tokens));
@@ -179,8 +192,7 @@ impl Provider for Toolsmith {
 async fn open_engine(home: &Path, settings: Value) -> (Engine, Arc<Recorder>) {
     std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
     let recorder = Arc::new(Recorder::default());
-    let engine =
-        Engine::open(home.to_path_buf(), bundled_extensions(), recorder.clone()).unwrap();
+    let engine = Engine::open(home.to_path_buf(), bundled_extensions(), recorder.clone()).unwrap();
     (engine, recorder)
 }
 
@@ -361,4 +373,128 @@ async fn a_single_member_threads_requests_are_unchanged() {
             actual.display()
         );
     }
+}
+
+/// A host that notes what the loop asks of it and leaves the work to this
+/// engine's own.
+struct Watching {
+    local: LocalTurnHost,
+    asked: Mutex<Vec<String>>,
+}
+
+impl Watching {
+    fn note(&self, what: impl Into<String>) {
+        self.asked.lock().unwrap().push(what.into());
+    }
+}
+
+#[async_trait]
+impl TurnHost for Watching {
+    async fn context(&self, after: Option<u64>) -> anyhow::Result<TurnContext> {
+        self.note(format!("context {after:?}"));
+        self.local.context(after).await
+    }
+    async fn tool_call(&self, call: ToolCallRequest) -> anyhow::Result<ToolCallResult> {
+        self.note(format!("tool_call {}", call.name));
+        self.local.tool_call(call).await
+    }
+    async fn step(&self, step: Step) -> anyhow::Result<()> {
+        self.note(format!("step {}", step.index));
+        self.local.step(step).await
+    }
+    fn stream(&self, delta: StreamDelta) {
+        self.local.stream(delta)
+    }
+    async fn pause(&self, reason: PauseReason) -> anyhow::Result<()> {
+        self.local.pause(reason).await
+    }
+    async fn end(&self, end: TurnEnd) -> anyhow::Result<()> {
+        self.note(format!("end {end:?}"));
+        self.local.end(end).await
+    }
+    async fn goes_on(&self, cut_off: bool) -> anyhow::Result<bool> {
+        self.local.goes_on(cut_off).await
+    }
+}
+
+/// Reads a file, then answers.
+struct Reader;
+
+#[async_trait]
+impl Provider for Reader {
+    async fn stream(
+        &self,
+        request: &ModelRequest,
+        _on_event: &mut (dyn FnMut(StreamEvent) + Send),
+        _cancel: &CancellationToken,
+    ) -> Result<ModelResponse, ProviderError> {
+        let last = request.messages.last().unwrap();
+        Ok(match last["content"][0]["type"].as_str() {
+            Some("tool_result") => reply(
+                vec![json!({ "type": "text", "text": "It says hello." })],
+                StopReason::EndTurn,
+                10,
+            ),
+            _ => reply(
+                vec![tool_use("r1", "read_file", json!({ "path": "README.md" }))],
+                StopReason::ToolUse,
+                10,
+            ),
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_runs_against_any_turn_host() {
+    let repo = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(repo.path().join("README.md"), "hello\n").unwrap();
+    let settings = json!({ "context.projectContext": false, "threads.useWorktrees": false });
+    let (engine, recorder) = open_engine(home.path(), settings).await;
+    super::use_model(&engine, Arc::new(Reader));
+    let project = engine
+        .add_project(repo.path().to_str().unwrap())
+        .await
+        .unwrap();
+    let options = AgentOptions {
+        model: "test".into(),
+        effort: Effort::Low,
+        mode: PermissionMode::AutoEdit,
+    };
+    let thread = engine
+        .create_thread(NewThread::new(
+            &project.id,
+            "What's in the README?",
+            options,
+        ))
+        .await
+        .unwrap();
+    wait_for_turns(&recorder, &thread, 1).await;
+
+    let agent = engine.inner.agent(&thread).unwrap();
+    agent.conversation.lock().await.push_user_text("And again?");
+    let host = Arc::new(Watching {
+        local: LocalTurnHost::new(&engine.inner, &agent, agent.turn_token()),
+        asked: Mutex::default(),
+    });
+    engine.run_turn_with(&thread, host.clone()).await.unwrap();
+
+    let asked = host.asked.lock().unwrap().clone();
+    assert_eq!(
+        asked,
+        [
+            "context None",
+            "step 0",
+            "tool_call read_file",
+            "context Some(6)",
+            "step 1",
+            "end Done",
+        ]
+    );
+    // The host recorded the call's result and the answer.
+    let messages = agent.conversation.lock().await.messages.clone();
+    assert_eq!(messages.len(), 8);
+    assert_eq!(messages[6]["content"][0]["tool_use_id"], "r1");
+    assert_eq!(messages[7]["content"][0]["text"], "It says hello.");
+    engine.shutdown();
 }

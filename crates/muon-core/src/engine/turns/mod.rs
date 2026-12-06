@@ -15,8 +15,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::protocol::{AgentId, StreamedKind, Usage};
+use crate::provider::RejectedBlock;
 
 pub use crate::protocol::{PauseReason, TurnOfferReason};
+
+pub(crate) mod local;
+pub(crate) use local::LocalTurnHost;
 
 /// A turn's lease: who may run it right now (protocol §9.4). Given out by
 /// the host, opaque to everyone else.
@@ -38,6 +42,37 @@ pub trait TurnHost: Send + Sync {
     fn stream(&self, delta: StreamDelta);
     async fn pause(&self, reason: PauseReason) -> Result<()>;
     async fn end(&self, end: TurnEnd) -> Result<()>;
+
+    /// Record an error result for a call the loop won't send: its input
+    /// wasn't valid JSON, or the reply was cut off mid-call. Every call of a
+    /// step gets a result, so the host must keep this one too.
+    async fn refuse_call(&self, call_id: &str, error: &str) -> Result<()> {
+        let _ = (call_id, error);
+        Ok(())
+    }
+    /// The model answered without tool calls. Whether the turn goes on
+    /// anyway: messages arrived meanwhile, or the host has something to say
+    /// before it ends (a task left in progress, a stop hook's objection),
+    /// which the next [`context`](Self::context) carries. After a reply
+    /// `cut_off` at the output limit, only arrived messages keep it going.
+    async fn goes_on(&self, cut_off: bool) -> Result<bool> {
+        let _ = cut_off;
+        Ok(false)
+    }
+    /// The model API refused a request of `sent` messages. With `rejected`,
+    /// an image or document of the last message (which the model never
+    /// answered), the host may swap it for a note and answer true: the step
+    /// runs again from a whole new context. Otherwise it tells the agent at
+    /// its next request.
+    async fn refused(
+        &self,
+        error: &str,
+        rejected: Option<RejectedBlock>,
+        sent: usize,
+    ) -> Result<bool> {
+        let _ = (error, rejected, sent);
+        Ok(false)
+    }
 }
 
 /// How a client's remote turns reach their host. WP5 implements it on the

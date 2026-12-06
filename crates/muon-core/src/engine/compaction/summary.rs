@@ -33,20 +33,27 @@ pub(crate) fn prompt(transcript: &str) -> String {
 
 /// The summary of `messages`, from the summary model, then (once) from the
 /// agent's own model if that's another one, else from the same model again.
-/// `None` when both attempts failed or came back empty.
+/// `None` when both attempts failed or came back empty. With the usage of
+/// every attempt, priced as the agent's own model.
 pub(crate) async fn write(
     inner: &Inner,
     agent: &Agent,
     options: &AgentOptions,
     messages: &[Value],
     cancel: &CancellationToken,
-) -> Result<Option<String>, LoopError> {
+) -> Result<(Option<String>, Usage), LoopError> {
     let first = model(inner, options);
     let retry = options.model.clone();
+    let mut usage = Usage::default();
     for model in [first, retry] {
         match ask(inner, agent, &model, messages, cancel).await {
-            Ok(Some(summary)) => return Ok(Some(summary)),
-            Ok(None) => tracing::info!("empty summary from {model} for {}", agent.info.id),
+            Ok((summary, used)) => {
+                usage.add(&used);
+                if summary.is_some() {
+                    return Ok((summary, usage));
+                }
+                tracing::info!("empty summary from {model} for {}", agent.info.id)
+            }
             Err(ProviderError::Cancelled) => return Err(LoopError::Cancelled),
             Err(e) => tracing::info!("summary by {model} for {} failed: {e}", agent.info.id),
         }
@@ -54,7 +61,7 @@ pub(crate) async fn write(
             return Err(LoopError::Cancelled);
         }
     }
-    Ok(None)
+    Ok((None, usage))
 }
 
 /// The provider's fast model under the agent's model (the ceiling), when
@@ -71,14 +78,14 @@ fn model(inner: &Inner, options: &AgentOptions) -> String {
     }
 }
 
-/// One summary call to `model`; its tokens count toward the agent's usage.
+/// One summary call to `model`, with its tokens priced as the agent's model.
 async fn ask(
     inner: &Inner,
     agent: &Agent,
     model: &str,
     messages: &[Value],
     cancel: &CancellationToken,
-) -> Result<Option<String>, ProviderError> {
+) -> Result<(Option<String>, Usage), ProviderError> {
     let registry = inner.providers();
     let (provider, local) = registry.route(model)?;
     let window = registry.model_def(model).and_then(|m| m.context_window);
@@ -110,7 +117,6 @@ async fn ask(
         registry.pricing(model),
         registry.pricing(&own),
     );
-    agent.add_usage(&inner.emitter, &usage);
     let text: Vec<&str> = response
         .content
         .iter()
@@ -123,7 +129,8 @@ async fn ask(
         .trim_start_matches("<summary>")
         .trim_end_matches("</summary>")
         .trim();
-    Ok(Some(summary.to_owned()).filter(|s| !s.is_empty()))
+    let summary = Some(summary.to_owned()).filter(|s| !s.is_empty());
+    Ok((summary, usage))
 }
 
 /// Usage carries only token counts, which are priced at the agent's own

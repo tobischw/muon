@@ -6,14 +6,12 @@
 //! often a tool result), that block is swapped for a note and the step runs
 //! again, so the agent carries on without it.
 
-use std::sync::Arc;
-
 use serde_json::{Value, json};
 
 use super::Inner;
 use super::agent::Agent;
 use crate::protocol::AgentEvent;
-use crate::provider::{ModelRequest, Provider};
+use crate::provider::RejectedBlock;
 
 /// Starts the note about a failed request; a newer failure replaces an unread one.
 const FAILED_NOTE: &str = "The previous request to the model failed";
@@ -26,9 +24,9 @@ pub(super) fn note_failure(inner: &Inner, agent: &Agent, error: &str) {
         .replace(&inner.emitter, &agent.info.id, FAILED_NOTE, note);
 }
 
-/// Swap the block `error` blames for a note saying why it couldn't be sent,
-/// if it's an image or document in the last message of `request`. True when
-/// the step can run again.
+/// Swap the block the API `rejected` for a note saying why it couldn't be
+/// sent, if it's an image or document in the last of the `sent` messages.
+/// True when the step can run again.
 ///
 /// This edits the history, which is otherwise append-only. That rule keeps
 /// what the API has accepted unchanged, for the prompt cache and for
@@ -37,17 +35,13 @@ pub(super) fn note_failure(inner: &Inner, agent: &Agent, error: &str) {
 pub(super) async fn feed_back(
     inner: &Inner,
     agent: &Agent,
-    provider: &Arc<dyn Provider>,
-    request: &ModelRequest,
-    error: &str,
+    rejected: &RejectedBlock,
+    sent: usize,
 ) -> bool {
-    let Some(rejected) = provider.rejected_block(request, error) else {
-        return false;
-    };
     let kind = {
         let mut conversation = agent.conversation.lock().await;
         // Only while the history still ends with the message that was sent.
-        if conversation.messages.len() != request.messages.len() {
+        if conversation.messages.len() != sent {
             return false;
         }
         let Some(last) = conversation.messages.last_mut() else {
