@@ -1,93 +1,57 @@
-# Teams and organizations
+# Teams and managed settings
 
-An organization can set Muon up once for everyone: its relays and servers, how its people usually share, and the settings IT wants to control. Two things do this: a **team extension** that people install, and a **managed settings** file IT puts on each Mac.
+An organization sets Muon up once for everyone with two things: a **team extension** that names its relays, servers and ways to share, and a **managed settings** file IT puts on each Mac. [A company](/docs/multiplayer/company) walks through both.
 
-## What a team extension adds
+## Team extensions
 
-- **Relays.** A Mac that shares a project registers with the team's relays, and its invites name them, besides any relays in **Settings → Multiplayer**. People on other networks can join without setting anything up.
-- **Servers.** Computers the organization runs `muon-runner` on, like a build server, each with the key it must present. **Join a project…** lists them. Muon checks the key on every connection, so a wrong server fails instead of being trusted.
-- **Presets.** The team's ways to share are listed first in the [Share dialog](/docs/multiplayer/sharing#presets).
-- **Defaults** for newly shared projects: whose keys pay, what waits for approval, and the daily budget. What you pick in the dialog wins, then the team's value, then **Settings → Multiplayer**. With several teams installed, each default comes from the first team that sets it.
-
-When you install one, the consent dialog says plainly what it does, like "Adds Acme's relay and servers, and sets defaults for sharing". If an update changes a relay, a server or its key, the presets or the defaults, it asks again.
-
-## Making a team extension
-
-An extension with `teams` in its `contributes`. A complete example is in [docs/examples/team-extension](https://github.com/tobischw/muon/tree/main/docs/examples/team-extension):
+A team extension has `teams` in its `contributes`, often with `sharingPresets` beside it. [docs/examples/team-extension](https://github.com/tobischw/muon/tree/main/docs/examples/team-extension) is a complete one.
 
 ```json
-"sharingPresets": [{
-  "id": "acme-default", "title": "Acme colleagues",
-  "description": "Colleagues for 30 days, on their own keys. Commands wait for you.",
-  "role": "collaborator", "turns": "members", "inviteExpires": "30d", "uses": 20, "floor": "autoEdit"
-}],
 "teams": [{
   "id": "acme", "name": "Acme",
   "relays": ["wss://relay.acme.dev"],
-  "servers": [{ "name": "Acme build server", "url": "wss://muon.acme.dev/chamber", "hostKey": "<the server's host key>" }],
+  "servers": [{ "name": "Acme build server", "url": "wss://muon.acme.dev/chamber", "hostKey": "<muon-runner host-key>" }],
   "presets": ["acme-default"],
   "policy": { "turns": "members", "floor": "autoEdit", "dailyBudget": 10 }
 }]
 ```
 
-1. **Pick an id** under your publisher, like `acme.team`.
-2. **Run a relay** if people share from home networks, and put its `wss://` address in `relays`. See [Running a relay](/docs/multiplayer/relays).
-3. **Add your servers.** On each one, print its key and put it in `hostKey`, with the address people connect to in `url`:
+| Field | What it does |
+|---|---|
+| `relays` | Macs that share register with them, and invites name them. |
+| `servers` | Runners the organization runs, each with the key it must present. **Join a project…** lists them. |
+| `presets` | The extension's own `sharingPresets`, listed first in the Share dialog. |
+| `policy` | Defaults for newly shared projects. The dialog's choice wins, then the team's, then Settings. |
+| `sso` | Company sign-in. See [Company sign-in](/docs/multiplayer/sso). |
 
-   ```sh
-   muon-runner host-key    # prints the key, and its fingerprint to compare
-   ```
+A preset has an `id`, a `title`, a one-line `description` and these fields; `policy` takes the last three:
 
-4. **Add presets** for how your teams share, and list their ids in `presets`. They take the fields of the Share dialog:
+| Field | Values |
+|---|---|
+| `role` | `viewer`, `commenter`, `collaborator`, `approver` or `admin` |
+| `inviteExpires` | `1h`, `1d`, `7d` or `30d` |
+| `uses` | 1 to 100 (default 1) |
+| `turns` | `members` (each person's own keys) or `host` (the sharing Mac's) |
+| `floor` | `autoEdit` (commands wait for approval) or `ask` (edits and commands do) |
+| `dailyBudget` | US dollars a day per person, only with `"turns": "host"` |
 
-   | Field | Values |
-   |---|---|
-   | `role` | `viewer`, `commenter`, `collaborator`, `approver` or `admin` |
-   | `inviteExpires` | `1h`, `1d`, `7d` or `30d` |
-   | `uses` | 1 to 100 (default 1) |
-   | `turns` | `members` (each person's own keys) or `host` (the sharing Mac's) |
-   | `floor` | `autoEdit` (commands wait for approval) or `ask` (edits and commands do) |
-   | `dailyBudget` | US dollars a day per person, only with `"turns": "host"` |
-
-5. **Set the `policy`** new shares start with: `turns`, `floor` and `dailyBudget`, each optional.
-
-A preset or policy can't hold more than the dialog offers by hand: no Owner role, no Auto-allow floor, no other expiries, and no budget on members' own keys. Relays and server addresses must be `wss://`. An extension that breaks these rules doesn't load.
-
-Then hand it out in one of three ways:
-
-- **A marketplace.** Publish it to your organization's marketplace, and people install it from **Extensions**.
-- **A file.** Pack it into a `.tgz` (see [Building an extension](/docs/extensions/building)), and people use **Extensions → Install from file…** to add it.
-- **Managed settings**, below, which install it on every Mac at launch.
+Nothing can go past what the Share dialog offers, and addresses must be `wss://`; an extension that breaks these rules doesn't load. Installing one, or an update that changes these fields, asks first and says what it does: "Adds Acme's relay and servers, and sets defaults for sharing". Hand it out through your marketplace, as a `.tgz` for **Extensions → Install from file…** ([Building an extension](/docs/extensions/building)), or with managed settings.
 
 ## Your team's servers in Join
 
-With a team extension installed, **Join a project…** lists each of the team's servers under the field:
+**Join a project…** lists each team server. Until this Mac is a member, the row offers **Ask to join**, and whoever runs the server lets them in; `muon-runner team-invite` makes one link that does the same. Then the row lists the server's projects, each with **Join**, which waits for an admin and starts as Viewer. With company sign-in, the **Team** view takes its place.
 
-- **Projects it lists for you,** each with **Join**. Joining waits for an admin of the project to let you in, after comparing a code, as with an invite.
-- **"Ask to join to see its projects."** until this Mac is a member of the server. **Ask to join** waits for whoever runs the server to let you in; then the list shows its projects.
-
-A server lists only the projects shared with `--listed`, and only to its members: a stranger sees nothing, and members see a project's name and description, never what's in it. On the server:
-
-```sh
-muon-runner serve --share shop-app --listed    # list shop-app for the server's members
-muon-runner team-invite --label Acme --uses 20 --expires 7d   # makes people members of the server
-muon-runner members                            # who's waiting, with their codes
-muon-runner admit 482913
-```
-
-A team invite opens like any other invite link, and lasts a day unless you pass `--expires`. Once let in, people pick projects from the server's list. A server set up with `muon-runner up --profile muon.runners/team` lists every project in its projects folder this way. More on runners in [Remote runners](/docs/remote/runners).
-
-A project shared from your Mac can be listed too, with **Listed for the team** in its Share dialog and an optional one-line description. Join lists only the servers a team extension names, though, so people see it there only if your team lists this Mac.
+A server lists projects shared with `muon-runner serve --share <project> --listed`, or every project under the Team server profile, only to its members, and only their names and descriptions.
 
 ## Managed settings
 
-For IT: an optional file that sets settings, locks some of them, and installs extensions.
+An optional file that sets settings, locks some, and installs extensions.
 
 | | |
 |---|---|
 | Where | `/Library/Application Support/Muon/managed.json` (`/etc/muon/managed.json` on Linux) |
-| Who may write it | Only root. Muon ignores the file unless root owns it and nobody else can write it, and Settings says why. |
-| When it's read | Once, at launch. Changes apply the next time Muon starts. |
+| Owner | root, and writable by nobody else. Otherwise Muon ignores it, and Settings says why. |
+| When | Read once, at launch |
 
 ```json
 {
@@ -97,18 +61,7 @@ For IT: an optional file that sets settings, locks some of them, and installs ex
 }
 ```
 
-Install it with the right owner and mode:
-
-```sh
-sudo mkdir -p "/Library/Application Support/Muon"
-sudo cp managed.json "/Library/Application Support/Muon/"
-sudo chown root:wheel "/Library/Application Support/Muon/managed.json"
-sudo chmod 644 "/Library/Application Support/Muon/managed.json"
-```
-
-- **`settings`** are defaults. They replace Muon's own, and each person can still change them in Settings, unless they're locked. The keys are the ones in `settings.json` (see [Settings](/docs/workspace/settings)). An unknown key or a wrong value is ignored and shown as a problem in Settings.
-- **`lock`** lists settings people can't change. A locked setting always has the organization's value, or Muon's default when `settings` doesn't set one. Settings shows it with a lock and "Set by your organization", and edits to it in `settings.json` are ignored.
-- **`extensions`** are installed at launch if they aren't yet. `source` is a path to a `.tgz` or a folder, or the id of a marketplace; leave it out to use the first marketplace that has the extension. People can disable these extensions but not uninstall them; Extensions shows "Installed by your organization".
-- **No secrets.** Provider keys and tokens aren't settings, and managed settings never read or write `~/.muon/config.json`. Each person enters their own key.
-
-Locking `multiplayer.enabled` off keeps shared projects off: Share and **Join a project…** aren't offered, and a join link says "Your organization turned shared projects off on this Mac."
+- **`settings`** replace Muon's defaults, with the keys of [`settings.json`](/docs/workspace/settings). People can change them unless they're locked. Unknown keys and wrong values are ignored, and shown as problems in Settings.
+- **`lock`** lists settings people can't change, marked "Set by your organization". Locking `multiplayer.enabled` off hides Share and **Join a project…**.
+- **`extensions`** are installed at launch. `source` is a `.tgz`, a folder, or a marketplace id; without it, the first marketplace that has the extension. People can disable them but not uninstall them.
+- **No secrets.** Managed settings never touch keys or tokens.

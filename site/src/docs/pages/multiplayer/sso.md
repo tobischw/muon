@@ -1,78 +1,41 @@
-# Sign in with your company
+# Company sign-in
 
-At a company, people don't need invites or codes to reach the team's server. They click **Sign in with Acme**, sign in with the company's account (Okta, Google Workspace or Microsoft Entra), and the server's projects are there.
-
-## What people see
-
-- **Before signing in,** the start page and **Join a project…** show one row per team server: "Acme build server" and **Sign in with Acme**. The browser opens the company's sign-in page; most people are already signed in there, so it comes straight back.
-- **After signing in,** the sidebar's **Team** view lists the server's projects: the ones you're in, then the ones you can open, in muted text. **Open** joins at once when the server's rules let you in; otherwise **Ask to join** waits for an admin, as before.
-- **Settings → Multiplayer** shows which servers this Mac is signed in to, with **Sign out**.
-- After a week (the server decides), Muon asks you to **Sign in again**. If the company removes you, the server's projects leave Muon within the hour.
-
-Whose keys pay doesn't change: it's each project's choice, as in [Whose keys pay](/docs/multiplayer/keys). Invites and codes stay for everyone outside the company.
+People reach a team's server with their company account (Okta, Google Workspace or Microsoft Entra) instead of invites and codes. [A company](/docs/multiplayer/company) walks through the setup; this page has the details.
 
 ## How it works
 
-The team server checks who you are, not your Mac. Muon opens the company's sign-in page with a one-time check tied to this connection, the browser brings back a code to Muon, and Muon hands it to the server inside the encrypted session. The server redeems the code with the company's provider, checks the signed answer, and lets this Mac's key in as you. A code or answer caught along the way is useless anywhere else.
+Muon offers **Sign in with Acme** only for servers a team extension names, with their key, and only with the provider it names. The browser brings a one-time code back to Muon, which hands it to the server inside the encrypted session. The server redeems it with the provider, checks the answer against its rules, and lets this Mac in as that person. A code caught along the way is useless anywhere else, and Macs keep no provider tokens.
 
-Muon offers sign-in only for servers a team extension names, with their key, and only with the provider the extension names. Your Mac keeps no tokens from the provider.
+Signing in makes someone a member of the server. Rules say which projects they open at once; for the rest, they **Ask to join**.
 
-## Setting it up
+## On the server
 
-You need three things: an app registration at your provider, the server's settings, and a team extension with a `sso` block.
+`multiplayer.sso` in the runner's `~/.muon-runner/settings.json`:
 
-**1. At your provider**, register an app for Muon with the redirect URI `http://127.0.0.1/callback`:
-
-| Provider | App type | Notes |
+| Field | Meaning | Default |
 |---|---|---|
-| Okta | Native application, Authorization Code and Refresh Token | Add a groups claim to ID tokens. If your org wants an exact port, also set `redirectPort` below. |
-| Google Workspace | OAuth client, Desktop app, consent screen Internal | Google's ID tokens carry no groups; rules go by domain or email. |
-| Microsoft Entra ID | Single tenant, Mobile and desktop applications, public client flows on | Add the groups claim under Token configuration. |
+| `issuer` | The provider's issuer URL, exactly as its discovery document gives it | required |
+| `clientId` | The app's client id | required |
+| `domains` | Email domains people must come from. Required for Google. | any |
+| `groups` | Groups people must be in, at least one | any |
+| `groupsClaim` | The ID token claim that lists groups | `groups` |
+| `rules` | What people open without asking | none |
+| `sessionHours` | How long a Mac's sign-in lasts, 1 to 2160 | 168 |
+| `recheckMinutes` | How often the server checks each person with the provider, 5 to 1440 | 60 |
 
-**2. On the server**, in `~/.muon-runner/settings.json`:
+A rule names who it's for (`group`, `domain` or `email`), its `projects` (shared project ids, or `["*"]`) and a `role` up to `admin`. People get the highest role their rules give.
 
-```json
-{
-  "multiplayer.sso": {
-    "issuer": "https://acme.okta.com",
-    "clientId": "0oa8f2kq1xYbZ9w3h5d7",
-    "groups": ["eng", "eng-leads"],
-    "rules": [
-      { "group": "eng", "projects": ["p_shop", "p_docs"], "role": "collaborator" },
-      { "group": "eng-leads", "projects": ["*"], "role": "approver" }
-    ]
-  }
-}
-```
+`muon-runner sso set-secret` reads a client secret from standard input, so it stays out of `settings.json`. `muon-runner sso test` checks the provider and says who each rule lets in.
 
-- `issuer` and `clientId` come from your provider: `https://acme.okta.com`, `https://accounts.google.com`, or `https://login.microsoftonline.com/<tenant id>/v2.0`.
-- `domains` lists the email domains people must come from. Google needs it (`["acme.com"]`), since every Google account has the same issuer.
-- `groups` lists the groups people must be in to sign in at all.
-- `rules` say which shared projects people may open without asking, and as what. `"*"` is every shared project. A rule matches a `group`, a `domain` or an `email`.
+## In the team extension
 
-If the app has a client secret (Google's desktop clients do), keep it out of the settings:
-
-```sh
-muon-runner sso set-secret < secret.txt
-muon-runner sso test    # checks the provider, and says who gets in and what each rule opens
-```
-
-**3. In the team extension**, beside its servers:
-
-```json
-"teams": [{
-  "id": "acme", "name": "Acme",
-  "sso": { "issuer": "https://acme.okta.com", "clientId": "0oa8f2kq1xYbZ9w3h5d7", "scopes": ["groups"] },
-  "servers": [{ "name": "Acme build server", "url": "wss://muon.acme.dev/chamber", "hostKey": "<the server's host key>" }]
-}]
-```
-
-For Google, add `"params": { "hd": "acme.com", "access_type": "offline" }`. Then install the extension on everyone's Mac with [managed settings](/docs/multiplayer/teams).
+A team's `sso` block takes `issuer` and `clientId` as on the server, and optionally `scopes` beyond `openid email profile` (like `groups` for Okta), `params` for the sign-in page (like Google's `hd`), and `redirectPort`, for providers that need an exact redirect port registered.
 
 ## How long it lasts
 
-- The server asks the provider about each signed-in person every hour (`recheckMinutes`), and when they connect. Someone the provider no longer vouches for is removed from the server, with every device.
-- A Mac's sign-in lasts a week (`sessionHours`), then the person signs in again.
-- If the provider can't be reached, people keep their access until their sign-in runs out.
+- A Mac's sign-in lasts `sessionHours`, then Muon asks to **Sign in again**.
+- The server checks each person with the provider every `recheckMinutes`, and when they connect. Someone the provider no longer vouches for is removed from the server, with every device.
+- If the provider can't be reached, people keep access until their sign-in runs out.
+- **Sign out** in **Settings → Multiplayer** makes the server forget this Mac. Changing the server's `issuer` removes everyone who signed in with the old one.
 
-The full design, with the security review, is in [docs/multiplayer/sso.md](https://github.com/tobischw/muon/blob/main/docs/multiplayer/sso.md).
+The full design and its security review are in [docs/multiplayer/sso.md](https://github.com/tobischw/muon/blob/main/docs/multiplayer/sso.md).
