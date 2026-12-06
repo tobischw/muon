@@ -1,5 +1,58 @@
 // The share dialog's "Reachable through" line (docs/multiplayer/ux.md §3): how people on other
-// networks reach this Mac, from the addresses its invites carry. Pure.
+// networks reach this Mac, from the addresses its invites carry; and before the first share, what
+// the setup check found, in a line or two with one way to fix it. Pure.
+import type { Reachability } from "@/lib/protocol";
+
+export const TAILSCALE_DOWNLOAD = "https://tailscale.com/download";
+
+/** What the first-share check says, and the one thing that would fix it, if anything needs fixing. */
+export interface ReachVerdict {
+  line: string;
+  fix: "relay" | "tailscale" | null;
+}
+
+export const FIX_LABEL: Record<"relay" | "tailscale", string> = {
+  relay: "Set up a relay",
+  tailscale: "Install Tailscale",
+};
+
+export function reachVerdict(check: Reachability): ReachVerdict {
+  const working = check.relays.filter((r) => r.reachable).map((r) => hostOf(r.url));
+  const broken = check.relays.filter((r) => !r.reachable).map((r) => hostOf(r.url));
+  if (working.length > 0) {
+    const through = `through ${working.join(" and ")}`;
+    const tailnet = check.tailscale ? ", and on your tailnet through Tailscale" : "";
+    return {
+      line: `People on other networks can reach this Mac ${through}${tailnet}.`,
+      fix: null,
+    };
+  }
+  if (broken.length > 0) {
+    const tailnet = check.tailscale ? " People on your tailnet can still reach this Mac." : "";
+    return {
+      line: `${broken.join(" and ")} didn't answer.${tailnet}`,
+      fix: "relay",
+    };
+  }
+  if (check.tailscale)
+    return {
+      line: "Only people on your tailnet can reach this Mac, through Tailscale.",
+      fix: "relay",
+    };
+  if (check.localNetwork)
+    return {
+      line: "Only people on this Mac's network can reach it.",
+      fix: "tailscale",
+    };
+  return {
+    line: "Nobody on another computer can reach this Mac yet.",
+    fix: "tailscale",
+  };
+}
+
+function hostOf(url: string): string {
+  return parse(url)?.host || url;
+}
 
 /** "Tailscale (100.101.1.2), Relay (relay.example.org)", or null when only this Mac can reach it. */
 export function reachableThrough(addresses: readonly string[]): string | null {

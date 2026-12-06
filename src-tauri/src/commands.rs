@@ -77,6 +77,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         report_presence,
         share_project,
         sharing_addresses,
+        check_reachability,
         list_teams,
         create_invite,
         list_members,
@@ -465,6 +466,15 @@ async fn sharing_addresses(desktop: State<'_, DesktopHost>) -> Result<Vec<String
 #[tauri::command]
 async fn list_teams(engine: State<'_, Engine>) -> Result<Vec<TeamInfo>> {
     off_main(&engine, |engine| Ok(engine.teams())).await
+}
+
+/// Who could reach this Mac if it shared now, trying each relay: the share
+/// dialog's first-share check.
+#[tauri::command]
+async fn check_reachability(
+    desktop: State<'_, DesktopHost>,
+) -> Result<muon_core::protocol::Reachability> {
+    Ok(desktop.check_reachability().await)
 }
 
 /// A shared project's command: to the host it's on, or, for this Mac's

@@ -64,6 +64,7 @@ import type {
   MemberId,
   PermissionMode,
   PresencePlace,
+  Reachability,
   Role,
   TeamInfo,
   TurnMode,
@@ -369,6 +370,8 @@ export const api = {
   listTeams: () => invoke<TeamInfo[]>("list_teams"),
   /** The addresses invites carry (Tailscale, then relays, then this Mac); before sharing, the ones they would. */
   sharingAddresses: () => invoke<string[]>("sharing_addresses"),
+  /** Who could reach this Mac if it shared now: Tailscale, each relay (tried for real), the local network. Takes a few seconds. */
+  checkReachability: () => invoke<Reachability>("check_reachability"),
   /** `expiresIn` in milliseconds. */
   createInvite: (projectId: ProjectId, role: Role, label: string, expiresIn: number | null = null, uses: number | null = null) =>
     invoke<CreatedInvite>("create_invite", { projectId, role, label, expiresIn, uses }),

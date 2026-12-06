@@ -1,9 +1,15 @@
 //! Setting up multiplayer (docs/multiplayer/ux.md §3–4): sharing and
-//! joining turn shared projects on.
+//! joining turn shared projects on, and the first share checks who can
+//! reach this Mac, trying its relays for real.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::{bundled_extensions, git};
+use crate::chamber::client::{Target, connect};
+use crate::chamber::keys::KeyPair;
+use crate::chamber::noise::Expect;
+use crate::chamber::relay::client_address;
 use crate::preferences::keys;
 use crate::protocol::{Project, ProjectPolicy};
 use crate::runners::{DesktopHost, Hub};
@@ -94,4 +100,63 @@ async fn joining_turns_shared_projects_on_before_it_reaches_the_host() {
         .await;
     assert!(refused.is_err());
     assert!(mac.hub.local().preference_on(keys::MULTIPLAYER_ENABLED));
+}
+
+/// A `muon-relay` on localhost; its address.
+async fn relay() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("ws://{}", listener.local_addr().unwrap());
+    let config = muon_relay::Config::new(&address).unwrap();
+    tokio::spawn(muon_relay::Relay::new(config).serve(listener, None));
+    address
+}
+
+/// An address nothing listens on.
+async fn nothing_there() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("ws://{}", listener.local_addr().unwrap());
+    drop(listener);
+    address
+}
+
+#[tokio::test]
+async fn the_setup_check_tries_each_relay_and_leaves_the_hosts_own_registration_up() {
+    let (working, dead) = (relay().await, nothing_there().await);
+    let mut settings = quiet();
+    settings["multiplayer.relays"] = serde_json::json!([working, dead]);
+    let mac = Desktop::new(settings).await;
+
+    let before = mac.desktop.check_reachability().await;
+    let tried: Vec<(&str, bool)> = before
+        .relays
+        .iter()
+        .map(|r| (r.url.as_str(), r.reachable))
+        .collect();
+    assert_eq!(tried, [(working.as_str(), true), (dead.as_str(), false)]);
+    assert!(!before.local_network, "127.0.0.1 is this Mac only");
+
+    // Sharing registers the host at the relay; checking again doesn't
+    // replace that registration, since the check uses a throwaway key.
+    mac.desktop
+        .share(&mac.project.id, ProjectPolicy::default())
+        .await
+        .unwrap();
+    let chamber = mac.desktop.chamber().await.unwrap();
+    let host = *chamber.key().public();
+    let target = Target {
+        url: client_address(&working, &host.host_id()),
+        expect: Expect::Pinned(host),
+        device: Arc::new(KeyPair::generate().unwrap()),
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while connect(&target).await.is_err() {
+        assert!(tokio::time::Instant::now() < deadline, "never registered");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let after = mac.desktop.check_reachability().await;
+    assert!(after.relays[0].reachable);
+    connect(&target)
+        .await
+        .expect("the host's own registration is still up");
+    mac.desktop.shutdown().await;
 }

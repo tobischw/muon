@@ -33,6 +33,8 @@ const BACKOFF_FIRST: Duration = Duration::from_millis(500);
 const BACKOFF_MAX: Duration = Duration::from_secs(30);
 /// How long the relay has to challenge and confirm a registration.
 const ANSWER_WITHIN: Duration = Duration::from_secs(10);
+/// How long the setup check waits for a relay, connecting included.
+const CHECK_WITHIN: Duration = Duration::from_secs(8);
 /// The relay pings a registered host every 25 s; this much silence means
 /// the connection is gone, even if the socket hasn't noticed.
 const SILENCE: Duration = Duration::from_secs(60);
@@ -109,6 +111,18 @@ async fn stay_registered<F, Fut>(
         }
         backoff = (backoff * 2).min(BACKOFF_MAX);
     }
+}
+
+/// Whether `relay` takes a registration, for the share dialog's setup
+/// check. It registers a throwaway key, so a registration this host keeps
+/// there stays up; the relay forgets the throwaway one when it closes.
+pub async fn check(relay: &str) -> Result<()> {
+    let relay = parse(relay)?;
+    let throwaway = KeyPair::generate()?;
+    timeout(CHECK_WITHIN, register(&relay, &throwaway))
+        .await
+        .map_err(|_| anyhow!("{relay} didn't answer in time"))?
+        .map(drop)
 }
 
 /// A WebSocket to one of the relay's endpoints.

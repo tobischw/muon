@@ -1,6 +1,6 @@
 // Generated from crates/muon-core/src/protocol.rs by crates/muon-core/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: 99ec0fd00521
+// Source hash: b6f4423c4a09
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -3292,6 +3292,36 @@ export type JoinStatus = {
    * When the waiting room gives up.
    */
   expires: number;
+};
+
+/**
+ * Who can reach this Mac when it shares a project, as the share dialog's
+ * first-share check found it (docs/multiplayer/ux.md §3).
+ */
+export type Reachability = {
+  /**
+   * This Mac's address on Tailscale, when it's on a tailnet.
+   */
+  tailscale?: string;
+  /**
+   * Each relay this Mac would register with, and whether it took a registration.
+   */
+  relays: Array<RelayCheck>;
+  /**
+   * Whether `multiplayer.listen` is open to the local network, not just this Mac.
+   */
+  localNetwork: boolean;
+};
+
+/**
+ * One relay, tried with a registration.
+ */
+export type RelayCheck = {
+  /**
+   * `wss://relay.example.org`
+   */
+  url: string;
+  reachable: boolean;
 };
 
 /**

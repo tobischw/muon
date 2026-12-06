@@ -10,7 +10,7 @@ import { useExtensions } from "@/features/extensions/store";
 import type { CreatedInvite, ProjectId, SharingPreset, TeamInfo } from "@/lib/protocol";
 import { useWorkspace } from "@/store/workspace";
 import { firstShareNote } from "./invites";
-import { reachableThrough } from "./reach";
+import { ReachableThroughRow, ReachCheck } from "./ReachLine";
 import { applyPreset, initialForm, orderPresets, type ShareForm, shareSettings, teamDefaults } from "./share-presets";
 import { AdjustFields, PresetList } from "./SharePresets";
 import { useComputer } from "./use-people";
@@ -80,7 +80,6 @@ export function ShareDialog({ projectId, onClose }: { projectId: ProjectId; onCl
 
   const ready = label.trim().length > 0 && (picked !== null || showFields) && !busy;
   const address = addresses?.[0] ?? null;
-  const through = addresses && reachableThrough(addresses);
   const setUpRelay = () => {
     onClose();
     openPreferencesAt("Multiplayer");
@@ -91,6 +90,7 @@ export function ShareDialog({ projectId, onClose }: { projectId: ProjectId; onCl
         <DialogHeader>
           <DialogTitle>Share {name}</DialogTitle>
         </DialogHeader>
+        {!alreadyShared && !invite && <ReachCheck onSetUpRelay={setUpRelay} />}
         {showCode && invite ? (
           <div className="flex flex-col items-center gap-2 py-6">
             <span className="selectable font-mono text-3xl tracking-wider">{invite.code}</span>
@@ -113,21 +113,7 @@ export function ShareDialog({ projectId, onClose }: { projectId: ProjectId; onCl
               </div>
             )}
             {showFields && <AdjustFields form={form} onChange={adjust} firstShare={!alreadyShared} />}
-            <span className="text-muted-foreground">Reachable through</span>
-            {through ? (
-              <span className="selectable min-w-0 truncate">{through}</span>
-            ) : (
-              <span className="text-muted-foreground">
-                {addresses && (
-                  <>
-                    Not reachable from other networks yet.{" "}
-                    <button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={setUpRelay}>
-                      Set up
-                    </button>
-                  </>
-                )}
-              </span>
-            )}
+            {alreadyShared && <ReachableThroughRow addresses={addresses} onSetUpRelay={setUpRelay} />}
           </div>
         )}
         {!alreadyShared && !invite && (

@@ -32,7 +32,7 @@ use crate::chamber::keys::{KeyPair, KeyRole};
 use crate::chamber::relay;
 use crate::engine::{Engine, EventSink};
 use crate::preferences::keys;
-use crate::protocol::{LOCAL_RUNNER, ProjectPolicy};
+use crate::protocol::{LOCAL_RUNNER, ProjectPolicy, Reachability, RelayCheck};
 
 /// Where a desktop listens unless `multiplayer.listen` says otherwise.
 const DEFAULT_LISTEN: &str = "127.0.0.1:7391";
@@ -128,6 +128,31 @@ impl DesktopHost {
             tracing::debug!("couldn't tell where this Mac would be reached: {e:#}");
             Vec::new()
         })
+    }
+
+    /// Who could reach this Mac if it shared now: Tailscale, each relay
+    /// (tried with a registration), and the local network. For the share
+    /// dialog's first-share check (ux §3); it opens no listener.
+    pub async fn check_reachability(&self) -> Reachability {
+        let engine = self.hub.local();
+        let tried = relays(engine).into_iter().map(|url| async move {
+            let reachable = match relay::host::check(&url).await {
+                Ok(()) => true,
+                Err(e) => {
+                    tracing::info!("{url} didn't take a registration: {e:#}");
+                    false
+                }
+            };
+            RelayCheck { url, reachable }
+        });
+        let local_network = listen_on(engine)
+            .parse::<SocketAddr>()
+            .is_ok_and(|listen| !listen.ip().is_loopback());
+        Reachability {
+            tailscale: tailscale_address().map(|ip| ip.to_string()),
+            relays: futures::future::join_all(tried).await,
+            local_network,
+        }
     }
 
     /// [`Self::addresses`] before sharing, without listening anywhere.

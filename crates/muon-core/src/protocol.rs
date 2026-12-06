@@ -4147,6 +4147,30 @@ pub struct JoinStatus {
     pub expires: Millis,
 }
 
+/// Who can reach this Mac when it shares a project, as the share dialog's
+/// first-share check found it (docs/multiplayer/ux.md §3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Reachability {
+    /// This Mac's address on Tailscale, when it's on a tailnet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tailscale: Option<String>,
+    /// Each relay this Mac would register with, and whether it took a registration.
+    pub relays: Vec<RelayCheck>,
+    /// Whether `multiplayer.listen` is open to the local network, not just this Mac.
+    pub local_network: bool,
+}
+
+/// One relay, tried with a registration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RelayCheck {
+    /// `wss://relay.example.org`
+    pub url: String,
+    pub reachable: bool,
+}
+
 /// A new invite (protocol §12.6 `createInvite`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
