@@ -17,7 +17,7 @@ use super::provider_state::loop_marker;
 use super::remote::{Checks, Paused, RemoteTurnHost, Retry};
 use super::serve::{Backend, TurnServer};
 use super::*;
-use crate::protocol::AgentEvent;
+use crate::protocol::{AgentEvent, MemberId};
 
 /// The host's side of the project: its history, and a tool that prints a secret.
 #[derive(Default)]

@@ -1,8 +1,11 @@
 //! Muon's wire types. `protocol.rs` is what the engine and the UI say to each other; ts-rs turns it
-//! into `src/lib/protocol.generated.ts` (`pnpm gen:protocol`).
+//! into `src/lib/protocol.generated.ts` (`pnpm gen:protocol`). The modules beside it are protocols
+//! between Muons that the UI never sees; they stay out of `protocol.rs` and `src/protocol/`, so
+//! they're not part of the fingerprint.
 
 mod protocol;
 pub use protocol::*;
+pub mod turn;
 
 /// The protocol fingerprint (`build/protocol_fingerprint.rs`).
 pub const FINGERPRINT: &str = env!("MUON_PROTOCOL_FINGERPRINT");
