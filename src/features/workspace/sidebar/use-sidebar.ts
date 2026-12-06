@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { DockviewApi } from "dockview-react";
 import { useExtensions } from "@/features/extensions/store";
 import { useCurrentRequests } from "@/features/multiplayer/use-join-requests";
+import { useSignInServers } from "@/features/multiplayer/use-team-sign-in";
 import { isRunning, selectProcesses } from "@/features/processes/processes";
 import { useLoad } from "@/hooks/use-load";
 import { useNow } from "@/hooks/use-now";
@@ -21,7 +22,8 @@ import { barItems, defaultViews, orderItems, viewBadges, type BarItem, type View
 export function useBarItems(state: SidebarState): BarItem[] {
   const contributed = useExtensions((s) => s.contributions?.panels);
   const order = useActivityOrder((s) => s.order);
-  const defaults = useMemo(() => defaultViews(contributed ?? []), [contributed]);
+  const team = useSignInServers().length > 0;
+  const defaults = useMemo(() => defaultViews(contributed ?? [], team), [contributed, team]);
   return useMemo(() => orderItems(barItems(defaults, state.panels), order), [defaults, state.panels, order]);
 }
 

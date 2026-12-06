@@ -284,17 +284,8 @@ async fn checks_follow_the_provider_and_remove_whoever_it_drops() {
     assert!(audit.contains("ssoDeprovisioned"));
 }
 
-#[tokio::test]
-async fn a_lapsed_sign_in_signs_in_again_to_the_same_member() {
-    let setup = Setup::new(Arc::new(Echoes)).await;
-    let issuer = issuer().await;
-    signing_in(&setup, &issuer).await;
-    let mut ana = device(&setup, 1).await;
-    let ana_id = member_id(&sign_in(&mut ana, &issuer, "00u1ana").await.unwrap());
-    let key = ana.key.clone();
-    drop(ana);
-
-    // A week later: the device signed in long ago.
+/// Every device's sign-in is from long ago, as a week after signing in.
+fn a_week_passes(setup: &Setup) {
     let book = setup.home.path().join("members.json");
     let text = std::fs::read_to_string(&book).unwrap();
     let mut members: Value = serde_json::from_str(&text).unwrap();
@@ -306,6 +297,19 @@ async fn a_lapsed_sign_in_signs_in_again_to_the_same_member() {
         }
     }
     std::fs::write(&book, members.to_string()).unwrap();
+}
+
+#[tokio::test]
+async fn a_lapsed_sign_in_signs_in_again_to_the_same_member() {
+    let setup = Setup::new(Arc::new(Echoes)).await;
+    let issuer = issuer().await;
+    signing_in(&setup, &issuer).await;
+    let mut ana = device(&setup, 1).await;
+    let ana_id = member_id(&sign_in(&mut ana, &issuer, "00u1ana").await.unwrap());
+    let key = ana.key.clone();
+    drop(ana);
+
+    a_week_passes(&setup);
 
     let mut again = Client::connect(&setup.chamber, key, ip(1)).await;
     assert_eq!(again.welcome["you"]["status"], "stranger");
@@ -441,5 +445,35 @@ async fn a_desktop_signs_in_only_where_its_team_says_and_signs_out() {
     hub.sign_out(&runner.id).await.unwrap();
     assert!(setup.chamber.members().devices_of(&cy).is_empty());
     assert!(hub.runner_status(&runner.id).is_err());
+    hub.shutdown();
+}
+
+#[tokio::test]
+async fn a_desktop_whose_sign_in_lapsed_is_back_once_it_signs_in_again() {
+    let setup = Setup::new(Arc::new(Echoes)).await;
+    let issuer = issuer().await;
+    signing_in(&setup, &issuer).await;
+    let (hub, _home, server) = desktop(&setup).await;
+    issuer.signs_in("00u1ana");
+    let runner = hub
+        .sign_in(&server, &team_sso(&issuer), browser(&issuer))
+        .await
+        .unwrap();
+    let state = |hub: &crate::runners::Hub| hub.runner_status(&runner.id).unwrap().state;
+    eventually("connected", || state(&hub) == RunnerState::Connected).await;
+
+    a_week_passes(&setup);
+    setup.chamber.check_signed_in_now().await;
+    eventually("asked to sign in again", || {
+        state(&hub) == RunnerState::SignInAgain
+    })
+    .await;
+
+    let again = hub
+        .sign_in(&server, &team_sso(&issuer), browser(&issuer))
+        .await
+        .unwrap();
+    assert_eq!(again.id, runner.id);
+    eventually("connected again", || state(&hub) == RunnerState::Connected).await;
     hub.shutdown();
 }

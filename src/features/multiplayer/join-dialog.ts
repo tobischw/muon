@@ -74,6 +74,7 @@ export function errorLine(error: unknown): string {
   return /[.!?…]$/.test(first) ? first : `${first}.`;
 }
 
-function sameUrl(url: string): string {
+/** A server address as compared: without case or a trailing slash. */
+export function sameUrl(url: string): string {
   return url.trim().replace(/\/+$/, "").toLowerCase();
 }

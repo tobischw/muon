@@ -102,6 +102,12 @@ describe("connectionNotice", () => {
   it("points to pairing again when the token is refused", () => {
     expect(connectionNotice({ ...studio, state: "authFailed" })?.repair).toBe(true);
   });
+
+  it("asks to sign in again when a company sign-in ran out", () => {
+    const lapsed = { ...studio, kind: "shared" as const, state: "signInAgain" as const };
+    expect(connectionNotice(lapsed)).toEqual({ text: "Sign in again to use Studio.", repair: false });
+    expect(sendBlocked(lapsed)).toBe("Sign in again to use Studio.");
+  });
 });
 
 describe("addFormProblem", () => {

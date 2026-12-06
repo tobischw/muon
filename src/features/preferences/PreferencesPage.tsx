@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { ExtensionSettingsSummary } from "@/features/extensions/ExtensionSettingsSummary";
 import { ExternalAgentsSection } from "@/features/external/ExternalAgentsSection";
 import { EXTERNAL_AGENTS, EXTERNAL_AGENTS_TERMS } from "@/features/external/settings";
+import { SignedInRows } from "@/features/multiplayer/TeamSignIn";
 import { McpServersSection } from "@/features/project/McpServersSection";
 import { MCP_SERVERS, MCP_SERVERS_TERMS } from "@/features/project/settings";
 import { PROVIDERS, PROVIDERS_TERMS, ProvidersSection } from "@/features/providers";
@@ -41,6 +42,8 @@ const AGENTS_AND_MODELS = "Agents + Models";
 const EXTENSIONS_SECTION = "Extensions";
 /** Ends with a button into the quick theme picker. */
 const APPEARANCE = "Appearance";
+/** Shared projects' settings, with the team servers this Mac is signed in to above them. */
+const MULTIPLAYER = "Multiplayer";
 /** The headings of the category nav and the order under each. Extensions add their categories at the end. */
 const NAV_SECTIONS: NavSection[] = [
   { title: "Agents", categories: [AGENTS_AND_MODELS, PROVIDERS, EXTERNAL_AGENTS, "Instructions", "Context", "Writing", "Permissions", "Tools"] },
@@ -231,6 +234,7 @@ function CategorySection({ group, values, sectionId, onEditJson, query }: { grou
     <Section id={sectionId(group.category)} title={group.category}>
       {extensionId && <ExtensionSettingsSummary extensionId={extensionId} />}
       {group.category === UPDATES_SECTION && <UpdatesStatus />}
+      {group.category === MULTIPLAYER && <SignedInRows />}
       {group.specs.map((spec) => (
         <SettingRow
           key={spec.key}

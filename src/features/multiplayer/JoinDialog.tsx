@@ -11,6 +11,7 @@ import { LOCKED_OFF_LINE, lockedOff } from "./access";
 import { inviteProblemLine, invitedLine, whenLabel, youCanLines } from "./invites";
 import { canJoin, checkedInAdvance, codeAddress, directoryLine, errorLine, readCodeTo, serverAt, teamServers, type JoinStep } from "./join-dialog";
 import { readJoinInput } from "./join-input";
+import { SignInRows } from "./TeamSignIn";
 
 /** What opens once let in: the invite's project, the one picked from a list, or a server's list. */
 type Opens = { kind: "invite" } | { kind: "project"; project: ProjectId } | { kind: "server" };
@@ -162,6 +163,7 @@ export function JoinDialog({ invite: opened, onClose }: { invite?: string; onClo
               </label>
               <Input id="join-name" value={name} onChange={(e) => setName(e.target.value)} className="h-8" />
             </div>
+            {!pasted && <SignInRows className="-mx-3 border-t pt-2" />}
             {!pasted &&
               servers.map((server) => (
                 <ServerList

@@ -39,8 +39,7 @@ pub(super) fn start(hub: Weak<HubInner>, link: Arc<Link>) {
                 // Shown as refused, but tried again: signing in again brings
                 // it back without re-adding anything.
                 Err(e) if matches!(e.downcast_ref(), Some(LinkError::SignInAgain)) => {
-                    let why = "Sign in again to keep using it.".to_owned();
-                    set_state(&hub, &link, RunnerState::AuthFailed, Some(why));
+                    set_state(&hub, &link, RunnerState::SignInAgain, None);
                 }
                 Err(e) if refused_for_good(&e) => {
                     let why = refusal(&hub, &link, &e);

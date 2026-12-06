@@ -26,6 +26,8 @@ export type PanelSpec =
   | { kind: "project"; projectId?: ProjectId }
   /** Who's in a shared project (docs/multiplayer/ux.md §10); the tab's project without an id. */
   | { kind: "people"; projectId?: ProjectId }
+  /** A team's servers and the projects on them, once signed in with the company (docs/multiplayer/sso.md). */
+  | { kind: "team" }
   /** With `turn`, only what that turn changed (between checkpoints). */
   | { kind: "changes"; rootId?: AgentId; turn?: number }
   /** A project's branches and history (features/git); the tab's project without an id. */
@@ -85,6 +87,7 @@ export const PANEL_KINDS: readonly PanelKind[] = [
   "agent",
   "project",
   "people",
+  "team",
   "changes",
   "git",
   "gitDiff",
@@ -101,7 +104,7 @@ export const PANEL_KINDS: readonly PanelKind[] = [
 ];
 
 /** Kinds that need nothing to show: closed, they can be shown again from ⌘K, a group's + menu or the empty dock. */
-export const STANDALONE_KINDS = ["threads", "fileTree", "changes", "git", "artifacts", "processes", "search", "project", "people", "browser", "terminal"] as const satisfies readonly PanelKind[];
+export const STANDALONE_KINDS = ["threads", "fileTree", "changes", "git", "artifacts", "processes", "search", "project", "people", "team", "browser", "terminal"] as const satisfies readonly PanelKind[];
 export type StandaloneKind = (typeof STANDALONE_KINDS)[number];
 
 /** Kinds that open as a reusable preview until kept. */
@@ -152,6 +155,7 @@ const STATIC_TITLES: Partial<Record<PanelKind, string>> = {
   newThread: "New thread",
   project: "Project",
   people: "Multiplayer",
+  team: "Team",
   changes: "Changes",
   git: "Git",
   search: "Search",

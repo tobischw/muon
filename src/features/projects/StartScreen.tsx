@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { MuonMark } from "@/features/brand";
 import { FileDropZone } from "@/features/chat/attachments/FileDropZone";
+import { SignInRows } from "@/features/multiplayer/TeamSignIn";
 import { useWorkspace } from "@/store/workspace";
 import { NEW_PROJECT_ATTACH_KEY } from "./attach-key";
 import { NewProjectComposer } from "./NewProjectComposer";
@@ -35,6 +36,7 @@ export function StartScreen() {
               <FolderOpen className="size-4" />
               Open folder…
             </Button>
+            <SignInRows className="mx-auto mt-6 w-full max-w-md" />
             <RecentProjects />
           </div>
         </div>

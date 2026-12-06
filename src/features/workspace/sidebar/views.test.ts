@@ -25,6 +25,11 @@ describe("defaultViews", () => {
     expect(views.at(-1)).toMatchObject({ title: "Zebra", spec: { kind: "extension", panelId: "z", title: "Zebra" } });
   });
 
+  it("adds the Team view only where a team signs in with a company account", () => {
+    expect(keys(defaultViews([], true))).toEqual([...DEFAULT_KEYS, "team"]);
+    expect(keys(defaultViews([]))).not.toContain("team");
+  });
+
   it("names the shortcuts that exist", () => {
     const shortcuts = Object.fromEntries(defaultViews([]).map((v) => [v.title, v.shortcut]));
     expect(shortcuts).toMatchObject({ Files: "⌘⇧E", Search: "⌘⇧F", Threads: null });

@@ -1,6 +1,6 @@
 // Generated from crates/muon-core/src/protocol.rs by crates/muon-core/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: 18f949ae1c6e
+// Source hash: d38967f8dfe2
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -753,7 +753,7 @@ export type SharedProjectRef = { id: string; name: string };
 
 export type RunnerKind = "own" | "shared";
 
-export type RunnerState = "connected" | "connecting" | "unreachable" | "authFailed";
+export type RunnerState = "connected" | "connecting" | "unreachable" | "authFailed" | "signInAgain";
 
 export type RuntimeSetupPhase = "downloading" | "ready" | "failed";
 

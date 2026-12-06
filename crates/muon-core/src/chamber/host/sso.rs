@@ -307,8 +307,10 @@ impl ChamberHost {
         now_ms().saturating_sub(link.checked) >= config.recheck().as_millis() as u64
     }
 
-    /// Ask the provider about everyone who signed in, due or not.
+    /// End the sessions whose sign-in ran out, and ask the provider about
+    /// everyone who signed in, due or not.
     pub async fn check_signed_in_now(&self) -> Vec<(MemberId, Checked)> {
+        self.end_lapsed_sessions();
         let mut found = Vec::new();
         for member in self.members.sso_members() {
             found.push((member.clone(), self.recheck(&member).await));
@@ -513,31 +515,41 @@ impl ChamberHost {
         }
     }
 
-    /// Close sessions whose sign-in lapsed, and check the people connected
+    /// End sessions whose sign-in lapsed, and check the people connected
     /// whose check is due.
     async fn sweep(&self) {
-        let sessions: Vec<(DeviceId, Option<MemberId>)> = {
-            let sessions = self.sessions.lock().expect("sessions lock");
-            sessions
-                .values()
-                .map(|s| (s.device.clone(), s.member.clone()))
-                .collect()
-        };
-        let mut due = Vec::new();
-        for (device, member) in sessions {
-            let Some(member) = member else { continue };
-            if self.sign_in_lapsed(&device) {
-                let message = format!("Sign in again to keep using {}.", self.name);
-                // Ended, not refused: the device reconnects, hears it should
-                // sign in again, and is back once it has.
-                self.close_device(&device, close::NORMAL, "signInAgain", &message);
-            } else if !due.contains(&member) && self.check_due(&member) {
-                due.push(member);
-            }
-        }
+        self.end_lapsed_sessions();
+        let mut due: Vec<MemberId> = self
+            .open_sessions()
+            .into_iter()
+            .filter_map(|(_, member)| member)
+            .filter(|member| self.check_due(member))
+            .collect();
+        due.sort();
+        due.dedup();
         for member in due {
             self.recheck(&member).await;
         }
+    }
+
+    /// End the sessions of devices whose sign-in ran out. Ended, not
+    /// refused: the device reconnects, hears it should sign in again, and
+    /// is back once it has.
+    fn end_lapsed_sessions(&self) {
+        for (device, member) in self.open_sessions() {
+            if member.is_some() && self.sign_in_lapsed(&device) {
+                let message = format!("Sign in again to keep using {}.", self.name);
+                self.close_device(&device, close::NORMAL, "signInAgain", &message);
+            }
+        }
+    }
+
+    fn open_sessions(&self) -> Vec<(DeviceId, Option<MemberId>)> {
+        let sessions = self.sessions.lock().expect("sessions lock");
+        sessions
+            .values()
+            .map(|s| (s.device.clone(), s.member.clone()))
+            .collect()
     }
 }
 

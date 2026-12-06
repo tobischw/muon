@@ -1202,6 +1202,9 @@ pub enum RunnerState {
     Unreachable,
     /// The runner refused the token; retried only once it's re-added.
     AuthFailed,
+    /// This device's company sign-in to a team's server ran out; signing in
+    /// again brings it back (docs/multiplayer/sso.md §6).
+    SignInAgain,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

@@ -30,9 +30,13 @@ const BUILT_IN: readonly StandaloneKind[] = ["threads", "fileTree", "search", "c
 
 const SHORTCUTS: Partial<Record<StandaloneKind, string>> = { fileTree: "⌘⇧E", search: "⌘⇧F" };
 
-/** The default views: Muon's, then the extension panels that ask for a sidebar placement, by title. */
-export function defaultViews(panels: readonly PanelContribution[]): BarItem[] {
-  const builtIn = BUILT_IN.map((kind): BarItem => {
+/**
+ * The default views: Muon's, then the extension panels that ask for a sidebar placement, by title.
+ * The Team view is one of them only where a team signs in with a company account.
+ */
+export function defaultViews(panels: readonly PanelContribution[], team = false): BarItem[] {
+  const kinds: readonly StandaloneKind[] = team ? [...BUILT_IN, "team"] : BUILT_IN;
+  const builtIn = kinds.map((kind): BarItem => {
     const spec: PanelSpec = { kind };
     return { key: panelKey(spec), spec, title: panelTitle(spec), shortcut: SHORTCUTS[kind] ?? null };
   });

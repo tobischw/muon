@@ -81,6 +81,7 @@ export const RUNNER_STATE_LABEL: Record<RunnerState, string> = {
   connecting: "Connecting",
   unreachable: "Unreachable",
   authFailed: "Token refused",
+  signInAgain: "Sign in again",
 };
 
 /** The status dot's color: the agent status colors, by what each state means for its threads. */
@@ -89,11 +90,12 @@ export const RUNNER_STATE_DOT: Record<RunnerState, string> = {
   connecting: "bg-status-waiting",
   unreachable: "bg-status-failed",
   authFailed: "bg-status-failed",
+  signInAgain: "bg-status-waiting",
 };
 
 /** Its threads can't be reached and won't be until something changes. */
 export function isDown(runner: RunnerSummary): boolean {
-  return runner.state === "unreachable" || runner.state === "authFailed";
+  return runner.state === "unreachable" || runner.state === "authFailed" || runner.state === "signInAgain";
 }
 
 /** "Studio · Unreachable": where a thread runs, for a tooltip. */
@@ -109,6 +111,7 @@ export function sendBlocked(runner: RunnerSummary | undefined): string | null {
   if (!runner || runner.state === "connected") return null;
   const name = runnerName(runner);
   // Nothing is queued for a shared host: a message sent hours later could act on a project that moved on.
+  if (runner.state === "signInAgain") return `Sign in again to use ${name}.`;
   if (runner.kind === "shared") return runner.state === "connecting" ? `Connecting to ${name}` : runner.state === "authFailed" ? (runner.error ?? `${name} refused this Mac`) : `${name} is offline.`;
   switch (runner.state) {
     case "connecting":
@@ -130,6 +133,7 @@ export interface ConnectionNotice {
 export function connectionNotice(runner: RunnerSummary | undefined): ConnectionNotice | null {
   if (!runner) return null;
   const name = runnerName(runner);
+  if (runner.state === "signInAgain") return { text: `Sign in again to use ${name}.`, repair: false };
   if (runner.kind === "shared" && runner.state !== "connected") {
     if (runner.state === "connecting") return { text: `Connecting to ${name}…`, repair: false };
     return { text: runner.state === "authFailed" ? (runner.error ?? `${name} refused this Mac.`) : `${name} is offline.`, repair: false };
