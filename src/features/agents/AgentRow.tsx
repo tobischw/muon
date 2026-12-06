@@ -15,6 +15,7 @@ import { TaskProgress } from "@/features/tasks/TaskProgress";
 import { Elapsed } from "./Elapsed";
 import { ContextDot } from "./ContextDot";
 import { StatusGlyph } from "./StatusGlyph";
+import { ThreadHoverCard } from "./ThreadCard";
 import { isPendingSchedule } from "@/features/schedule/schedule";
 import { ScheduleGlyph } from "@/features/schedule/ScheduleGlyph";
 import { ScheduleLine } from "@/features/schedule/ScheduleLine";
@@ -151,19 +152,22 @@ export function AgentRow({ agent, depth, indent = 0, expanded, onToggle, matchHi
         {renaming ? (
           <div className={rowBody}>{body}</div>
         ) : (
-          <button
-            type="button"
-            // Which model smart models chose, in words; the row doesn't repeat it on every subagent.
-            title={routed?.tooltip}
-            onClick={() => openAgent(agent.info.id)}
-            onDoubleClick={() => openAgent(agent.info.id, { keep: true })}
-            draggable
-            onDragStart={(e) => startAgentDrag(e, agent)}
-            onDragEnd={endFolderDrag}
-            className={cn(rowBody, ROW_FOCUS)}
-          >
-            {body}
-          </button>
+          // Threads and forks show what they've done so far on hover; subagent rows stay plain.
+          <ThreadHoverCard agentId={agent.info.id} disabled={agent.info.kind === "subagent"}>
+            <button
+              type="button"
+              // Which model smart models chose, in words; the row doesn't repeat it on every subagent.
+              title={routed?.tooltip}
+              onClick={() => openAgent(agent.info.id)}
+              onDoubleClick={() => openAgent(agent.info.id, { keep: true })}
+              draggable
+              onDragStart={(e) => startAgentDrag(e, agent)}
+              onDragEnd={endFolderDrag}
+              className={cn(rowBody, ROW_FOCUS)}
+            >
+              {body}
+            </button>
+          </ThreadHoverCard>
         )}
         {onToggle && (
           <button
