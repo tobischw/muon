@@ -256,7 +256,7 @@ A host configured with an OpenID Connect provider (`multiplayer.sso`) may let pe
 3. **Enrolled.** The device's key, as proven in the handshake, becomes a device of the member for that subject (`iss`, `sub`), made on first sign-in as a member of the host (like a team invite, §2.9). The session is a member's from then on. The answer is `result { status: "member", member, email }`.
 4. **Rules.** The host's rules map groups, domains or emails to a role in listed projects. `listJoinable` marks each project a rule covers with `role`, and `requestJoin { project }` for one answers `{ status: "member", member }` at once instead of waiting. Rules never give `owner`.
 5. **Checks.** The host refreshes each signed-in person's token with the provider every `recheckMinutes` while they're connected, and when they connect after that, and reconciles their projects with the rules. A refused refresh, or a person now outside the host's domains or groups, removes the member from the host (§2.7) and closes their sessions with 4003. A device's sign-in lasts `sessionHours`; after that the host sends notice `signInAgain` and ends the session (1000), and treats the device as a stranger until it signs in again; its `welcome` then says `you: { status: "stranger", signInAgain: true }`.
-6. **Signing out.** `signOut` revokes the session's device.
+6. **Signing out.** `signOut` forgets the session's device, which may sign in again later (unlike a revoked one), and ends the session.
 
 **The nonce** binds the ID token to one session, so neither a captured token nor a host relaying someone's sign-in to another host can use it:
 
@@ -1192,7 +1192,7 @@ Items marked "admins only" are filtered out of other members' streams.
 | `redeem` | `id`, `invite` (link or code), `name` | `result { status, code?, expires? }` |
 | `requestJoin` | `id`, `project?`, `name` (a stranger's; a member keeps theirs) | `result { status, code, expires }`; `result { status: "member", member }` when a sign-in rule covers the project (§2.10); `not_found` for anything not listed, `already_member` |
 | `signIn` | `id`, `code`, `verifier`, `redirectUri` (§2.10) | `result { status: "member", member, email }`; `unsupported` without SSO, `invalid` when the code or token doesn't check out, `not_admitted` outside the host's domains or groups, `already_member` for someone else's device |
-| `signOut` | `id` | `result {}`; this device is revoked |
+| `signOut` | `id` | `result {}`, then the session ends; the host forgets this device |
 | `subscribe` | `id`, `after` | `result {}` then items, then `live { n }`; or `reset { end }` |
 | `unsubscribe` | `id` | `result {}` |
 | `call` | `id`, `cmd` | `result { value }` or `error` |
