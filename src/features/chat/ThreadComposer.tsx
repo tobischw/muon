@@ -5,6 +5,8 @@ import { useMentionableAgents } from "@/features/external/store";
 import { offerProjectModel } from "@/features/project/actions";
 import { recordModelUse } from "@/features/providers";
 import { ComputerLabel } from "@/features/multiplayer/ComputerLabel";
+import { ThreadHeaderPresence } from "@/features/multiplayer/PresenceAvatars";
+import { noteTyping } from "@/features/multiplayer/presence-store";
 import { useSharedComposer } from "@/features/multiplayer/use-shared-composer";
 import { RunnerLabel } from "@/features/runners/RunnerBadges";
 import { sendBlocked } from "@/features/runners/runners";
@@ -56,10 +58,18 @@ export function ThreadComposer({ agent, onSent }: { agent: AgentState; onSent?: 
       attachKey={id}
       placeholder={agent.archived ? "Reply to reopen this thread" : (shared.placeholder ?? "Reply")}
       draft={draft}
-      onDraftChange={(text) => setDraft(id, text)}
+      onDraftChange={(text) => {
+        setDraft(id, text);
+        noteTyping(id, text);
+      }}
       steering={isActive(agent.status)}
       focusKey={restored}
-      runner={runnerId ? <RunnerLabel runnerId={runnerId} /> : <ComputerLabel projectId={agent.info.projectId} className="h-8 px-2 text-sm" />}
+      runner={
+        <>
+          {runnerId ? <RunnerLabel runnerId={runnerId} /> : <ComputerLabel projectId={agent.info.projectId} className="h-8 px-2 text-sm" />}
+          <ThreadHeaderPresence projectId={agent.info.projectId} threadId={id} />
+        </>
+      }
       blocked={blocked}
     />
   );

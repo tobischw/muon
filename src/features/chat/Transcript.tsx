@@ -21,6 +21,7 @@ import { useLiveReply } from "@/features/external/store";
 import { DiffOriginContext } from "@/features/diffs/origin";
 import { FocusRow } from "@/features/file-chat/FocusRow";
 import { MessageAuthor, SharedNotice, TurnLoopAvatar } from "@/features/multiplayer/TranscriptPeople";
+import { TypingLine } from "@/features/multiplayer/TypingLine";
 import { forkAt, resumeTurn, retryTurn, stopAgent } from "./actions";
 import { timeLabel } from "./sent-at";
 import { COLUMN, COLUMN_INSET } from "./column";
@@ -109,6 +110,7 @@ export function Transcript({ agent }: { agent: AgentState }) {
             <EntryRuns entries={shown} renderEntry={renderEntry} />
             {isActive(agent.status) && <LiveLine agent={agent} />}
             <PendingMessages agent={agent} />
+            <TypingLine projectId={agent.info.projectId} threadId={agent.info.rootId} />
           </div>
         </div>
       </div>

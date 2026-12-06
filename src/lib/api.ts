@@ -62,6 +62,7 @@ import type {
   JoinStatus,
   MemberEntry,
   MemberId,
+  PresencePlace,
   Role,
   TurnMode,
   TurnOfferReason,
@@ -348,6 +349,8 @@ export const api = {
   /** Resolves once the host lets this device in; rejects with why not ("Tobi didn't let you in."). */
   awaitAdmission: (runnerId: RunnerId) => invoke<RunnerSummary>("await_admission", { runnerId }),
   leaveProject: (projectId: ProjectId) => invoke<void>("leave_project", { projectId }),
+  /** Where this person is looking, for others in shared projects; no view is idle. */
+  reportPresence: (view: PresencePlace | null, typing: AgentId | null) => invoke<void>("report_presence", { view, typing }),
   /** Shares one of this Mac's projects; this Mac starts listening if nothing was shared yet. */
   shareProject: (projectId: ProjectId, turns: TurnMode) => invoke<void>("share_project", { projectId, turns }),
   /** The addresses invites carry (Tailscale, then relays, then this Mac); before sharing, the ones they would. */

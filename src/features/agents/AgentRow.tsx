@@ -11,6 +11,7 @@ import { isWithin, type AgentState } from "@/store/agents";
 import { DoneSince } from "./DoneSince";
 import { useRoutedModel } from "@/features/providers";
 import { RunnerMark } from "@/features/runners/RunnerBadges";
+import { ThreadRowPresence } from "@/features/multiplayer/PresenceAvatars";
 import { TaskProgress } from "@/features/tasks/TaskProgress";
 import { Elapsed } from "./Elapsed";
 import { ContextDot } from "./ContextDot";
@@ -94,6 +95,8 @@ export function AgentRow({ agent, depth, indent = 0, expanded, onToggle, matchHi
           {agent.pinned && <Pin aria-label="Pinned" className="size-3 shrink-0 self-center fill-current text-muted-foreground" />}
           {/* Where it runs, once per thread: what runs under it runs there too. */}
           {top && <RunnerMark runnerId={agent.info.runner} className="self-center" />}
+          {/* Who's looking at it now. */}
+          {top && <ThreadRowPresence projectId={agent.info.projectId} threadId={agent.info.id} className="self-center" />}
           <span className="ml-auto flex shrink-0 items-baseline gap-2 pl-1 text-xs text-muted-foreground tabular-nums">
             {projectLabel ? (
               <span className="max-w-24 truncate">{projectLabel}</span>

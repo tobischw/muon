@@ -3,6 +3,7 @@ import { Check, Pin, Plus, Puzzle, Settings, X } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { ContextMenuFor } from "@/components/ContextMenuFor";
 import { ComputerLabel } from "@/features/multiplayer/ComputerLabel";
+import { ProjectHere } from "@/features/multiplayer/Here";
 import { selectBuildingLabel } from "@/features/project/context-agents";
 import { selectNeedsYou, selectRunningCount } from "@/store/agents";
 import { useAgents } from "@/store/agents-store";
@@ -150,6 +151,7 @@ function TopTabItem({ tab, dropTarget, onDragOver, onDrop, onDragEnd }: TopTabIt
         <TabIcon tab={tab} />
         <span className="truncate font-medium">{title}</span>
         {tab.kind === "project" && <ComputerLabel projectId={tab.projectId} glyph={false} showMine={false} className="text-xs" />}
+        {tab.kind === "project" && <ProjectHere projectId={tab.projectId} />}
         {tab.kind === "project" && <RunningCount projectId={tab.projectId} />}
         {tab.pinned ? (
           <TabButton label={`Unpin ${title}`} title="Unpin" onClick={() => setPinned(tab.id, false)} className={cn(BUTTON_HOVER, "opacity-60")}>

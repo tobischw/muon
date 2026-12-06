@@ -10,6 +10,7 @@ import { followExternalAgents } from "@/features/external/store";
 import { followModelChanges } from "@/features/providers";
 import { MultiplayerDialogs } from "@/features/multiplayer/MultiplayerDialogs";
 import { followMultiplayer } from "@/features/multiplayer/store";
+import { usePresenceReport } from "@/features/multiplayer/use-presence-report";
 import { followRunners } from "@/features/runners/store";
 import { followUpdates } from "@/features/updates/store";
 import { DeleteArtifactDialog } from "@/features/artifacts/DeleteArtifactDialog";
@@ -39,6 +40,7 @@ export function App() {
   useNativeMenuGuard();
   useApplyPreferences();
   useExtensionsRuntime();
+  usePresenceReport();
 
   useEffect(() => {
     let stop: (() => void) | undefined;

@@ -1,6 +1,7 @@
 import { Puzzle, Search, Settings } from "lucide-react";
 import type { ReactNode } from "react";
 import { StatusItems } from "@/features/extensions/host";
+import { SharingHere } from "@/features/multiplayer/Here";
 import { openExtensions } from "@/features/extensions/view";
 import { openPreferences } from "@/features/preferences";
 import { UpdateButton } from "@/features/updates/UpdateButton";
@@ -26,6 +27,7 @@ export function TitleBar() {
       <TopTabs />
       <div data-tauri-drag-region className="h-full min-w-6 flex-1" />
       <StatusItems />
+      <SharingHere />
       <UpdateButton />
       <button
         type="button"
