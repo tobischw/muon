@@ -48,9 +48,10 @@ impl Tool for Bash {
          reading and searching. Commands run non-interactively with a time limit; raise timeout_secs \
          for long builds (max 600). $MUON_ARTIFACTS is this thread's artifacts folder. For dev \
          servers, watchers and anything else long-running, set background: true instead of using \
-         `&`: the call returns a process id at once, the process keeps running (the user can watch \
-         it), and you read its output with process_output and end it with stop_process. Anything a \
-         foreground command leaves running with `&` is stopped when the command finishes."
+         `&`: the call returns a process id at once, the process keeps running on a terminal (the \
+         user can watch and type into it), and you read its output with process_output and end it \
+         with stop_process. Anything a foreground command leaves running with `&` is stopped when \
+         the command finishes."
     }
     fn input_schema(&self) -> Value {
         json!({

@@ -69,6 +69,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         process_output,
         stop_process,
         write_process_input,
+        resize_process,
+        open_terminal,
         pin_thread,
         rename_thread,
         folders,
@@ -443,6 +445,29 @@ async fn write_process_input(
     text: String,
 ) -> Result<Value> {
     on_runner(&hub, Command::WriteProcessInput { process_id, text }).await
+}
+
+#[tauri::command]
+async fn resize_process(
+    hub: State<'_, Hub>,
+    process_id: String,
+    cols: u16,
+    rows: u16,
+) -> Result<Value> {
+    on_runner(
+        &hub,
+        Command::ResizeProcess {
+            process_id,
+            cols,
+            rows,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+async fn open_terminal(hub: State<'_, Hub>, thread_id: AgentId) -> Result<Value> {
+    on_runner(&hub, Command::OpenTerminal { thread_id }).await
 }
 
 #[tauri::command]

@@ -238,6 +238,14 @@ pub enum Command {
         process_id: String,
         text: String,
     },
+    ResizeProcess {
+        process_id: String,
+        cols: u16,
+        rows: u16,
+    },
+    OpenTerminal {
+        thread_id: AgentId,
+    },
     /// The runner's threads, for the desktop to drop mirrored ones that are gone.
     ListThreads,
 }
@@ -303,7 +311,8 @@ impl Command {
             UpdateSchedule { thread_id, .. }
             | CancelSchedule { thread_id }
             | CancelReminder { thread_id, .. }
-            | RunNow { thread_id } => Subject::Agent(thread_id),
+            | RunNow { thread_id }
+            | OpenTerminal { thread_id } => Subject::Agent(thread_id),
             ListProcesses {
                 thread_id: Some(thread_id),
             } => Subject::Agent(thread_id),
@@ -314,7 +323,8 @@ impl Command {
             | ResolveMcpServerProposal { proposal_id, .. } => Subject::Pending(proposal_id),
             ProcessOutput { process_id }
             | StopProcess { process_id }
-            | WriteProcessInput { process_id, .. } => Subject::Pending(process_id),
+            | WriteProcessInput { process_id, .. }
+            | ResizeProcess { process_id, .. } => Subject::Pending(process_id),
             ListProcesses { thread_id: None } | ListThreads => Subject::Everyone,
         }
     }
@@ -338,11 +348,13 @@ impl Command {
             | AnswerQuestion { .. }
             | ResolveScheduleProposal { .. }
             | ResolveMcpServerProposal { .. } => Action::Approve,
+            // A shell is as much as the runner's own account can do.
             Delete { .. }
             | DiscardFileChanges { .. }
             | DeleteArtifact { .. }
             | Commit { .. }
-            | Merge { .. } => Action::Admin,
+            | Merge { .. }
+            | OpenTerminal { .. } => Action::Admin,
             _ => Action::Send,
         }
     }

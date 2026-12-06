@@ -1022,6 +1022,7 @@ fn process_info() -> ProcessInfo {
         command: "pnpm dev".into(),
         cwd: "/work/muon".into(),
         background: true,
+        terminal: true,
         pid: Some(4242),
         started_at: 1_700_000_000_000,
         ended_at: Some(1_700_000_001_000),

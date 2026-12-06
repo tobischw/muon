@@ -1,6 +1,6 @@
 // Generated from crates/muon-core/src/protocol.rs by crates/muon-core/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: 6d5d794bfce7
+// Source hash: b4eecab4a21a
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -2148,7 +2148,8 @@ export type ProjectHookFileStatus = {
 export type ProjectHooksState = "needsApproval" | "approved" | "denied";
 
 /**
- * A shell command an agent (or a widget button) ran, tracked from start to exit.
+ * A shell command an agent (or a widget button) ran, or a terminal the user
+ * opened, tracked from start to exit.
  */
 export type ProcessInfo = {
   id: string;
@@ -2165,8 +2166,13 @@ export type ProcessInfo = {
   cwd: string;
   /**
    * Started in the background: it outlives the call that started it.
+   * Background processes run on a terminal, which takes keyboard input.
    */
   background: boolean;
+  /**
+   * A terminal the user opened: their own shell, which agents can't see.
+   */
+  terminal?: boolean;
   /**
    * The shell's pid, which is also its process group.
    */

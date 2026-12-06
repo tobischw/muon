@@ -2783,7 +2783,8 @@ pub enum ProjectHooksState {
 
 pub type ProcessId = String;
 
-/// A shell command an agent (or a widget button) ran, tracked from start to exit.
+/// A shell command an agent (or a widget button) ran, or a terminal the user
+/// opened, tracked from start to exit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProcessInfo {
@@ -2796,7 +2797,11 @@ pub struct ProcessInfo {
     pub command: String,
     pub cwd: String,
     /// Started in the background: it outlives the call that started it.
+    /// Background processes run on a terminal, which takes keyboard input.
     pub background: bool,
+    /// A terminal the user opened: their own shell, which agents can't see.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub terminal: bool,
     /// The shell's pid, which is also its process group.
     pub pid: Option<u32>,
     pub started_at: Millis,

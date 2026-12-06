@@ -43,7 +43,11 @@ fn setup() -> Setup {
 
 impl Setup {
     fn start(&self, command: &str, background: bool, thread: &str) -> ProcessHandle {
-        let scope = Scope {
+        self.scope(thread).start(command, background).unwrap()
+    }
+
+    fn scope(&self, thread: &str) -> Scope {
+        Scope {
             processes: self.processes.clone(),
             owner: Owner {
                 agent: "a".into(),
@@ -53,8 +57,7 @@ impl Setup {
             cwd: self.dir.path().to_path_buf(),
             env: Vec::new(),
             log_dir: self.dir.path().join("logs"),
-        };
-        scope.start(command, background).unwrap()
+        }
     }
 }
 
@@ -95,7 +98,7 @@ async fn output_streams_in_order_and_is_logged() {
 async fn background_processes_keep_running_until_stopped() {
     let s = setup();
     let process = s.start("echo ready; sleep 30", true, "t");
-    wait_until("output", || s.recorder.output() == "ready\n").await;
+    wait_until("output", || s.recorder.output() == "ready\r\n").await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(process.info().status, ProcessStatus::Running);
     assert_eq!(s.processes.running("t").len(), 1);
@@ -111,7 +114,7 @@ async fn background_processes_keep_running_until_stopped() {
 async fn whatever_a_background_shell_left_running_stays_tracked() {
     let s = setup();
     let process = s.start("sleep 30 & echo started", true, "t");
-    wait_until("output", || s.recorder.output() == "started\n").await;
+    wait_until("output", || s.recorder.output() == "started\r\n").await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(process.info().status, ProcessStatus::Running);
     s.processes.stop(process.id()).await.unwrap();
@@ -156,7 +159,7 @@ async fn ports_are_reported_as_they_are_announced() {
 }
 
 #[tokio::test]
-async fn background_processes_read_input() {
+async fn background_processes_read_typed_input() {
     let s = setup();
     let process = s.start("read line; echo \"got $line\"", true, "t");
     s.processes
@@ -164,7 +167,8 @@ async fn background_processes_read_input() {
         .await
         .unwrap();
     finished_within(&process, 5).await;
-    assert_eq!(s.recorder.output(), "got hello\n");
+    // The terminal echoes what's typed, as any terminal does.
+    assert_eq!(s.recorder.output(), "hello\r\ngot hello\r\n");
     assert!(s.processes.write_input(process.id(), "x").await.is_err());
 
     let foreground = s.start("sleep 30", false, "t");
@@ -178,7 +182,7 @@ async fn background_processes_read_input() {
 #[tokio::test]
 async fn agents_read_what_is_new() {
     let s = setup();
-    let process = s.start("echo first; sleep 0.3; echo second", true, "t");
+    let process = s.start("echo first; sleep 0.3; echo second", false, "t");
     wait_until("first line", || s.recorder.output() == "first\n").await;
     let (first, end) = process.read_new(None, 1000);
     assert_eq!((first.into_text(), end), ("first\n".to_owned(), 6));
@@ -197,4 +201,95 @@ fn unfinished_characters_wait_for_the_rest() {
     assert_eq!(complete_utf8_len(&[b'a', euro[0], euro[1]]), 1);
     assert_eq!(complete_utf8_len(&[b'a', euro[0], euro[1], euro[2]]), 4);
     assert_eq!(complete_utf8_len(&[]), 0);
+}
+
+#[tokio::test]
+async fn background_processes_run_on_a_terminal_and_keep_their_colors() {
+    let s = setup();
+    let process = s.start(
+        "test -t 1 && printf '\\033[32mtty\\033[0m %s\\n' \"$TERM\"; sleep 30",
+        true,
+        "t",
+    );
+    let raw = "\x1b[32mtty\x1b[0m xterm-256color\r\n";
+    wait_until("output", || s.recorder.output() == raw).await;
+    // The view gets the bytes as printed; agents read plain text.
+    assert_eq!(process.log().head, raw);
+    let (read, _) = process.read_new(None, 1000);
+    assert_eq!(read.into_text(), "tty xterm-256color\n");
+    process.kill(ProcessStatus::Killed);
+    finished_within(&process, 5).await;
+}
+
+#[tokio::test]
+async fn terminals_follow_their_view_size() {
+    let s = setup();
+    let process = s.start(
+        "trap 'stty size; exit' WINCH; echo ready; while :; do sleep 0.05; done",
+        true,
+        "t",
+    );
+    wait_until("ready", || s.recorder.output() == "ready\r\n").await;
+    s.processes.resize(process.id(), 90, 20).unwrap();
+    finished_within(&process, 5).await;
+    assert_eq!(s.recorder.output(), "ready\r\n20 90\r\n");
+    assert!(s.processes.resize(process.id(), 90, 20).is_err());
+}
+
+#[tokio::test]
+async fn ctrl_c_interrupts_and_ctrl_d_ends_input() {
+    let s = setup();
+    let server = s.start("echo ready; sleep 30", true, "t");
+    wait_until("ready", || s.recorder.output() == "ready\r\n").await;
+    s.processes.write_input(server.id(), "\x03").await.unwrap();
+    finished_within(&server, 5).await;
+    assert_ne!(server.info().status, ProcessStatus::Exited { code: 0 });
+
+    let reader = s.start("cat > got.txt; echo closed", true, "t");
+    s.processes
+        .write_input(reader.id(), "line\n\x04")
+        .await
+        .unwrap();
+    finished_within(&reader, 5).await;
+    assert_eq!(reader.info().status, ProcessStatus::Exited { code: 0 });
+    let got = std::fs::read_to_string(s.dir.path().join("got.txt")).unwrap();
+    assert_eq!(got, "line\n");
+}
+
+#[tokio::test]
+async fn foreground_commands_have_no_terminal() {
+    let s = setup();
+    let process = s.start("test -t 1 || echo pipe", false, "t");
+    finished_within(&process, 5).await;
+    assert_eq!(s.recorder.output(), "pipe\n");
+}
+
+#[tokio::test]
+async fn user_terminals_are_hidden_from_agents() {
+    let s = setup();
+    let scope = s.scope("t");
+    let terminal = scope.open_terminal().unwrap();
+    let info = terminal.info();
+    assert!(info.terminal && info.background);
+    assert!(scope.running().is_empty());
+    assert!(scope.get(terminal.id()).is_none());
+    assert_eq!(s.processes.running("t").len(), 1);
+
+    s.processes
+        .write_input(terminal.id(), "exit\n")
+        .await
+        .unwrap();
+    finished_within(&terminal, 10).await;
+    assert_eq!(terminal.info().status, ProcessStatus::Exited { code: 0 });
+}
+
+#[tokio::test]
+async fn background_commands_keep_their_exit_status() {
+    let s = setup();
+    let process = s.start("echo hi; exit 4", true, "t");
+    finished_within(&process, 5).await;
+    assert_eq!(process.info().status, ProcessStatus::Exited { code: 4 });
+    let process = s.start("false", true, "t");
+    finished_within(&process, 5).await;
+    assert_eq!(process.info().status, ProcessStatus::Exited { code: 1 });
 }

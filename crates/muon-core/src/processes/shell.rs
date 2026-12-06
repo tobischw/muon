@@ -51,6 +51,20 @@ impl Shell {
     }
 }
 
+/// The user's own shell for a terminal they open, and its path to show:
+/// `$SHELL` as a login shell, startup files and all, since they type into it
+/// themselves. Agents' commands never run in it; the quoting concerns above
+/// are about lines Muon checks, and nothing here is checked.
+pub(super) fn login_shell() -> (Command, String) {
+    let user = std::env::var_os("SHELL").map(PathBuf::from);
+    let program = user
+        .filter(|path| path.is_absolute() && path.exists())
+        .unwrap_or_else(|| PathBuf::from(if Path::new(ZSH).exists() { ZSH } else { SH }));
+    let mut command = Command::new(&program);
+    command.arg("-l");
+    (command, program.to_string_lossy().into_owned())
+}
+
 fn choose(user_shell: Option<&OsStr>, zsh_available: bool) -> Shell {
     let user = user_shell.map(Path::new).filter(|path| path.is_absolute());
     let name = user.and_then(Path::file_name).and_then(OsStr::to_str);

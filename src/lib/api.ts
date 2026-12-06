@@ -231,8 +231,12 @@ export const api = {
   processOutput: (processId: ProcessId) => invoke<ProcessLog>("process_output", { processId }),
   /** Stops a running process and everything it started (its process group). */
   stopProcess: (processId: ProcessId) => invoke<void>("stop_process", { processId }),
-  /** Writes `text` to a running background process's stdin. */
+  /** Types `text` into a running background process's terminal (keys as a terminal sends them). */
   writeProcessInput: (processId: ProcessId, text: string) => invoke<void>("write_process_input", { processId, text }),
+  /** Makes a running background process's terminal `cols` × `rows` cells. */
+  resizeProcess: (processId: ProcessId, cols: number, rows: number) => invoke<void>("resize_process", { processId, cols, rows }),
+  /** Starts the user's own shell in a thread's folder; it shows with the thread's processes. */
+  openTerminal: (threadId: AgentId) => invoke<ProcessInfo>("open_terminal", { threadId }).then(normalizeProcess),
 
   // Code
   listChanges: (agentId: AgentId) => invoke<ChangedFile[]>("list_changes", { agentId }),

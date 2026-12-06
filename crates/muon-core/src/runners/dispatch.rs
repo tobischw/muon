@@ -173,6 +173,12 @@ async fn run(engine: &Engine, command: Command) -> Result<Value> {
         WriteProcessInput { process_id, text } => {
             json(engine.write_process_input(&process_id, &text).await?)
         }
+        ResizeProcess {
+            process_id,
+            cols,
+            rows,
+        } => json(engine.resize_process(&process_id, cols, rows)?),
+        OpenTerminal { thread_id } => json(engine.open_terminal(&thread_id)?),
         ListThreads => json(engine.hosted_threads()),
     }
 }

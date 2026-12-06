@@ -151,6 +151,7 @@ describe("protocol fixtures from Rust", () => {
     } satisfies AllKeys<ExternalAgentSummary>],
     ["ProcessInfo", summaries.processInfo, {
       id: true, agentId: true, threadId: true, callId: true, command: true, cwd: true, background: true,
+      terminal: true,
       pid: true, startedAt: true, endedAt: true, status: true, ports: true,
     } satisfies AllKeys<ProcessInfo>],
   ];

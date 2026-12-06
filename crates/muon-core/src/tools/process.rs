@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Access, CallView, Tool, ToolContext, ToolOutput, parse_input};
-use crate::processes::{log_path, read_log};
+use crate::processes::{log_path, plain, read_log};
 use crate::protocol::{ProcessInfo, ProcessStatus};
 
 /// Most output returned per read: the latest part.
@@ -83,7 +83,7 @@ fn from_log(id: &str, ctx: &ToolContext) -> ToolOutput {
     if log.end == 0 {
         return ToolOutput::error(unknown(id, ctx));
     }
-    let all = format!("{}{}", log.head, log.tail);
+    let all = plain(&format!("{}{}", log.head, log.tail));
     let start = all.len().saturating_sub(MAX_READ_BYTES);
     let start = (start..all.len())
         .find(|i| all.is_char_boundary(*i))

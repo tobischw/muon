@@ -4,6 +4,8 @@
 
 use std::collections::VecDeque;
 
+use super::plain::plain;
+
 /// Bytes kept from the start of the output.
 const HEAD_BYTES: usize = 128 * 1024;
 /// Bytes kept from the end, on top of the head: about 2 MB per process in all.
@@ -124,10 +126,11 @@ impl Retained {
         self
     }
 
-    /// As text, with a line marking the omitted bytes, if any.
+    /// As plain text for a model (see [`plain`]), with a line marking the
+    /// omitted bytes, if any.
     pub fn into_text(self) -> String {
-        let head = String::from_utf8_lossy(&self.head);
-        let tail = String::from_utf8_lossy(&self.tail);
+        let head = plain(&String::from_utf8_lossy(&self.head));
+        let tail = plain(&String::from_utf8_lossy(&self.tail));
         match (self.omitted, head.is_empty()) {
             (0, _) => format!("{head}{tail}"),
             (omitted, true) => format!("… {omitted} bytes omitted …\n{tail}"),
@@ -176,6 +179,14 @@ mod tests {
         let mut buffer = OutputBuffer::default();
         buffer.push(b"hello\n");
         assert_eq!(buffer.retained_from(0).into_text(), "hello\n");
+    }
+
+    #[test]
+    fn text_is_plain_but_the_bytes_stay_raw() {
+        let mut buffer = OutputBuffer::default();
+        buffer.push(b"\x1b[32mok\x1b[0m\r\n");
+        assert_eq!(buffer.retained_from(0).head, b"\x1b[32mok\x1b[0m\r\n");
+        assert_eq!(buffer.retained_from(0).into_text(), "ok\n");
     }
 
     #[test]

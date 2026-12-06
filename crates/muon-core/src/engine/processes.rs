@@ -126,13 +126,33 @@ impl Engine {
         self.inner.processes.stop(id).await.map_err(|e| anyhow!(e))
     }
 
-    /// Send text to a running background process's stdin.
+    /// Type into a running background process's terminal.
     pub async fn write_process_input(&self, id: &str, text: &str) -> Result<()> {
         self.inner
             .processes
             .write_input(id, text)
             .await
             .map_err(|e| anyhow!(e))
+    }
+
+    /// Resize a running background process's terminal to its view's size.
+    pub fn resize_process(&self, id: &str, cols: u16, rows: u16) -> Result<()> {
+        self.inner
+            .processes
+            .resize(id, cols, rows)
+            .map_err(|e| anyhow!(e))
+    }
+
+    /// Open a terminal for the user in a thread's folder: their own login
+    /// shell, tracked with the thread's processes but hidden from its agents.
+    pub fn open_terminal(&self, thread_id: &str) -> Result<ProcessInfo> {
+        let thread = self.inner.thread_of(thread_id)?;
+        let process = self
+            .inner
+            .process_scope(&thread, None)
+            .open_terminal()
+            .map_err(|e| anyhow!("Couldn't start a shell: {e}"))?;
+        Ok(process.info())
     }
 }
 
@@ -225,6 +245,7 @@ mod tests {
             command: command.into(),
             cwd: "/".into(),
             background: true,
+            terminal: false,
             pid: Some(pid),
             started_at,
             ended_at: None,

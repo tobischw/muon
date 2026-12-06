@@ -1,20 +1,29 @@
-//! Every shell command an agent runs, tracked from start to exit.
+//! Every shell command an agent runs, and every terminal the user opens,
+//! tracked from start to exit.
 //!
-//! Each command runs in its own process group with stdout and stderr on one
-//! pipe, read by a supervisor task. Output goes to an in-memory buffer (start
-//! and latest), the process's log file and, batched about every 50 ms, to the
-//! observer that streams it to the UI. Foreground commands belong to a tool
-//! call; background ones keep running until they exit, are stopped, their
-//! thread is deleted or archived, or Muon quits.
+//! Each command runs in its own process group, read by a supervisor task.
+//! Foreground commands, which a tool call waits for, have stdout and stderr on
+//! one pipe and no input. Background commands and the user's own terminals run
+//! on a pseudo-terminal (`pty`), so they keep their colors and progress bars
+//! and the user can type into them from the view. Output goes to an in-memory
+//! buffer (start and latest), the process's log file and, batched to at most
+//! one send per 50 ms, to the observer that streams it to the UI. The bytes
+//! stay raw for the view; agents read them as plain text (`plain`).
+//! Foreground commands belong to a tool call; background ones keep running
+//! until they exit, are stopped, their thread is deleted or archived, or Muon
+//! quits.
 //!
 //! A background process counts as running until the shell has exited and
-//! nothing it started still holds the output open, so `server &` inside a
-//! background command stays tracked. A foreground command whose leftovers
-//! hold the output after the shell exits has them stopped (see `bash`).
+//! nothing it started still holds the output open. Its shell waits for the
+//! jobs it started before exiting, so `server &` inside a background command
+//! stays tracked. A foreground command whose leftovers hold the output after
+//! the shell exits has them stopped (see `bash`).
 
 mod buffer;
 mod log;
+mod plain;
 mod ports;
+mod pty;
 mod shell;
 
 use std::collections::HashMap;
@@ -25,9 +34,9 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 use tokio::net::unix::pipe;
-use tokio::process::{Child, ChildStdin};
+use tokio::process::{Child, Command};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -35,10 +44,14 @@ use self::buffer::OutputBuffer;
 pub use self::buffer::Retained;
 use self::log::LogWriter;
 pub use self::log::read as read_log;
+pub use self::plain::plain;
 use self::ports::PortScanner;
+use self::pty::Pty;
 use crate::protocol::{AgentId, ProcessId, ProcessInfo, ProcessLog, ProcessStatus, now_ms};
 
-/// How long new output waits to be sent on with whatever follows it.
+/// Output is sent on at most this often; what arrives meanwhile waits to go
+/// with it. The first output after a quiet spell goes at once, so what's
+/// typed into a terminal echoes without delay.
 const FLUSH_EVERY: Duration = Duration::from_millis(50);
 /// Output waiting to be sent that's flushed right away.
 const MAX_PENDING: usize = 64 * 1024;
@@ -50,6 +63,22 @@ const STOP_GRACE: Duration = Duration::from_secs(2);
 const SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
 /// Finished processes whose output stays in memory; older ones read their log.
 const KEPT_FINISHED: usize = 64;
+/// What programs on a terminal are told about it.
+const TERMINAL_ENV: [(&str, &str); 2] = [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")];
+/// An agent's background command has no one paging through output, and a
+/// pager would wait for keys forever.
+const NO_PAGER_ENV: [(&str, &str); 2] = [("PAGER", "cat"), ("GIT_PAGER", "cat")];
+
+/// How a process runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// An agent's command that its call waits for: output on a pipe, no input.
+    Foreground,
+    /// An agent's command that keeps running, on a terminal.
+    Background,
+    /// The user's own interactive shell, on a terminal. Agents don't see it.
+    Terminal,
+}
 
 /// Hears about processes as they change. Called from the supervisor tasks
 /// (and from `shutdown`); keep it quick.
@@ -87,19 +116,35 @@ pub struct Scope {
 impl Scope {
     /// Start `command` in a shell. Must be called inside a Tokio runtime.
     pub fn start(&self, command: &str, background: bool) -> std::io::Result<ProcessHandle> {
-        self.processes.start(self, command, background)
+        let (kind, line) = if background {
+            (Kind::Background, outliving_its_jobs(command))
+        } else {
+            (Kind::Foreground, command.to_owned())
+        };
+        let shell = shell::Shell::for_commands().command(&line);
+        self.processes.start(self, shell, command, kind)
     }
 
-    /// One of this thread's processes, while its output is still in memory.
+    /// Open a terminal for the user: their own login shell, in this scope's
+    /// folder. It runs until they exit it or it's stopped like any other.
+    pub fn open_terminal(&self) -> std::io::Result<ProcessHandle> {
+        let (shell, program) = shell::login_shell();
+        self.processes.start(self, shell, &program, Kind::Terminal)
+    }
+
+    /// One of this thread's agent processes, while its output is still in memory.
     pub fn get(&self, id: &str) -> Option<ProcessHandle> {
-        self.processes
-            .get(id)
-            .filter(|p| p.entry.state().info.thread_id == self.owner.thread)
+        self.processes.get(id).filter(|p| {
+            let info = &p.entry.state().info;
+            info.thread_id == self.owner.thread && !info.terminal
+        })
     }
 
-    /// This thread's running processes, oldest first.
+    /// This thread's running agent processes, oldest first.
     pub fn running(&self) -> Vec<ProcessInfo> {
-        self.processes.running(&self.owner.thread)
+        let mut running = self.processes.running(&self.owner.thread);
+        running.retain(|p| !p.terminal);
+        running
     }
 }
 
@@ -123,8 +168,8 @@ struct Entry {
     stopping: CancellationToken,
     /// Cancelled once it has ended and its output is all in.
     done: CancellationToken,
-    /// Background processes take input; foreground ones read nothing.
-    stdin: tokio::sync::Mutex<Option<ChildStdin>>,
+    /// The terminal it runs on, which takes its input; foreground commands have none.
+    pty: Option<Arc<Pty>>,
 }
 
 struct State {
@@ -152,33 +197,33 @@ impl Processes {
         }
     }
 
+    /// Start `command`, shown as `command_line`.
     fn start(
         &self,
         scope: &Scope,
+        mut command: Command,
         command_line: &str,
-        background: bool,
+        kind: Kind,
     ) -> std::io::Result<ProcessHandle> {
-        let (reader, writer) = std::io::pipe()?;
-        let mut command = shell::Shell::for_commands().command(command_line);
         crate::child_env::scrub(command.as_std_mut());
         command
             .current_dir(&scope.cwd)
             .envs(scope.env.iter().map(|(k, v)| (k, v)))
-            .stdin(if background {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stdout(writer.try_clone()?)
-            .stderr(writer)
-            // Its own group, so stopping it reaches everything it started.
-            .process_group(0)
             .kill_on_drop(true);
-        let mut child = command.spawn()?;
-        // The command keeps our copies of the pipe's write end; without
-        // dropping them the pipe would never report the end of output.
-        drop(command);
-        let pipe = pipe::Receiver::from_owned_fd(OwnedFd::from(reader))?;
+        let (child, output, pty) = match kind {
+            Kind::Foreground => {
+                let (child, pipe) = spawn_on_pipe(command)?;
+                (child, Output::Pipe(pipe), None)
+            }
+            Kind::Background | Kind::Terminal => {
+                command.envs(TERMINAL_ENV);
+                if kind == Kind::Background {
+                    command.envs(NO_PAGER_ENV);
+                }
+                let (child, pty) = spawn_on_pty(command)?;
+                (child, Output::Pty(pty.clone()), Some(pty))
+            }
+        };
 
         let id = format!("pr_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
         let info = ProcessInfo {
@@ -188,7 +233,8 @@ impl Processes {
             call_id: scope.owner.call.clone(),
             command: command_line.to_owned(),
             cwd: scope.cwd.to_string_lossy().into_owned(),
-            background,
+            background: kind != Kind::Foreground,
+            terminal: kind == Kind::Terminal,
             pid: child.id(),
             started_at: now_ms(),
             ended_at: None,
@@ -198,7 +244,7 @@ impl Processes {
         let entry = Arc::new(Entry {
             id: id.clone(),
             pid: child.id(),
-            background,
+            background: kind != Kind::Foreground,
             state: Mutex::new(State {
                 log: LogWriter::new(log_path(&scope.log_dir, &id)),
                 info: info.clone(),
@@ -211,7 +257,7 @@ impl Processes {
             }),
             stopping: CancellationToken::new(),
             done: CancellationToken::new(),
-            stdin: tokio::sync::Mutex::new(child.stdin.take()),
+            pty,
         });
         self.shared
             .entries
@@ -219,7 +265,7 @@ impl Processes {
             .expect("processes lock")
             .insert(id, entry.clone());
         self.shared.observer.changed(&info);
-        tokio::spawn(supervise(self.shared.clone(), entry.clone(), child, pipe));
+        tokio::spawn(supervise(self.shared.clone(), entry.clone(), child, output));
         Ok(ProcessHandle { entry })
     }
 
@@ -269,24 +315,32 @@ impl Processes {
         futures::future::join_all(stops).await;
     }
 
-    /// Write to a running background process's stdin.
+    /// Type `text` into a running process's terminal: keys as a terminal
+    /// sends them, so `\x03` is Ctrl-C and `\x04` ends the input.
     pub async fn write_input(&self, id: &str, text: &str) -> Result<(), String> {
+        let pty = self.terminal(id)?;
+        pty.write_all(text.as_bytes())
+            .await
+            .map_err(|e| format!("Couldn't write to the process: {e}"))
+    }
+
+    /// Resize a running process's terminal to follow its view.
+    pub fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<(), String> {
+        let pty = self.terminal(id)?;
+        pty.resize(pty::Size { cols, rows })
+            .map_err(|e| format!("Couldn't resize the terminal: {e}"))
+    }
+
+    fn terminal(&self, id: &str) -> Result<Arc<Pty>, String> {
         let entry = self
             .shared
             .entry(id)
             .filter(|e| !e.done.is_cancelled())
             .ok_or_else(|| format!("Process {id} isn't running."))?;
-        let mut stdin = entry.stdin.lock().await;
-        let pipe = stdin
-            .as_mut()
-            .ok_or("Only background processes take input.")?;
-        let written = async {
-            pipe.write_all(text.as_bytes()).await?;
-            pipe.flush().await
-        };
-        written
-            .await
-            .map_err(|e| format!("Couldn't write to the process: {e}"))
+        entry
+            .pty
+            .clone()
+            .ok_or_else(|| "Only background processes take input.".to_owned())
     }
 
     /// Stop everything, for quitting Muon: SIGTERM, a short wait, then
@@ -462,23 +516,70 @@ impl Entry {
     }
 }
 
+/// Spawn `command` with stdout and stderr on one pipe and no input.
+fn spawn_on_pipe(mut command: Command) -> std::io::Result<(Child, pipe::Receiver)> {
+    let (reader, writer) = std::io::pipe()?;
+    command
+        .stdin(Stdio::null())
+        .stdout(writer.try_clone()?)
+        .stderr(writer)
+        // Its own group, so stopping it reaches everything it started.
+        .process_group(0);
+    let child = command.spawn()?;
+    // The command keeps our copies of the pipe's write end; without
+    // dropping them the pipe would never report the end of output.
+    drop(command);
+    Ok((child, pipe::Receiver::from_owned_fd(OwnedFd::from(reader))?))
+}
+
+/// A background command's line, run so its shell waits for the jobs it
+/// started: the shell leads the terminal's session, which ends when it
+/// exits, and `server &` would lose its output and its tracking with it.
+/// The command's own exit status is kept.
+fn outliving_its_jobs(line: &str) -> String {
+    format!("{line}\n__muon_status=$?; wait; exit $__muon_status")
+}
+
+/// Spawn `command` on a new terminal, leading its own session (and so its
+/// own group).
+fn spawn_on_pty(mut command: Command) -> std::io::Result<(Child, Arc<Pty>)> {
+    let (pty, terminal) = pty::open(pty::INITIAL_SIZE)?;
+    terminal.attach(&mut command)?;
+    let child = command.spawn()?;
+    // As with a pipe: our copies of the terminal would keep it open forever.
+    drop(command);
+    drop(terminal);
+    Ok((child, Arc::new(pty)))
+}
+
+/// Where a process's output comes from.
+enum Output {
+    Pipe(pipe::Receiver),
+    Pty(Arc<Pty>),
+}
+
+impl Output {
+    async fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Output::Pipe(pipe) => pipe.read(buf).await,
+            Output::Pty(pty) => pty.read(buf).await,
+        }
+    }
+}
+
 /// Read the output until the process has exited and its output is closed,
 /// sending it on in batches, then record how it ended.
-async fn supervise(
-    shared: Arc<Shared>,
-    entry: Arc<Entry>,
-    mut child: Child,
-    mut pipe: pipe::Receiver,
-) {
+async fn supervise(shared: Arc<Shared>, entry: Arc<Entry>, mut child: Child, mut output: Output) {
     let mut chunk = vec![0u8; 16 * 1024];
     let mut output_closed = false;
     let mut exit: Option<Option<i32>> = None;
     let mut flush_at: Option<Instant> = None;
+    let mut flushed_at: Option<Instant> = None;
     // Once set, how long leftovers may keep the output open.
     let mut give_up_at: Option<Instant> = None;
     while !(output_closed && exit.is_some()) {
         tokio::select! {
-            read = pipe.read(&mut chunk), if !output_closed => match read {
+            read = output.read(&mut chunk), if !output_closed => match read {
                 Ok(0) | Err(_) => output_closed = true,
                 Ok(n) => {
                     let pending = {
@@ -488,9 +589,10 @@ async fn supervise(
                     };
                     if pending >= MAX_PENDING {
                         shared.flush(&entry, false);
-                        flush_at = None;
+                        (flush_at, flushed_at) = (None, Some(Instant::now()));
                     } else {
-                        flush_at.get_or_insert(Instant::now() + FLUSH_EVERY);
+                        let next = flushed_at.map_or_else(Instant::now, |at| at + FLUSH_EVERY);
+                        flush_at.get_or_insert(next);
                     }
                 }
             },
@@ -505,8 +607,8 @@ async fn supervise(
                 give_up_at = Some(Instant::now() + PIPE_GRACE);
             },
             () = sleep_until(flush_at), if flush_at.is_some() => {
-                flush_at = None;
                 shared.flush(&entry, false);
+                (flush_at, flushed_at) = (None, Some(Instant::now()));
             },
             () = sleep_until(give_up_at), if give_up_at.is_some() => {
                 entry.state().pipes_held = true;

@@ -1,7 +1,8 @@
 //! An agent starts a dev server in the background, reads its output, stops
-//! it, and leaves a watcher running that deleting the thread stops.
+//! it, and leaves a watcher running that deleting the thread stops. Colored
+//! output reaches the user's view as printed and the model as plain text.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -9,10 +10,10 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::{Recorder, bundled_extensions, is_idle, reply, tool_use, use_model};
-use crate::engine::Engine;
-use crate::engine::NewThread;
+use crate::engine::{Engine, EventSink, NewThread};
 use crate::protocol::{
-    AgentEvent, AgentOptions, Effort, PermissionMode, ProcessInfo, ProcessStatus,
+    AgentEvent, AgentOptions, Effort, EngineEvent, Envelope, PermissionMode, ProcessInfo,
+    ProcessStatus,
 };
 use crate::provider::{
     ModelRequest, ModelResponse, Provider, ProviderError, StopReason, StreamEvent,
@@ -179,4 +180,151 @@ async fn agents_run_check_and_stop_background_processes() {
     // SAFETY: signal 0 only checks whether the group still has members.
     assert_ne!(unsafe { libc::killpg(pid, 0) }, 0, "the watcher still runs");
     assert!(engine.list_processes(Some(&thread)).is_empty());
+}
+
+/// Runs a colored command in the foreground and one in the background, reads
+/// the background one, and keeps what it was sent.
+#[derive(Default)]
+struct ColorModel {
+    last_messages: Mutex<Vec<Value>>,
+}
+
+#[async_trait]
+impl Provider for ColorModel {
+    async fn stream(
+        &self,
+        request: &ModelRequest,
+        _on_event: &mut (dyn FnMut(StreamEvent) + Send),
+        _cancel: &CancellationToken,
+    ) -> Result<ModelResponse, ProviderError> {
+        *self.last_messages.lock().unwrap() = request.messages.clone();
+        let steps = request
+            .messages
+            .iter()
+            .filter(|m| m["role"] == "assistant")
+            .count();
+        Ok(match steps {
+            0 => reply(
+                vec![
+                    tool_use(
+                        "fg",
+                        "bash",
+                        json!({"command": "printf '\\033[31mred\\033[0m\\n'"}),
+                    ),
+                    tool_use(
+                        "server",
+                        "bash",
+                        json!({"command": "test -t 1 && printf '\\033[1mtty\\033[0m\\n'; sleep 30", "background": true}),
+                    ),
+                ],
+                StopReason::ToolUse,
+            ),
+            1 => {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                let server = started_id(&request.messages, "server");
+                reply(
+                    vec![
+                        tool_use("read", "process_output", json!({"id": server})),
+                        tool_use("stop", "stop_process", json!({"id": server})),
+                    ],
+                    StopReason::ToolUse,
+                )
+            }
+            _ => reply(
+                vec![json!({"type": "text", "text": "Done."})],
+                StopReason::EndTurn,
+            ),
+        })
+    }
+}
+
+/// Keeps the engine events (process output) beside the agent events.
+#[derive(Default)]
+struct WithEngineEvents {
+    agent: Arc<Recorder>,
+    engine: Mutex<Vec<EngineEvent>>,
+}
+
+impl EventSink for WithEngineEvents {
+    fn emit(&self, envelope: &Envelope) {
+        self.agent.emit(envelope);
+    }
+    fn engine_event(&self, event: &EngineEvent) {
+        self.engine.lock().unwrap().push(event.clone());
+    }
+}
+
+/// The text of the tool result for `call_id` in `messages`.
+fn result_text(messages: &[Value], call_id: &str) -> String {
+    messages
+        .iter()
+        .filter_map(|m| m["content"].as_array())
+        .flatten()
+        .find(|block| block["tool_use_id"] == call_id)
+        .map(|block| match &block["content"] {
+            Value::String(text) => text.clone(),
+            blocks => blocks.to_string(),
+        })
+        .unwrap_or_else(|| panic!("no result for {call_id}"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn colors_reach_the_view_raw_and_the_model_plain() {
+    let repo = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.path().join("settings.json"),
+        r#"{ "threads.useWorktrees": false, "context.projectContext": false }"#,
+    )
+    .unwrap();
+    let sink = Arc::new(WithEngineEvents::default());
+    let engine = Engine::open(
+        home.path().to_path_buf(),
+        bundled_extensions(),
+        sink.clone(),
+    )
+    .unwrap();
+    let model = Arc::new(ColorModel::default());
+    use_model(&engine, model.clone());
+    let project = engine
+        .add_project(repo.path().to_str().unwrap())
+        .await
+        .unwrap();
+    let options = AgentOptions {
+        model: "test".into(),
+        effort: Effort::Low,
+        mode: PermissionMode::FullAuto,
+    };
+    let thread = engine
+        .create_thread(NewThread::new(&project.id, "Show some colors", options))
+        .await
+        .unwrap();
+    sink.agent
+        .wait_for("thread idle", |e| is_idle(e, &thread))
+        .await;
+
+    // The model reads plain text, without escape codes.
+    let messages = model.last_messages.lock().unwrap().clone();
+    let foreground = result_text(&messages, "fg");
+    assert!(foreground.starts_with("red\nexit code 0"), "{foreground:?}");
+    let read = result_text(&messages, "read");
+    assert!(read.contains("\ntty\n"), "{read:?}");
+    assert!(
+        !foreground.contains('\x1b') && !read.contains('\x1b'),
+        "{read:?}"
+    );
+
+    // The view gets the bytes as printed: the background one on a terminal.
+    let output: String = sink
+        .engine
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match e {
+            EngineEvent::ProcessOutput { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(output.contains("\x1b[31mred\x1b[0m\n"), "{output:?}");
+    assert!(output.contains("\x1b[1mtty\x1b[0m\r\n"), "{output:?}");
 }

@@ -379,6 +379,7 @@ export const agentEvents = [
       "command": "pnpm dev",
       "cwd": "/work/muon",
       "background": true,
+      "terminal": true,
       "pid": 4242,
       "startedAt": 1700000000000,
       "endedAt": 1700000001000,
