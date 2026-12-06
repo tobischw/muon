@@ -489,6 +489,8 @@ impl Command {
                 TurnCommand::TurnContext { lease, .. }
                 | TurnCommand::Step { lease, .. }
                 | TurnCommand::ToolCall { lease, .. }
+                | TurnCommand::RefuseCall { lease, .. }
+                | TurnCommand::GoesOn { lease, .. }
                 | TurnCommand::PauseTurn { lease, .. }
                 | TurnCommand::EndTurn { lease, .. }
                 | TurnCommand::Stream { lease, .. } => Subject::Pending(lease),

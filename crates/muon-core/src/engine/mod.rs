@@ -28,7 +28,6 @@ mod mcp;
 mod mcp_add;
 mod memory;
 mod model_profiles;
-mod multiplayer;
 mod new_project;
 mod notes;
 mod processes;
@@ -95,8 +94,6 @@ pub(crate) struct Inner {
     /// Every shell command agents ran this session, and the ones still running.
     processes: Processes,
     broker: PermissionBroker,
-    /// Shared projects: who's in them, their policy, and whose turns run.
-    shared: multiplayer::Shared,
     /// Notes waiting for an agent's next step, e.g. that the user talked to one of its subagents.
     notes: notes::Notes,
     /// Questions agents asked with `ask_user`; `None` answers mean the user skipped.
@@ -138,6 +135,8 @@ pub(crate) struct Inner {
     mcp_proposals: mcp_add::Proposals,
     /// The project memory Muon last saw, to tell threads what changed.
     memory: memory::MemoryState,
+    /// Shared projects' turns that people's Muons run (`turns::serve`, `turns::remote`).
+    turns: turns::Turns,
 }
 
 /// A new thread's first message, and who it goes to when it mentions
@@ -382,6 +381,27 @@ impl Inner {
                         message,
                         message_id,
                     } => {
+                        // In a shared project, a turn whose author is away waits for them.
+                        let by = message.by.as_ref();
+                        if let Some(author) = turns::remote_author(&inner, &worker, by).await {
+                            let queued = message_id.is_some();
+                            match turns::wait_for_author(&inner, &worker, &author, queued).await {
+                                turns::Gate::Run => {}
+                                turns::Gate::Requeue => {
+                                    if let Err(e) = worker.queue_message(message, message_id) {
+                                        tracing::warn!("couldn't requeue a message: {e:#}");
+                                    }
+                                    continue;
+                                }
+                                turns::Gate::Drop => {
+                                    if let Some(message_id) = message_id {
+                                        let cancelled = AgentEvent::MessageCancelled { message_id };
+                                        worker.emit(&inner.emitter, cancelled);
+                                    }
+                                    continue;
+                                }
+                            }
+                        }
                         if let Some(message_id) = message_id {
                             let delivered = AgentEvent::MessageDelivered { message_id };
                             worker.emit(&inner.emitter, delivered);
@@ -702,9 +722,9 @@ impl Inner {
             text: message.text.clone(),
             mode,
             attachments: message.attached.attachments.clone(),
-            mentions: self.mentions(&agent.info.project_id, &message.text),
+            mentions: Vec::new(),
         };
-        multiplayer::as_author(message.by.as_ref(), || agent.emit(&self.emitter, event));
+        agent.emit(&self.emitter, event);
         match mode {
             MessageMode::Steer => {
                 agent.steer(message_id, message);
@@ -768,7 +788,6 @@ impl Engine {
             processes: Processes::new(Arc::new(processes::Reporter(emitter.clone()))),
             emitter,
             broker: PermissionBroker::new("perm"),
-            shared: multiplayer::Shared::default(),
             questions: Pending::new("question"),
             widgets: Default::default(),
             tasks: Default::default(),
@@ -793,6 +812,7 @@ impl Engine {
             schedules,
             mcp_proposals: mcp_add::Proposals::default(),
             memory: memory::MemoryState::default(),
+            turns: turns::Turns::open(&store),
             store,
         });
         inner.hooks.bind(&inner);
@@ -924,7 +944,6 @@ impl Engine {
         let id = new_id("t");
         // Saved before the thread exists, so a file that can't be read stops it from starting.
         let mut message = self.inner.user_message(&id, &prompt, &attachments)?;
-        message.by = self.inner.author(&project.id);
         let title = match (&focus_file, attachments.first()) {
             (Some(path), _) => focus::file_title(path),
             (None, Some(file)) if prompt.trim().is_empty() => title_from(&file.name),
@@ -984,7 +1003,7 @@ impl Engine {
             created_at: now_ms(),
             updates_context: false,
             runner: None,
-            started_by: message.by.clone(),
+            started_by: None,
         };
         let conversation = Conversation {
             base_sha: workspace.base_sha,
@@ -1045,16 +1064,6 @@ impl Engine {
         let mut message = self
             .inner
             .user_message(&agent.info.root_id, &text, &attachments)?;
-        message.by = self.inner.author(&agent.info.project_id);
-        if let Some(by) = &message.by
-            && self.inner.over_budget(&agent.info.project_id, by)
-        {
-            let quota = ChamberError::new(
-                crate::chamber::ErrorCode::QuotaExceeded,
-                "Your daily budget here is used up",
-            );
-            return Err(quota.into());
-        }
         if let Some(path) = &focus_file {
             if agent.info.id != agent.info.root_id {
                 bail!("Only threads can be asked about a file");
@@ -1173,7 +1182,6 @@ impl Engine {
     }
 
     pub fn resolve_permission(&self, request_id: &str, decision: PermissionDecision) -> Result<()> {
-        self.inner.answering_permission(request_id)?;
         if self.inner.broker.resolve(request_id, decision) {
             Ok(())
         } else {
@@ -1275,12 +1283,16 @@ impl Engine {
         roster: Roster,
         policy: ProjectPolicy,
     ) -> Result<()> {
-        self.inner.share_project(project, roster, policy)
+        // [WP3]
+        let _ = (project, roster, policy);
+        Err(ChamberError::unsupported("Sharing a project").into())
     }
 
     /// Someone joined or left a shared project, or their role changed.
     pub fn update_roster(&self, project: &str, change: RosterChange) -> Result<()> {
-        self.inner.update_roster(project, change)
+        // [WP3]
+        let _ = (project, change);
+        Err(ChamberError::unsupported("Changing a shared project's members").into())
     }
 
     /// On the host: one turn command from `member`'s Muon, after the role check.
@@ -1289,16 +1301,12 @@ impl Engine {
         member: &MemberId,
         cmd: TurnCommand,
     ) -> Result<serde_json::Value> {
-        // [WP4]
-        let _ = (member, cmd);
-        Err(ChamberError::unsupported("Serving remote turns").into())
+        self.serve_remote_turn(member, cmd).await
     }
 
     /// On a client: run an offered turn here, with this Muon's own providers, against its host.
     pub async fn claim_remote_turn(&self, link: Arc<dyn TurnLink>, offer: TurnOffer) -> Result<()> {
-        // [WP4]
-        let _ = (link, offer);
-        Err(ChamberError::unsupported("Running a shared project's turn").into())
+        self.run_remote_turn(link, offer).await
     }
 }
 

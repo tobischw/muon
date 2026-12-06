@@ -8,16 +8,30 @@
 //! in a shared project's `members` mode (protocol §9). A [`TurnLink`] carries
 //! a remote turn's commands to its host.
 
+mod engine;
+mod lease;
+#[cfg(test)]
+mod loopback;
+mod offer;
+mod provider_state;
+mod remote;
+mod schema;
+mod serve;
+
 use anyhow::Result;
 use async_trait::async_trait;
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::protocol::{AgentId, StreamedKind, Usage};
+use crate::protocol::{AgentId, MemberId, StreamedKind, Usage};
 use crate::provider::RejectedBlock;
 
 pub use crate::protocol::{PauseReason, TurnOfferReason};
+pub(crate) use engine::{Gate, Turns, remote_author, run_remote, wait_for_author};
+pub use offer::TurnNews;
+#[cfg(test)]
+pub(crate) use remote::Retry;
 
 pub(crate) mod local;
 pub(crate) use local::LocalTurnHost;
@@ -178,6 +192,14 @@ pub struct TurnOffer {
 pub struct TurnClaim {
     pub lease: LeaseId,
     pub context: TurnContext,
+    /// Who the host knows the claimant as. Steps marked as theirs keep
+    /// their provider state (protocol §9.10); every other step's is dropped.
+    #[serde(default)]
+    pub you: MemberId,
+    /// The index the turn's next step takes: steps already recorded, from
+    /// earlier in a turn that was paused or taken over.
+    #[serde(default)]
+    pub step: u32,
 }
 
 /// The turn commands of protocol §12.6, as a loop owner's Muon sends them.
@@ -220,6 +242,21 @@ pub enum TurnCommand {
         lease: LeaseId,
         #[serde(flatten)]
         call: ToolCallRequest,
+    },
+    /// A call of the latest step the loop won't send (its input wasn't
+    /// valid JSON, or the reply was cut off mid-call): the host records
+    /// `error` as its result, so every call has one.
+    RefuseCall {
+        lease: LeaseId,
+        call_id: String,
+        error: String,
+    },
+    /// The model answered without tool calls: whether the turn goes on
+    /// (messages arrived meanwhile, a task left in progress, a stop hook's
+    /// objection). Answers `{ "goesOn": bool }`.
+    GoesOn {
+        lease: LeaseId,
+        cut_off: bool,
     },
     PauseTurn {
         lease: LeaseId,

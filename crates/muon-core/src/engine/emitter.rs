@@ -68,6 +68,9 @@ struct State {
     /// Threads deleted this session. Whatever their agents still say as they
     /// wind down goes nowhere: not to the UI, the history or the log.
     deleted: HashSet<AgentId>,
+    /// Loops this engine runs for turns another host records (a shared
+    /// project's remote turns): what they say is the host's to record.
+    muted: HashSet<AgentId>,
 }
 
 impl Emitter {
@@ -100,6 +103,7 @@ impl Emitter {
                 history,
                 spawned,
                 deleted: HashSet::new(),
+                muted: HashSet::new(),
             }),
             sink: spawn_delivery(sink),
             store,
@@ -143,7 +147,7 @@ impl Emitter {
     ) {
         let envelope = {
             let mut state = self.state.lock().expect("emit lock");
-            if state.deleted.contains(thread) {
+            if state.deleted.contains(thread) || state.muted.contains(thread) {
                 return;
             }
             if let AgentEvent::Spawned { agent: info } = &event {
@@ -201,6 +205,17 @@ impl Emitter {
         };
         let _ = self.sink.send(Delivery::Agent(envelope));
         agents
+    }
+
+    /// Drop what agents of `thread` say, unseen and unlogged, until
+    /// [`Self::unmute`]: the loop of a remote turn, whose host records it.
+    pub fn mute(&self, thread: &AgentId) {
+        let mut state = self.state.lock().expect("emit lock");
+        state.muted.insert(thread.clone());
+    }
+
+    pub fn unmute(&self, thread: &AgentId) {
+        self.state.lock().expect("emit lock").muted.remove(thread);
     }
 
     /// Tell the UI something engine-wide. Never persisted.

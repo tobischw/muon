@@ -58,7 +58,12 @@ impl Inner {
         thread.emit(&self.emitter, AgentEvent::ScheduleFired { reason });
         self.save(thread).await;
         self.leave_note(&thread.info.id, note(&schedule.trigger, &finished, &base));
-        thread.queue_message(UserMessage::from(schedule.prompt), None)
+        // The run is its payer's turn: in a shared project, their Muon runs it.
+        let message = UserMessage {
+            by: schedule.payer,
+            ..UserMessage::from(schedule.prompt)
+        };
+        thread.queue_message(message, None)
     }
 
     /// Each thread the trigger waited for, with its last report.
