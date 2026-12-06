@@ -494,10 +494,16 @@ impl Members {
                 "The person who made this invite can't grant it any more.",
             ));
         }
+        // A label names one person. An invite for several names the group,
+        // so each of them goes by their own name, with the label beside it.
+        let label = match invite.uses {
+            1 => invite.label.clone(),
+            _ => format!("{name} ({})", invite.label),
+        };
         let member = member_of_device(book, &device);
         if member.is_none() && invite.member.is_none() {
             check_label_free(book, name, None)
-                .and_then(|()| check_label_free(book, &invite.label, None))?;
+                .and_then(|()| check_label_free(book, &label, None))?;
         }
         if again.is_none() {
             let waiting = book
@@ -524,7 +530,7 @@ impl Members {
             invite: invite.id.clone(),
             project: invite.project.clone(),
             member: invite.member.clone(),
-            label: invite.label.clone(),
+            label,
             name: name.to_owned(),
             role: invite.role,
             code: verification_code(handshake_hash),
@@ -1278,6 +1284,35 @@ mod tests {
             .redeem(device.public(), &invite.link, "Tóbi", &[0; 32])
             .unwrap_err();
         assert_eq!(code_of(refused), ErrorCode::Conflict);
+    }
+
+    #[test]
+    fn people_on_one_invite_for_several_go_by_their_own_names() {
+        let f = fixture();
+        let invite = f
+            .invite(
+                &f.owner.id,
+                Terms {
+                    uses: Some(2),
+                    ..terms(Role::Viewer, "Design")
+                },
+            )
+            .unwrap();
+        let mut labels = Vec::new();
+        for name in ["Ana", "Bo"] {
+            let device = KeyPair::generate().unwrap();
+            f.members
+                .redeem(device.public(), &invite.link, name, &[0; 32])
+                .unwrap();
+            labels.push(
+                f.members
+                    .admit(&device.public().device_id())
+                    .unwrap()
+                    .member
+                    .label,
+            );
+        }
+        assert_eq!(labels, ["Ana (Design)", "Bo (Design)"]);
     }
 
     #[test]

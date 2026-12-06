@@ -266,8 +266,8 @@ impl NoiseSession {
         &self.caps
     }
 
-    /// End the session with `code` (§12.8). Later calls fail.
-    pub async fn close(&mut self, code: u16, reason: &str) {
+    /// End the session with `code` (§12.8) and why. Later calls fail.
+    pub async fn close_with(&mut self, code: u16, reason: &str) {
         if self.closed.is_none() {
             self.pipe.close(code, reason).await;
             self.closed = Some(SessionClosed::new(code, reason));
@@ -306,7 +306,7 @@ impl NoiseSession {
 
     /// End the session for `error`, answering with the right close code.
     async fn fail(&mut self, code: u16, reason: String) -> anyhow::Error {
-        self.close(code, &reason).await;
+        self.close_with(code, &reason).await;
         SessionClosed::new(code, reason).into()
     }
 
@@ -376,6 +376,11 @@ impl Session for NoiseSession {
 
     fn handshake_hash(&self) -> [u8; 32] {
         self.hash
+    }
+
+    async fn close(&mut self, code: u16) -> Result<()> {
+        self.close_with(code, "").await;
+        Ok(())
     }
 
     async fn send(&mut self, message: &Message) -> Result<()> {

@@ -16,6 +16,8 @@ pub mod limits;
 pub mod members;
 pub mod redact;
 pub mod noise;
+pub mod client;
+pub mod server;
 pub mod session;
 pub mod wire;
 
