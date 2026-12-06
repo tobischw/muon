@@ -13,7 +13,8 @@ use super::external::tool as ask_external;
 use super::hook_points::{self, StopGate};
 use super::step_stream::StepStream;
 use super::{
-    api_errors, ask, collapse, compaction, delegate, mcp_add, schedule, scout, tasks, widgets,
+    api_errors, ask, collapse, compaction, delegate, mcp_add, schedule, scout, suggest_layout,
+    tasks, widgets,
 };
 use crate::git;
 use crate::hooks::Hooks;
@@ -450,6 +451,9 @@ fn tool_definitions(inner: &Inner, agent: &Agent) -> Vec<Value> {
     if mcp_add::offered(agent) {
         definitions.push(mcp_add::definition());
     }
+    if suggest_layout::offered(agent, &prefs) {
+        definitions.push(suggest_layout::definition(inner, agent));
+    }
     definitions
 }
 
@@ -536,6 +540,9 @@ async fn run_call(
     }
     if mcp_add::offered(agent) && call.name == mcp_add::TOOL_NAME {
         return mcp_add::run(inner, agent, call, cancel).await;
+    }
+    if call.name == suggest_layout::TOOL_NAME && suggest_layout::offered(agent, &inner.prefs()) {
+        return suggest_layout::run(inner, agent, call);
     }
     if call.name == delegate::TOOL_NAME {
         if !delegate::can_delegate(inner, agent) {

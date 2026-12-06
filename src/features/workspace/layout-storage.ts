@@ -24,8 +24,29 @@ export function saveLayout(tabId: string, layout: SerializedDockview): void {
 export function removeLayout(tabId: string): void {
   try {
     localStorage.removeItem(key(tabId));
+    localStorage.removeItem(key(beforeId(tabId)));
   } catch {
     // Nothing to clean up if storage is unavailable.
+  }
+}
+
+/** Where the layout a tab had before a layout profile replaced it is kept, for Undo layout. */
+const beforeId = (tabId: string) => `${tabId}:before`;
+
+export function saveLayoutBefore(tabId: string, layout: SerializedDockview): void {
+  saveLayout(beforeId(tabId), layout);
+}
+
+export function loadLayoutBefore(tabId: string): SerializedDockview | null {
+  return loadLayout(beforeId(tabId));
+}
+
+/** Forgets the layout kept for Undo layout, once it has been put back. */
+export function forgetLayoutBefore(tabId: string): void {
+  try {
+    localStorage.removeItem(key(beforeId(tabId)));
+  } catch {
+    // Nothing to forget if storage is unavailable.
   }
 }
 

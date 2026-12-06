@@ -8,8 +8,8 @@ use serde_json::Value;
 
 use super::external_agents::ExternalAgentDecl;
 use crate::protocol::{
-    Activation, BuiltinPreview, CommandCwd, HookEvent, InstructionRole, PanelPlacement, PanelScope,
-    PreviewPriority, ThemeAppearance,
+    Activation, BuiltinPreview, CommandCwd, HookEvent, InstructionRole, LayoutSpec, PanelPlacement,
+    PanelScope, PreviewPriority, ThemeAppearance,
 };
 use crate::provider::ModelProfile;
 
@@ -128,6 +128,8 @@ pub struct Contributes {
     pub previews: Vec<PreviewDecl>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub permission_presets: Vec<PresetDecl>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub layout_profiles: Vec<LayoutProfileDecl>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub hooks: BTreeMap<HookEvent, Vec<HookGroupDecl>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -157,6 +159,7 @@ impl Contributes {
             && self.editor_themes.is_empty()
             && self.previews.is_empty()
             && self.permission_presets.is_empty()
+            && self.layout_profiles.is_empty()
             && self.hooks.is_empty()
             && self.composer_actions.is_empty()
             && self.task_list_actions.is_empty()
@@ -415,6 +418,26 @@ pub struct PresetDecl {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Detect {
     pub file_exists: String,
+}
+
+/// A dock layout the UI can suggest and the user apply (`layoutProfiles`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct LayoutProfileDecl {
+    pub id: String,
+    pub title: String,
+    /// One line on what it changes.
+    pub description: String,
+    pub spec: LayoutSpec,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detect: Option<LayoutDetect>,
+}
+
+/// Files that mark a project the profile suits; any one of them is enough.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct LayoutDetect {
+    pub files: Vec<String>,
 }
 
 /// Claude Code's `hooks.json` group: a matcher and the commands it runs.

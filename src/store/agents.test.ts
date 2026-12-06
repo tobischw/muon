@@ -667,3 +667,20 @@ describe("finishedTurn after the user writes", () => {
     expect(finishedTurn(mentioned)).toBeNull();
   });
 });
+
+describe("layout suggestions", () => {
+  it("keeps the latest suggestion, and leaves the transcript alone", () => {
+    const first = { id: "c1", profile: "muon.layouts/website", spec: null, title: "Website", reason: "The dev server is up" };
+    const second = { ...first, id: "c2", profile: "muon.layouts/review", title: "Review", reason: "Reviewing the branch" };
+    const state = applyEvents(
+      initialAgentsState,
+      stream(
+        ["t1", 0, { type: "spawned", agent: info("t1") }],
+        ["t1", 1, { type: "layoutSuggested", suggestion: first }],
+        ["t1", 2, { type: "layoutSuggested", suggestion: second }],
+      ),
+    );
+    expect(state.agents.t1.layoutSuggestion).toEqual(second);
+    expect(state.agents.t1.transcript).toEqual([]);
+  });
+});

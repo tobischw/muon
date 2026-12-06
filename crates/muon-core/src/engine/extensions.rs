@@ -396,6 +396,14 @@ impl Engine {
                     description: p.preset.description.clone(),
                 })
                 .collect();
+            // Validation made sure these stay inside the project too.
+            let root = Path::new(&project.path);
+            ui.layout_suggestions = ui
+                .layout_profiles
+                .iter()
+                .filter(|p| p.detect_files.iter().any(|file| root.join(file).exists()))
+                .map(|p| p.id.clone())
+                .collect();
         }
         Ok(ui)
     }

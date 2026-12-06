@@ -220,6 +220,7 @@ fn agent_event_tag(event: &AgentEvent) -> &'static str {
         AgentEvent::ReminderCancelled { .. } => "reminderCancelled",
         AgentEvent::McpServerProposed { .. } => "mcpServerProposed",
         AgentEvent::McpServerProposalResolved { .. } => "mcpServerProposalResolved",
+        AgentEvent::LayoutSuggested { .. } => "layoutSuggested",
         AgentEvent::Finished { .. } => "finished",
     }
 }
@@ -608,6 +609,36 @@ fn agent_event_samples() -> Vec<AgentEvent> {
         AgentEvent::McpServerProposalResolved {
             proposal_id: "mcp-1".into(),
             added_as: Some("linear".into()),
+        },
+        AgentEvent::LayoutSuggested {
+            suggestion: LayoutSuggestion {
+                id: "call_7".into(),
+                profile: None,
+                spec: Some(LayoutSpec {
+                    sidebar: vec![PanelRef::Kind("fileTree".into())],
+                    main: LayoutNode::Split(LayoutSplit {
+                        split: SplitDirection::Row,
+                        children: vec![
+                            LayoutNode::Group(LayoutGroup {
+                                panels: vec![PanelRef::Kind("thread".into())],
+                                size: Some(0.55),
+                            }),
+                            LayoutNode::Group(LayoutGroup {
+                                panels: vec![
+                                    PanelRef::Browser {
+                                        browser: "http://localhost:5173".into(),
+                                    },
+                                    PanelRef::Kind("changes".into()),
+                                ],
+                                size: None,
+                            }),
+                        ],
+                        size: None,
+                    }),
+                }),
+                title: "Browser beside the thread".into(),
+                reason: "The dev server is up".into(),
+            },
         },
         AgentEvent::Finished {
             outcome: Outcome::Done {

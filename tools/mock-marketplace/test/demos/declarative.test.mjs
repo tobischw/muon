@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
+import { loadSchema, validate } from "../../lib/schema.mjs";
 import { assertManifestFilesExist, assertSettingsDeclared, bundledDir, extensionDir, readBundledManifest, readManifest } from "./helpers.mjs";
 
 const PROVIDER_APIS = new Set(["anthropic-messages", "openai-responses", "openai-chat", "gemini", "bedrock"]);
@@ -111,4 +112,17 @@ test("mika: an A2A agent at the local Mika server, with the server's avatar", ()
   const avatar = fs.readFileSync(new URL("../../../mika/avatar.png", import.meta.url));
   assert.deepEqual(fs.readFileSync(path.join(extensionDir("mika"), agent.icon)), avatar, "mika.png is a copy of tools/mika/avatar.png");
   assert.match(fs.readFileSync(path.join(extensionDir("mika"), "README.md"), "utf8"), /## Try it \(30 seconds\)/);
+});
+
+test("layouts: six profiles that match the manifest and layout schemas, Threads only in the sidebar", () => {
+  const manifest = readBundledManifest("layouts");
+  assert.deepEqual(validate(loadSchema("muon-extension.schema.json"), manifest), []);
+  const profiles = manifest.contributes.layoutProfiles;
+  assert.deepEqual(
+    profiles.map((p) => p.id),
+    ["website", "game", "backend", "review", "writing", "agents"],
+  );
+  const spec = loadSchema("layout-spec.schema.json");
+  for (const p of profiles) assert.deepEqual(validate(spec, p.spec), [], p.id);
+  assert.notDeepEqual(validate(spec, { main: { panels: ["thread", "threads"] } }), [], "Threads can't leave the sidebar");
 });

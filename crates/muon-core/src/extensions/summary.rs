@@ -158,6 +158,7 @@ fn contributions(package: &Package) -> ContributionSummary {
         previews: contributions::previews(m),
         panels: contributions::panels(m),
         permission_presets: contributions::presets(m),
+        layout_profiles: contributions::layout_profiles(m),
         status_items: contributions::status_items(m),
         hooks: contributions::hooks(m),
         external_agents: contributions::external_agents(m),

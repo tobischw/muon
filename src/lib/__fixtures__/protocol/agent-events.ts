@@ -649,6 +649,39 @@ export const agentEvents = [
     "addedAs": "linear"
   },
   {
+    "type": "layoutSuggested",
+    "suggestion": {
+      "id": "call_7",
+      "profile": null,
+      "spec": {
+        "sidebar": [
+          "fileTree"
+        ],
+        "main": {
+          "split": "row",
+          "children": [
+            {
+              "panels": [
+                "thread"
+              ],
+              "size": 0.55
+            },
+            {
+              "panels": [
+                {
+                  "browser": "http://localhost:5173"
+                },
+                "changes"
+              ]
+            }
+          ]
+        }
+      },
+      "title": "Browser beside the thread",
+      "reason": "The dev server is up"
+    }
+  },
+  {
     "type": "finished",
     "outcome": {
       "kind": "done",

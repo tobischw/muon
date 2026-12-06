@@ -82,7 +82,7 @@ function collapseSidebar(api: DockviewApi): void {
 }
 
 /** A new, empty sidebar group at the far left of the dock. */
-function createSidebar(api: DockviewApi): DockviewGroupPanel {
+export function createSidebar(api: DockviewApi): DockviewGroupPanel {
   const group = api.addGroup({ id: SIDEBAR_GROUP_ID, direction: "left" });
   group.api.setSize({ width: SIDEBAR_WIDTH });
   return group;

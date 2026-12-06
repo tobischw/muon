@@ -1,0 +1,150 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://muon.dev/schemas/layout-spec-v1.json",
+  "title": "Muon dock layout (LayoutSpec)",
+  "description": "A dock arrangement, independent of dockview: an extension's `layoutProfiles[].spec` and the `spec` of the `suggest_layout` tool (docs/extensions-design.md §18, \"Layout profiles as built\"). Threads always sit first in the left sidebar. The engine also checks what a schema can't: splits nest at most 3 deep, at most 6 groups and 16 panels, sizes are strictly between 0 and 1 and siblings' sizes add up to at most 1. The UI skips panel kinds it doesn't know.",
+  "$ref": "#/$defs/spec",
+  "$defs": {
+    "spec": {
+      "description": "A whole layout: the sidebar and the main area.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "main"
+      ],
+      "properties": {
+        "sidebar": {
+          "description": "Views in the sidebar after Threads, which is always there and first.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/panelRef"
+          }
+        },
+        "main": {
+          "description": "Everything right of the sidebar.",
+          "$ref": "#/$defs/node"
+        }
+      }
+    },
+    "node": {
+      "description": "A split of the space, or one dock group.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/split"
+        },
+        {
+          "$ref": "#/$defs/group"
+        }
+      ]
+    },
+    "split": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "split",
+        "children"
+      ],
+      "properties": {
+        "split": {
+          "description": "`row`: children side by side, left to right. `column`: stacked, top to bottom.",
+          "enum": [
+            "row",
+            "column"
+          ]
+        },
+        "children": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "$ref": "#/$defs/node"
+          }
+        },
+        "size": {
+          "$ref": "#/$defs/size"
+        }
+      }
+    },
+    "group": {
+      "description": "One dock group: its panels as tabs, the first in front.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "panels"
+      ],
+      "properties": {
+        "panels": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/panelRef",
+            "not": {
+              "const": "threads"
+            }
+          }
+        },
+        "size": {
+          "$ref": "#/$defs/size"
+        }
+      }
+    },
+    "size": {
+      "description": "The fraction of the parent's space. Unsized siblings share the rest.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "panelRef": {
+      "description": "A panel kind, or a small object for kinds that take a parameter.",
+      "oneOf": [
+        {
+          "description": "A panel kind: `thread` (the thread in focus; each further `thread` is the next most recent thread of the project, or a new thread), `threads` (sidebar only), `fileTree`, `search`, `project`, `changes`, `artifacts`, `processes`, `terminal`, `browser` (on the focused thread's running dev server, if any) or `newThread`.",
+          "type": "string",
+          "pattern": "^[a-z][a-zA-Z0-9]{0,31}$"
+        },
+        {
+          "description": "The in-app browser at a URL.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "browser"
+          ],
+          "properties": {
+            "browser": {
+              "type": "string",
+              "pattern": "^https?://"
+            }
+          }
+        },
+        {
+          "description": "A specific thread, by id.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "thread"
+          ],
+          "properties": {
+            "thread": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "description": "An extension's panel.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "extension"
+          ],
+          "properties": {
+            "extension": {
+              "description": "`<extensionId>/<panelId>`",
+              "type": "string",
+              "pattern": "^[^/]+/[^/]+$"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

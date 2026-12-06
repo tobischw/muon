@@ -14,6 +14,7 @@ import { chatAboutFile, frontFile } from "@/features/file-chat/actions";
 import { autoGroupThreads } from "@/features/agents/folders-store";
 import { openBrowser } from "@/features/browser/open";
 import { ExtensionPaletteGroups } from "@/features/extensions/contributions/PaletteGroups";
+import { LayoutCommandItems, LayoutProfilesPage } from "@/features/layouts/LayoutPalette";
 import { browseContributions } from "@/features/extensions/view";
 import { openPreferences } from "@/features/preferences";
 import { openFolder } from "@/features/projects/open-folder";
@@ -33,6 +34,7 @@ import { ThreadsGroup } from "./ThreadsGroup";
 const PAGE_LABELS = {
   commands: { title: "Command palette", description: "Search threads and commands" },
   threads: { title: "Search threads", description: "Search threads in every project" },
+  layouts: { title: "Layout profiles", description: "Apply a panel layout to this project" },
   theme: { title: "Theme", description: "Preview a theme; Enter keeps it, Escape goes back" },
 };
 
@@ -41,7 +43,7 @@ export function CommandPalette() {
   const setOpen = useUi((s) => s.setPaletteOpen);
   const page = useUi((s) => s.palettePage);
   const openPalette = useUi((s) => s.openPalette);
-  const themePage = page === "commands" || page === "threads" ? null : page;
+  const themePage = page === "commands" || page === "threads" || page === "layouts" ? null : page;
   const picker = useThemePicker(themePage);
   const close = () => setOpen(false);
 
@@ -49,19 +51,23 @@ export function CommandPalette() {
     <CommandDialog
       open={open}
       onOpenChange={setOpen}
-      {...PAGE_LABELS[page === "commands" || page === "threads" ? page : "theme"]}
+      {...PAGE_LABELS[page === "commands" || page === "threads" || page === "layouts" ? page : "theme"]}
       commandProps={
         page === "commands"
           ? { filter: paletteFilter }
           : page === "threads"
             ? { shouldFilter: false }
-            : { value: picker.highlighted, onValueChange: picker.highlight }
+            : page === "layouts"
+              ? undefined
+              : { value: picker.highlighted, onValueChange: picker.highlight }
       }
     >
       {page === "commands" ? (
         <Commands close={close} openPage={openPalette} />
       ) : page === "threads" ? (
         <ThreadSearch close={close} />
+      ) : page === "layouts" ? (
+        <LayoutProfilesPage close={close} />
       ) : (
         <ThemePicker
           kind={page}
@@ -207,6 +213,7 @@ function Commands({ close, openPage }: { close: () => void; openPage: (page: Pal
             <LayoutPanelLeft />
             Reset layout
           </CommandItem>
+          <LayoutCommandItems run={run} openLayouts={() => openPage("layouts")} />
         </CommandGroup>
         {/* Reloads only the UI: the engine keeps running, and the reloaded window catches up from it. */}
         <CommandGroup heading="Developer">

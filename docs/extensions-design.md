@@ -406,6 +406,24 @@ interface Preset {
 - Presets are **never applied automatically**. The user applies one from the extension page ("Apply to project…") or from a one-line suggestion in the project overview. Applying a preset adds its patterns to `rules/<project>.json`.
 - A pattern that the existing rule parser wouldn't suggest is a problem. That includes a bare `*`, patterns with chaining or redirection, and patterns like `bash *`.
 
+#### `layoutProfiles`: LayoutProfile[]
+
+A dock arrangement that suits a kind of work: a browser beside the thread for a website, a terminal under it for a game.
+
+```ts
+interface LayoutProfile {
+  id: string;              // local id; offered as "<extId>/<id>"
+  title: string;
+  description: string;     // one line on what changes: "Browser beside the thread, Changes behind it"
+  spec: LayoutSpec;        // docs/schemas/layout-spec.schema.json
+  detect?: { files: string[] };   // any one existing in the project makes the profile a suggestion there
+}
+```
+
+- Profiles are **never applied automatically**. Muon suggests one (a dot on the panels button of the thread's group), and the user applies it or not; **Undo layout** puts the previous layout back.
+- Threads always stay first in the left sidebar. A spec that puts `threads` anywhere else is a problem, as are splits deeper than 3, more than 6 groups or 16 panels, sizes outside (0, 1), and `detect` paths that leave the project.
+- Implied permission (low): "Suggests panel layouts you can apply".
+
 #### `modelProfiles`: ModelProfile[]
 
 Which model serves each smart-models tier, possibly from different providers (docs/model-routing.md).
@@ -1419,7 +1437,7 @@ Each extension's granted permission ids are stored in `state.json` under `grante
 | `providerTool:<name>` | implied by `contributes.providerTools` ("Lets agents search the web through your model provider; …") | data |
 | `externalAgent:<id>#…` | implied by `contributes.externalAgents` ("Sends conversations you share to <host>", see `external-agents.md` §5) | data |
 | `skills`, `instructions`, `writingStyles` | implied ("Changes what agents are told; agents may act on it") | agents |
-| `theme`, `settings`, `previews`, `presets`, `panels`, `modelProfiles` | implied | low |
+| `theme`, `settings`, `previews`, `presets`, `panels`, `layoutProfiles`, `modelProfiles` | implied | low |
 
 An implied id marked `#…` ends in `#` and the first 12 hex digits of the sha256 of its details, so a changed command, matcher, host or `baseUrl` is a new id (§23). The packer computes `permissions` in the index with the same rules, without the hashes; the index's list is a hint, and Muon decides from the package. WP-A owns the engine's computation (manifest to `Vec<Capability>`) and the sentences. WP-D renders the groups and the trust notice.
 
@@ -1670,6 +1688,15 @@ This amends WP-C. `docs/marketplace-protocol.md` is now `muon-marketplace/1.1`: 
 - **Schema:** `contributes.modelProfiles` and `$defs/modelProfile` in `docs/schemas/muon-extension.schema.json`. The capability id is `modelProfiles` (low).
 - **Bundled:** `muon.providers` 1.1 contributes Claude, Gemini, OpenAI, and "Claude, Gemini for quick work".
 - **UI:** `features/providers/profiles.ts` (pure, tested) words each profile's tiers and missing keys; `ModelProfileMenu` is used under the Smart toggle in the model picker and as the `agent.modelProfile` control in Settings.
+
+### Layout profiles as built (2026-12-05)
+
+`contributes.layoutProfiles` (§6) and the `suggest_layout` tool let extensions and agents suggest a dock layout. Nothing is applied without the user.
+- **Spec:** `LayoutSpec { sidebar: PanelRef[], main: LayoutNode }` (`protocol.rs`, generated into `protocol.generated.ts`; schema `docs/schemas/layout-spec.schema.json`). A node is `{ panels, size? }` or `{ split: "row" | "column", children, size? }`. A `PanelRef` is a panel kind, or `{browser: url}`, `{thread: id}` or `{extension: "<extId>/<panelId>"}`. `thread` is the thread in focus; each further `thread` is the next most recent thread, or a new one. `crates/muon-core/src/layout.rs` checks the shape for both the manifest and the tool.
+- **Engine:** `manifest::LayoutProfileDecl`; `validate.rs` checks ids, text, the spec and `detect.files`; `contributions::layout_profiles` qualifies ids. `UiContributions.layoutProfiles` lists them, and `UiContributions.layoutSuggestions` lists, for the asked-about project, the profiles whose `detect` files exist. The capability id is `layoutProfiles` (low).
+- **Tool:** `engine/suggest_layout.rs`. `suggest_layout { profile? | spec?, title?, reason }` is offered to threads, and to a context agent while it builds a project's document, while the setting `workspace.layoutSuggestions` (default on) is on. It emits the persisted `AgentEvent::LayoutSuggested { suggestion }` and returns at once. A profile or spec already suggested anywhere in the project is refused. The reducer keeps the last one as `AgentState.layoutSuggestion`.
+- **UI:** `src/features/layouts/`. `offer.ts` picks one offer per project tab: the focused thread's suggestion, then the context agent's, then (only while the tab keeps its starting layout) the first profile its files point at. Applied and passed-on offers are remembered per project (`handled-store.ts`). `resolve.ts` turns a spec into panel specs: Threads first in the sidebar, unknown kinds and the groups they empty skipped, splits deeper than 3 flattened, the focused thread always shown, a plain `browser` on the focused thread's running dev server. `apply.ts` builds the result with dockview operations (`placePanel`, `createSidebar`) and keeps panels the spec doesn't mention where they'd open by default; the replaced layout is kept with `saveLayoutBefore` for **Undo layout**. The group panels menu shows the offer (`LayoutGlyph`, title, what changes, **Apply**, **Not now**), **Layout profiles…** and **Undo layout**; ⌘K has "Apply suggested layout", a "Layout profiles" page and "Undo layout".
+- **Bundled:** `muon.layouts` 1.0: Website, Game, Backend / API, Review, Research / writing and Many agents (its README has the table).
 
 ### Extensions on runners (2026-12-05)
 

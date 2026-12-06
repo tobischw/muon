@@ -88,6 +88,7 @@ const AGENT_EVENT_TAGS: Record<AgentEvent["type"], true> = {
   reminderCancelled: true,
   mcpServerProposed: true,
   mcpServerProposalResolved: true,
+  layoutSuggested: true,
   finished: true,
 };
 

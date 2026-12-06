@@ -126,6 +126,11 @@ export function ContributionsList({ extensionId, contributions }: { extensionId:
           </li>
         ))}
       </Group>
+      <Group title="Layout profiles" count={c.layoutProfiles.length}>
+        {c.layoutProfiles.map((p) => (
+          <Item key={p.id} title={p.title} detail={p.description} />
+        ))}
+      </Group>
       <Group title="Composer buttons" count={c.composerActions.length}>
         {c.composerActions.map((a) => (
           <Item key={a.command} title={a.command} />

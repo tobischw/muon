@@ -272,6 +272,7 @@ impl Checker<'_> {
         let editor_themes = self.editor_themes(&manifest);
         self.previews(&manifest);
         self.presets(&manifest);
+        self.layout_profiles(&manifest);
         self.model_profiles(&manifest);
         self.hooks(&manifest);
         self.chrome(&manifest);
@@ -971,6 +972,34 @@ impl Checker<'_> {
         }
     }
 
+    fn layout_profiles(&mut self, m: &Manifest) {
+        let mut seen = HashSet::new();
+        for (i, profile) in m.contributes.layout_profiles.iter().enumerate() {
+            let field = format!("contributes.layoutProfiles[{i}]");
+            self.local_id(&format!("{field}.id"), &profile.id);
+            if !seen.insert(profile.id.as_str()) {
+                self.problem(&format!("{field}.id"), "used twice");
+            }
+            self.non_empty(&format!("{field}.title"), &profile.title);
+            self.non_empty(&format!("{field}.description"), &profile.description);
+            for (path, problem) in crate::layout::problems(&profile.spec) {
+                self.problem(
+                    format!("{field}.spec.{path}").trim_end_matches('.'),
+                    problem,
+                );
+            }
+            let files = profile.detect.iter().flat_map(|d| d.files.iter());
+            for (j, file) in files.enumerate() {
+                if relative(file).is_none() {
+                    self.problem(
+                        &format!("{field}.detect.files[{j}]"),
+                        "must be a relative path inside the project",
+                    );
+                }
+            }
+        }
+    }
+
     fn model_profiles(&mut self, m: &Manifest) {
         let mut seen = HashSet::new();
         for (i, profile) in m.contributes.model_profiles.iter().enumerate() {
@@ -1402,6 +1431,9 @@ mod tests {
                 "composerActions": [{ "command": "review" }],
                 "previews": [{ "extensions": ["mdc"], "as": "markdown" }],
                 "permissionPresets": [{ "id": "pnpm", "title": "pnpm", "description": "", "commands": ["pnpm test *"] }],
+                "layoutProfiles": [{ "id": "site", "title": "Site", "description": "Browser beside the thread.",
+                    "spec": { "main": { "split": "row", "children": [{ "panels": ["thread"] }, { "panels": [{ "browser": "http://localhost:3000" }] }] } },
+                    "detect": { "files": ["vite.config.ts"] } }],
                 "modelProfiles": [{ "id": "mixed", "title": "Mixed", "tiers": { "standard": "anthropic:claude-sonnet-*", "fast": ["gemini:gemini-*-flash-lite*"] } }],
                 "hooks": { "PreToolUse": [{ "matcher": "bash", "hooks": [{ "type": "command", "command": "./guard.sh" }] }] },
                 "mcpServers": { "fetch": { "command": "uvx", "args": ["mcp-server-fetch"] } },
@@ -1808,6 +1840,40 @@ mod tests {
                 "broader",
             ),
             (
+                "threads outside the sidebar",
+                set(
+                    "/contributes/layoutProfiles/0/spec/main/children/1/panels/0",
+                    json!("threads"),
+                ),
+                "layoutProfiles[0].spec.main.children[1].panels[0]: Threads always stays in the sidebar",
+            ),
+            (
+                "layout size",
+                set(
+                    "/contributes/layoutProfiles/0/spec/main/children/0/size",
+                    json!(1.5),
+                ),
+                "layoutProfiles[0].spec.main.children[0].size: must be a fraction between 0 and 1",
+            ),
+            (
+                "layout detect outside the project",
+                set(
+                    "/contributes/layoutProfiles/0/detect/files/0",
+                    json!("../site/vite.config.ts"),
+                ),
+                "layoutProfiles[0].detect.files[0]: must be a relative path inside the project",
+            ),
+            (
+                "layout profile without a description",
+                set("/contributes/layoutProfiles/0/description", json!(" ")),
+                "layoutProfiles[0].description: must not be empty",
+            ),
+            (
+                "layout key misspelled",
+                set("/contributes/layoutProfiles/0/spec/mian", json!({})),
+                "mian",
+            ),
+            (
                 "model profile without a provider",
                 set(
                     "/contributes/modelProfiles/0/tiers/fast/0",
@@ -2080,6 +2146,7 @@ mod tests {
             "muon.building",
             "muon.cost-guard",
             "muon.guardrails",
+            "muon.layouts",
             "muon.pr-helper",
             "muon.providers",
             "muon.stack-presets",

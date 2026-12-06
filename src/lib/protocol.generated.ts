@@ -1,6 +1,6 @@
 // Generated from crates/muon-core/src/protocol.rs by crates/muon-core/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: b4eecab4a21a
+// Source hash: f4f1d35dfd34
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -191,6 +191,7 @@ export type AgentEvent =
   | { type: "reminderCancelled"; reminderId: string }
   | { type: "mcpServerProposed"; proposal: McpServerProposal }
   | { type: "mcpServerProposalResolved"; proposalId: string; addedAs: string | null }
+  | { type: "layoutSuggested"; suggestion: LayoutSuggestion }
   | { type: "finished"; outcome: Outcome };
 
 export type AgentInfo = {
@@ -1160,6 +1161,7 @@ export type ContributionSummary = {
   previews: Array<PreviewContribution>;
   panels: Array<PanelContribution>;
   permissionPresets: Array<PresetContribution>;
+  layoutProfiles: Array<LayoutProfileContribution>;
   composerActions: Array<ComposerAction>;
   taskListActions: Array<TaskListAction>;
   statusItems: Array<StatusItem>;
@@ -1580,6 +1582,12 @@ export type UiContributions = {
   panels: Array<PanelContribution>;
   mains: Array<MainContribution>;
   presetSuggestions: Array<PresetSuggestion>;
+  layoutProfiles: Array<LayoutProfileContribution>;
+  /**
+   * Ids of the profiles whose `detect` files exist in the asked-about
+   * project, in the order the profiles are listed.
+   */
+  layoutSuggestions: Array<string>;
   /**
    * Extension id to its granted permission ids, for the frame bridge.
    */
@@ -2689,4 +2697,95 @@ export type EngineInfo = {
    * `restart_app` can bring up a rebuilt engine: only under `pnpm dev:steady`'s launcher.
    */
   canRestart: boolean;
+};
+
+/**
+ * A dock arrangement, independent of dockview (docs/schemas/layout-spec.schema.json). Threads
+ * always sit in the left sidebar; the UI skips panel kinds it doesn't know.
+ */
+export type LayoutSpec = {
+  /**
+   * Views in the sidebar after Threads, which is always there and first.
+   */
+  sidebar: Array<PanelRef>;
+  /**
+   * Everything right of the sidebar.
+   */
+  main: LayoutNode;
+};
+
+/**
+ * A split of the space, or one dock group.
+ */
+export type LayoutNode = LayoutSplit | LayoutGroup;
+
+export type LayoutSplit = {
+  /**
+   * `row`: children side by side, left to right. `column`: stacked, top to bottom.
+   */
+  split: SplitDirection;
+  children: Array<LayoutNode>;
+  /**
+   * The fraction of its parent's space, between 0 and 1. Unsized siblings share the rest.
+   */
+  size?: number;
+};
+
+export type SplitDirection = "row" | "column";
+
+/**
+ * One dock group: its panels as tabs, the first in front.
+ */
+export type LayoutGroup = { panels: Array<PanelRef>; size?: number };
+
+/**
+ * A panel in a layout: a panel kind, or a small object for kinds that take a parameter.
+ */
+export type PanelRef = string | { browser: string } | { thread: string } | { extension: string };
+
+/**
+ * What a contributed layout profile looks like, for the UI.
+ */
+export type LayoutProfileContribution = {
+  /**
+   * `<extensionId>/<profileId>`.
+   */
+  id: string;
+  extensionId: string;
+  title: string;
+  /**
+   * One line on what it changes, e.g. "Browser beside the thread, Changes behind it".
+   */
+  description: string;
+  spec: LayoutSpec;
+  /**
+   * Files that mark a project the profile suits; any one of them is enough.
+   */
+  detectFiles: Array<string>;
+};
+
+/**
+ * A layout an agent suggested: a contributed profile or its own spec.
+ */
+export type LayoutSuggestion = {
+  /**
+   * Unique: the id of the tool call that made it.
+   */
+  id: string;
+  /**
+   * A [`LayoutProfileContribution`] id, when it named one.
+   */
+  profile: string | null;
+  /**
+   * Its own arrangement, when it named no profile.
+   */
+  spec: LayoutSpec | null;
+  /**
+   * The profile's title, or the agent's name for its own spec.
+   */
+  title: string;
+  /**
+   * Why, in one short sentence.
+   */
+  reason: string;
 };

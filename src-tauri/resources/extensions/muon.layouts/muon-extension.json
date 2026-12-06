@@ -1,0 +1,153 @@
+{
+  "$schema": "https://muon.dev/schemas/extension-v1.json",
+  "manifestVersion": 1,
+  "id": "muon.layouts",
+  "version": "1.0.0",
+  "engines": {
+    "muon": ">=0.1.0"
+  },
+  "displayName": "Layout profiles",
+  "description": "Panel layouts for websites, games, backends, reviews, writing and many agents at once, suggested when the work calls for one.",
+  "icon": "lucide:layout-panel-left",
+  "categories": [
+    "panels"
+  ],
+  "publisher": {
+    "displayName": "Muon"
+  },
+  "contributes": {
+    "layoutProfiles": [
+      {
+        "id": "website",
+        "title": "Website",
+        "description": "Browser beside the thread, Changes and Artifacts behind it",
+        "spec": {
+          "sidebar": ["fileTree"],
+          "main": {
+            "split": "row",
+            "children": [
+              { "panels": ["thread"], "size": 0.5 },
+              { "panels": ["browser", "changes", "artifacts"] }
+            ]
+          }
+        },
+        "detect": {
+          "files": [
+            "vite.config.ts",
+            "vite.config.js",
+            "vite.config.mjs",
+            "next.config.js",
+            "next.config.mjs",
+            "next.config.ts",
+            "astro.config.mjs",
+            "svelte.config.js",
+            "nuxt.config.ts",
+            "angular.json"
+          ]
+        }
+      },
+      {
+        "id": "game",
+        "title": "Game",
+        "description": "Terminal under the thread, Artifacts beside them",
+        "spec": {
+          "sidebar": ["fileTree"],
+          "main": {
+            "split": "row",
+            "children": [
+              {
+                "split": "column",
+                "size": 0.6,
+                "children": [
+                  { "panels": ["thread"], "size": 0.65 },
+                  { "panels": ["terminal", "processes"] }
+                ]
+              },
+              { "panels": ["artifacts", "changes"] }
+            ]
+          }
+        },
+        "detect": {
+          "files": ["project.godot", "ProjectSettings/ProjectVersion.txt", "conf.lua"]
+        }
+      },
+      {
+        "id": "backend",
+        "title": "Backend / API",
+        "description": "Terminal under the thread, Changes beside them",
+        "spec": {
+          "sidebar": ["fileTree", "search"],
+          "main": {
+            "split": "row",
+            "children": [
+              {
+                "split": "column",
+                "size": 0.62,
+                "children": [
+                  { "panels": ["thread"], "size": 0.65 },
+                  { "panels": ["terminal", "processes"] }
+                ]
+              },
+              { "panels": ["changes", "project"] }
+            ]
+          }
+        },
+        "detect": {
+          "files": ["go.mod", "manage.py", "pom.xml", "build.gradle", "build.gradle.kts", "openapi.yaml"]
+        }
+      },
+      {
+        "id": "review",
+        "title": "Review",
+        "description": "Changes wide beside the thread",
+        "spec": {
+          "sidebar": ["fileTree", "search"],
+          "main": {
+            "split": "row",
+            "children": [
+              { "panels": ["thread"], "size": 0.4 },
+              { "panels": ["changes"] }
+            ]
+          }
+        }
+      },
+      {
+        "id": "writing",
+        "title": "Research / writing",
+        "description": "Artifacts beside the thread, Project behind them",
+        "spec": {
+          "sidebar": ["fileTree", "search"],
+          "main": {
+            "split": "row",
+            "children": [
+              { "panels": ["thread"], "size": 0.55 },
+              { "panels": ["artifacts", "project"] }
+            ]
+          }
+        },
+        "detect": {
+          "files": ["mkdocs.yml", "book.toml", "_quarto.yml", "main.tex"]
+        }
+      },
+      {
+        "id": "agents",
+        "title": "Many agents",
+        "description": "Two threads side by side, Processes below them",
+        "spec": {
+          "sidebar": ["fileTree"],
+          "main": {
+            "split": "column",
+            "children": [
+              {
+                "split": "row",
+                "size": 0.72,
+                "children": [{ "panels": ["thread"] }, { "panels": ["thread"] }]
+              },
+              { "panels": ["processes", "changes"] }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

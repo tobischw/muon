@@ -556,6 +556,7 @@ fn add_ui(ui: &mut UiContributions, ext: &Extension, package: &Package) {
     ui.status_items.extend(contributions::status_items(m));
     ui.previews.extend(contributions::previews(m));
     ui.panels.extend(contributions::panels(m));
+    ui.layout_profiles.extend(contributions::layout_profiles(m));
     ui.mains.extend(contributions::main(m));
     ui.granted.insert(m.id.clone(), ext.granted.clone());
 }

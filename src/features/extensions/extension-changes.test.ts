@@ -24,6 +24,8 @@ function contributions(): UiContributions {
     panels: [],
     mains: [],
     presetSuggestions: [],
+    layoutProfiles: [],
+    layoutSuggestions: [],
     granted: {},
   };
 }

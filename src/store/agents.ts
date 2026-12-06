@@ -33,6 +33,7 @@ import {
   type Snapshot,
   type ScheduleProposal,
   type McpServerProposal,
+  type LayoutSuggestion,
   type SharedFile,
   type SkippedFile,
 } from "@/lib/protocol";
@@ -174,6 +175,8 @@ export interface AgentState {
   schedule: Schedule | null;
   /** Reminders its agent set that haven't gone off. */
   reminders: Reminder[];
+  /** The layout it suggested last (`suggest_layout`), whether or not the user took it. */
+  layoutSuggestion: LayoutSuggestion | null;
 }
 
 /** Muon asking before sending files to an external agent; `decision` is null while unanswered. */
@@ -289,6 +292,7 @@ function spawn(info: AgentInfo, seq: number, at: number): AgentState {
     everJoined: {},
     schedule: null,
     reminders: [],
+    layoutSuggestion: null,
   };
 }
 
@@ -506,6 +510,8 @@ function reduceAgent(agent: AgentState, { event, seq, at }: Envelope): AgentStat
           ? { ...item, state: event.addedAs ? "added" : "cancelled", addedAs: event.addedAs }
           : null,
       );
+    case "layoutSuggested":
+      return { ...agent, layoutSuggestion: event.suggestion };
     case "finished":
       return push(
         { ...transition(agent, statusForOutcome(event.outcome), at), outcome: event.outcome, activity: null },

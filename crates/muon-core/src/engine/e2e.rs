@@ -32,6 +32,7 @@ mod hooks;
 mod hostile_runner;
 mod interrupt_now;
 mod interruptions;
+mod layouts;
 mod mcp;
 mod mcp_add;
 mod model_profiles;
@@ -454,9 +455,10 @@ impl Provider for ContextModel {
             .system
             .starts_with("You are Muon's project context agent")
         {
+            // Suggesting a layout changes nothing until the user applies it.
             assert_eq!(
                 tool_names,
-                vec!["read_file", "glob", "grep"],
+                vec!["read_file", "glob", "grep", "suggest_layout"],
                 "context agents are read-only"
             );
             DOCUMENT.to_owned()

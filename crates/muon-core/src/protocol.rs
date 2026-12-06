@@ -425,6 +425,11 @@ pub enum AgentEvent {
         proposal_id: String,
         added_as: Option<String>,
     },
+    /// The agent suggested a dock layout (`suggest_layout`). Nothing is
+    /// applied: the UI offers it, and the user applies it or not.
+    LayoutSuggested {
+        suggestion: LayoutSuggestion,
+    },
     /// Terminal for subagents. Threads emit this only when cancelled or failed;
     /// a thread that finished its turn goes `Idle` and can continue.
     Finished {
@@ -1737,6 +1742,7 @@ pub struct ContributionSummary {
     pub previews: Vec<PreviewContribution>,
     pub panels: Vec<PanelContribution>,
     pub permission_presets: Vec<PresetContribution>,
+    pub layout_profiles: Vec<LayoutProfileContribution>,
     pub composer_actions: Vec<ComposerAction>,
     pub task_list_actions: Vec<TaskListAction>,
     pub status_items: Vec<StatusItem>,
@@ -2232,6 +2238,10 @@ pub struct UiContributions {
     pub panels: Vec<PanelContribution>,
     pub mains: Vec<MainContribution>,
     pub preset_suggestions: Vec<PresetSuggestion>,
+    pub layout_profiles: Vec<LayoutProfileContribution>,
+    /// Ids of the profiles whose `detect` files exist in the asked-about
+    /// project, in the order the profiles are listed.
+    pub layout_suggestions: Vec<String>,
     /// Extension id to its granted permission ids, for the frame bridge.
     pub granted: BTreeMap<String, Vec<String>>,
 }
@@ -3370,4 +3380,101 @@ pub struct EngineInfo {
     pub version: String,
     /// `restart_app` can bring up a rebuilt engine: only under `pnpm dev:steady`'s launcher.
     pub can_restart: bool,
+}
+
+// ---- Layouts ---------------------------------------------------------------
+
+/// A dock arrangement, independent of dockview (docs/schemas/layout-spec.schema.json). Threads
+/// always sit in the left sidebar; the UI skips panel kinds it doesn't know.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct LayoutSpec {
+    /// Views in the sidebar after Threads, which is always there and first.
+    #[serde(default)]
+    pub sidebar: Vec<PanelRef>,
+    /// Everything right of the sidebar.
+    pub main: LayoutNode,
+}
+
+/// A split of the space, or one dock group.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(untagged)]
+pub enum LayoutNode {
+    Split(LayoutSplit),
+    Group(LayoutGroup),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct LayoutSplit {
+    /// `row`: children side by side, left to right. `column`: stacked, top to bottom.
+    pub split: SplitDirection,
+    pub children: Vec<LayoutNode>,
+    /// The fraction of its parent's space, between 0 and 1. Unsized siblings share the rest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub size: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SplitDirection {
+    Row,
+    Column,
+}
+
+/// One dock group: its panels as tabs, the first in front.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct LayoutGroup {
+    pub panels: Vec<PanelRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub size: Option<f64>,
+}
+
+/// A panel in a layout: a panel kind, or a small object for kinds that take a parameter.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum PanelRef {
+    /// A panel kind, e.g. `changes` or `terminal`. `thread` is the thread in focus; each
+    /// further `thread` is the next most recent thread of the project, or a new thread.
+    Kind(String),
+    /// The in-app browser at a URL.
+    Browser { browser: String },
+    /// A specific thread.
+    Thread { thread: AgentId },
+    /// An extension's panel, `<extensionId>/<panelId>`.
+    Extension { extension: String },
+}
+
+/// What a contributed layout profile looks like, for the UI.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LayoutProfileContribution {
+    /// `<extensionId>/<profileId>`.
+    pub id: String,
+    pub extension_id: String,
+    pub title: String,
+    /// One line on what it changes, e.g. "Browser beside the thread, Changes behind it".
+    pub description: String,
+    pub spec: LayoutSpec,
+    /// Files that mark a project the profile suits; any one of them is enough.
+    pub detect_files: Vec<String>,
+}
+
+/// A layout an agent suggested: a contributed profile or its own spec.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LayoutSuggestion {
+    /// Unique: the id of the tool call that made it.
+    pub id: String,
+    /// A [`LayoutProfileContribution`] id, when it named one.
+    pub profile: Option<String>,
+    /// Its own arrangement, when it named no profile.
+    pub spec: Option<LayoutSpec>,
+    /// The profile's title, or the agent's name for its own spec.
+    pub title: String,
+    /// Why, in one short sentence.
+    pub reason: String,
 }

@@ -7,9 +7,10 @@ use super::manifest::{Manifest, ThemeVariantDecl};
 use super::validate::{self, Package};
 use crate::protocol::{
     Activation, AppliesTo, CommandAction, CommandContribution, CommandCwd, ComposerAction,
-    EditorThemeContribution, ExternalAgentContribution, HookContribution, MainContribution,
-    PanelContribution, PresetContribution, PreviewContribution, PreviewPriority, SettingSpec,
-    StatusItem, TaskListAction, ThemeContribution, ThemeVariant,
+    EditorThemeContribution, ExternalAgentContribution, HookContribution,
+    LayoutProfileContribution, MainContribution, PanelContribution, PresetContribution,
+    PreviewContribution, PreviewPriority, SettingSpec, StatusItem, TaskListAction,
+    ThemeContribution, ThemeVariant,
 };
 
 /// Commands with qualified ids (`<extensionId>.<id>`).
@@ -204,6 +205,22 @@ pub fn presets(m: &Manifest) -> Vec<PresetContribution> {
             commands: p.commands.clone(),
             allow_edits: p.allow_edits,
             detect_file: p.detect.as_ref().map(|d| d.file_exists.clone()),
+        })
+        .collect()
+}
+
+/// Layout profiles with qualified ids (`<extensionId>/<id>`).
+pub fn layout_profiles(m: &Manifest) -> Vec<LayoutProfileContribution> {
+    m.contributes
+        .layout_profiles
+        .iter()
+        .map(|p| LayoutProfileContribution {
+            id: format!("{}/{}", m.id, p.id),
+            extension_id: m.id.clone(),
+            title: p.title.clone(),
+            description: p.description.clone(),
+            spec: p.spec.clone(),
+            detect_files: p.detect.as_ref().map_or_else(Vec::new, |d| d.files.clone()),
         })
         .collect()
 }

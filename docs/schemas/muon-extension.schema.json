@@ -514,6 +514,28 @@
             }
           }
         },
+        "layoutProfiles": {
+          "description": "Dock layouts Muon suggests and the user applies; never applied automatically. Offered as <extensionId>/<id>.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "title", "description", "spec"],
+            "properties": {
+              "id": { "$ref": "#/$defs/localId" },
+              "title": { "type": "string", "minLength": 1 },
+              "description": { "description": "One line on what it changes, e.g. \"Browser beside the thread, Changes behind it\".", "type": "string", "minLength": 1 },
+              "spec": { "$ref": "layout-spec.schema.json#/$defs/spec" },
+              "detect": {
+                "description": "Files that mark a project the profile suits; any one of them is enough. Relative to the project root.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["files"],
+                "properties": { "files": { "type": "array", "items": { "$ref": "#/$defs/path" } } }
+              }
+            }
+          }
+        },
         "modelProfiles": {
           "description": "Which model serves each smart-models tier, possibly across providers (docs/model-routing.md). Offered as agent.modelProfile, as <extensionId>/<id>.",
           "type": "array",

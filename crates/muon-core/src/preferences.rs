@@ -101,6 +101,7 @@ pub mod keys {
     pub const DISABLED_EXTERNAL_AGENTS: &str = "externalAgents.disabled";
     pub const MAX_AGENT_CALLS_PER_TURN: &str = "externalAgents.maxAgentCallsPerTurn";
     pub const DOCK_BADGE: &str = "notifications.dockBadge";
+    pub const LAYOUT_SUGGESTIONS: &str = "workspace.layoutSuggestions";
 }
 
 struct Spec {
@@ -525,6 +526,15 @@ fn declarations() -> Vec<Spec> {
             kind: SettingKind::Boolean,
             default: json!(true),
             applies_to: Ui,
+        },
+        Spec {
+            key: keys::LAYOUT_SUGGESTIONS,
+            category: "Appearance",
+            title: "Layout suggestions",
+            description: "Agents, and the files in a project, may suggest a panel layout for the work, like a browser beside the thread for a website. A dot on the panels button shows it; nothing changes until you apply it.",
+            kind: SettingKind::Boolean,
+            default: json!(true),
+            applies_to: Engine,
         },
         Spec {
             key: "links.openIn",

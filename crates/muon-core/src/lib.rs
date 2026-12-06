@@ -15,6 +15,7 @@ mod history;
 mod hooks;
 mod http_guard;
 mod image_fit;
+mod layout;
 mod mcp;
 mod net;
 mod pending;

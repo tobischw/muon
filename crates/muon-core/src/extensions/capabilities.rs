@@ -182,7 +182,7 @@ pub fn capabilities(manifest: &Manifest, providers: &[String]) -> Vec<Capability
     // mode lets them act on it without asking.
     let agents = CapabilityGroup::Agents;
     let low = CapabilityGroup::Low;
-    let plain: [(&str, bool, CapabilityGroup, &str); 10] = [
+    let plain: [(&str, bool, CapabilityGroup, &str); 11] = [
         (
             "skills",
             !c.skills.is_empty(),
@@ -222,6 +222,12 @@ pub fn capabilities(manifest: &Manifest, providers: &[String]) -> Vec<Capability
             "Suggests permission presets you can apply",
         ),
         ("panels", !c.panels.is_empty(), low, "Adds panels"),
+        (
+            "layoutProfiles",
+            !c.layout_profiles.is_empty(),
+            low,
+            "Suggests panel layouts you can apply",
+        ),
         (
             "modelProfiles",
             !c.model_profiles.is_empty(),
