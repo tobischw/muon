@@ -246,6 +246,29 @@ pub fn parse(text: &str) -> Result<Presented> {
     }
 }
 
+/// The longest URL [`join_link`] looks at; a real link is well under 2 KiB.
+const MAX_OPENED_URL: usize = 8 * 1024;
+
+/// The invite in a URL the system opened Muon with, as a link the join
+/// sheet can show: only `muon://join#c1.…`, with no path, query or port,
+/// whose terms check out. Anything else is `None`, to be ignored. Opening
+/// a link never joins anything; the person still clicks Join.
+pub fn join_link(url: &str) -> Option<String> {
+    if url.len() > MAX_OPENED_URL {
+        return None;
+    }
+    let url = reqwest::Url::parse(url).ok()?;
+    let plain = url.scheme() == "muon"
+        && url.host_str() == Some("join")
+        && url.path().is_empty()
+        && url.query().is_none()
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none();
+    let link = format!("muon://join#{}", url.fragment().filter(|_| plain)?);
+    matches!(parse(&link), Ok(Presented::Link(_))).then_some(link)
+}
+
 fn parse_link(rest: &str) -> Result<SignedInvite> {
     let parts: Vec<&str> = rest.split('.').collect();
     let [body, signature, secret] = parts[..] else {
@@ -467,6 +490,31 @@ mod tests {
             ..terms()
         };
         make(device).unwrap();
+    }
+
+    #[test]
+    fn only_muon_join_links_are_taken_from_opened_urls() {
+        let (invite, code, _) = make();
+        let link = invite.link();
+        assert_eq!(join_link(&link), Some(link.clone()));
+        let fragment = link.trim_start_matches("muon://join#");
+        for refused in [
+            format!("muon://join/#{fragment}"),
+            format!("muon://join/x#{fragment}"),
+            format!("muon://join?x=1#{fragment}"),
+            format!("muon://join:80#{fragment}"),
+            format!("muon://evil@join#{fragment}"),
+            format!("muon://settings#{fragment}"),
+            format!("https://join#{fragment}"),
+            format!("muon://join#{}", &fragment[..fragment.len() - 4]),
+            format!("muon://join#{code}"),
+            "muon://join".to_owned(),
+            "muon://join#".to_owned(),
+            "not a url".to_owned(),
+            format!("muon://join#c1.{}", "a".repeat(MAX_OPENED_URL)),
+        ] {
+            assert_eq!(join_link(&refused), None, "{refused}");
+        }
     }
 
     #[test]

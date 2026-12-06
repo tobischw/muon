@@ -11,8 +11,8 @@ import { inviteProblemLine, invitedLine, isInviteLink, whenLabel, youCanLines } 
 type Step = { kind: "form" } | { kind: "waiting"; status: JoinStatus } | { kind: "refused"; message: string };
 
 /** Join a project someone shared: paste a link (or a code and address), check, wait to be let in (ux §4). */
-export function JoinDialog({ onClose }: { onClose: () => void }) {
-  const [invite, setInvite] = useState("");
+export function JoinDialog({ invite: opened, onClose }: { invite?: string; onClose: () => void }) {
+  const [invite, setInvite] = useState(opened ?? "");
   const [address, setAddress] = useState("");
   const [name, setName] = useState("");
   const [preview, setPreview] = useState<InvitePreview | null>(null);

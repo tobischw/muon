@@ -104,6 +104,13 @@ export function onEngineEvent(handler: (event: EngineEvent) => void): Promise<Un
   return listen<EngineEvent>(ENGINE_EVENT_CHANNEL, (e) => handler(e.payload));
 }
 
+/** A `muon://join#…` link opened Muon; `takeJoinLink` has it. Must match src-tauri/src/join_links.rs. */
+export const JOIN_LINK_CHANNEL = "muon://join-link";
+
+export function onJoinLink(handler: () => void): Promise<UnlistenFn> {
+  return listen(JOIN_LINK_CHANNEL, () => handler());
+}
+
 /** Browser panel pages (src-tauri/src/browser). Must match PAGE_EVENT there. */
 export const BROWSER_PAGE_EVENT = "muon://browser";
 
@@ -343,6 +350,8 @@ export const api = {
   // project items arrive as `projectEvent` engine events and in the snapshot's `projectEvents`.
   /** What an invite link says, or that it's a code. Never redeems it. */
   parseInvite: (text: string) => invoke<InvitePreview>("parse_invite", { text }),
+  /** The invite link Muon was last opened with, once; null when there's none. Checked, never redeemed. */
+  takeJoinLink: () => invoke<string | null>("take_join_link"),
   /** Redeems an invite (a link, or a code with the host's `address`); answers the code to read out. */
   joinProject: (invite: string, name: string, address: string | null = null) =>
     invoke<JoinStatus>("join_project", { invite, name, address }),

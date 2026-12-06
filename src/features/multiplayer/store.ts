@@ -6,6 +6,7 @@ import { api, onEngineEvent } from "@/lib/api";
 import type { AgentId, DeviceId } from "@/lib/protocol";
 import { useAgents } from "@/store/agents-store";
 import { useWorkspace } from "@/store/workspace";
+import { followJoinLinks } from "./join-links";
 import { applyPresence } from "./presence-store";
 import { NO_REQUESTS, reduceRequests, type RequestsAction, type Requests, type TurnOfferRequest } from "./requests";
 
@@ -15,9 +16,10 @@ function dispatch(action: RequestsAction): void {
   useRequests.setState((state) => reduceRequests(state, action));
 }
 
-/** Follows project items, waiting people, turn offers and presence. Resolves to the unlisten function. */
-export function followMultiplayer(): Promise<UnlistenFn> {
-  return onEngineEvent((event) => {
+/** Follows project items, waiting people, turn offers, presence and opened join links. Resolves to the unlisten function. */
+export async function followMultiplayer(): Promise<UnlistenFn> {
+  const unlistenLinks = await followJoinLinks();
+  const unlistenEvents = await onEngineEvent((event) => {
     if (event.type === "projectEvent") {
       useAgents.getState().applyProjectItem(event.envelope);
       // Joined, left or unshared projects change the project list.
@@ -30,6 +32,10 @@ export function followMultiplayer(): Promise<UnlistenFn> {
       applyPresence(event.runner, event.entries);
     }
   });
+  return () => {
+    unlistenLinks();
+    unlistenEvents();
+  };
 }
 
 export async function admit(device: DeviceId): Promise<void> {

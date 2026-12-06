@@ -11,7 +11,8 @@ export function MultiplayerDialogs() {
     case "share":
       return <ShareDialog projectId={open.projectId} onClose={closeMultiplayerDialog} />;
     case "join":
-      return <JoinDialog onClose={closeMultiplayerDialog} />;
+      // Keyed by the invite: a link opened while the sheet is up starts it again with that link.
+      return <JoinDialog key={open.invite ?? ""} invite={open.invite} onClose={closeMultiplayerDialog} />;
     case "leave":
       return <LeaveDialog projectId={open.projectId} onClose={closeMultiplayerDialog} />;
     case "remove":

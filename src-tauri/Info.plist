@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged into the app's Info.plist by Tauri. `muon://join#…` invite links open Muon
+     (docs/multiplayer/ux.md §4); src/join_links.rs handles them. -->
+<plist version="1.0">
+<dict>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key>
+      <string>dev.muon.app</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>muon</string>
+      </array>
+    </dict>
+  </array>
+</dict>
+</plist>

@@ -70,6 +70,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         runner_status,
         set_default_runner,
         parse_invite,
+        take_join_link,
         join_project,
         await_admission,
         leave_project,
@@ -379,6 +380,12 @@ async fn set_default_runner(hub: State<'_, Hub>, runner_id: String) -> Result<()
 #[tauri::command]
 fn parse_invite(text: String) -> InvitePreview {
     muon_core::runners::preview_invite(&text, muon_core::protocol::now_ms())
+}
+
+/// The `muon://join#…` link Muon was last opened with, once: checked, never redeemed.
+#[tauri::command]
+fn take_join_link(links: State<'_, crate::join_links::JoinLinks>) -> Option<String> {
+    links.take()
 }
 
 /// Redeem an invite; answers the code to read to the inviter.

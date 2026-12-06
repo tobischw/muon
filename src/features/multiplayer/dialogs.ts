@@ -4,7 +4,8 @@ import type { MemberInfo, ProjectId } from "@/lib/protocol";
 
 export type MultiplayerDialog =
   | { kind: "share"; projectId: ProjectId }
-  | { kind: "join" }
+  /** `invite`: a link Muon was opened with, filled in. */
+  | { kind: "join"; invite?: string }
   | { kind: "leave"; projectId: ProjectId }
   | { kind: "remove"; projectId: ProjectId; member: MemberInfo };
 

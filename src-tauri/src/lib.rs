@@ -7,6 +7,7 @@ mod commands;
 mod dock;
 mod extension_scheme;
 mod handshake;
+mod join_links;
 mod menu;
 mod navigation;
 mod preview_scheme;
@@ -64,6 +65,7 @@ pub fn run() {
     shell_env::adopt_login_path();
 
     tauri::Builder::default()
+        .manage(join_links::JoinLinks::default())
         .plugin(navigation::guard())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -126,6 +128,9 @@ pub fn run() {
                     let _ = window.set_focus();
                 }
             }
+            // `muon://join#…` links (docs/multiplayer/ux.md §4).
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Opened { urls } => join_links::opened(app, &urls),
             tauri::RunEvent::Exit => {
                 tauri::async_runtime::block_on(app.state::<DesktopHost>().shutdown());
                 app.state::<Hub>().shutdown();
