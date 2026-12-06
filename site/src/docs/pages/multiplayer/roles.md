@@ -5,13 +5,15 @@ Each member has a role in each project. Every role can do what the ones above it
 | Role | Adds |
 |---|---|
 | **Viewer** | See threads, diffs and files. |
-| **Commenter** | Comments, once they're built. For now, the same as Viewer. |
+| **Commenter** | Suggest a layout to everyone ([Layouts](/docs/workspace/layouts#in-a-shared-project)). Comments, once they're built. |
 | **Collaborator** | Message agents, on their own account, and take over paused turns. |
 | **Approver** | Allow or deny commands that wait for approval, and merge. Move others' queued messages. |
 | **Admin** | Invite people, change roles and remove members. Save **Always allow** rules. |
 | **Owner** | Everything, including **Auto-allow** and the terminal. Only the host's owner. |
 
 Admins can give anyone a role up to Approver. Only the owner makes someone an Admin, and nobody can be made Owner.
+
+Viewers receive layout suggestions but can't send them. Nobody's layout changes without their own click.
 
 ## Change a role or remove someone
 
