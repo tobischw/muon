@@ -104,8 +104,13 @@ export function Transcript({ agent }: { agent: AgentState }) {
 
   return (
     <SidelineFrame agent={agent} scrollRef={scrollRef}>
-      {/* A classic scrollbar takes room on both sides, so the column stays centered under the composer. */}
-      <div ref={scrollRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
+      {/* A classic scrollbar takes room on both sides, so the column stays centered under the composer.
+          Its foot fades out over the bottom padding instead of ending in a hard line above whatever
+          sits below (pinned items, processes, tasks, the composer); scrolled to the end, nothing is faded. */}
+      <div
+        ref={scrollRef}
+        className="min-h-0 min-w-0 flex-1 overflow-y-auto [mask-image:linear-gradient(to_bottom,black_calc(100%-2rem),transparent)] [scrollbar-gutter:stable_both-edges]"
+      >
         <div className={COLUMN}>
           <div className={cn(COLUMN_INSET, "flex flex-col gap-7 py-8")}>
             <EntryRuns entries={shown} renderEntry={renderEntry} />
