@@ -152,6 +152,7 @@ What an invite says:
 - `uses`: how many people may redeem it. Default 1; at most 100.
 - `admit`: always `confirm` in 0.1. Each person waits until someone with `admin` in the project admits them after comparing a code (§2.5). The field exists so a later version can add other ways in; a 0.1 host refuses any other value.
 - An invite may also carry `"member": "m_…"` to add a new device to an existing member (§2.7).
+- A **team invite** names neither a project nor a member. Whoever redeems it, once the owner admits them, is a member of the host itself, in no project yet: they may list the projects the host lists for the team and ask to join them (§2.9). Only the owner makes team invites (`muon-runner team-invite`); its `role` is `viewer` and means nothing until they join a project.
 
 **Link form.** The body is serialized to JSON once, and the host signs those exact bytes:
 
@@ -231,6 +232,16 @@ A waiting device can't subscribe or send commands. It may only wait, send `leave
 - **Revoking an invite.** Any admin can revoke an outstanding invite; waiting entries from it are dropped.
 
 Every one of these is a project event in the log (§12.5) and an entry in the audit log (§10.4).
+
+### 2.9 Asking to join, from a team's directory
+
+A host that lists projects for the team (policy `discoverable`, §4.5) is a team server. Its members find those projects without an invite:
+
+1. **Becoming a member of the host.** Once, with a team invite (§2.3), or by asking: a stranger sends `requestJoin` with no project. Either way they wait (§2.5) until the **owner** admits them, after comparing codes. A host that lists nothing answers `not_found`. The client knows the host's key in advance from the team's profile (teams.md), so it pins it before the first connection, as with a link: nothing is trusted on first use.
+2. **Listing.** A member of the host calls `listJoinable` and gets the listed projects they aren't in: `id`, `name` and `description`, nothing else.
+3. **Asking.** `requestJoin { project }` puts them in that project's waiting room with a verification code, at the least role (`viewer`), and its admins admit or deny them as for an invite. An admin raises the role afterwards.
+
+The visibility rule: only members of the host see that a listed project exists, and never what's in it, until they're admitted to it. A project that isn't listed, or a stranger asking about one, gets `not_found`, never `forbidden`. A member of the host in no project stays a member (they may connect, list and ask) until the owner removes them from the host.
 
 ### 2.8 Accounts, later
 
@@ -393,6 +404,7 @@ Each command has one **action**, and each role allows a set of actions. The host
 | `comment` | commenter | `addComment`, `removeComment` (own) |
 | `send` | collaborator | `createThread`, `sendMessage`, `cancelQueuedMessage`\*, `interruptWith`\*, `retryTurn`, `resumeTurn`, `takeOverTurn`, `claimTurn`°, `turnContext`°, `step`°, `toolCall`°, `pauseTurn`°, `endTurn`°, `configure`†, `cancel`, `rename`\*, `archive`\*, `fork`, `editTasks`, `submitWidget`, `dismissWidget`, `answerQuestion`‡, `scheduleThread`, `updateSchedule`\*, `cancelSchedule`\*, `cancelReminder`\*, `runNow`\*, `stopProcess`, `acquireLease`, `renewLease`, `releaseLease`, `saveFile` |
 | `approve` | approver | `resolvePermission`, `resolveScheduleProposal`, `runWidgetCommand`, `discardFileChanges`, `commit`, `merge`, `deleteArtifact` |
+| (any member of the host) | | `listJoinable` (§2.9): the caller's own view, never another project's contents |
 | `admin` | admin | `delete`, `resolveMcpServerProposal`, `createInvite`, `listInvites`, `revokeInvite`, `admit`, `deny`, `setRole`, `removeMember`, `revokeDevice` (others'), `setProjectPolicy`, `setBudget`, `auditLog`, `usage` (everyone's) |
 | `shell` | owner | `openTerminal`, `writeProcessInput`, `resizeProcess` |
 
@@ -442,6 +454,8 @@ Each shared project has a policy, set by admins, stored on the host, recorded as
 | `keepCopies` | `false` | Whether members' clients keep a copy of the project's stream for offline reading (§10.3). Honest clients obey it; a host can't enforce it. |
 | `allowGitFetch` | `collaborator` | The lowest role that may fetch a thread's branch to their own machine. |
 | `shell` | `owner` | Who may use terminals. Only `admin` is possible besides `owner`, and only on sandboxed hosts. |
+| `discoverable` | `false` | Listed for the members of the host, who may ask to join it (§2.9). They see its name and `description`, nothing else. |
+| `description` | none | One line on what the project is, shown where it's listed; at most 140 characters are sent. |
 
 ---
 
@@ -1060,13 +1074,21 @@ Message 3 (client to host):
   "streamEnd": 18233 }
 ```
 
-`you.status` is `member`, `stranger` (may only `redeem` or close) or `waiting` (with `code` and `expires`).
+`you.status` is `member`, `stranger` (may only `redeem`, `requestJoin` or close) or `waiting` (with `code` and `expires`). A member of the host who is in no project yet is a `member` with no `projects`.
 
 ```json
 { "t": "redeem", "id": 1, "invite": "c1.eyJ2Ijox….MEUCIQ….q83mZ…", "name": "Gisela" }
 { "t": "result", "id": 1, "value": { "status": "waiting", "code": "482 913", "expires": 1765000900000 } }
 { "t": "admitted", "member": { "id": "m_momzq3x5kvha2pex", "label": "Mom", "name": "Gisela", "color": 5,
                                "projects": [{ "id": "p_shop", "name": "shop-app", "role": "collaborator" }] } }
+```
+
+Asking to join instead (§2.9): a stranger asks for the host, a member of the host for a listed project. The answer and the wait are the same as for `redeem`.
+
+```json
+{ "t": "requestJoin", "id": 1, "name": "Gisela" }
+{ "t": "requestJoin", "id": 2, "project": "p_shop" }
+{ "t": "result", "id": 2, "value": { "status": "waiting", "code": "271 044", "expires": 1765000900000 } }
 ```
 
 ### 12.5 Items the host records
@@ -1129,6 +1151,7 @@ Items marked "admins only" are filtered out of other members' streams.
 | `t` | Fields | Answer |
 |---|---|---|
 | `redeem` | `id`, `invite` (link or code), `name` | `result { status, code?, expires? }` |
+| `requestJoin` | `id`, `project?`, `name` (a stranger's; a member keeps theirs) | `result { status, code, expires }`; `not_found` for anything not listed, `already_member` |
 | `subscribe` | `id`, `after` | `result {}` then items, then `live { n }`; or `reset { end }` |
 | `unsubscribe` | `id` | `result {}` |
 | `call` | `id`, `cmd` | `result { value }` or `error` |
@@ -1168,6 +1191,7 @@ Items marked "admins only" are filtered out of other members' streams.
 | Method | Arguments | Result | Action |
 |---|---|---|---|
 | `listMembers` | `project` | `Member[]` with `role`, `online`, devices for admins | view |
+| `listJoinable` | | `[{ id, name, description? }]`: the listed projects the caller isn't in (§2.9) | any member of the host |
 | `createInvite` | `project`, `role`, `label`, `expiresIn?`, `uses?`, `admit?`, `member?` | `{ link, code, invite }` | admin (own devices: send) |
 | `listInvites` | `project` | invites with uses and redeemers | admin |
 | `revokeInvite` | `invite` | | admin |

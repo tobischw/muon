@@ -455,7 +455,7 @@ Exit criteria:
 - A turn whose person goes offline pauses, can be resumed by them, and can be taken over by someone else on their own account.
 - Every message, answer and change shows who did it, in the app and in what the model sees.
 - Every test in §3 passes, including every security test in protocol §10.8 that M1 covers.
-- Everything is behind `multiplayer.enabled`, off by default.
+- Everything is behind `multiplayer.enabled`, off by default. (Since setup below: it turns on when someone shares or joins.)
 
 ### M2: presence, approvals, and reaching home machines
 
@@ -467,7 +467,7 @@ Exit criteria:
 - **`muon-relay`** (protocol §3.7, §12.9): a new crate, plus relay support in WP1's client and in the host, and `multiplayer.relays`. Self-hosted only; Muon runs no public relay.
 - **Git fetch for members** (the `git` capability) into `refs/muon/shared/<host>/…`.
 - **Extension API:** read-only `members` and presence for extension panels.
-- **On by default.** Turn `multiplayer.enabled` on by default once M2's exit tests pass and two people have used the app for a week.
+- **On when used.** Rather than on by default, `multiplayer.enabled` turns on when someone shares or joins (Setup, below), so Muon stays single-player for everyone else.
 
 These split across four agents: presence (host and UI); approvals and mentions (engine and UI); the relay (new crate and client); comments and usage (engine, host and UI).
 
@@ -478,6 +478,17 @@ These split across four agents: presence (host and UI); approvals and mentions (
 - **Managed settings** for IT: a root-owned `managed.json` that sets and locks settings and installs extensions; it can't add secrets.
 - Alongside: `muon://join` links, the first-share reachability check, turning multiplayer on when someone shares or joins, and the team server's project directory in Join.
 - Guide: `teams.md`; example: `docs/examples/team-extension/`.
+
+### Setup: joining and sharing without reading the docs
+
+Done after M2, beside teams.md's presets, team profiles and managed settings:
+
+- **`muon://join#…` links open Muon** (`RunEvent::Opened` on macOS, the scheme in `src-tauri/Info.plist`; no plugin), also when it wasn't running, with the join sheet filled in. Only `muon://join` with a valid signature is taken; nothing joins until Join is clicked.
+- **Multiplayer turns on by itself.** Share and Join a project… are always offered; confirming either turns `multiplayer.enabled` on. A managed lock keeps it off and hides both.
+- **A first-share check** (`check_reachability`): Tailscale, each relay tried with a real registration under a throwaway key, and the local network, in a line with one fix (ux §3).
+- **A team's directory in Join** (protocol §2.9): `listJoinable` and `requestJoin`, policy `discoverable` and `description`, team invites (`muon-runner team-invite`), and `muon-runner serve --listed`. A team's server key is pinned before the first connection.
+
+Left for later: a desktop host's window shows requests for a project, not requests to join the host itself (a runner's owner admits those with `muon-runner admit`); the role someone asking gets is always Viewer; and Linux and Windows need the scheme registered by their installers.
 
 ### M3: live editing, if needed
 

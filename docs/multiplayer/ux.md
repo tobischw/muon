@@ -34,7 +34,9 @@ Sharing your own computer adds one quiet glyph to the window's title area while 
 
 ## 3. Sharing a project
 
-From the project's menu: **Share…**. One dialog, top to bottom:
+From the project's menu: **Share…**. It's there even while shared projects are off: sharing turns them on (`multiplayer.enabled`), and until someone shares or joins, Muon stays single-player. Settings keeps the switch to turn them off again. An organization whose managed settings lock them off hides Share and Join instead.
+
+One dialog, top to bottom:
 
 ```text
 Share shop-app
@@ -75,7 +77,18 @@ Share shop-app
 
 - **Everyone waits for you to let them in** (§5). There's no option to skip it, so the dialog doesn't show one.
 - **Turns use** starts at "Each person's own account" on a desktop: everyone's messages run on their own provider keys and limits. The other choice, "This Mac's keys", pays for everyone from your keys and adds the daily budget below. On a runner or server the default is the machine's keys.
-- **Reachable through** shows how others will connect: Tailscale when this Mac has it, a relay if one is set up, or "Not reachable from other networks yet" with a Set up link. It checks before you send anything, so you don't share a link that can't work.
+- **Who can reach this Mac.** The first time a project is shared, the dialog opens with a short check, above the presets: Tailscale, each relay (Muon registers with it for real, with a throwaway key, so a registration this Mac already holds stays up), and whether `multiplayer.listen` is open to the local network. It says the result in a line, with at most one fix, and never holds up sharing:
+
+| Found | Line | Fix |
+|---|---|---|
+| A relay that answered | People on other networks can reach this Mac through relay.acme.dev. | |
+| A relay that didn't | relay.acme.dev didn't answer. | Set up a relay (opens Settings) |
+| Only Tailscale | Only people on your tailnet can reach this Mac, through Tailscale. | Set up a relay |
+| Only the local network | Only people on this Mac's network can reach it. | Install Tailscale (tailscale.com) |
+| Nothing | Nobody on another computer can reach this Mac yet. | Install Tailscale |
+
+- **Reachable through**, once the project is shared, shows how others connect: Tailscale when this Mac has it, a relay if one is set up, or "Not reachable from other networks yet" with a Set up link.
+- **Listed for the team**, once the project is shared: members of this computer (people in any of its projects, and anyone let in to the computer itself, §4) see the project's name and an optional one-line description in Join, and can ask to join it. Nothing else about it is shown until someone lets them in. Off by default.
 - The first time you share a project, the dialog has one more section, above the buttons:
 
 ```text
@@ -97,7 +110,21 @@ With "This Mac's keys" chosen, the section gains one row, and its third line bec
 
 ## 4. Joining
 
-Opening a link (or **Join a project…** in the menu, pasting a link or typing an address and code) shows one sheet:
+Three ways in, one sheet:
+
+- **Opening a link.** `muon://join#…` links open Muon, also when it wasn't running, and bring up the sheet with the invite filled in. Only `muon://join` is taken; any other `muon://` path, or a link whose signature doesn't check out, is ignored. Nothing is sent until the person clicks **Join**.
+- **Join a project…** in ⌘K, always there (joining turns shared projects on). The field takes a pasted link, also inside a message, or a code, alone or with the address after it (`7KQ4-XM2P-9DRT-Q3VB wss://…`), as **Show code** shows them.
+- **A team's servers.** With a team profile installed (teams.md), the sheet lists each of its servers under the field, with the projects it lists for you:
+
+```text
+  Acme build server
+    shop-app     Storefront and checkout           [ Join ]
+    docs-site    The public docs                   [ Join ]
+```
+
+  Joining from the list goes to the waiting room like an invite, and an admin of the project lets you in. The server's key comes from the team, so nothing is trusted on first use. Until this Mac is a member of the server, the row says "Ask to join to see its projects." with **Ask to join**, which waits for the server's owner to let you in; a team invite (`muon-runner team-invite`), opened like any link, does the same. A server that can't be reached says so in one line.
+
+The sheet for an invite:
 
 ```text
 Join shop-app
@@ -116,19 +143,22 @@ Join shop-app
   [ Join ]   Cancel
 ```
 
-- Joining by code adds one line under the fingerprint: "Muon couldn't check this computer in advance. Compare the code on the next screen with Tobi."
+- Joining by code adds one line under the fingerprint: "Muon couldn't check this computer in advance. Compare the code on the next screen with Tobi." Not when the address is a team's server: its key is known.
 - In a project that runs on the host's keys, the second line reads "Turns use Tobi's Mac's keys, with a daily budget."
 - If the invite was edited, expired or used up, the sheet says so in one line and offers nothing else: "This invite has expired. Ask Tobi for a new one."
+- Other failures are one line too: "The host didn't answer in time.", "Your organization turned shared projects off on this Mac."
 
-After **Join**, the waiting screen:
+After **Join**, the waiting screen, with the code large:
 
 ```text
   Read this code to Tobi
 
         482 913
 
-  Waiting for Tobi to let you in…
+  Waiting to be let in…
 ```
+
+Asking a team's server, it reads "Read this code to whoever runs Acme build server". Let in to the server itself, the sheet goes back to the list, now with its projects.
 
 When admitted, the sheet closes and the project appears in the sidebar under a group for that computer, with its threads. The first thread view shows one muted line at the top of the transcript, once: "Everyone in shop-app sees what's in its threads."
 
