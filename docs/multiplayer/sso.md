@@ -119,6 +119,7 @@ A runner (or a desktop that hosts) reads the setting `multiplayer.sso`, declared
 | `rules` | What people may open without asking, below. | none |
 | `sessionHours` | How long a device's sign-in lasts before the browser again (§6). 1 to 2160. | 168 |
 | `recheckMinutes` | How often the server asks the provider whether each signed-in person is still there (§6). 5 to 1440. | 60 |
+| `pictures` | Use the picture from a person's account (the ID token's `picture`, which Google and Entra fill in) while they haven't set their own. The server fetches it once, over `https` from a public address only, within 5 seconds and 5 MB, and keeps it only if it's an image (protocol §2.2, §2.10). | `false` |
 
 Each rule:
 
@@ -247,6 +248,7 @@ In short (ux.md §4a has the screens):
 | **An open redirect or another app on the loopback** | Catch the code; inject a code into Muon's listener (CSRF) | The listener takes one request on `/callback`, checks `state` (random, 32 bytes) in constant time, and closes. A caught code is useless without the PKCE verifier. |
 | **A changed email** | Become someone by taking over their old address | Identity is `iss` + `sub`; email is shown, and only rules with `email` read it, and only when `email_verified` is true. |
 | **Confused deputy on the device** | A device already Ana's, signing in as Sam | Refused (`already_member`) until it signs out. |
+| **A picture address someone chose** | Point the `picture` claim (editable at some providers) at the server's own network, or at something that isn't an image | Off unless `pictures` is on. Only `https` to public addresses, redirects too; 5 s and 5 MB at most; fetched once per person; decoded and re-encoded, so only an image is kept. |
 
 **Where SSO is trusted, and where it isn't.**
 - It replaces the waiting room and the verification code **only** for a server whose key the client pinned from a team profile, and only for the people the server's own rules let in.

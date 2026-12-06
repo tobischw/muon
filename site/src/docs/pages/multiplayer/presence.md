@@ -10,6 +10,8 @@ Presence shows who's in a shared project right now and what they're looking at. 
 - **The transcript**: "Ana is typing", one muted line while someone types in that thread.
 - **The Multiplayer panel**: every member, with **Online**, **Idle**, **Offline** or what they're viewing.
 
+An avatar is the person's picture, which they set in **Settings → Multiplayer**, or their initials in their color until they do.
+
 ## What's shared
 
 Your Muon reports which project and thread you're in, what kind of panel you're looking at (a diff, a file and its path, a page in the browser panel), and which thread you're typing in. Never what you type, your selection, or your other projects.

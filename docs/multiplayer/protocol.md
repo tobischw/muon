@@ -123,6 +123,14 @@ A display name is what a person calls themselves. Two rules keep names from bein
 
 A client SHOULD also show a member's avatar color, which the host derives from the member id, so a lookalike name still looks different.
 
+**Pictures.** A member may have a picture: a square image of at most 256 × 256 pixels and 256 KiB, sent to the host as a blob (purpose `avatar`) and named everywhere by the SHA-256 of its bytes, lowercase hex. The member record and the roster carry only that hash (`MemberInfo.avatar`, `avatarChanged`, §12.5); the picture travels only when someone asks for it by hash (`readAvatar`, §12.6), and a client keeps what it fetched by hash, so each picture is fetched once.
+
+- **The client makes it.** Muon crops the image to its centered square, scales it to 256 px and encodes it as lossless WebP, so odd files and large photos never travel. A picture is PNG or WebP on the wire.
+- **The host checks it.** It refuses anything over the size, anything that isn't a PNG or WebP that decodes, and anything larger than 256 px a side, then decodes it and encodes it again, so only pixels are kept: no metadata, nothing appended. It keeps one picture per member, in its data folder, and changes are rate limited (§10.5). Removing a picture clears the hash.
+- **Only to people who share a project.** The host answers `readAvatar` only for a picture of the caller or of someone in one of their projects; anything else is `not_found`.
+- **The client checks it again.** A host is untrusted (§10.7): the client takes a picture only for a hash the host's own items named, checks that the bytes hash to it, checks and re-encodes it like the host does, and uses the hash as a file name only after checking it's 64 hex characters. A picture is shown only as an image.
+- **The owner's** comes from the profile of the computer the host runs on. A host with company sign-in may also take a person's picture from their account (§2.10).
+
 ### 2.3 Invites
 
 An invite lets one person (or a limited number of people) join one project with one role. It is created by an admin or the owner, on the host.
@@ -268,6 +276,8 @@ nonce = base64url(HKDF-SHA256(ikm = Noise handshake hash, salt = empty, info = "
 
 Sign-in replaces the verification code only because the key is pinned and the provider vouches; invites and the waiting room stay for everyone else.
 
+**Pictures from the account.** With `pictures` on in the host's setting, the host fetches the ID token's `picture` (Google and Microsoft Entra fill it in) once per person, when they first sign in without a picture of their own, and keeps it as theirs (§2.2). It fetches only `https` addresses that aren't private or local, follows at most three redirects and only to such addresses, gives up after 5 seconds or 5 MB, and keeps nothing that isn't an image. A picture the person sets later replaces it; one they remove stays removed.
+
 ---
 
 ## 3. Transport
@@ -315,6 +325,7 @@ Capabilities in 0.1:
 | Capability | Meaning |
 |---|---|
 | `presence` | §7 |
+| `avatars` | Members' pictures: `setAvatar` and `readAvatar` (§2.2) |
 | `comments` | Comments on transcript items, diffs and files |
 | `blobs` | Binary chunks: attachments, git bundles (§3.4) |
 | `git` | Fetching a thread's branch as a bundle |
@@ -339,7 +350,7 @@ Rules for evolving: unknown fields MUST be ignored; an unknown message type that
 | `0x11` | Blob chunk, last | 4-byte big-endian blob id, then bytes |
 
 - A JSON message is the concatenation of its parts. Parts of one message are never interleaved with parts of another JSON message, but blob chunks may come between them.
-- **Limits:** a JSON message at most 16 MiB; an attachment blob at most 64 MiB; a git bundle at most 1 GiB. Larger is closed with 1009.
+- **Limits:** a JSON message at most 16 MiB; an attachment blob at most 64 MiB; a picture (`avatar`) at most 256 KiB; a git bundle at most 1 GiB. Larger is closed with 1009.
 - Each Noise message has its own nonce, so a replayed, reordered or dropped message breaks decryption and ends the session. Ordering on the connection is therefore guaranteed, and a client that reconnects resumes with its cursor (§3.6).
 
 ### 3.5 Messages
@@ -939,6 +950,8 @@ Defaults; hosts may set stricter ones. Exceeding a limit answers `rate_limited {
 | Presence updates per device | 10 per second (extras dropped, not refused) |
 | Tool calls per turn (`members` mode) | 20 per second, 16 running at once |
 | `stream` deltas per turn | 20 per second (extras merged by the host before forwarding) |
+| Picture changes per member (`setAvatar`) | 10 per hour |
+| Pictures read per member (`readAvatar`) | 120 per minute |
 | Sessions per member | 10 at once |
 
 ### 10.6 Safe defaults
@@ -1093,12 +1106,13 @@ Message 3 (client to host):
     "status": "member",
     "device": "d_k3m9xq2w7hpe4nva5tz6bjy3lc",
     "member": { "id": "m_4kqzv7hx2w6pe3na", "label": "Ana", "name": "Ana Lopes", "color": 3,
+                "avatar": "5d41402abc4b2a76b9719d911017c592…",
                 "projects": [{ "id": "p_shop", "name": "shop-app", "role": "collaborator" }] }
   },
   "streamEnd": 18233 }
 ```
 
-`you.status` is `member`, `stranger` (may only `redeem`, `requestJoin`, `signIn` or close) or `waiting` (with `code` and `expires`). A member of the host who is in no project yet is a `member` with no `projects`. A host that accepts company sign-in (§2.10) adds `"sso": { "issuer": "https://acme.okta.com" }` to `host`.
+`you.status` is `member`, `stranger` (may only `redeem`, `requestJoin`, `signIn` or close) or `waiting` (with `code` and `expires`). A member's `avatar` is their picture's hash as the host keeps it, absent without one (§2.2). A member of the host who is in no project yet is a `member` with no `projects`. A host that accepts company sign-in (§2.10) adds `"sso": { "issuer": "https://acme.okta.com" }` to `host`.
 
 `host` may also carry `profile`, the title of the runner profile the host was set up with ("Team server"), and `"sandboxed": true` when it runs in a container or VM used for nothing else. Both are optional and only shown (the computer indicator's hover, ux.md §2); a client never grants or trusts anything because of them.
 
@@ -1173,7 +1187,7 @@ Project items share the stream:
 |---|---|
 | `shared` | `name`, `policy` |
 | `unshared` | |
-| `memberJoined` | `member: { id, label, name, color, role }`, `invite?` (absent for the owner) |
+| `memberJoined` | `member: { id, label, name, color, role, avatar? }`, `invite?` (absent for the owner) |
 | `memberLeft` | `member` |
 | `memberRemoved` | `member` |
 | `roleChanged` | `member`, `role` |
@@ -1183,6 +1197,7 @@ Project items share the stream:
 | `inviteRevoked` | `invite` (admins only) |
 | `policyChanged` | `policy` (the whole policy) |
 | `hostRenamed` | `name` (a suggestion; §2.6) |
+| `avatarChanged` | `member`, `avatar?` (the picture's hash; absent once removed, §2.2) |
 
 Items marked "admins only" are filtered out of other members' streams. A member also gets two items about a project they're no longer in: their own `memberRemoved`, and `unshared` while they're kept for it. Neither tells them anything new.
 
@@ -1202,6 +1217,8 @@ Items marked "admins only" are filtered out of other members' streams. A member 
 | `presence` | `view?`, `focus?`, `typing?` | none |
 | `stream` | `lease`, `kind` (`text` or `thinking`), `delta` | none; forwarded live (§9.6) |
 | `blobStart` | `blob`, `size`, `sha256`, `purpose` | none (errors come as `error` with `blob`) |
+| `setAvatar` | `id`, `blob?`: a blob just sent with purpose `avatar` (§2.2); without it, the picture is removed | `result { avatar? }`, the hash the host keeps it by; `invalid` for what isn't a picture, `too_large`, `not_found` for a blob that wasn't sent, `rate_limited` |
+| `readAvatar` | `id`, `hash` | `blobStart` (purpose `avatar`) and the picture, then `result { blob }`; `not_found` for a picture that isn't there or isn't of someone in one of your projects, `invalid` for what isn't a hash |
 | `ping` / `pong` | `at` | `pong` / none |
 | `leave` | `id`, `project` | `result {}`, then the project's items stop |
 
@@ -1224,7 +1241,7 @@ Items marked "admins only" are filtered out of other members' streams. A member 
 | `lease` | `thread`, `path`, `member`, `leaseId`, `until` |
 | `leaseGone` | `leaseId` |
 | `buffer` | `leaseId`, `content` (§6.2; at most 1 MiB, at most once a second) |
-| `blobStart` | as above; for `fetchBranch`, `readAsset` and turn context answers |
+| `blobStart` | as above; for `fetchBranch`, `readAsset`, `readAvatar` and turn context answers |
 | `turnOffer` | `agentId`, `turn`, `reason` (`message`, `schedule`, `queued`) |
 | `turnOfferGone` | `agentId`, `turn`, `claimedBy?` |
 | `notice` | `code`, `message`, `project?`, `projectName?`, `byName?`; e.g. `roleChanged`, `removed`, `unshared`, `disconnected`, `hostShuttingDown`, `signInAgain` (§2.10). `removed` and `unshared` name the project; `byName` is who did it, by their label here |
@@ -1356,6 +1373,7 @@ All over `wss://` (or `ws://` on loopback and Tailscale, §3.2). Paths are under
 | Default ports | 7390 (`muon-runner`, beside HTTP v1), 7391 (a desktop sharing a project), 7392 (`muon-relay` behind a reverse proxy; 443 with its own TLS) |
 | Max plaintext per Noise message | 65 519 bytes |
 | Max JSON message / attachment / bundle | 16 MiB / 64 MiB / 1 GiB |
+| Picture: side / size / name | 256 px / 256 KiB / SHA-256 of its bytes, hex |
 | Ping after silence / pong deadline | 20 s / 20 s |
 | Presence timeout | 30 s |
 | Lease length / longest without a save | 60 s / 15 min |

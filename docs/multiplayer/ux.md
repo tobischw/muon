@@ -221,9 +221,13 @@ Once a request is let in or denied, on any of your devices or by another admin, 
 
 ## 6. Who's here: presence
 
+**Avatars.** A person is their picture in a circle when they set one, else their initials in their color. The initials show while a picture loads and whenever it can't. With a picture, their color stays as a thin ring inside the circle, so two people with similar photos still look different. Fading for idle people and the ring that separates overlapping avatars apply either way. People waiting to join have no picture yet: it reaches the host once they're in.
+
+**Your picture** is in Settings → Multiplayer, at the top, beside **Your name**: **Choose…**, or drop an image on the row, and **Remove**. Muon crops it to a square and makes it small before anyone sees it, and sends it to each computer you share projects on when you connect and whenever you change it. A team server may use the picture from your company account until you set one (protocol §2.10).
+
 - **Title bar,** while the open project is shared, the way a shared doc shows who's in it: the others connected to its computer as overlapping avatars, up to four and then `+2`, and **Share** (or **Invite** for an admin on someone else's computer). People in this project now have a ring in their color and come first; idle ones, or ones in another project there, are faded. You aren't in it. Hover an avatar: name, role, and what they're looking at ("Viewing Fix login redirect · the diff"). Click it to go there: their thread, and the diff or file they have open. People waiting to join show as a count beside it (§5).
 - **Project tab.** A small shared mark, with how many others are in the project now, and the computer's name when it's someone else's.
-- **Sidebar.** A thread row shows up to three small avatars (initials in the person's color) on the right when people are looking at it; more is `+2`. The project row shows how many people are in the project now.
+- **Sidebar.** A thread row shows up to three small avatars on the right when people are looking at it; more is `+2`. The project row shows how many people are in the project now.
 - **Thread header.** The same avatars, larger, beside the computer name. Hover an avatar: name, role, and what they're looking at ("Viewing the diff").
 - **Transcript.** When someone types in this thread's composer, one muted line at the bottom: "Ana is typing". Never more than one line; with several, "Ana and Sam are typing".
 - **Files and diffs.** Another person's selection shows as a thin cursor in their color with their initials on hover, the way an agent's focus already shows. No name tags floating over code.
@@ -245,9 +249,9 @@ Once a second person has written in a thread, user messages show who wrote them:
   and round to cents, please
 ```
 
-- The name sits where the timestamp already is, with a small dot in the person's color before it; the text itself stays black. Your own messages say **You**.
+- The name sits where the timestamp already is, with the person's picture, small, before it, or a dot in their color without one; the text itself stays black. Your own messages say **You**.
 - Agent rows are unchanged. The agent is never shown with a person's name or color.
-- A turn that ran in someone else's Muon shows their small avatar (initials in their color) at the start of the turn, so it's visible without hovering. Your own turns, and turns on the host's keys, show none. The stats card adds the detail on hover: "Ran in Ana's Muon · Sonnet 4.5". It's not repeated on every row. A handover is one muted line: "Sam took over this turn."
+- A turn that ran in someone else's Muon shows their small avatar at the start of the turn, so it's visible without hovering. Your own turns, and turns on the host's keys, show none. The stats card adds the detail on hover: "Ran in Ana's Muon · Sonnet 4.5". It's not repeated on every row. A handover is one muted line: "Sam took over this turn."
 - Things people do appear as single muted lines in the transcript, the way notices do now: "Sam stopped the agent." "Tobi switched to Opus." "Ana renamed this thread."
 - Queued and steering messages waiting for the agent show their author in the pending list: "Ana · next turn", "Sam · at the next step".
 - Threads in the sidebar don't show who started them unless you hover (the stats card gains "Started by Ana").
