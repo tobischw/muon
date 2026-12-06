@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { copyText } from "@/lib/os";
 import { openPreferencesAt } from "@/features/preferences/host";
+import { usePreferences } from "@/features/preferences/store";
 import type { CreatedInvite, ProjectId, Role, TurnMode } from "@/lib/protocol";
 import { useWorkspace } from "@/store/workspace";
 import { Choice } from "./Choice";
@@ -42,7 +43,11 @@ export function ShareDialog({ projectId, onClose }: { projectId: ProjectId; onCl
     setBusy(true);
     setError(null);
     try {
-      if (!alreadyShared) await api.shareProject(projectId, turns);
+      if (!alreadyShared) {
+        await api.shareProject(projectId, turns);
+        // Sharing turned shared projects on, if they weren't.
+        void usePreferences.getState().reload();
+      }
       const created = await api.createInvite(projectId, role, label.trim(), Number(expires));
       setInvite(created);
       return created;

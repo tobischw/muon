@@ -52,6 +52,7 @@ mod relay;
 mod remote_turns;
 mod runners;
 mod schedule;
+mod sharing_setup;
 mod smart_models;
 mod tool_safety;
 mod web_search;

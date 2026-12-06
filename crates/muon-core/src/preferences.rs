@@ -623,7 +623,7 @@ fn declarations() -> Vec<Spec> {
             key: keys::MULTIPLAYER_ENABLED,
             category: "Multiplayer",
             title: "Shared projects",
-            description: "Experimental. Share projects with other people and join theirs. Shows Share and Join, and lets this Mac host the projects you share.",
+            description: "Share projects with other people and join theirs. Turns on the first time you share or join a project.",
             kind: SettingKind::Boolean,
             default: json!(false),
             applies_to: Engine,

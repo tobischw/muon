@@ -12,7 +12,7 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use futures::StreamExt;
 use serde_json::Value;
 use tokio::net::TcpListener;
@@ -23,6 +23,7 @@ use super::Command;
 use super::host::Host;
 use super::hub::Hub;
 use super::journal::Journal;
+use super::registry;
 use super::wire::Frame;
 use crate::chamber::HostId;
 use crate::chamber::host::{ChamberHost, SharedProjects};
@@ -60,9 +61,7 @@ impl DesktopHost {
 
     /// Share `project` under `policy`, and listen if nothing was shared yet.
     pub async fn share(&self, project: &str, policy: ProjectPolicy) -> Result<()> {
-        if !self.hub.local().preference_on(keys::MULTIPLAYER_ENABLED) {
-            bail!("Shared projects are off in Settings.");
-        }
+        registry::turn_on_multiplayer(self.hub.local())?;
         let mut serving = self.serving.lock().await;
         let host = self.open(&mut serving).await?;
         host.chamber().share(project, policy)

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { usePreferences } from "@/features/preferences/store";
 import { useTabs } from "@/features/workspace/tabs-store";
 import { api } from "@/lib/api";
 import type { InvitePreview, JoinStatus } from "@/lib/protocol";
@@ -35,6 +36,8 @@ export function JoinDialog({ invite: opened, onClose }: { invite?: string; onClo
     setError(null);
     try {
       const status = await api.joinProject(invite.trim(), name.trim(), preview?.byCode ? address.trim() : null);
+      // Joining turned shared projects on, if they weren't.
+      void usePreferences.getState().reload();
       setStep({ kind: "waiting", status });
       const runner = await api.awaitAdmission(status.runner);
       await useWorkspace.getState().load();

@@ -85,13 +85,11 @@ impl Hub {
         address: Option<&str>,
         name: &str,
     ) -> Result<JoinStatus> {
-        if !registry::multiplayer_enabled(self.inner.local.store()) {
-            bail!("Turn on shared projects in Settings first");
-        }
         let name = name.trim();
         if name.is_empty() {
             bail!("Say what to call you");
         }
+        registry::turn_on_multiplayer(&self.inner.local)?;
         let waiting = self.inner.connector.join(invite, address, name).await?;
         let runner = self
             .inner

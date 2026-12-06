@@ -7,9 +7,9 @@ import { useAgents } from "@/store/agents-store";
 import type { SharedProject } from "@/store/shared-projects";
 import { approvalControls, authorOf, computerOf, hasSeveralAuthors, roleIn, type ApprovalControls, type Author, type Computer } from "./people";
 
-export const MULTIPLAYER_ENABLED = "multiplayer.enabled";
+const MULTIPLAYER_ENABLED = "multiplayer.enabled";
 
-/** Shared projects are experimental and off by default: everything here hides while they're off. */
+/** Shared projects are off until someone shares or joins: everything here hides while they are. */
 export function useMultiplayerEnabled(): boolean {
   return usePreferences((s) => s.prefs?.values[MULTIPLAYER_ENABLED] === true);
 }

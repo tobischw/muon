@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::chamber::PublicKey;
+use crate::engine::Engine;
 use crate::preferences::{self, Additions, keys};
 use crate::protocol::{LOCAL_RUNNER, RunnerId, RunnerKind};
 use crate::store::Store;
@@ -49,11 +50,16 @@ fn set_setting(store: &Store, key: &str, value: Value) -> Result<()> {
     store.save_settings_text(&text)
 }
 
-/// Shared projects are experimental: joining and sharing need `multiplayer.enabled`.
-pub fn multiplayer_enabled(store: &Store) -> bool {
-    setting(store, keys::MULTIPLAYER_ENABLED)
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
+/// Sharing or joining a project turns shared projects on: the person said
+/// yes in the dialog (docs/multiplayer/ux.md §3–4). Until then Muon stays
+/// single-player; Settings keeps the switch to turn them off. A setting
+/// that managed settings hold off can't be changed, so this fails then.
+pub fn turn_on_multiplayer(engine: &Engine) -> Result<()> {
+    if engine.preference_on(keys::MULTIPLAYER_ENABLED) {
+        return Ok(());
+    }
+    engine.set_preference(keys::MULTIPLAYER_ENABLED, Some(Value::Bool(true)))?;
+    Ok(())
 }
 
 pub fn entries(store: &Store) -> Vec<RunnerEntry> {
