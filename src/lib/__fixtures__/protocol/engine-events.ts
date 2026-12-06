@@ -249,7 +249,15 @@ export const engineEvents = [
     "label": "Mom",
     "role": "collaborator",
     "code": "482 913",
-    "expires": 1700000900000
+    "expires": 1700000900000,
+    "member": "m_4kqzv7hx2w6pe3na",
+    "yours": true
+  },
+  {
+    "type": "waitingEnded",
+    "runner": "r_1",
+    "projectId": "project-1",
+    "device": "d_k3m9xq2w7hpe4nva5tz6bjy3lc"
   },
   {
     "type": "turnOffer",

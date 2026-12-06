@@ -1108,6 +1108,20 @@ pub enum EngineEvent {
         code: String,
         /// When the entry lapses.
         expires: Millis,
+        /// For another device of an existing member: whose it is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        member: Option<MemberId>,
+        /// That member is you: one of your own devices, which you expect.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        yours: bool,
+    },
+    /// Someone is no longer in a waiting room: let in or denied, here or by
+    /// another admin. An entry that lapses says nothing; `expires` covers it.
+    WaitingEnded {
+        runner: RunnerId,
+        project_id: ProjectId,
+        device: DeviceId,
     },
     /// A shared host offers this device a turn to run on its account (§9.4).
     TurnOffer {

@@ -763,7 +763,7 @@ fn declarations() -> Vec<Spec> {
             key: keys::DOCK_BADGE,
             category: "Notifications",
             title: "Dock badge",
-            description: "Show on Muon's Dock icon how many threads are waiting on you. macOS only.",
+            description: "Show on Muon's Dock icon how many threads and people are waiting on you. macOS only.",
             kind: SettingKind::Boolean,
             default: json!(true),
             applies_to: Engine,

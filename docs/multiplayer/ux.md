@@ -210,6 +210,15 @@ The inviter (and every admin of the project) gets a notification, and a row at t
 
 Hovering **Let in** shows: "Only if Mom reads you the same code." If two people wait on one link, both rows show, with different codes; that's how a forwarded link gets caught. A denied person sees "Tobi didn't let you in." and nothing more.
 
+The same request shows in a few more places, so it isn't missed:
+
+- **Toast.** "Mom wants to join shop-app as Collaborator", the code in large spaced digits, **Let in** and **Deny**. It stays until it's answered, dismissed or the request lapses.
+- **System notification**, while Muon is in the background and notifications are on: "Mom wants to join shop-app", with the code. Coming back to Muon opens the Multiplayer panel on the request. A new device of your own doesn't notify; you just set it up.
+- **Multiplayer panel.** A "Wants to join" section at the top lists every request, this project's first: name, device, role, how long ago, the code, and the two buttons.
+- **Badges.** The Multiplayer icon in the activity bar counts the requests, the project's tab gets the waiting dot, and the Dock badge counts them with the threads that need you.
+
+Once a request is let in or denied, on any of your devices or by another admin, or lapses, it goes from all of these.
+
 ## 6. Who's here: presence
 
 - **Sidebar.** A thread row shows up to three small avatars (initials in the person's color) on the right when people are looking at it; more is `+2`. The project row shows how many people are in the project now.

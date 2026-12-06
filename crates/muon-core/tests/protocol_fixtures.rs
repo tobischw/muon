@@ -759,6 +759,7 @@ fn engine_event_tag(event: &EngineEvent) -> &'static str {
         EngineEvent::Presence { .. } => "presence",
         EngineEvent::ProjectEvent { .. } => "projectEvent",
         EngineEvent::Waiting { .. } => "waiting",
+        EngineEvent::WaitingEnded { .. } => "waitingEnded",
         EngineEvent::TurnOffer { .. } => "turnOffer",
     }
 }
@@ -911,6 +912,13 @@ fn engine_event_samples() -> Vec<EngineEvent> {
             role: Role::Collaborator,
             code: "482 913".into(),
             expires: 1_700_000_900_000,
+            member: Some(MEMBER.into()),
+            yours: true,
+        },
+        EngineEvent::WaitingEnded {
+            runner: "r_1".into(),
+            project_id: "project-1".into(),
+            device: DEVICE.into(),
         },
         EngineEvent::TurnOffer {
             runner: "r_1".into(),

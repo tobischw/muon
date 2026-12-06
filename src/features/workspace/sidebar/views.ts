@@ -3,6 +3,7 @@
 // The bar mirrors the sidebar group: one icon per panel in it, whatever its kind. A default view
 // (Threads, Files, Search, … and extension panels that ask for the sidebar) also has an icon while
 // it isn't open anywhere, so it can always be brought back; dragged elsewhere, it has none.
+import { requestsLabel } from "@/features/multiplayer/join-requests";
 import type { PanelContribution } from "@/lib/protocol";
 import { panelKey, panelTitle, type PanelSpec, type StandaloneKind } from "../panels";
 
@@ -111,6 +112,8 @@ export interface BadgeCounts {
   changed: number;
   /** Processes running in the active thread, or the project. */
   running: number;
+  /** People waiting to be let in to a shared project. */
+  joining: number;
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -121,5 +124,6 @@ export function viewBadges(counts: BadgeCounts): Record<string, ViewBadge> {
   if (counts.waiting > 0) badges[panelKey({ kind: "threads" })] = { count: counts.waiting, tone: "waiting", label: plural(counts.waiting, "thread needs you", "threads need you") };
   if (counts.changed > 0) badges[panelKey({ kind: "changes" })] = { count: counts.changed, tone: "idle", label: plural(counts.changed, "changed file", "changed files") };
   if (counts.running > 0) badges[panelKey({ kind: "processes" })] = { count: counts.running, tone: "working", label: plural(counts.running, "process running", "processes running") };
+  if (counts.joining > 0) badges[panelKey({ kind: "people" })] = { count: counts.joining, tone: "waiting", label: requestsLabel(counts.joining) };
   return badges;
 }

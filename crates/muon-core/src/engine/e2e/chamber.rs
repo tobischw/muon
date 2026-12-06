@@ -602,6 +602,43 @@ async fn a_new_member_waits_is_admitted_after_the_codes_match_and_sees_the_histo
 }
 
 #[tokio::test]
+async fn admins_hear_when_someone_waits_and_when_they_no_longer_do() {
+    let setup = Setup::new(Arc::new(Echoes)).await;
+    let mut ana = setup.join(&setup.shop, Role::Admin, "Ana", ip(1)).await;
+    ana.subscribe(0).await;
+    let engine_news =
+        |kind: &'static str| move |m: &Value| m["t"] == "engine" && m["event"]["type"] == kind;
+
+    for (label, admit, from) in [("Mom", true, ip(3)), ("Dad", false, ip(4))] {
+        let link = setup.invite(&setup.shop, Role::Viewer, label).await;
+        let key = Arc::new(KeyPair::generate().unwrap());
+        let mut joiner = Client::connect(&setup.chamber, key, from).await;
+        joiner
+            .request(json!({ "t": "redeem", "invite": link, "name": label }))
+            .await
+            .unwrap();
+        let waiting = ana.wait_for("waiting", engine_news("waiting")).await;
+        assert_eq!(waiting["event"]["device"], joiner.device());
+        assert_eq!(waiting["event"]["projectId"], setup.shop.id);
+        assert!(waiting["event"].get("yours").is_none());
+
+        let device = joiner.device();
+        let decision = if admit {
+            Command::Admit { device }
+        } else {
+            Command::Deny { device }
+        };
+        setup.chamber.call_as_owner(decision).await.unwrap();
+        // Every admin's devices drop the request, whoever decided.
+        let ended = ana
+            .wait_for("waitingEnded", engine_news("waitingEnded"))
+            .await;
+        assert_eq!(ended["event"]["device"], joiner.device());
+        assert_eq!(ended["event"]["projectId"], setup.shop.id);
+    }
+}
+
+#[tokio::test]
 async fn a_dropped_connection_resumes_without_gaps_or_repeats() {
     let setup = Setup::new(Arc::new(Echoes)).await;
     let mut ana = setup

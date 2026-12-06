@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { DockviewApi } from "dockview-react";
 import { useExtensions } from "@/features/extensions/store";
+import { useCurrentRequests } from "@/features/multiplayer/use-join-requests";
 import { isRunning, selectProcesses } from "@/features/processes/processes";
 import { useLoad } from "@/hooks/use-load";
 import { api } from "@/lib/api";
@@ -43,5 +44,7 @@ export function useViewBadges(projectId: ProjectId): Record<string, ViewBadge> {
   const version = useAgents((s) => (threadId ? selectWorktreeVersion(s, threadId) : 0));
   const changes = useLoad(threadId ? `${threadId}:${version}` : null, () => api.listChanges(threadId!));
   const changed = threadId && changes.status === "ready" ? changes.data.length : 0;
-  return useMemo(() => viewBadges({ waiting, changed, running }), [waiting, changed, running]);
+  // Every request: the Multiplayer panel lists them all, this project's first.
+  const joining = useCurrentRequests().length;
+  return useMemo(() => viewBadges({ waiting, changed, running, joining }), [waiting, changed, running, joining]);
 }

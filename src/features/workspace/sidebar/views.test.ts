@@ -115,15 +115,16 @@ describe("insertBefore", () => {
 });
 
 describe("viewBadges", () => {
-  it("counts waiting threads, changed files and running processes, in their status colors", () => {
-    expect(viewBadges({ waiting: 2, changed: 1, running: 3 })).toEqual({
+  it("counts waiting threads, changed files, running processes and people asking to join, in their status colors", () => {
+    expect(viewBadges({ waiting: 2, changed: 1, running: 3, joining: 1 })).toEqual({
       threads: { count: 2, tone: "waiting", label: "2 threads need you" },
       "changes:active": { count: 1, tone: "idle", label: "1 changed file" },
       "processes:active": { count: 3, tone: "working", label: "3 processes running" },
+      "people:active": { count: 1, tone: "waiting", label: "1 person wants to join" },
     });
   });
 
   it("has no badge for nothing", () => {
-    expect(viewBadges({ waiting: 0, changed: 0, running: 0 })).toEqual({});
+    expect(viewBadges({ waiting: 0, changed: 0, running: 0, joining: 0 })).toEqual({});
   });
 });

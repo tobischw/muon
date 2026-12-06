@@ -11,6 +11,10 @@ export interface WaitingPerson {
   /** `482 913`: let them in only if they read the same code. */
   code: string;
   expires: number;
+  /** Another device of yours, which you expect. */
+  yours?: boolean;
+  /** When this desktop heard they asked. */
+  since: number;
 }
 
 export interface TurnOfferRequest {
@@ -28,7 +32,8 @@ export interface Requests {
 export const NO_REQUESTS: Requests = { waiting: [], offers: [] };
 
 export type RequestsAction =
-  | { type: "event"; event: EngineEvent }
+  /** `at`: when it arrived. */
+  | { type: "event"; event: EngineEvent; at: number }
   /** Let in or denied: their row goes. */
   | { type: "settled"; device: DeviceId }
   /** Claimed or dismissed. */
@@ -39,9 +44,11 @@ export function reduceRequests(state: Requests, action: RequestsAction): Request
     case "event": {
       const { event } = action;
       if (event.type === "waiting") {
-        const { type: _type, ...person } = event;
-        return { ...state, waiting: [...state.waiting.filter((w) => w.device !== person.device), person] };
+        const { type: _type, member: _member, ...person } = event;
+        return { ...state, waiting: [...state.waiting.filter((w) => w.device !== person.device), { ...person, since: action.at }] };
       }
+      // Let in or denied on another device, or by another admin.
+      if (event.type === "waitingEnded") return { ...state, waiting: state.waiting.filter((w) => w.device !== event.device) };
       if (event.type === "turnOffer") {
         const { type: _type, ...offer } = event;
         const others = state.offers.filter((o) => !sameTurn(o, offer));

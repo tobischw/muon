@@ -9,7 +9,9 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
-use crate::protocol::{AgentEvent, AgentId, AgentStatus, Envelope, Millis, Project, ProjectId};
+use crate::protocol::{
+    AgentEvent, AgentId, AgentStatus, DeviceId, EngineEvent, Envelope, Millis, Project, ProjectId,
+};
 
 /// The setting that turns the badge (the number of threads waiting on you) on or off.
 pub use crate::preferences::keys::DOCK_BADGE as BADGE_SETTING;
@@ -85,14 +87,17 @@ pub enum DockItem {
     Separator,
 }
 
-/// The threads, their agents' statuses and when each project was last
-/// active, folded from the event stream.
+/// The threads, their agents' statuses, when each project was last active
+/// and who waits to be let in, folded from the event streams.
 #[derive(Debug, Default)]
 pub struct DockState {
     agents: HashMap<AgentId, AgentEntry>,
     threads: HashMap<AgentId, ThreadEntry>,
     /// When anything last happened in each project, for "Recent projects".
     project_activity: HashMap<ProjectId, Millis>,
+    /// People waiting to be let in to a shared project, by device, with
+    /// when each request lapses.
+    join_requests: HashMap<DeviceId, Millis>,
 }
 
 #[derive(Debug)]
@@ -176,10 +181,44 @@ impl DockState {
         )
     }
 
+    /// Fold in engine news: someone waiting to be let in, or no longer.
+    /// Returns whether the badge may have changed.
+    pub fn apply_engine(&mut self, event: &EngineEvent) -> bool {
+        match event {
+            EngineEvent::Waiting {
+                device, expires, ..
+            } => {
+                self.join_requests.insert(device.clone(), *expires);
+                true
+            }
+            EngineEvent::WaitingEnded { device, .. } => self.join_requests.remove(device).is_some(),
+            _ => false,
+        }
+    }
+
     /// How many threads wait on you: one of their agents is blocked on a
     /// permission prompt or a question.
     pub fn waiting_count(&self) -> usize {
         self.waiting().len()
+    }
+
+    /// What the badge counts at `now`: threads waiting on you and people
+    /// waiting to be let in.
+    pub fn badge_count(&self, now: Millis) -> usize {
+        let requests = self
+            .join_requests
+            .values()
+            .filter(|&&expires| expires > now);
+        self.waiting_count() + requests.count()
+    }
+
+    /// When the next join request lapses after `now`, so the badge drops it then.
+    pub fn next_lapse(&self, now: Millis) -> Option<Millis> {
+        self.join_requests
+            .values()
+            .copied()
+            .filter(|&expires| expires > now)
+            .min()
     }
 
     /// The Dock menu's items, top to bottom. macOS appends its own items
@@ -402,6 +441,46 @@ mod tests {
                 DockItem::Separator => "---".into(),
             })
             .collect()
+    }
+
+    fn waiting(device: &str, expires: Millis) -> EngineEvent {
+        EngineEvent::Waiting {
+            runner: "local".into(),
+            project_id: "p1".into(),
+            device: device.into(),
+            label: "Mom".into(),
+            role: crate::protocol::Role::Collaborator,
+            code: "482 913".into(),
+            expires,
+            member: None,
+            yours: false,
+        }
+    }
+
+    #[test]
+    fn the_badge_counts_people_waiting_to_join_until_they_are_let_in_or_lapse() {
+        let mut state = fold(&[
+            spawn("t1", "t1", "p1", "Fix the login", 1),
+            status("t1", AgentStatus::Waiting, 2),
+        ]);
+        assert!(state.apply_engine(&waiting("d1", 100)));
+        assert!(state.apply_engine(&waiting("d2", 50)));
+        // Asking again replaces the request.
+        assert!(state.apply_engine(&waiting("d1", 120)));
+        assert_eq!(state.badge_count(10), 3);
+        assert_eq!(state.next_lapse(10), Some(50));
+        assert_eq!(state.badge_count(60), 2);
+        assert_eq!(state.next_lapse(60), Some(120));
+
+        let ended = EngineEvent::WaitingEnded {
+            runner: "local".into(),
+            project_id: "p1".into(),
+            device: "d1".into(),
+        };
+        assert!(state.apply_engine(&ended));
+        assert!(!state.apply_engine(&ended));
+        assert_eq!(state.badge_count(60), 1);
+        assert_eq!(state.next_lapse(60), None);
     }
 
     #[test]

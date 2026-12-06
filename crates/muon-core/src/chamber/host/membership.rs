@@ -18,7 +18,7 @@ use crate::chamber::{
     ChamberError, DeviceId, Directory, ErrorCode, MemberId, PublicKey, RosterChange,
 };
 use crate::protocol::ProjectPolicy;
-use crate::protocol::{EngineEvent, JoinableProject, LOCAL_RUNNER, ProjectEvent, Role};
+use crate::protocol::{EngineEvent, JoinableProject, LOCAL_RUNNER, ProjectEvent, ProjectId, Role};
 use crate::runners::Command;
 use crate::runners::auth::{Caller, authorize, forbidden, may_grant, may_set_policy, not_found};
 use crate::runners::wire::Action;
@@ -204,15 +204,7 @@ pub(super) fn redeem(
             .project(&project)
             .details(json!({ "invite": entry.invite, "device": entry.device })),
     );
-    host.engine.announce(EngineEvent::Waiting {
-        runner: LOCAL_RUNNER.into(),
-        project_id: project,
-        device: entry.device.clone(),
-        label: entry.label.clone(),
-        role: entry.role,
-        code: entry.code.clone(),
-        expires: entry.expires,
-    });
+    announce_waiting(host, &entry);
     Ok(entry)
 }
 
@@ -242,6 +234,13 @@ pub(super) fn request_join(
         audit = audit.project(project);
     }
     host.audit(audit);
+    announce_waiting(host, &entry);
+    Ok(entry)
+}
+
+/// Tells the project's admins that someone waits, with the code to compare.
+/// The host's owner is this desktop's person, so their own devices are `yours`.
+fn announce_waiting(host: &ChamberHost, entry: &WaitingEntry) {
     host.engine.announce(EngineEvent::Waiting {
         runner: LOCAL_RUNNER.into(),
         project_id: entry.project.clone().unwrap_or_default(),
@@ -250,8 +249,22 @@ pub(super) fn request_join(
         role: entry.role,
         code: entry.code.clone(),
         expires: entry.expires,
+        member: entry.member.clone(),
+        yours: entry
+            .member
+            .as_ref()
+            .is_some_and(|m| host.directory.is_owner(m)),
     });
-    Ok(entry)
+}
+
+/// Tells the project's admins that `device` no longer waits, so every
+/// device of theirs drops the request.
+fn announce_waiting_ended(host: &ChamberHost, project: Option<&ProjectId>, device: &DeviceId) {
+    host.engine.announce(EngineEvent::WaitingEnded {
+        runner: LOCAL_RUNNER.into(),
+        project_id: project.cloned().unwrap_or_default(),
+        device: device.clone(),
+    });
 }
 
 /// Whether `project` is shared and listed for the members of the host.
@@ -429,6 +442,7 @@ fn admit(
 ) -> Result<Value> {
     let asked = asked(host, caller, member, device)?;
     let admitted = host.members.admit(device)?;
+    announce_waiting_ended(host, admitted.project.as_ref(), device);
     match &asked {
         Asked::Join(project) => {
             let event = ProjectEvent::MemberJoined {
@@ -469,7 +483,8 @@ fn deny(
     device: &DeviceId,
 ) -> Result<Value> {
     let asked = asked(host, caller, member, device)?;
-    host.members.deny(device)?;
+    let denied = host.members.deny(device)?;
+    announce_waiting_ended(host, denied.project.as_ref(), device);
     let mut entry = AuditEntry::new(member, "denied");
     if let Asked::Join(project) = &asked {
         entry = entry.project(project);

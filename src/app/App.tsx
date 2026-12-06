@@ -9,6 +9,7 @@ import { followProcessOutput } from "@/features/processes/output-store";
 import { followExternalAgents } from "@/features/external/store";
 import { followModelChanges } from "@/features/providers";
 import { MultiplayerDialogs } from "@/features/multiplayer/MultiplayerDialogs";
+import { followJoinRequests } from "@/features/multiplayer/join-announcements";
 import { followMultiplayer } from "@/features/multiplayer/store";
 import { usePresenceReport } from "@/features/multiplayer/use-presence-report";
 import { AddRunnerDialog } from "@/features/runners/AddRunnerDialog";
@@ -51,6 +52,7 @@ export function App() {
     const stopClosingDeleted = followDeletedAgents();
     const stopClosingExtensionPanels = followTurnedOffExtensions();
     const stopCheckingForUpdates = followUpdates();
+    const stopAnnouncingJoinRequests = followJoinRequests();
     const loaded = useWorkspace.getState().load();
     Promise.all([
       loaded,
@@ -84,6 +86,7 @@ export function App() {
       stopClosingDeleted();
       stopClosingExtensionPanels();
       stopCheckingForUpdates();
+      stopAnnouncingJoinRequests();
     };
   }, []);
 

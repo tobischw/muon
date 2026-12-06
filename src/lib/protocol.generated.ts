@@ -1,6 +1,6 @@
 // Generated from crates/muon-core/src/protocol.rs by crates/muon-core/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: 13fa1b7524f8
+// Source hash: 4a512949a94d
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -690,7 +690,16 @@ export type EngineEvent =
        * When the entry lapses.
        */
       expires: number;
+      /**
+       * For another device of an existing member: whose it is.
+       */
+      member?: string;
+      /**
+       * That member is you: one of your own devices, which you expect.
+       */
+      yours?: boolean;
     }
+  | { type: "waitingEnded"; runner: string; projectId: string; device: string }
   | { type: "turnOffer"; runner: string; agentId: string; turn: number; reason: TurnOfferReason };
 
 /**

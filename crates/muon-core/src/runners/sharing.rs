@@ -588,9 +588,14 @@ impl HubInner {
                 role,
                 code,
                 expires,
+                member,
                 ..
             } if link.has_project(&project_id) && is_plain_id(&device) => {
                 self.note_route(&runner, &device);
+                // The host said whether it's its owner's device; here it's yours if it's this member's.
+                let yours = member
+                    .as_ref()
+                    .is_some_and(|m| link.you().is_some_and(|you| &you.id == m));
                 self.emitter.engine_event(EngineEvent::Waiting {
                     runner,
                     project_id,
@@ -599,6 +604,17 @@ impl HubInner {
                     role,
                     code,
                     expires,
+                    member,
+                    yours,
+                });
+            }
+            EngineEvent::WaitingEnded {
+                project_id, device, ..
+            } if link.has_project(&project_id) => {
+                self.emitter.engine_event(EngineEvent::WaitingEnded {
+                    runner,
+                    project_id,
+                    device,
                 });
             }
             EngineEvent::TurnOffer {

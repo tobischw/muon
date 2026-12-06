@@ -79,7 +79,8 @@ pub fn filter(directory: Arc<SharedDirectory>, journal: Arc<Journal>, member: Me
                 EngineEvent::ProcessOutput { thread_id, .. } => journal
                     .project_of(thread_id)
                     .is_some_and(|project| role(&project).is_some()),
-                EngineEvent::Waiting { project_id, .. } => {
+                EngineEvent::Waiting { project_id, .. }
+                | EngineEvent::WaitingEnded { project_id, .. } => {
                     role(project_id).is_some_and(|r| r >= Role::Admin)
                 }
                 // The rest describes the host's own settings, extensions and

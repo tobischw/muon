@@ -106,7 +106,8 @@ function notify(kind: Kind, headline: string, detail: string | undefined, action
   if (!document.hasFocus() && nativeNotificationsEnabled()) void sendNative(headline, detail);
 }
 
-async function sendNative(title: string, body: string | undefined) {
+/** A system notification, if they're allowed; best-effort. */
+export async function sendNative(title: string, body: string | undefined) {
   try {
     const granted = (await isPermissionGranted()) || (await requestPermission()) === "granted";
     if (granted) sendNotification({ title, body });

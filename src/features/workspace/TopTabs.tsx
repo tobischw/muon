@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "rea
 import { ContextMenuFor } from "@/components/ContextMenuFor";
 import { ComputerLabel } from "@/features/multiplayer/ComputerLabel";
 import { ProjectHere } from "@/features/multiplayer/Here";
+import { requestsLabel } from "@/features/multiplayer/join-requests";
+import { useRequestCount } from "@/features/multiplayer/use-join-requests";
 import { selectBuildingLabel } from "@/features/project/context-agents";
 import { selectNeedsYou, selectRunningCount } from "@/store/agents";
 import { useAgents } from "@/store/agents-store";
@@ -199,8 +201,12 @@ function TabIcon({ tab }: { tab: TopTab }) {
 
 function ProjectBadges({ projectId }: { projectId: string }): ReactNode {
   const waiting = useAgents((s) => selectNeedsYou(s, projectId).length > 0);
+  const joining = useRequestCount(projectId);
   const buildingContext = useAgents((s) => selectBuildingLabel(s, projectId));
-  if (waiting) return <span aria-label="Needs you" className="size-1.5 shrink-0 rounded-full bg-status-waiting" />;
+  if (waiting || joining > 0) {
+    const label = [waiting && "Needs you", joining > 0 && requestsLabel(joining)].filter(Boolean).join(" · ");
+    return <span role="img" aria-label={label} title={label} className="size-1.5 shrink-0 rounded-full bg-status-waiting" />;
+  }
   if (buildingContext) {
     return (
       <span

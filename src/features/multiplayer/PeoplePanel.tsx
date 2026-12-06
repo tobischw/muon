@@ -13,6 +13,7 @@ import { canManage, memberControls, ROLE_LABEL } from "./people";
 import { PersonAvatar } from "./PersonAvatar";
 import { memberDevices, memberStatus, statusLine, type MemberStatus } from "./presence";
 import { usePeopleHere } from "./use-presence";
+import { WantsToJoin } from "./WantsToJoin";
 import { useComputer, useRole, useSharedProject, useYou } from "./use-people";
 
 const STATUS_DOT: Record<MemberStatus, string> = {
@@ -21,7 +22,7 @@ const STATUS_DOT: Record<MemberStatus, string> = {
   offline: "border border-muted-foreground",
 };
 
-/** Who's in a shared project, whether they're here now, their roles and the invites out (ux §10). */
+/** Who's waiting to join, who's in a shared project, whether they're here now, their roles and the invites out (ux §5, §10). */
 export function People({ projectId }: { projectId: ProjectId }) {
   const name = useWorkspace((s) => s.projects.find((p) => p.id === projectId)?.name ?? "");
   const computer = useComputer(projectId);
@@ -52,11 +53,14 @@ export function People({ projectId }: { projectId: ProjectId }) {
 
   if (!computer) {
     return (
-      <div className="flex flex-col items-start gap-3 p-4 text-sm text-muted-foreground">
-        <p>Only you are in {name}.</p>
-        <Button size="sm" variant="outline" onClick={() => openMultiplayerDialog({ kind: "share", projectId })}>
-          Share…
-        </Button>
+      <div className="flex h-full flex-col gap-4 overflow-y-auto p-4 text-sm">
+        <WantsToJoin projectId={projectId} />
+        <div className="flex flex-col items-start gap-3 text-muted-foreground">
+          <p>Only you are in {name}.</p>
+          <Button size="sm" variant="outline" onClick={() => openMultiplayerDialog({ kind: "share", projectId })}>
+            Share…
+          </Button>
+        </div>
       </div>
     );
   }
@@ -67,6 +71,7 @@ export function People({ projectId }: { projectId: ProjectId }) {
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto p-4 text-sm">
+      <WantsToJoin projectId={projectId} />
       <div className="flex items-center gap-2">
         <span className="mr-auto font-medium">{name}</span>
         {controls.invite && (

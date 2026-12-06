@@ -124,6 +124,7 @@ const ENGINE_EVENT_TAGS: Record<EngineEvent["type"], true> = {
   presence: true,
   projectEvent: true,
   waiting: true,
+  waitingEnded: true,
   turnOffer: true,
 };
 

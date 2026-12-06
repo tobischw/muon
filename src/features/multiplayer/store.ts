@@ -3,14 +3,19 @@
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import { api, onEngineEvent } from "@/lib/api";
-import type { AgentId, DeviceId } from "@/lib/protocol";
+import type { AgentId, DeviceId, ProjectId } from "@/lib/protocol";
 import { useAgents } from "@/store/agents-store";
 import { useWorkspace } from "@/store/workspace";
+import { openView } from "@/features/workspace/open";
+import { useTabs } from "@/features/workspace/tabs-store";
 import { followJoinLinks } from "./join-links";
 import { applyPresence } from "./presence-store";
 import { NO_REQUESTS, reduceRequests, type RequestsAction, type Requests, type TurnOfferRequest } from "./requests";
 
 export const useRequests = create<Requests>(() => NO_REQUESTS);
+
+/** The request the Multiplayer panel was opened on, which it brings into view once. */
+export const useRevealedRequest = create<{ device: DeviceId | null }>(() => ({ device: null }));
 
 function dispatch(action: RequestsAction): void {
   useRequests.setState((state) => reduceRequests(state, action));
@@ -26,8 +31,8 @@ export async function followMultiplayer(): Promise<UnlistenFn> {
       if (["shared", "unshared", "memberLeft", "memberRemoved"].includes(event.envelope.event.type)) {
         void useWorkspace.getState().load();
       }
-    } else if (event.type === "waiting" || event.type === "turnOffer") {
-      dispatch({ type: "event", event });
+    } else if (event.type === "waiting" || event.type === "waitingEnded" || event.type === "turnOffer") {
+      dispatch({ type: "event", event, at: Date.now() });
     } else if (event.type === "presence") {
       applyPresence(event.runner, event.entries);
     }
@@ -55,4 +60,11 @@ export async function claimOffer(offer: TurnOfferRequest): Promise<void> {
 
 export function dismissOffer(agentId: AgentId, turn: number): void {
   dispatch({ type: "offerDone", agentId, turn });
+}
+
+/** Opens the Multiplayer panel on a request: in its project's tab when that project is open here. */
+export function revealRequest(projectId: ProjectId, device: DeviceId): void {
+  if (useWorkspace.getState().projects.some((p) => p.id === projectId)) useTabs.getState().openProject(projectId);
+  useRevealedRequest.setState({ device });
+  openView({ kind: "people" });
 }

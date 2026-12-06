@@ -8,13 +8,13 @@
 //! latest state, and never goes stale.
 
 use std::cell::RefCell;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use muda::{ContextMenu, Menu, MenuItem, PredefinedMenuItem};
 use muon_core::dock::{BADGE_SETTING, DockAction, DockItem, DockState};
-use muon_core::protocol::EngineEvent;
+use muon_core::protocol::{EngineEvent, Millis, now_ms};
 use muon_core::{Engine, Envelope, EventSink};
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{class, msg_send, sel};
@@ -59,6 +59,9 @@ impl EventSink for Sink {
     }
 
     fn engine_event(&self, event: &EngineEvent) {
+        if self.state.lock().expect("dock state").apply_engine(event) {
+            let _ = self.nudge.send(());
+        }
         self.inner.engine_event(event);
     }
 }
@@ -149,13 +152,20 @@ pub fn on_menu_event<R: Runtime>(app: &AppHandle<R>, id: &str) -> bool {
     true
 }
 
-/// Shows how many threads are waiting on you, or nothing at zero or with the setting off.
+/// Shows how many threads and people are waiting on you, or nothing at zero or with the setting off.
+/// Wakes when a join request lapses, too, to drop it.
 fn follow_badge(app: &AppHandle, state: &Mutex<DockState>, engine: &Engine, nudges: &Receiver<()>) {
     let mut shown = None;
-    while nudges.recv().is_ok() {
+    let mut lapse = None;
+    while woken(nudges, lapse) {
         std::thread::sleep(BADGE_THROTTLE);
         while nudges.try_recv().is_ok() {}
-        let waiting = state.lock().expect("dock state").waiting_count();
+        let now = now_ms();
+        let (waiting, next) = {
+            let state = state.lock().expect("dock state");
+            (state.badge_count(now), state.next_lapse(now))
+        };
+        lapse = next;
         let badge = (waiting > 0 && engine.preference_on(BADGE_SETTING)).then_some(waiting as i64);
         if badge == shown {
             continue;
@@ -167,6 +177,18 @@ fn follow_badge(app: &AppHandle, state: &Mutex<DockState>, engine: &Engine, nudg
             Ok(()) => shown = badge,
             Err(e) => tracing::warn!("couldn't set the Dock badge: {e}"),
         }
+    }
+}
+
+/// Waits for a nudge, or until `lapse` when a join request lapses then.
+/// `false` once the nudges stop, when Muon quits.
+fn woken(nudges: &Receiver<()>, lapse: Option<Millis>) -> bool {
+    match lapse {
+        Some(at) => {
+            let wait = Duration::from_millis(at.saturating_sub(now_ms()));
+            nudges.recv_timeout(wait) != Err(RecvTimeoutError::Disconnected)
+        }
+        None => nudges.recv().is_ok(),
     }
 }
 

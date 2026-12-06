@@ -4,8 +4,8 @@ import { initials } from "./people";
 
 interface PersonAvatarProps {
   name: string;
-  /** Index into the person palette, as the host gives it. */
-  color: number;
+  /** Index into the person palette, as the host gives it; none for someone not let in yet. */
+  color?: number;
   size?: "sm" | "md";
   title?: string;
   className?: string;
@@ -18,9 +18,10 @@ export function PersonAvatar({ name, color, size = "sm", title, className }: Per
       role="img"
       aria-label={title ?? name}
       title={title ?? name}
-      style={{ backgroundColor: agentColor(color) }}
+      style={color === undefined ? undefined : { backgroundColor: agentColor(color) }}
       className={cn(
-        "inline-flex shrink-0 items-center justify-center rounded-full font-medium text-white select-none",
+        "inline-flex shrink-0 items-center justify-center rounded-full font-medium select-none",
+        color === undefined ? "bg-foreground text-background" : "text-white",
         size === "sm" ? "size-4 text-[9px]" : "size-6 text-[11px]",
         className,
       )}
