@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -6,27 +6,29 @@ import { api } from "@/lib/api";
 import { copyText } from "@/lib/os";
 import { openPreferencesAt } from "@/features/preferences/host";
 import { usePreferences } from "@/features/preferences/store";
-import type { CreatedInvite, ProjectId, Role, TurnMode } from "@/lib/protocol";
+import { useExtensions } from "@/features/extensions/store";
+import type { CreatedInvite, ProjectId, SharingPreset, TeamInfo } from "@/lib/protocol";
 import { useWorkspace } from "@/store/workspace";
-import { Choice } from "./Choice";
-import { DEFAULT_EXPIRY, EXPIRY_OPTIONS, firstShareNote, TURN_MODE_LABEL } from "./invites";
-import { INVITE_ROLES, ROLE_LABEL, ROLE_LINE } from "./people";
+import { firstShareNote } from "./invites";
 import { reachableThrough } from "./reach";
+import { applyPreset, initialForm, orderPresets, type ShareForm, shareSettings, teamDefaults } from "./share-presets";
+import { AdjustFields, PresetList } from "./SharePresets";
 import { useComputer } from "./use-people";
 
-const ROLE_OPTIONS = INVITE_ROLES.map((value) => ({ value, label: ROLE_LABEL[value] }));
-const EXPIRY_CHOICES = EXPIRY_OPTIONS.map((o) => ({ value: String(o.ms), label: o.label }));
-const TURN_CHOICES = (["members", "host"] as const).map((value) => ({ value, label: TURN_MODE_LABEL[value] }));
+const NO_PRESETS: SharingPreset[] = [];
 
-/** Share one of this Mac's projects: who, with what role, until when, on whose keys (ux §3). */
+/** Share one of this Mac's projects: a preset, or who, with what role, until when, on whose keys (ux §3). */
 export function ShareDialog({ projectId, onClose }: { projectId: ProjectId; onClose: () => void }) {
   const name = useWorkspace((s) => s.projects.find((p) => p.id === projectId)?.name ?? "this project");
   // A project nobody shares yet is shared from this Mac first; one already shared just gets an invite.
   const alreadyShared = useComputer(projectId) !== null;
   const [label, setLabel] = useState("");
-  const [role, setRole] = useState<Role>("viewer");
-  const [expires, setExpires] = useState(String(DEFAULT_EXPIRY));
-  const [turns, setTurns] = useState<TurnMode>("members");
+  const presets = useExtensions((s) => s.contributions?.sharingPresets ?? NO_PRESETS);
+  const settings = shareSettings(usePreferences((s) => s.prefs?.values));
+  const [teams, setTeams] = useState<TeamInfo[]>([]);
+  // Null until a preset is picked or the fields are adjusted.
+  const [picked, setPicked] = useState<ShareForm | null>(null);
+  const [adjusting, setAdjusting] = useState(false);
   const [addresses, setAddresses] = useState<string[] | null>(null);
   const [invite, setInvite] = useState<CreatedInvite | null>(null);
   const [showCode, setShowCode] = useState(false);
@@ -37,6 +39,16 @@ export function ShareDialog({ projectId, onClose }: { projectId: ProjectId; onCl
   useEffect(() => {
     void api.sharingAddresses().then(setAddresses, () => {});
   }, [invite]);
+  useEffect(() => {
+    void api.listTeams().then(setTeams, () => {});
+  }, []);
+
+  const team = useMemo(() => teamDefaults(teams), [teams]);
+  const listed = useMemo(() => orderPresets(presets, teams), [presets, teams]);
+  const form = picked ?? initialForm(team, settings);
+  const showFields = adjusting || listed.length === 0;
+  const adjust = (patch: Partial<ShareForm>) => setPicked({ ...form, ...patch, preset: null });
+  const pick = (preset: SharingPreset) => setPicked(applyPreset(preset, team, settings));
 
   const create = async (): Promise<CreatedInvite | null> => {
     if (invite) return invite;
@@ -44,11 +56,11 @@ export function ShareDialog({ projectId, onClose }: { projectId: ProjectId; onCl
     setError(null);
     try {
       if (!alreadyShared) {
-        await api.shareProject(projectId, turns);
+        await api.shareProject(projectId, form.turns, form.floor, form.turns === "host" ? form.dailyBudget : null);
         // Sharing turned shared projects on, if they weren't.
         void usePreferences.getState().reload();
       }
-      const created = await api.createInvite(projectId, role, label.trim(), Number(expires));
+      const created = await api.createInvite(projectId, form.role, label.trim(), form.expires, form.uses);
       setInvite(created);
       return created;
     } catch (err) {
@@ -66,7 +78,7 @@ export function ShareDialog({ projectId, onClose }: { projectId: ProjectId; onCl
     setCopied(true);
   };
 
-  const ready = label.trim().length > 0 && !busy;
+  const ready = label.trim().length > 0 && (picked !== null || showFields) && !busy;
   const address = addresses?.[0] ?? null;
   const through = addresses && reachableThrough(addresses);
   const setUpRelay = () => {
@@ -90,19 +102,17 @@ export function ShareDialog({ projectId, onClose }: { projectId: ProjectId; onCl
               Name
             </label>
             <Input id="share-label" autoFocus value={label} onChange={(e) => setLabel(e.target.value)} disabled={!!invite} className="h-8" />
-            <span className="text-muted-foreground">Role</span>
-            <div className="flex min-w-0 items-center gap-3">
-              <Choice label="Role" value={role} options={ROLE_OPTIONS} onChange={setRole} />
-              <span className="text-muted-foreground">{ROLE_LINE[role]}</span>
-            </div>
-            <span className="text-muted-foreground">Expires</span>
-            <Choice label="Expires" value={expires} options={EXPIRY_CHOICES} onChange={setExpires} />
-            {!alreadyShared && (
-              <>
-                <span className="text-muted-foreground">Turns use</span>
-                <Choice label="Turns use" value={turns} options={TURN_CHOICES} onChange={setTurns} />
-              </>
+            {listed.length > 0 && !invite && (
+              <div className="col-span-2 flex flex-col gap-1">
+                <PresetList presets={listed} selected={picked?.preset ?? null} onPick={pick} />
+                {!adjusting && (
+                  <button type="button" className="self-start text-muted-foreground underline underline-offset-2 hover:text-foreground" onClick={() => setAdjusting(true)}>
+                    Adjust
+                  </button>
+                )}
+              </div>
             )}
+            {showFields && <AdjustFields form={form} onChange={adjust} firstShare={!alreadyShared} />}
             <span className="text-muted-foreground">Reachable through</span>
             {through ? (
               <span className="selectable min-w-0 truncate">{through}</span>
@@ -122,7 +132,7 @@ export function ShareDialog({ projectId, onClose }: { projectId: ProjectId; onCl
         )}
         {!alreadyShared && !invite && (
           <div className="flex flex-col gap-1 text-sm text-muted-foreground">
-            {firstShareNote(name, turns).map((line) => (
+            {firstShareNote(name, form.turns).map((line) => (
               <p key={line}>{line}</p>
             ))}
           </div>
