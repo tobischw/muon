@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { useDebounced } from "@/hooks/use-debounced";
 import type { ExtensionSummary, MarketplaceEntry, MarketplaceSourceSummary } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
+import { ExtensionActions } from "./ExtensionActions";
 import { ExtensionRow } from "./ExtensionRow";
 import { setupLine } from "./runtime-setup";
 import { CONTRIBUTION_KINDS, CONTRIBUTION_LABEL } from "./contributes";
@@ -35,14 +36,17 @@ const CONTRIBUTION_OPTIONS = CONTRIBUTION_KINDS.map((kind) => ({ value: kind, la
 const NO_EXTENSIONS: ExtensionSummary[] = [];
 const WIDTH = { min: 240, max: 520, initial: 320 };
 
-/** The left column: search, the three lists, filters, and the rows. */
+/** The left column: search and the page's actions, the three lists, filters, and the rows. */
 export function ExtensionSidebar() {
   const list = useExtensionsView((s) => s.list);
   const scrollRoot = useRef<HTMLDivElement>(null);
   return (
     <ResizableSidebar id="extensions" label="Extensions" limits={WIDTH}>
       <div className="flex flex-col gap-2 p-3 pb-2">
-        <SearchField />
+        <div className="flex items-center gap-1">
+          <SearchField />
+          <ExtensionActions />
+        </div>
         <ListSwitch />
         <Filters />
       </div>
@@ -65,7 +69,7 @@ function SearchField() {
 
   const setQuery = (next: string) => useExtensionsView.setState({ query: next });
   return (
-    <label className="relative block">
+    <label className="relative block min-w-0 flex-1">
       <span className="sr-only">Search extensions</span>
       <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
       <input
