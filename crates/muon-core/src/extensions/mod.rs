@@ -30,6 +30,7 @@ mod watch;
 pub use claude_plugin::muon_matcher as claude_matcher;
 pub use effective::{EffectiveSet, ExtensionProvider, ExtensionSkillRoot};
 pub use registry::{Extension, Registry};
+pub use sharing::MAX_DAILY_BUDGET;
 pub use state::{DevLink, Installed, Overrides, State, Toggle, recommendations};
 pub use user_mcp::ID as USER_MCP;
 pub(crate) use validate::is_server_name;

@@ -1,0 +1,56 @@
+{
+  "$schema": "https://muon.dev/schemas/extension-v1.json",
+  "manifestVersion": 1,
+  "id": "acme.team",
+  "version": "1.0.0",
+  "engines": {
+    "muon": ">=0.1.0"
+  },
+  "displayName": "Acme",
+  "description": "Acme's relay and build server, and how Acme shares projects.",
+  "icon": "lucide:users",
+  "categories": [
+    "other"
+  ],
+  "publisher": {
+    "displayName": "Acme IT"
+  },
+  "contributes": {
+    "sharingPresets": [
+      {
+        "id": "acme-default",
+        "title": "Acme colleagues",
+        "description": "Colleagues for 30 days, on their own keys. Commands wait for you.",
+        "role": "collaborator",
+        "turns": "members",
+        "inviteExpires": "30d",
+        "uses": 20,
+        "floor": "autoEdit"
+      }
+    ],
+    "teams": [
+      {
+        "id": "acme",
+        "name": "Acme",
+        "relays": [
+          "wss://relay.acme.dev"
+        ],
+        "servers": [
+          {
+            "name": "Acme build server",
+            "url": "wss://muon.acme.dev/chamber",
+            "hostKey": "cYPDk1ICEzAXqR7CST37vUcYYQzj3MslMwKpbxITWxE"
+          }
+        ],
+        "presets": [
+          "acme-default"
+        ],
+        "policy": {
+          "turns": "members",
+          "floor": "autoEdit",
+          "dailyBudget": 10
+        }
+      }
+    ]
+  }
+}

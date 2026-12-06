@@ -2,10 +2,13 @@
 //! docs/multiplayer/teams.md): the one place the rest of the engine reads
 //! them from, and what they add to sharing.
 
+use anyhow::{Result, bail};
+
 use super::Engine;
 use crate::chamber::relay;
+use crate::extensions::MAX_DAILY_BUDGET;
 use crate::preferences::keys;
-use crate::protocol::{PermissionMode, TeamInfo, TeamPolicy};
+use crate::protocol::{PermissionMode, ProjectPolicy, TeamInfo, TeamPolicy, TurnMode};
 
 impl Engine {
     /// The teams of the globally enabled extensions, in the order the
@@ -26,6 +29,49 @@ impl Engine {
     pub fn team_policy(&self) -> TeamPolicy {
         first_policy(&self.teams())
     }
+
+    /// The policy a project is first shared under: each field as `chosen`
+    /// in the share dialog (or by a preset), else the team's default, else
+    /// the `multiplayer.*` setting. Nothing looser than the dialog offers.
+    pub fn new_share_policy(&self, chosen: &TeamPolicy) -> Result<ProjectPolicy> {
+        let prefs = self.inner.prefs();
+        let settings = TeamPolicy {
+            turns: None,
+            floor: prefs.get(keys::MULTIPLAYER_DEFAULT_FLOOR),
+            daily_budget: prefs.get(keys::MULTIPLAYER_DEFAULT_DAILY_BUDGET),
+        };
+        share_policy(chosen, &self.team_policy(), &settings)
+    }
+}
+
+/// [`Engine::new_share_policy`], given the three layers.
+fn share_policy(
+    chosen: &TeamPolicy,
+    team: &TeamPolicy,
+    settings: &TeamPolicy,
+) -> Result<ProjectPolicy> {
+    let layers = [chosen, team, settings];
+    let turns = layers.iter().find_map(|l| l.turns).unwrap_or_default();
+    let floor = layers.iter().find_map(|l| l.floor);
+    let daily = layers.iter().find_map(|l| l.daily_budget);
+    if floor == Some(PermissionMode::FullAuto) {
+        bail!("Full auto with other people's input can only be set after sharing, by you");
+    }
+    if daily.is_some_and(|d| !(0.0..=MAX_DAILY_BUDGET).contains(&d)) {
+        bail!("A daily budget is from $0 to ${MAX_DAILY_BUDGET}");
+    }
+    let mut policy = ProjectPolicy {
+        turns,
+        ..ProjectPolicy::default()
+    };
+    if let Some(floor) = floor {
+        policy.floor = floor;
+    }
+    // Budgets limit what this Mac's keys pay for; in `members` mode they pay for nobody else.
+    if turns == TurnMode::Host {
+        policy.budgets.member_daily = daily;
+    }
+    Ok(policy)
 }
 
 /// `own` followed by the teams' relays that are usable and not already in it.
@@ -56,7 +102,6 @@ fn first_policy(teams: &[TeamInfo]) -> TeamPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::TurnMode;
 
     fn team(id: &str, relays: &[&str], policy: TeamPolicy) -> TeamInfo {
         TeamInfo {
@@ -119,5 +164,40 @@ mod tests {
                 daily_budget: Some(10.0),
             }
         );
+    }
+
+    #[test]
+    fn a_new_share_takes_the_choice_then_the_team_then_the_settings() {
+        let settings = TeamPolicy {
+            turns: None,
+            floor: Some(PermissionMode::AutoEdit),
+            daily_budget: Some(5.0),
+        };
+        let team = TeamPolicy {
+            turns: Some(TurnMode::Host),
+            floor: None,
+            daily_budget: Some(10.0),
+        };
+        let policy = share_policy(&TeamPolicy::default(), &team, &settings).unwrap();
+        assert_eq!(policy.turns, TurnMode::Host);
+        assert_eq!(policy.floor, PermissionMode::AutoEdit);
+        assert_eq!(policy.budgets.member_daily, Some(10.0));
+
+        let chosen = TeamPolicy {
+            turns: Some(TurnMode::Members),
+            floor: Some(PermissionMode::Ask),
+            daily_budget: None,
+        };
+        let policy = share_policy(&chosen, &team, &settings).unwrap();
+        assert_eq!(policy.turns, TurnMode::Members);
+        assert_eq!(policy.floor, PermissionMode::Ask);
+        // Nobody's turns run on this Mac's keys, so there's nothing to budget.
+        assert_eq!(policy.budgets.member_daily, None);
+
+        let loose = TeamPolicy {
+            floor: Some(PermissionMode::FullAuto),
+            ..TeamPolicy::default()
+        };
+        assert!(share_policy(&loose, &team, &settings).is_err());
     }
 }

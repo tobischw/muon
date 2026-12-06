@@ -54,6 +54,7 @@ mod runners;
 mod schedule;
 mod sharing_setup;
 mod smart_models;
+mod teams;
 mod tool_safety;
 mod web_search;
 mod widget_pins;

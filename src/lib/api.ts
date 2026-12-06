@@ -62,6 +62,7 @@ import type {
   JoinStatus,
   MemberEntry,
   MemberId,
+  PermissionMode,
   PresencePlace,
   Role,
   TeamInfo,
@@ -362,7 +363,8 @@ export const api = {
   /** Where this person is looking, for others in shared projects; no view is idle. */
   reportPresence: (view: PresencePlace | null, typing: AgentId | null) => invoke<void>("report_presence", { view, typing }),
   /** Shares one of this Mac's projects; this Mac starts listening if nothing was shared yet. */
-  shareProject: (projectId: ProjectId, turns: TurnMode) => invoke<void>("share_project", { projectId, turns }),
+  shareProject: (projectId: ProjectId, turns: TurnMode, floor: PermissionMode | null = null, dailyBudget: number | null = null) =>
+    invoke<void>("share_project", { projectId, turns, floor, dailyBudget }),
   /** The organizations' team profiles installed extensions add: relays, servers and sharing defaults. */
   listTeams: () => invoke<TeamInfo[]>("list_teams"),
   /** The addresses invites carry (Tailscale, then relays, then this Mac); before sharing, the ones they would. */

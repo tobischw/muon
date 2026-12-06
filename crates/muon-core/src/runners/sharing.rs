@@ -23,11 +23,10 @@ use crate::chamber::host::ChamberHost;
 use crate::chamber::invites::{self, Presented};
 use crate::chamber::{ChamberError, ErrorCode};
 use crate::engine::turns::TurnOffer;
-use crate::preferences::keys;
 use crate::protocol::{
     AgentEvent, AgentId, EngineEvent, Envelope, InvitePreview, InviteProblem, JoinStatus,
     LOCAL_RUNNER, MemberId, Millis, Project, ProjectEnvelope, ProjectEvent, ProjectPolicy,
-    RunnerKind, RunnerState, RunnerSummary, TurnMode, TurnOfferReason, now_ms,
+    RunnerKind, RunnerState, RunnerSummary, TeamPolicy, TurnOfferReason, now_ms,
 };
 use crate::store::is_plain_id;
 
@@ -252,28 +251,10 @@ impl Hub {
         }
     }
 
-    /// The policy a project is first shared under: turns as the owner chose,
-    /// and the floor and daily budget from the multiplayer settings.
-    pub fn new_share_policy(&self, turns: TurnMode) -> ProjectPolicy {
-        let values = self.inner.local.preferences().values;
-        let floor = values
-            .get(keys::MULTIPLAYER_DEFAULT_FLOOR)
-            .and_then(|v| serde_json::from_value(v.clone()).ok());
-        let daily = values
-            .get(keys::MULTIPLAYER_DEFAULT_DAILY_BUDGET)
-            .and_then(Value::as_f64);
-        let mut policy = ProjectPolicy {
-            turns,
-            ..ProjectPolicy::default()
-        };
-        if let Some(floor) = floor {
-            policy.floor = floor;
-        }
-        // Budgets limit what this Mac's keys pay for; in `members` mode they pay for nobody else.
-        if turns == TurnMode::Host {
-            policy.budgets.member_daily = daily;
-        }
-        policy
+    /// The policy a project is first shared under: what the owner chose in
+    /// the share dialog, then the team's defaults, then the settings'.
+    pub fn new_share_policy(&self, chosen: &TeamPolicy) -> Result<ProjectPolicy> {
+        self.inner.local.new_share_policy(chosen)
     }
 
     /// A shared project's policy as its host last announced it.

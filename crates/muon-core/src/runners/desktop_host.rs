@@ -5,9 +5,10 @@
 //! While anything is shared, a [`Journal`] records the local engine's
 //! stream (its history first, then live events, taken from the same
 //! fan-out the hub reads), and a [`Host`] serves it on `multiplayer.listen`
-//! and through the relays in `multiplayer.relays`. When the last project
-//! stops being shared, the listener and the relays' registrations close
-//! and the sessions end. Nothing listens otherwise (protocol §10.6).
+//! and through the relays in `multiplayer.relays` and the installed teams'.
+//! When the last project stops being shared, the listener and the relays'
+//! registrations close and the sessions end. Nothing listens otherwise
+//! (protocol §10.6).
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -240,9 +241,9 @@ fn listen_on(engine: &Engine) -> String {
         .to_owned()
 }
 
-/// The relays in `multiplayer.relays`.
+/// The relays in `multiplayer.relays`, then the installed teams'.
 fn relays(engine: &Engine) -> Vec<String> {
-    relay::usable(engine.preferences().values.get(keys::MULTIPLAYER_RELAYS))
+    engine.sharing_relays()
 }
 
 /// What invites carry, in the order clients try them: Tailscale, then the

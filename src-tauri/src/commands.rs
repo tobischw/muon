@@ -16,8 +16,8 @@ use muon_core::protocol::{
     UiContributions,
 };
 use muon_core::protocol::{
-    AwayRuns, CreatedInvite, InvitePreview, InviteSummary, JoinStatus, MemberEntry, PresencePlace,
-    Role, TeamInfo, TurnMode, TurnOfferReason,
+    AwayRuns, CreatedInvite, InvitePreview, InviteSummary, JoinStatus, MemberEntry, PermissionMode,
+    PresencePlace, Role, TeamInfo, TeamPolicy, TurnMode, TurnOfferReason,
 };
 use muon_core::runners::{Command, DesktopHost, Hub};
 use serde_json::Value;
@@ -435,15 +435,23 @@ async fn report_presence(
     Ok(())
 }
 
-/// Share one of this Mac's projects: it starts listening if nothing was shared yet.
+/// Share one of this Mac's projects: it starts listening if nothing was shared yet. What the
+/// dialog leaves out comes from the team's defaults, then the settings.
 #[tauri::command]
 async fn share_project(
     hub: State<'_, Hub>,
     desktop: State<'_, DesktopHost>,
     project_id: String,
     turns: TurnMode,
+    floor: Option<PermissionMode>,
+    daily_budget: Option<f64>,
 ) -> Result<()> {
-    let policy = hub.new_share_policy(turns);
+    let chosen = TeamPolicy {
+        turns: Some(turns),
+        floor,
+        daily_budget,
+    };
+    let policy = hub.new_share_policy(&chosen).map_err(ui_error)?;
     desktop.share(&project_id, policy).await.map_err(ui_error)
 }
 
