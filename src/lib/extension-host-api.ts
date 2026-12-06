@@ -65,8 +65,13 @@ export type CodePermission =
  */
 export type MethodPermission = Exclude<CodePermission, `network:${string}` | `hooks:${string}`> | "network" | "hooks" | null;
 
-/** Core commands code may execute besides its own: these, and `muon.showPanel:<kind>`. */
-export const CORE_COMMANDS = ["muon.newThread", "muon.openSettings"] as const;
+/**
+ * Core commands code may execute besides its own: these, and `muon.showPanel:<kind>`.
+ * `muon.createBranch` takes `{ threadId?, name? }` (the active thread, a name from its title) and
+ * opens Muon's Create branch dialog, where the user names the branch and agrees to push it. It
+ * resolves to `{ name, remote, local }`, or null if they cancel.
+ */
+export const CORE_COMMANDS = ["muon.newThread", "muon.openSettings", "muon.createBranch"] as const;
 export const SHOW_PANEL_COMMAND_PREFIX = "muon.showPanel:";
 
 // ---- Wire messages ------------------------------------------------------------

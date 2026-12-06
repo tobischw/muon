@@ -88,17 +88,34 @@ export function buildInspectCommand(selectedBase = "") {
   ].join("\n");
 }
 
-/** Builds the shell command to push the current branch to origin. */
-export function buildPushCommand() {
-  return "git push -u origin HEAD";
+/**
+ * Splits the branch a thread's branch tracks, `origin/feature/x`, into its remote and name.
+ * Null when it tracks nothing: its work isn't on a named branch yet.
+ */
+export function splitUpstream(upstream) {
+  const slash = upstream ? upstream.indexOf("/") : -1;
+  if (slash <= 0) return null;
+  return { remote: upstream.slice(0, slash), branch: upstream.slice(slash + 1) };
 }
 
 /**
- * Builds a shell-safe `gh pr create` command. Body passes on stdin through `--body-file -`
- * so newlines, quotes, and Markdown stay intact without temp files.
+ * Builds the shell command that pushes the thread's commits to the branch it tracks. A plain push,
+ * so it only fast-forwards: someone else's commits there are never overwritten.
  */
-export function buildCreateCommand({ base, title, body = "", draft = false }) {
-  const args = ["gh", "pr", "create", "--base", shellQuote(base), "--title", shellQuote(title), "--body-file", "-"];
+export function buildPushCommand(upstream) {
+  const target = splitUpstream(upstream);
+  if (!target) throw new Error("This thread's work isn't on a named branch yet.");
+  return `git push ${shellQuote(target.remote)} ${shellQuote(`HEAD:refs/heads/${target.branch}`)}`;
+}
+
+/**
+ * Builds a shell-safe `gh pr create` command from the named branch `head`. Body passes on stdin
+ * through `--body-file -` so newlines, quotes, and Markdown stay intact without temp files.
+ */
+export function buildCreateCommand({ base, head, title, body = "", draft = false }) {
+  const args = ["gh", "pr", "create", "--base", shellQuote(base)];
+  if (head) args.push("--head", shellQuote(head));
+  args.push("--title", shellQuote(title), "--body-file", "-");
   if (draft) args.push("--draft");
   return `printf '%s' ${shellQuote(body)} | ${args.join(" ")}`;
 }

@@ -29,6 +29,19 @@ test("buildCreateCommand passes body over stdin and supports draft flag", () => 
   assert.doesNotMatch(ready, /--draft/);
 });
 
+test("buildCreateCommand opens the pull request from the named branch", () => {
+  const cmd = pr.buildCreateCommand({ base: "main", head: "feature/fix-login", title: "Fix login" });
+  assert.match(cmd, /--base 'main' --head 'feature\/fix-login' --title 'Fix login'/);
+});
+
+test("splitUpstream and buildPushCommand push only to the branch the thread tracks", () => {
+  assert.deepEqual(pr.splitUpstream("origin/feature/fix-login"), { remote: "origin", branch: "feature/fix-login" });
+  assert.equal(pr.splitUpstream(null), null);
+  assert.equal(pr.splitUpstream(""), null);
+  assert.equal(pr.buildPushCommand("origin/feature/fix-login"), "git push 'origin' 'HEAD:refs/heads/feature/fix-login'");
+  assert.throws(() => pr.buildPushCommand(null), /isn't on a named branch/);
+});
+
 test("parseRepoSlug and parseRepoFromPrUrl read GitHub owner/repo names", () => {
   assert.equal(pr.parseRepoSlug("git@github.com:acme/muon.git"), "acme/muon");
   assert.equal(pr.parseRepoSlug("https://github.com/acme/muon.git"), "acme/muon");

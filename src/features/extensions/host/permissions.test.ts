@@ -113,6 +113,12 @@ describe("checkCall", () => {
     expect(checkCall(frame(), "settings.get", { key: "meter.budget" })).toBeNull();
   });
 
+  it("lets only extensions that may run a shell ask to make a branch", () => {
+    const command = { commandId: "muon.createBranch" };
+    expect(checkCall(frame({ granted: ["shell"] }), "commands.execute", command)).toBeNull();
+    expect(checkCall(frame(), "commands.execute", command)).toMatchObject({ code: "permission_denied" });
+  });
+
   it("lets every surface show any standalone panel through its command", () => {
     for (const surface of ["panel", "preview", "main"] as const) {
       expect(checkCall(frame({ surface }), "commands.execute", { commandId: "muon.showPanel:threads" })).toBeNull();

@@ -12,6 +12,7 @@ import {
   parseInspectOutput,
   parseRepoFromPrUrl,
   prStateInfo,
+  splitUpstream,
   summarizeChecks,
 } from "./pr.js";
 
@@ -220,8 +221,12 @@ function renderCreate(data) {
   showView("create");
 
   $("topbar-label").textContent = data.repo ?? "Pull request";
-  $("create-branch").textContent = data.branch;
-  $("create-branch-pill").title = data.branch;
+  // Once shared under a name, that's the branch the pull request comes from.
+  const shared = splitUpstream(data.upstream);
+  const headName = shared?.branch ?? data.branch;
+  $("create-branch").textContent = headName;
+  $("create-branch-pill").title = shared ? `${data.branch} → ${data.upstream}` : data.branch;
+  $("create-branch-btn").hidden = Boolean(shared);
 
   const baseSelect = $("base-select");
   baseSelect.replaceChildren(
@@ -286,7 +291,7 @@ function renderCreate(data) {
     setCreateError("");
   }
   if (!state.dirtyTitle) {
-    $("pr-title").value = defaultPrTitle(data.branch, data.commits);
+    $("pr-title").value = defaultPrTitle(headName, data.commits);
   }
   if (!state.dirtyBody) {
     $("pr-body").value = defaultPrBody(data.commits);
@@ -510,20 +515,30 @@ async function submitCreatePr(event) {
   }
 
   setCreateError("");
-  const needsPush = !data.upstream || data.unpushedCount > 0;
-  setSubmitting(true, needsPush ? "Pushing branch…" : "Creating pull request…");
+  let head = splitUpstream(data.upstream)?.branch ?? null;
 
   try {
-    if (needsPush) {
-      const pushRes = await muon.shell.run(state.threadId, buildPushCommand());
+    if (!head) {
+      // Muon's own dialog names the branch from the thread's title and asks before it pushes.
+      setSubmitting(true, "Naming the branch…");
+      const created = await createBranch();
+      if (!created) return;
+      if (!created.remote) {
+        setCreateError(`${created.name} is only on this Mac. Push it to origin to open a pull request.`);
+        return;
+      }
+      head = created.name;
+    } else if (data.unpushedCount > 0) {
+      setSubmitting(true, "Pushing branch…");
+      const pushRes = await muon.shell.run(state.threadId, buildPushCommand(data.upstream));
       if (pushRes.exitCode !== 0) {
         setCreateError(lastErrorLine(pushRes.output) || "Could not push the branch to origin.");
         return;
       }
-      setSubmitting(true, "Creating pull request…");
     }
 
-    const createRes = await muon.shell.run(state.threadId, buildCreateCommand({ base, title, body, draft }));
+    setSubmitting(true, "Creating pull request…");
+    const createRes = await muon.shell.run(state.threadId, buildCreateCommand({ base, head, title, body, draft }));
     if (createRes.exitCode !== 0) {
       setCreateError(lastErrorLine(createRes.output) || "Could not create the pull request.");
       return;
@@ -540,6 +555,16 @@ async function submitCreatePr(event) {
   }
 }
 
+/** Asks Muon to name and push a branch from this thread; null when the user cancels. */
+async function createBranch() {
+  try {
+    return await muon.commands.execute("muon.createBranch", { threadId: state.threadId });
+  } catch (err) {
+    setCreateError(err?.message ?? String(err));
+    return null;
+  }
+}
+
 async function runOpenWithAgent() {
   try {
     await muon.commands.execute("muon.pr-helper.openPr");
@@ -551,6 +576,9 @@ async function runOpenWithAgent() {
 // ---- Wire up controls -------------------------------------------------------------------
 
 $("refresh").addEventListener("click", () => void load({ keepView: true }));
+$("create-branch-btn").addEventListener("click", async () => {
+  if (await createBranch()) await load({ keepView: true });
+});
 $("empty-refresh").addEventListener("click", () => void load());
 
 $("base-select").addEventListener("change", (event) => {

@@ -89,7 +89,7 @@ test("local-models: provider files in the docs/providers.md format", () => {
   assert.deepEqual(manifest.contributes.panels.map((p) => p.id), ["models"]);
 });
 
-test("pr-helper: an Open PR prompt with a composer button and two gh/git shell commands", () => {
+test("pr-helper: Open PR and Create branch prompts, a composer button and two gh/git shell commands", () => {
   const { commands, composerActions, panels } = readBundledManifest("pr-helper").contributes;
   assert.ok(fs.existsSync(path.join(bundledDir("pr-helper"), panels[0].entry)));
   const byId = Object.fromEntries(commands.map((c) => [c.id, c]));
@@ -97,8 +97,17 @@ test("pr-helper: an Open PR prompt with a composer button and two gh/git shell c
   // Without gh, or signed out, each says how to fix it rather than failing obscurely.
   assert.match(byId.openPr.prompt, /brew install gh.*gh auth login/s);
   assert.match(byId.prStatus.shell, /^command -v gh .*brew install gh.*gh auth status .*gh auth login.*; gh pr checks/);
-  assert.equal(byId.pushBranch.shell, "git push -u origin HEAD");
+  // Pushes go to the named branch the thread tracks, never to a new `muon/` branch on origin.
+  assert.match(byId.pushBranch.shell, /@\{u\}.*Create branch.*git push "\$\{up%%\/\*\}" "HEAD:refs\/heads\/\$\{up#\*\/\}"$/s);
   assert.equal(byId.pushBranch.confirm, true);
+  // The agent names the branch after the thread and asks before pushing it.
+  for (const id of ["openPr", "createBranch"]) {
+    assert.match(byId[id].prompt, /\{\{thread\.title\}\}/, id);
+    assert.match(byId[id].prompt, /git push -u origin HEAD:refs\/heads\/<name>/, id);
+    assert.match(byId[id].prompt, /Never force-push/, id);
+  }
+  assert.match(byId.openPr.prompt, /gh pr create --base <base> --head <name>/);
+  assert.match(byId.createBranch.prompt, /ask_user/);
   for (const c of commands) assert.equal(["shell", "prompt", "panel", "code"].filter((k) => k in c).length, 1, `${c.id} has one action`);
   assert.deepEqual(composerActions, [{ command: "openPr" }]);
 });

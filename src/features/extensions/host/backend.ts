@@ -9,7 +9,8 @@ import { SHOW_PANEL_COMMAND_PREFIX, type FrameContext, type HostMethod, type Run
 import { usePreferences } from "@/features/preferences/store";
 import { openLink } from "@/features/browser/open";
 import { STANDALONE_KINDS, type StandaloneKind } from "@/features/workspace/panels";
-import { openAgent, openNewThread, openPanel } from "@/features/workspace/open";
+import { activeThreadId, openAgent, openNewThread, openPanel } from "@/features/workspace/open";
+import { askCreateBranch } from "@/features/git/dialogs";
 import { useTabs } from "@/features/workspace/tabs-store";
 import { useAgents } from "@/store/agents-store";
 import { useWorkspace } from "@/store/workspace";
@@ -69,6 +70,16 @@ async function checkRequestScope(extensionId: string, requestId: string): Promis
   }
 }
 
+/** Opens the Create branch dialog for a thread the extension can see; the user decides. */
+async function createBranch(extensionId: string, args: JsonValue): Promise<JsonValue> {
+  const params = (args && typeof args === "object" && !Array.isArray(args) ? args : {}) as Params;
+  const threadId = optionalText(params, "threadId") ?? activeThreadId();
+  const agent = threadId ? await visibleAgent(extensionId, threadId) : undefined;
+  if (!agent) throw new HostCallError("not_found", "Open a thread to make a branch from");
+  const created = await askCreateBranch(agent.info.rootId, optionalText(params, "name"));
+  return created ? { ...created } : null;
+}
+
 function runCoreCommand(commandId: string): void {
   if (commandId === "muon.newThread") return openNewThread();
   if (commandId === "muon.openSettings") return useTabs.getState().openSettings();
@@ -79,6 +90,7 @@ function runCoreCommand(commandId: string): void {
 
 /** Runs one of the extension's own commands (qualified id) or an allowed core command. */
 export async function executeExtensionCommand(extensionId: string, commandId: string, args: JsonValue = null): Promise<JsonValue> {
+  if (commandId === "muon.createBranch") return createBranch(extensionId, args);
   if (!commandId.startsWith(`${extensionId}.`)) {
     runCoreCommand(commandId);
     return null;

@@ -2,12 +2,12 @@
   "$schema": "../../../../docs/schemas/muon-extension.schema.json",
   "manifestVersion": 1,
   "id": "muon.pr-helper",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "engines": {
     "muon": ">=0.1.0"
   },
   "displayName": "PR helper",
-  "description": "Open a GitHub pull request from a thread, with a description the agent writes from the diff.",
+  "description": "Open a GitHub pull request from a thread, on a branch named for it, with a description the agent writes from the diff.",
   "icon": "lucide:git-pull-request",
   "categories": [
     "commands",
@@ -37,7 +37,14 @@
         "title": "Open PR",
         "category": "PR helper",
         "icon": "lucide:git-pull-request-arrow",
-        "prompt": "Open a GitHub pull request for this branch.\n1. Check the GitHub CLI first. If `command -v gh` finds nothing, stop and tell the user to install it with `brew install gh` and sign in with `gh auth login`. If `gh auth status` fails, stop and tell them to run `gh auth login`. Don't try to install or sign in yourself.\n2. Find the base branch (the repository's default branch, from `gh repo view --json defaultBranchRef -q .defaultBranchRef.name`) and read the full diff with `git diff <base>...HEAD` and `git log --oneline <base>..HEAD`. Commit any uncommitted changes first, with a clear message.\n3. Write a title (imperative, under 70 characters) and a description in markdown: what changed and why, how it was tested, and anything a reviewer should look at closely. No filler.\n4. Save the description to a temporary file outside the worktree, run `git push -u origin HEAD`, then `gh pr create --base <base> --title \"<title>\" --body-file <file>`.\n5. If a pull request already exists for this branch, update its description with `gh pr edit --body-file <file>` instead.\n6. Reply with the pull request's URL."
+        "prompt": "Open a GitHub pull request for this thread's work.\n1. Check the GitHub CLI first. If `command -v gh` finds nothing, stop and tell the user to install it with `brew install gh` and sign in with `gh auth login`. If `gh auth status` fails, stop and tell them to run `gh auth login`. Don't try to install or sign in yourself.\n2. Find the base branch (the repository's default branch, from `gh repo view --json defaultBranchRef -q .defaultBranchRef.name`) and read the full diff with `git diff <base>...HEAD` and `git log --oneline <base>..HEAD`. Commit any uncommitted changes first, with a clear message.\n3. Choose the branch the pull request comes from. This thread works on a `muon/` branch, which is Muon's, not a name to share. If it already tracks a remote branch (`git rev-parse --abbrev-ref --symbolic-full-name @{u}` prints one, like `origin/feature/x`), the user named it: use that name. Otherwise name the branch after the thread, \"{{thread.title}}\": `feature/` and the title in lowercase words joined by hyphens, at most about 50 characters, like `feature/fix-login-redirect`. If `git ls-remote --exit-code --heads origin <name>` finds that name, add `-2` (then `-3`, …) until it's free.\n4. Write a title (imperative, under 70 characters) and a description in markdown: what changed and why, how it was tested, and anything a reviewer should look at closely. No filler.\n5. Save the description to a temporary file outside the worktree. Push with `git push -u origin HEAD:refs/heads/<name>`, which also makes it the branch this thread tracks, then run `gh pr create --base <base> --head <name> --title \"<title>\" --body-file <file>`. Never force-push, never push to the base branch or to a branch this thread didn't make, and don't create, switch or check out local branches.\n6. If a pull request already exists for that branch, update its description with `gh pr edit <name> --body-file <file>` instead.\n7. Reply with the pull request's URL."
+      },
+      {
+        "id": "createBranch",
+        "title": "Create branch",
+        "category": "PR helper",
+        "icon": "lucide:git-branch-plus",
+        "prompt": "Share this thread's work as a named branch on origin, for a pull request or a colleague.\n1. Commit any uncommitted changes first, with a clear message.\n2. If this thread's branch already tracks a remote branch (`git rev-parse --abbrev-ref --symbolic-full-name @{u}` prints one, like `origin/feature/x`), it's shared under that name already: push any new commits with `git push origin HEAD:refs/heads/<that name>`, reply with the name, and stop.\n3. Name the branch after the thread, \"{{thread.title}}\": `feature/` and the title in lowercase words joined by hyphens, at most about 50 characters, like `feature/fix-login-redirect`. If `git ls-remote --exit-code --heads origin <name>` finds that name, add `-2` (then `-3`, …) until it's free.\n4. Ask me to confirm the name before pushing, with ask_user, offering the name you picked and a way to type another. Push only once I agree.\n5. Push with `git push -u origin HEAD:refs/heads/<name>`, which also makes it the branch this thread tracks. Never force-push, never push to the base branch or to a branch this thread didn't make, and don't create, switch or check out local branches.\n6. Reply with the branch name, and the link to open a pull request if the push printed one."
       },
       {
         "id": "prStatus",
@@ -49,10 +56,10 @@
       },
       {
         "id": "pushBranch",
-        "title": "Push this branch",
+        "title": "Push to the shared branch",
         "category": "PR helper",
         "icon": "lucide:upload",
-        "shell": "git push -u origin HEAD",
+        "shell": "up=$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null) || { echo \"This thread's work isn't on a named branch yet. Run PR helper: Create branch first.\"; exit 1; }; git push \"${up%%/*}\" \"HEAD:refs/heads/${up#*/}\"",
         "cwd": "thread",
         "confirm": true
       },

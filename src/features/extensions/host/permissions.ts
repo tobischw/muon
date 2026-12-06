@@ -108,6 +108,8 @@ export function checkCall(frame: FrameIdentity, method: string, rawParams: unkno
       return webOrigin(str(params, "url") ?? "") ? null : invalid("Only http(s) URLs open");
     case "commands.execute": {
       const commandId = str(params, "commandId") ?? "";
+      // It can push code, so it takes what pushing from a shell would; the user still confirms it.
+      if (commandId === "muon.createBranch" && !has("shell")) return denied("Making a branch needs the shell permission");
       const allowed =
         commandId.startsWith(`${frame.extensionId}.`) ||
         (CORE_COMMANDS as readonly string[]).includes(commandId) ||

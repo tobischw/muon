@@ -109,14 +109,15 @@ impl Engine {
         let CommandAction::Prompt { text, .. } = &command.action else {
             bail!("{} isn't a prompt command", command.title);
         };
+        let text = fill_prompt(text, thread.as_ref().map(|t| t.title()).as_deref());
         match thread {
             Some(thread) => {
-                self.send_message(&thread.info.id, NewMessage::new(text, MessageMode::Queue))?;
+                self.send_message(&thread.info.id, NewMessage::new(&text, MessageMode::Queue))?;
                 Ok(thread.info.id.clone())
             }
             None => {
                 let options = self.inner.project_options(&project);
-                self.create_thread(NewThread::new(&project.id, text, options))
+                self.create_thread(NewThread::new(&project.id, &text, options))
                     .await
             }
         }
@@ -182,6 +183,12 @@ impl Engine {
     }
 }
 
+/// A prompt command's text with what it names filled in: `{{thread.title}}`
+/// is the thread it goes to (empty when it starts one).
+fn fill_prompt(text: &str, thread_title: Option<&str>) -> String {
+    text.replace("{{thread.title}}", thread_title.unwrap_or_default())
+}
+
 /// Add `preset`'s rules to `rules`. Returns whether anything was new, or an
 /// error naming a pattern broader than the user could have allowed themselves.
 fn apply_preset(rules: &mut ProjectRules, preset: &PresetContribution) -> Result<bool, String> {
@@ -218,6 +225,16 @@ mod tests {
             allow_edits,
             detect_file: detect.map(str::to_owned),
         }
+    }
+
+    #[test]
+    fn prompts_name_the_thread() {
+        let text = "Push it as feature/<the title, \"{{thread.title}}\">";
+        assert_eq!(
+            fill_prompt(text, Some("Fix login")),
+            "Push it as feature/<the title, \"Fix login\">"
+        );
+        assert_eq!(fill_prompt("{{thread.title}}!", None), "!");
     }
 
     #[test]

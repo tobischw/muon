@@ -248,7 +248,12 @@ export interface Muon {
   };
 
   commands: {
-    /** Own commands (`<extensionId>.<id>`), `muon.newThread`, `muon.openSettings` and `muon.showPanel:<kind>`. */
+    /**
+     * Own commands (`<extensionId>.<id>`), `muon.newThread`, `muon.openSettings`, `muon.showPanel:<kind>`
+     * and `muon.createBranch` (shell). That one takes `{ threadId?, name? }`, opens Muon's Create branch
+     * dialog for the thread (the active one by default), and resolves to `{ name, remote, local }` once
+     * the user has made it, or null if they cancel. It never checks anything out.
+     */
     execute(commandId: string, args?: Json): Promise<Json>;
     /** Background page only: lists a command in ⌘K while registered. */
     register(command: RuntimeCommand, handler: (args: Json) => Json | void | Promise<Json | void>): Unsubscribe;
