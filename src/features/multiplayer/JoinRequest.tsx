@@ -3,6 +3,8 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { useAgents } from "@/store/agents-store";
+import { pictureUrl } from "./avatar";
 import { letInHint, requestHeadline, splitLabel } from "./join-requests";
 import { PersonAvatar } from "./PersonAvatar";
 import type { WaitingPerson } from "./requests";
@@ -37,9 +39,13 @@ export function RequestActions({ person, size = "sm" }: { person: WaitingPerson;
   );
 }
 
-/** The person asking, by the initials of their name (they get a color once they're in). */
+/**
+ * The person asking, by the initials of their name: they get a color, and their picture reaches
+ * the host, once they're in. Another device of someone already in shows that person's picture.
+ */
 export function RequestAvatar({ person, size }: { person: WaitingPerson; size?: "sm" | "md" }) {
-  return <PersonAvatar name={splitLabel(person.label).name} size={size} title={person.label} />;
+  const known = useAgents((s) => (person.member ? Object.values(s.shared).find((p) => p.members[person.member!])?.members[person.member] : undefined));
+  return <PersonAvatar name={splitLabel(person.label).name} picture={pictureUrl(person.runner, known?.avatar)} size={size} title={person.label} />;
 }
 
 /** A request's toast: who wants in, the code to compare, and the answer. It closes once the request is handled anywhere. */

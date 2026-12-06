@@ -1,6 +1,6 @@
 // What shared hosts ask of this person, folded from engine events: people waiting to be let in
 // (docs/multiplayer/ux.md §5) and turns offered to run on this person's account (§9). Pure.
-import type { AgentId, DeviceId, EngineEvent, ProjectId, Role, RunnerId, TurnOfferReason } from "@/lib/protocol";
+import type { AgentId, DeviceId, EngineEvent, MemberId, ProjectId, Role, RunnerId, TurnOfferReason } from "@/lib/protocol";
 
 export interface WaitingPerson {
   runner: RunnerId;
@@ -13,6 +13,8 @@ export interface WaitingPerson {
   expires: number;
   /** Another device of yours, which you expect. */
   yours?: boolean;
+  /** The member it's another device of, when it's one: someone known, with their picture. */
+  member?: MemberId;
   /** When this desktop heard they asked. */
   since: number;
 }
@@ -44,7 +46,7 @@ export function reduceRequests(state: Requests, action: RequestsAction): Request
     case "event": {
       const { event } = action;
       if (event.type === "waiting") {
-        const { type: _type, member: _member, ...person } = event;
+        const { type: _type, ...person } = event;
         return { ...state, waiting: [...state.waiting.filter((w) => w.device !== person.device), { ...person, since: action.at }] };
       }
       // Let in or denied on another device, or by another admin.

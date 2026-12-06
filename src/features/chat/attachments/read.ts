@@ -48,7 +48,7 @@ async function modelImageOf(file: File, data: string): Promise<string | null> {
 }
 
 /** A blob's bytes as base64, read natively (a data: URL without its prefix). */
-function base64Of(blob: Blob): Promise<string> {
+export function base64Of(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result).split(",", 2)[1] ?? "");

@@ -16,6 +16,7 @@ import { memberDevices, memberStatus, statusLine, type MemberStatus } from "./pr
 import { usePeopleHere } from "./use-presence";
 import { WantsToJoin } from "./WantsToJoin";
 import { useComputer, useRole, useSharedProject, useYou } from "./use-people";
+import { usePictureOf } from "./use-picture";
 
 const STATUS_DOT: Record<MemberStatus, string> = {
   online: "bg-status-done",
@@ -30,6 +31,7 @@ export function People({ projectId }: { projectId: ProjectId }) {
   const project = useSharedProject(projectId);
   const role = useRole(projectId);
   const you = useYou(projectId);
+  const pictureOf = usePictureOf(projectId);
   const [members, setMembers] = useState<MemberEntry[]>([]);
   const controls = memberControls(role);
   const { people, now } = usePeopleHere();
@@ -95,7 +97,7 @@ export function People({ projectId }: { projectId: ProjectId }) {
             <li key={member.id} className="flex flex-col gap-0.5 py-1">
               <div className="flex items-center gap-2.5">
                 <span className={cn("size-1.5 shrink-0 rounded-full", STATUS_DOT[status])} />
-                <PersonAvatar name={member.label} color={member.color} />
+                <PersonAvatar name={member.label} color={member.color} picture={pictureOf(member)} />
                 <span className="min-w-0 truncate" title={member.name !== member.label ? member.name : undefined}>
                   {member.label}
                   {isYou && <span className="text-muted-foreground"> (you)</span>}

@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { ExtensionSettingsSummary } from "@/features/extensions/ExtensionSettingsSummary";
 import { ExternalAgentsSection } from "@/features/external/ExternalAgentsSection";
 import { EXTERNAL_AGENTS, EXTERNAL_AGENTS_TERMS } from "@/features/external/settings";
+import { ProfilePicture } from "@/features/multiplayer/ProfilePicture";
 import { SignedInRows } from "@/features/multiplayer/TeamSignIn";
 import { McpServersSection } from "@/features/project/McpServersSection";
 import { MCP_SERVERS, MCP_SERVERS_TERMS } from "@/features/project/settings";
@@ -235,6 +236,7 @@ function CategorySection({ group, values, sectionId, onEditJson, query }: { grou
       {extensionId && <ExtensionSettingsSummary extensionId={extensionId} />}
       {group.category === UPDATES_SECTION && <UpdatesStatus />}
       {group.category === MULTIPLAYER && <SignedInRows />}
+      {group.category === MULTIPLAYER && <ProfilePicture />}
       {group.specs.map((spec) => (
         <SettingRow
           key={spec.key}

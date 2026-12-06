@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import type { AgentId } from "@/lib/protocol";
 import { useAgents } from "@/store/agents-store";
 import { authorColor, authorName, authorOf } from "./people";
+import { pictureUrl } from "./avatar";
 import { PersonDot } from "./PersonAvatar";
 import { participantsOf } from "./participants";
 import { useComputer, useMultiplayerEnabled, useSharedProject, useYou } from "./use-people";
@@ -28,7 +29,7 @@ export function ThreadParticipants({ agentId }: { agentId: AgentId }) {
         const color = authorColor(author);
         return (
           <span key={member} className="flex items-center gap-1.5">
-            {color !== null && <PersonDot color={color} />}
+            {color !== null && <PersonDot color={color} picture={author.kind === "person" ? pictureUrl(computer.runner.id, author.member.avatar) : null} />}
             {authorName(author)}
           </span>
         );

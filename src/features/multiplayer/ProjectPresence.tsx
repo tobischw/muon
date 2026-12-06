@@ -20,6 +20,7 @@ import { devicesLine, presenceStack, whereaboutsLine, type StackPerson } from ".
 import { SharingHere } from "./Here";
 import { useRequestCount } from "./use-join-requests";
 import { useComputer, useMultiplayerEnabled, useRole, useSharedProject, useYou } from "./use-people";
+import { usePictureOf } from "./use-picture";
 import { usePeopleHere } from "./use-presence";
 
 /**
@@ -120,6 +121,7 @@ function StackAvatar({ entry, projectId, actions }: { entry: StackPerson; projec
   const line = whereaboutsLine(entry, () => title);
   const devices = devicesLine(person);
   const here = where === "here";
+  const picture = usePictureOf(projectId)(member);
   return (
     <HoverCard.Root openDelay={200} closeDelay={100}>
       <HoverCard.Trigger asChild>
@@ -129,7 +131,7 @@ function StackAvatar({ entry, projectId, actions }: { entry: StackPerson; projec
           onClick={() => goToPerson(projectId, here ? person.view : null)}
           className={cn("relative rounded-full ring-2 ring-background hover:z-10", here ? "z-[1]" : "opacity-50 hover:opacity-100")}
         >
-          <PersonAvatar name={member.label} color={member.color} size="md" title="" />
+          <PersonAvatar name={member.label} color={member.color} picture={picture} size="md" title="" />
         </button>
       </HoverCard.Trigger>
       <HoverCard.Portal>
@@ -141,7 +143,7 @@ function StackAvatar({ entry, projectId, actions }: { entry: StackPerson; projec
           className="z-50 flex w-64 flex-col gap-2 rounded-lg border bg-popover p-3 text-sm text-popover-foreground shadow-md outline-none"
         >
           <span className="flex items-center gap-2.5">
-            <PersonAvatar name={member.label} color={member.color} size="md" />
+            <PersonAvatar name={member.label} color={member.color} picture={picture} size="md" />
             <span className="min-w-0">
               <span className="block truncate font-medium">{member.label}</span>
               <span className="block truncate text-xs text-muted-foreground">{[ROLE_LABEL[member.role], devices].filter(Boolean).join(" · ")}</span>

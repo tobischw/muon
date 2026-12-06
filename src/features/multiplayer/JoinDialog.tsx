@@ -23,7 +23,9 @@ type Opens = { kind: "invite" } | { kind: "project"; project: ProjectId } | { ki
 export function JoinDialog({ invite: opened, onClose }: { invite?: string; onClose: () => void }) {
   const [text, setText] = useState(opened ?? "");
   const [typedAddress, setTypedAddress] = useState("");
-  const [name, setName] = useState("");
+  // Your name from Settings → Multiplayer, to start from.
+  const savedName = usePreferences((s) => s.prefs?.values["multiplayer.name"]);
+  const [name, setName] = useState(typeof savedName === "string" ? savedName.trim() : "");
   const [preview, setPreview] = useState<InvitePreview | null>(null);
   const [servers, setServers] = useState<TeamServer[]>([]);
   // Bumped when this device was let in to a server: its list is fetched again.

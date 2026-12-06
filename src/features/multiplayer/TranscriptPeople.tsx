@@ -5,6 +5,7 @@ import { authorColor, authorName, authorOf, possessive } from "./people";
 import { sharedNoticeText, type SharedNoticeItem } from "./notices";
 import { PersonAvatar, PersonDot } from "./PersonAvatar";
 import { useAuthor, useMultiplayerEnabled, useSharedProject, useShowsAuthors, useYou } from "./use-people";
+import { usePictureOf } from "./use-picture";
 
 const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
@@ -13,11 +14,12 @@ export function MessageAuthor({ projectId, agentId, by }: { projectId: ProjectId
   const enabled = useMultiplayerEnabled();
   const several = useShowsAuthors(agentId);
   const author = useAuthor(projectId, by);
+  const pictureOf = usePictureOf(projectId);
   if (!enabled || !several) return null;
   const color = authorColor(author);
   return (
     <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-      {color !== null && <PersonDot color={color} />}
+      {color !== null && <PersonDot color={color} picture={author.kind === "person" ? pictureOf(author.member) : null} />}
       {authorName(author)}
     </span>
   );
@@ -29,9 +31,18 @@ export function TurnLoopAvatar({ projectId, agentId, turn }: { projectId: Projec
   const loop = useAgents((s) => s.agents[agentId]?.loops[turn]);
   const you = useYou(projectId);
   const author = useAuthor(projectId, loop);
+  const pictureOf = usePictureOf(projectId);
   if (!enabled || loop === undefined || loop === you || author.kind !== "person") return null;
   const name = authorName(author);
-  return <PersonAvatar name={name} color={author.member.color} title={`Ran in ${possessive(name)} Muon`} className="mt-3 self-start" />;
+  return (
+    <PersonAvatar
+      name={name}
+      color={author.member.color}
+      picture={pictureOf(author.member)}
+      title={`Ran in ${possessive(name)} Muon`}
+      className="mt-3 self-start"
+    />
+  );
 }
 
 /** A shared thread's one-line notices: pauses, takeovers, budget waits, missed runs. */

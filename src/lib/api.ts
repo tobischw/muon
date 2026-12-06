@@ -53,6 +53,7 @@ import type {
   QuestionAnswer,
   PermissionDecision,
   Preferences,
+  Profile,
   ProcessId,
   ProcessInfo,
   ProcessLog,
@@ -417,6 +418,11 @@ export const api = {
   /** Signs out of a team's server: it forgets this device, and so does this Mac. */
   signOutOfTeam: (runnerId: RunnerId) => invoke<void>("sign_out_of_team", { runnerId }),
   leaveProject: (projectId: ProjectId) => invoke<void>("leave_project", { projectId }),
+  /** Your profile for shared projects: the picture people see beside your name. */
+  profile: () => invoke<Profile>("profile"),
+  /** Makes an image file (base64) your picture: cropped square, made small, and sent to the hosts you're in. */
+  setProfilePicture: (data: string) => invoke<Profile>("set_profile_picture", { data }),
+  removeProfilePicture: () => invoke<Profile>("remove_profile_picture"),
   /** Where this person is looking, for others in shared projects; no view is idle. */
   reportPresence: (view: PresencePlace | null, typing: AgentId | null) => invoke<void>("report_presence", { view, typing }),
   /** Shares one of this Mac's projects; this Mac starts listening if nothing was shared yet. */
