@@ -203,19 +203,35 @@ fn human_size(bytes: usize) -> String {
     }
 }
 
-/// A plain file name: no folders, no hidden files, nothing a shell trips over.
+/// A plain file name the model can type back exactly: no folders, no hidden
+/// files, only ASCII letters, digits, `.`, `_` and `-`. Anything else, spaces
+/// included, becomes `-`. macOS screenshot names hold an invisible narrow
+/// no-break space before "AM", which a model retypes as a plain space, so a
+/// name kept as-is was one agents couldn't find.
 pub(crate) fn sanitize(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
-    let cleaned: String = base
-        .chars()
-        .map(|c| if c.is_control() || c == ':' { '_' } else { c })
-        .take(MAX_NAME_CHARS)
-        .collect();
-    let cleaned = cleaned.trim().trim_start_matches('.').to_owned();
-    if cleaned.is_empty() {
-        "file".to_owned()
-    } else {
-        cleaned
+    let mut cleaned = String::new();
+    for c in base.chars().take(MAX_NAME_CHARS) {
+        let c = if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+            c
+        } else {
+            '-'
+        };
+        // One dash for a run of replaced characters, as in "a - b" or "a  b".
+        if !(c == '-' && cleaned.ends_with('-')) {
+            cleaned.push(c);
+        }
+    }
+    let cleaned = cleaned.trim_end_matches('-');
+    match cleaned.rsplit_once('.') {
+        // Nothing typeable before the extension: keep the extension.
+        Some((stem, ext)) if !stem.is_empty() && stem.chars().all(|c| c == '-') => {
+            format!("file.{ext}")
+        }
+        _ => match cleaned.trim_start_matches(['-', '.']) {
+            "" => "file".to_owned(),
+            name => name.to_owned(),
+        },
     }
 }
 
@@ -346,6 +362,22 @@ mod tests {
             ]
         );
         assert_eq!(attached.attachments[1].name, "notes.txt");
+    }
+
+    #[test]
+    fn names_are_ones_a_model_can_type_back() {
+        // macOS puts a narrow no-break space (U+202F) before "AM".
+        assert_eq!(
+            sanitize("Screenshot 2026-12-06 at 10.21.33\u{202f}AM.png"),
+            "Screenshot-2026-12-06-at-10.21.33-AM.png"
+        );
+        assert_eq!(
+            sanitize("my notes (final) & $HOME.md"),
+            "my-notes-final-HOME.md"
+        );
+        assert_eq!(sanitize("café menu.pdf"), "caf-menu.pdf");
+        assert_eq!(sanitize("日本語.png"), "file.png");
+        assert_eq!(sanitize("???"), "file");
     }
 
     #[test]

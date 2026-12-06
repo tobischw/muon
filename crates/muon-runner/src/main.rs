@@ -1,33 +1,64 @@
 //! `muon-runner`: keeps Muon threads running on a machine that stays on,
-//! and serves them to the desktop app (docs/remote-runners.md).
+//! and serves them to the desktop app (docs/remote-runners.md) and to the
+//! people it shares projects with (docs/multiplayer/protocol.md).
 //!
 //! ```text
-//! muon-runner serve   [--data DIR] [--bind ADDR] [--extensions DIR]
-//! muon-runner pair    --name NAME [--data DIR]
-//! muon-runner clients [--data DIR]
-//! muon-runner revoke  CLIENT_ID [--data DIR]
-//! muon-runner set-key PROVIDER [--data DIR]   (reads the key from stdin)
+//! muon-runner serve   [--data DIR] [--bind ADDR] [--extensions DIR] [--share PROJECT]... [--addr URL]... [--relay URL]...
+//! muon-runner invite  --project P --role R --label L [--uses N] [--expires 1d] [--addr URL]... [--relay URL]...
+//! muon-runner pair    [--name DEVICE] [--addr URL]... [--relay URL]...   (an owner invite for your own device)
+//! muon-runner members                                   (and who's waiting to be let in)
+//! muon-runner admit   DEVICE_OR_CODE
+//! muon-runner deny    DEVICE_OR_CODE
+//! muon-runner remove  MEMBER [--project P]
+//! muon-runner revoke-device DEVICE
+//! muon-runner pair-token --name NAME                    (HTTP v1)
+//! muon-runner clients
+//! muon-runner revoke  CLIENT_ID
+//! muon-runner set-key PROVIDER                          (reads the key from stdin)
 //! ```
+//! Every command takes `--data DIR`. `--relay` adds to the relays in the
+//! runner's `multiplayer.relays` setting (docs/multiplayer/relay.md).
 
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use muon_core::Store;
+use muon_core::chamber::audit::{AuditEntry, AuditLog};
+use muon_core::chamber::host::SharedProjects;
+use muon_core::chamber::invites::{InviteProject, Terms};
+use muon_core::chamber::keys::{KeyPair, KeyRole};
+use muon_core::chamber::members::{CreatedInvite, Members, WaitingEntry};
+use muon_core::chamber::relay;
+use muon_core::chamber::server::computer_name;
+use muon_core::chamber::{HostId, Member, Role};
+use muon_core::protocol::{ProjectPolicy, TurnMode, now_ms};
 use muon_core::runners::Host;
 use muon_core::runners::auth::Clients;
+use serde_json::json;
+use tokio_util::sync::CancellationToken;
 
 /// Loopback only: reach it through an SSH tunnel or Tailscale.
 const DEFAULT_BIND: &str = "127.0.0.1:7390";
 
 const USAGE: &str = "usage:
-  muon-runner serve   [--data DIR] [--bind ADDR] [--extensions DIR]
-  muon-runner pair    --name NAME [--data DIR]
-  muon-runner clients [--data DIR]
-  muon-runner revoke  CLIENT_ID [--data DIR]
-  muon-runner set-key PROVIDER [--data DIR]   (the key is read from stdin)";
+  muon-runner serve   [--bind ADDR] [--extensions DIR] [--share PROJECT]... [--addr URL]... [--relay URL]...
+  muon-runner invite  --project P --role R --label L [--uses N] [--expires 1d] [--addr URL]... [--relay URL]...
+  muon-runner pair    [--name DEVICE] [--addr URL]... [--relay URL]...   (an owner invite for your own device)
+  muon-runner members
+  muon-runner admit   DEVICE_OR_CODE
+  muon-runner deny    DEVICE_OR_CODE
+  muon-runner remove  MEMBER [--project P]
+  muon-runner revoke-device DEVICE
+  muon-runner pair-token --name NAME   (a token for HTTP v1)
+  muon-runner clients
+  muon-runner revoke  CLIENT_ID
+  muon-runner set-key PROVIDER         (the key is read from stdin)
+every command takes --data DIR (default ~/.muon-runner)";
 
 /// The command line, parsed: a command, its one positional argument, and flags.
+#[derive(Debug, Default)]
 struct Args {
     command: String,
     positional: Option<String>,
@@ -35,19 +66,24 @@ struct Args {
     bind: String,
     extensions: Option<PathBuf>,
     name: Option<String>,
+    project: Option<String>,
+    role: Option<String>,
+    label: Option<String>,
+    uses: Option<u32>,
+    expires: Option<Duration>,
+    addrs: Vec<String>,
+    relays: Vec<String>,
+    share: Vec<String>,
 }
 
 fn parse(mut raw: impl Iterator<Item = String>) -> Result<Args> {
-    let command = raw.next().unwrap_or_default();
     let mut args = Args {
-        command,
-        positional: None,
+        command: raw.next().unwrap_or_default(),
         data: dirs::home_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join(".muon-runner"),
         bind: DEFAULT_BIND.into(),
-        extensions: None,
-        name: None,
+        ..Args::default()
     };
     while let Some(arg) = raw.next() {
         let mut value = || raw.next().with_context(|| format!("{arg} needs a value"));
@@ -56,12 +92,37 @@ fn parse(mut raw: impl Iterator<Item = String>) -> Result<Args> {
             "--bind" => args.bind = value()?,
             "--extensions" => args.extensions = Some(PathBuf::from(value()?)),
             "--name" => args.name = Some(value()?),
+            "--project" => args.project = Some(value()?),
+            "--role" => args.role = Some(value()?),
+            "--label" => args.label = Some(value()?),
+            "--uses" => args.uses = Some(value()?.parse().context("--uses takes a number")?),
+            "--expires" => args.expires = Some(parse_duration(&value()?)?),
+            "--addr" => args.addrs.push(value()?),
+            "--relay" => args.relays.push(value()?),
+            "--share" => args.share.push(value()?),
             other if other.starts_with("--") => bail!("unknown option {other}\n{USAGE}"),
             other if args.positional.is_none() => args.positional = Some(other.to_owned()),
             other => bail!("unexpected {other}\n{USAGE}"),
         }
     }
     Ok(args)
+}
+
+/// `30m`, `12h` or `7d`.
+fn parse_duration(text: &str) -> Result<Duration> {
+    let text = text.trim();
+    let split = text.len().saturating_sub(1);
+    let (number, unit) = text.split_at(split);
+    let number: u64 = number
+        .parse()
+        .with_context(|| format!("{text:?} isn't a duration like 30m, 12h or 7d"))?;
+    let seconds = match unit {
+        "m" => 60,
+        "h" => 3600,
+        "d" => 24 * 3600,
+        _ => bail!("{text:?} isn't a duration like 30m, 12h or 7d"),
+    };
+    Ok(Duration::from_secs(number * seconds))
 }
 
 /// The extensions bundled with the app: `--extensions`, or an `extensions`
@@ -84,7 +145,14 @@ fn main() -> Result<()> {
     let args = parse(std::env::args().skip(1))?;
     match args.command.as_str() {
         "serve" => serve(&args),
+        "invite" => invite(&args),
         "pair" => pair(&args),
+        "members" => members(&args),
+        "admit" => admit(&args, true),
+        "deny" => admit(&args, false),
+        "remove" => remove(&args),
+        "revoke-device" => revoke_device(&args),
+        "pair-token" => pair_token(&args),
         "clients" => clients(&args),
         "revoke" => revoke(&args),
         "set-key" => set_key(&args),
@@ -92,17 +160,65 @@ fn main() -> Result<()> {
     }
 }
 
+/// Where invites tell people to connect: `--addr`, then the relays; or,
+/// without `--addr`, the relays, then this runner's listener (reached
+/// through an SSH tunnel to the same port, or Tailscale).
+fn addresses(args: &Args, host: &HostId) -> Vec<String> {
+    let through_relays = relays(args)
+        .iter()
+        .map(|r| relay::client_address(r, host))
+        .collect::<Vec<_>>();
+    if args.addrs.is_empty() {
+        let listener = format!("ws://{}/chamber", args.bind);
+        through_relays.into_iter().chain([listener]).collect()
+    } else {
+        args.addrs.iter().cloned().chain(through_relays).collect()
+    }
+}
+
+/// `--relay`, and the relays in the runner's `multiplayer.relays` setting.
+fn relays(args: &Args) -> Vec<String> {
+    let mut relays = relay::configured(&args.data);
+    for flag in &args.relays {
+        match relay::parse(flag) {
+            Ok(_) if !relays.contains(flag) => relays.push(flag.clone()),
+            Ok(_) => {}
+            Err(e) => tracing::warn!("{e:#}"),
+        }
+    }
+    relays
+}
+
 fn serve(args: &Args) -> Result<()> {
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(async {
         let host = Host::open(args.data.clone(), bundled_extensions(args))?;
+        let host_id = host.chamber().key().public().host_id();
+        host.chamber().set_addrs(addresses(args, &host_id));
+        // A runner pays for its shared projects' turns, under budgets (§9.1).
+        let policy = ProjectPolicy {
+            turns: TurnMode::Host,
+            ..ProjectPolicy::default()
+        };
+        for project in &args.share {
+            host.chamber()
+                .share(project, policy.clone())
+                .with_context(|| format!("cannot share {project}"))?;
+            tracing::info!(
+                "sharing {project}: `muon-runner invite --project {project}` adds people"
+            );
+        }
         let listener = tokio::net::TcpListener::bind(&args.bind)
             .await
             .with_context(|| format!("cannot listen on {}", args.bind))?;
         if host.clients().list().iter().all(|c| c.revoked_at.is_some()) {
-            tracing::warn!("no clients yet: run `muon-runner pair --name <device>` to add one");
+            tracing::info!("to use this runner from your desktop: `muon-runner pair`");
         }
-        tracing::info!("serving {} on http://{}", args.data.display(), args.bind);
+        tracing::info!("serving {} on {}", args.data.display(), args.bind);
+        // A runner stays registered at its relays for as long as it serves,
+        // as it listens: its owner's own devices reach it that way too.
+        let relays = relays(args);
+        host.serve_relays(&relays, CancellationToken::new());
         let served = tokio::select! {
             served = host.clone().serve(listener) => served,
             _ = tokio::signal::ctrl_c() => Ok(()),
@@ -112,18 +228,271 @@ fn serve(args: &Args) -> Result<()> {
     })
 }
 
-fn open_clients(args: &Args) -> Result<Clients> {
-    std::fs::create_dir_all(&args.data)
-        .with_context(|| format!("cannot create {}", args.data.display()))?;
-    Clients::open(args.data.join("clients.json"))
+/// The member book, the host key and the audit log, as the running host
+/// keeps them in `--data`. Both processes may change them at once.
+struct Book {
+    members: Members,
+    audit: AuditLog,
+    owner: Member,
+    data: PathBuf,
 }
 
+fn open_book(args: &Args) -> Result<Book> {
+    std::fs::create_dir_all(&args.data)
+        .with_context(|| format!("cannot create {}", args.data.display()))?;
+    let members = Members::open(args.data.join("members.json"))?;
+    // The same owner the host makes on its first start.
+    let owner = members.ensure_owner(&std::env::var("USER").unwrap_or_else(|_| "Owner".into()))?;
+    Ok(Book {
+        audit: AuditLog::open(args.data.join("audit.jsonl"))?,
+        members,
+        owner,
+        data: args.data.clone(),
+    })
+}
+
+impl Book {
+    fn host_key(&self) -> Result<KeyPair> {
+        KeyPair::load_or_create(&Store::open(self.data.clone())?, KeyRole::Host)
+    }
+
+    fn record(&self, entry: AuditEntry) {
+        if let Err(e) = self.audit.append(entry) {
+            eprintln!("couldn't write the audit log: {e:#}");
+        }
+    }
+}
+
+fn invite(args: &Args) -> Result<()> {
+    let (created, project_name) = make_invite(args)?;
+    let label = args.label.as_deref().unwrap_or_default();
+    println!(
+        "Invite for {label} to {project_name} as {:?}:",
+        created.invite.role
+    );
+    println!();
+    println!("{}", created.link);
+    println!();
+    println!(
+        "Or the code {} with the address {}.",
+        created.code,
+        addresses(args, &open_book(args)?.host_key()?.public().host_id())[0]
+    );
+    print_wait_note(created.invite.expires);
+    Ok(())
+}
+
+/// The invite `invite` prints, filed in the book; with the project's name.
+fn make_invite(args: &Args) -> Result<(CreatedInvite, String)> {
+    let project = args
+        .project
+        .as_deref()
+        .context("invite needs --project, the id of a shared project")?;
+    let label = args
+        .label
+        .as_deref()
+        .context("invite needs --label, what you call the person")?;
+    let role: Role = match args.role.as_deref() {
+        Some(role) => serde_json::from_value(json!(role)).with_context(|| {
+            format!("{role:?} isn't a role: viewer, commenter, collaborator, approver or admin")
+        })?,
+        None => Role::Viewer,
+    };
+    let shared = SharedProjects::open(args.data.join("shared.json"))?;
+    let Some(shared) = shared.get(project) else {
+        bail!("{project} isn't shared. Share it with `muon-runner serve --share {project}`.");
+    };
+    let book = open_book(args)?;
+    let terms = Terms {
+        project: Some(InviteProject {
+            id: project.to_owned(),
+            name: shared.name.clone(),
+        }),
+        role,
+        label: label.to_owned(),
+        expires_in: args.expires,
+        uses: args.uses,
+        member: None,
+    };
+    let key = book.host_key()?;
+    let created = book.members.create_invite(
+        &key,
+        &computer_name(),
+        addresses(args, &key.public().host_id()),
+        &book.owner.id,
+        terms,
+    )?;
+    book.record(
+        AuditEntry::new(&book.owner.id, "inviteCreated")
+            .project(project)
+            .details(json!({ "invite": created.invite.id, "role": role, "label": label })),
+    );
+    Ok((created, shared.name))
+}
+
+fn print_wait_note(expires: u64) {
+    let hours = expires.saturating_sub(now_ms()) / 3_600_000;
+    println!("It expires in {hours} hours. Whoever uses it waits until you compare");
+    println!("their six-digit code (`muon-runner members`) and `muon-runner admit` them.");
+}
+
+/// An owner invite for another of your own devices.
 fn pair(args: &Args) -> Result<()> {
+    let book = open_book(args)?;
+    let terms = Terms {
+        project: None,
+        role: Role::Owner,
+        label: args.name.clone().unwrap_or_else(|| "New device".into()),
+        expires_in: args.expires,
+        uses: None,
+        member: Some(book.owner.id.clone()),
+    };
+    let key = book.host_key()?;
+    let created = book.members.create_invite(
+        &key,
+        &computer_name(),
+        addresses(args, &key.public().host_id()),
+        &book.owner.id,
+        terms,
+    )?;
+    book.record(
+        AuditEntry::new(&book.owner.id, "inviteCreated")
+            .details(json!({ "invite": created.invite.id, "device": true })),
+    );
+    println!("Open this link in Muon on your device to add this runner:");
+    println!();
+    println!("{}", created.link);
+    println!();
+    print_wait_note(created.invite.expires);
+    Ok(())
+}
+
+fn members(args: &Args) -> Result<()> {
+    let book = open_book(args)?;
+    let shared = SharedProjects::open(args.data.join("shared.json"))?;
+    println!("Owner: {} ({})", book.owner.label, book.owner.id);
+    for project in shared.ids() {
+        let name = shared.get(&project).map(|p| p.name).unwrap_or_default();
+        println!();
+        println!("{name} ({project})");
+        for listed in book.members.list(&project) {
+            let info = &listed.info;
+            let devices: Vec<&str> = listed
+                .devices
+                .iter()
+                .filter(|d| d.revoked.is_none())
+                .map(|d| d.id.as_str())
+                .collect();
+            println!(
+                "  {:<20} {:<12} {}  {}",
+                info.label,
+                format!("{:?}", info.role).to_lowercase(),
+                info.id,
+                devices.join(" ")
+            );
+        }
+    }
+    let waiting = book.members.waiting(None);
+    if !waiting.is_empty() {
+        println!();
+        println!("Waiting to be let in (compare the code with them, then admit):");
+        for entry in waiting {
+            let wants = entry.project.as_deref().unwrap_or("a new device");
+            println!(
+                "  {}  {:<20} {wants:<16} {}",
+                entry.code, entry.label, entry.device
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The waiting entry `which` names: a device id, or its verification code.
+fn waiting_entry(book: &Book, which: &str) -> Result<WaitingEntry> {
+    let code: String = which.chars().filter(char::is_ascii_digit).collect();
+    let matches: Vec<WaitingEntry> = book
+        .members
+        .waiting(None)
+        .into_iter()
+        .filter(|w| w.device == which || (code.len() == 6 && w.code.replace(' ', "") == code))
+        .collect();
+    match &matches[..] {
+        [one] => Ok(one.clone()),
+        [] => bail!("Nobody is waiting with {which}. `muon-runner members` lists who is."),
+        _ => bail!("More than one person has that code; name their device instead."),
+    }
+}
+
+fn admit(args: &Args, admit: bool) -> Result<()> {
+    let which = args
+        .positional
+        .as_deref()
+        .context("name a waiting device, or its six-digit code")?;
+    let book = open_book(args)?;
+    let entry = waiting_entry(&book, which)?;
+    let mut audit = AuditEntry::new(&book.owner.id, if admit { "admitted" } else { "denied" })
+        .details(json!({ "device": entry.device, "invite": entry.invite }));
+    if let Some(project) = &entry.project {
+        audit = audit.project(project.clone());
+    }
+    if admit {
+        let admitted = book.members.admit(&entry.device)?;
+        println!(
+            "Let {} in as {:?}.",
+            admitted.member.label, admitted.member.role
+        );
+    } else {
+        book.members.deny(&entry.device)?;
+        println!("Turned {} away.", entry.label);
+    }
+    book.record(audit);
+    Ok(())
+}
+
+fn remove(args: &Args) -> Result<()> {
+    let member = args.positional.clone().context("name a member id")?;
+    let book = open_book(args)?;
+    let mut audit =
+        AuditEntry::new(&book.owner.id, "memberRemoved").details(json!({ "member": member }));
+    match &args.project {
+        Some(project) => {
+            book.members.remove_from_project(project, &member)?;
+            audit = audit.project(project.clone());
+            println!("Removed {member} from {project}.");
+        }
+        None => {
+            book.members.remove_from_host(&member)?;
+            println!("Removed {member} from every project here, and revoked their devices.");
+        }
+    }
+    book.record(audit);
+    Ok(())
+}
+
+fn revoke_device(args: &Args) -> Result<()> {
+    let device = args.positional.clone().context("name a device id")?;
+    let book = open_book(args)?;
+    let member = book.members.revoke_device(&device)?;
+    book.record(
+        AuditEntry::new(&book.owner.id, "deviceRevoked")
+            .details(json!({ "device": device, "member": member })),
+    );
+    println!("Revoked {device}. It can't connect any more.");
+    Ok(())
+}
+
+fn open_clients(data: &Path) -> Result<Clients> {
+    std::fs::create_dir_all(data).with_context(|| format!("cannot create {}", data.display()))?;
+    Clients::open(data.join("clients.json"))
+}
+
+/// A token for a desktop that connects over HTTP v1.
+fn pair_token(args: &Args) -> Result<()> {
     let name = args
         .name
         .as_deref()
-        .context("pair needs --name, e.g. --name Laptop")?;
-    let (client, token) = open_clients(args)?.pair(name)?;
+        .context("pair-token needs --name, e.g. --name Laptop")?;
+    let (client, token) = open_clients(&args.data)?.pair(name)?;
     println!("Paired {} ({}).", client.name, client.id);
     println!("Add this runner in Muon with this token. It isn't shown again:");
     println!();
@@ -132,7 +501,7 @@ fn pair(args: &Args) -> Result<()> {
 }
 
 fn clients(args: &Args) -> Result<()> {
-    for client in open_clients(args)?.list() {
+    for client in open_clients(&args.data)?.list() {
         let state = if client.revoked_at.is_some() {
             "revoked"
         } else {
@@ -148,7 +517,7 @@ fn revoke(args: &Args) -> Result<()> {
         .positional
         .as_deref()
         .context("revoke needs a client id")?;
-    open_clients(args)?.revoke(id)?;
+    open_clients(&args.data)?.revoke(id)?;
     println!("Revoked {id}. Its open streams close within 15 seconds.");
     Ok(())
 }
@@ -172,4 +541,109 @@ fn set_key(args: &Args) -> Result<()> {
         args.data.join("config.json").display()
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use muon_core::chamber::invites::{self, Presented};
+
+    use super::*;
+
+    fn args(line: &str, data: &Path) -> Args {
+        let mut words: Vec<String> = line.split_whitespace().map(String::from).collect();
+        words.push("--data".into());
+        words.push(data.display().to_string());
+        parse(words.into_iter()).unwrap()
+    }
+
+    #[test]
+    fn durations_and_flags_parse() {
+        assert_eq!(parse_duration("1d").unwrap(), Duration::from_secs(86_400));
+        assert_eq!(parse_duration("30m").unwrap(), Duration::from_secs(1800));
+        assert!(parse_duration("1w").is_err());
+        let parsed = args(
+            "invite --project p_shop --role collaborator --label Mom --uses 2 --expires 12h --addr wss://a/chamber --addr wss://b/chamber",
+            Path::new("/tmp/x"),
+        );
+        assert_eq!(parsed.uses, Some(2));
+        assert_eq!(parsed.addrs.len(), 2);
+        assert_eq!(parsed.expires, Some(Duration::from_secs(12 * 3600)));
+    }
+
+    /// The link `invite` prints is signed by the host key the runner serves
+    /// with, names the project and role, and redeems against its book;
+    /// `admit` with the joiner's code lets them in.
+    #[test]
+    fn invite_makes_a_link_the_host_accepts() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = SharedProjects::open(dir.path().join("shared.json")).unwrap();
+        let project = muon_core::chamber::host::SharedProject {
+            name: "shop-app".into(),
+            policy: ProjectPolicy::default(),
+        };
+        shared.insert("p_shop", project).unwrap();
+        let line = "invite --project p_shop --role collaborator --label Mom";
+        let (created, name) = make_invite(&args(line, dir.path())).unwrap();
+        assert_eq!(name, "shop-app");
+
+        let book = open_book(&args("members", dir.path())).unwrap();
+        let Presented::Link(link) = invites::parse(&created.link).unwrap() else {
+            panic!("not a link");
+        };
+        assert_eq!(link.body.host.key, *book.host_key().unwrap().public());
+        assert_eq!(link.body.role, Role::Collaborator);
+        assert_eq!(link.body.host.addrs, ["ws://127.0.0.1:7390/chamber"]);
+
+        // With a relay, invites name it before the listener.
+        let line = "invite --project p_shop --label Ana --relay wss://relay.example.org";
+        let (relayed, _) = make_invite(&args(line, dir.path())).unwrap();
+        let Presented::Link(relayed) = invites::parse(&relayed.link).unwrap() else {
+            panic!("not a link");
+        };
+        let host = book.host_key().unwrap().public().host_id();
+        assert_eq!(
+            relayed.body.host.addrs,
+            [
+                format!("wss://relay.example.org/c/{host}"),
+                "ws://127.0.0.1:7390/chamber".into()
+            ]
+        );
+
+        let device = KeyPair::generate().unwrap();
+        let waiting = book
+            .members
+            .redeem(device.public(), &created.link, "Gisela", &[1; 32])
+            .unwrap();
+        let code = waiting.code.replace(' ', "");
+        admit(&args(&format!("admit {code}"), dir.path()), true).unwrap();
+        use muon_core::chamber::Directory;
+        let member = book
+            .members
+            .member_of(&device.public().device_id())
+            .unwrap();
+        assert_eq!(member.label, "Mom");
+        assert_eq!(
+            book.members.role(&member.id, "p_shop"),
+            Some(Role::Collaborator)
+        );
+        muon_core::chamber::audit::verify(&dir.path().join("audit.jsonl")).unwrap();
+    }
+
+    #[test]
+    fn invite_refuses_a_project_that_isnt_shared() {
+        let dir = tempfile::tempdir().unwrap();
+        let line = "invite --project p_shop --label Mom";
+        let refused = invite(&args(line, dir.path())).unwrap_err();
+        assert!(refused.to_string().contains("--share"), "{refused}");
+    }
+
+    #[test]
+    fn pair_makes_an_owner_device_invite() {
+        let dir = tempfile::tempdir().unwrap();
+        pair(&args("pair --name Laptop", dir.path())).unwrap();
+        let book = open_book(&args("members", dir.path())).unwrap();
+        let filed = book.members.invites(None).pop().unwrap();
+        assert_eq!(filed.member.as_ref(), Some(&book.owner.id));
+        assert_eq!(filed.role, Role::Owner);
+    }
 }

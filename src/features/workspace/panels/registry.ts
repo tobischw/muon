@@ -12,6 +12,7 @@ import { ExtensionPanel } from "./ExtensionPanel";
 import { FilePanel } from "./FilePanel";
 import { FileTreePanel } from "./FileTreePanel";
 import { NewThreadPanel } from "./NewThreadPanel";
+import { PeoplePanel } from "./PeoplePanel";
 import { ProcessesPanel, ProcessPanel, TerminalPanel } from "./ProcessPanels";
 import { ProjectPanel } from "./ProjectPanel";
 import { SearchPanel } from "./SearchPanel";
@@ -23,6 +24,7 @@ const COMPONENTS: Record<PanelKind, FunctionComponent<IDockviewPanelProps>> = {
   newThread: NewThreadPanel,
   agent: AgentPanel,
   project: ProjectPanel,
+  people: PeoplePanel,
   changes: ChangesPanel,
   file: FilePanel,
   diff: DiffPanel,

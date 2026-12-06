@@ -11,8 +11,8 @@ import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal as XTerm } from "@xterm/xterm";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
+import { openLink } from "@/features/browser/open";
 import { FONT_SIZE as CODE_FONT_SIZE } from "@/features/inspector/monaco/options";
 import { UI_SETTINGS, useSetting } from "@/features/preferences/store";
 import { terminalKey } from "./keys";
@@ -79,8 +79,8 @@ export default function Terminal({ ref, onInput, onResize, convertEol = false }:
     const search = new SearchAddon();
     xterm.loadAddon(fit);
     xterm.loadAddon(search);
-    // A click opens the link in the system browser.
-    xterm.loadAddon(new WebLinksAddon((_event, uri) => void openUrl(uri).catch(() => {})));
+    // A click follows the link like any link in Muon; ⌘-click opens it in the system browser.
+    xterm.loadAddon(new WebLinksAddon((event, uri) => openLink(uri, { metaKey: event.metaKey })));
     xterm.attachCustomKeyEventHandler((event) => {
       const action = terminalKey(event, xterm.hasSelection());
       if (event.type !== "keydown") return action === "terminal";

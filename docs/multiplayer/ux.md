@@ -6,9 +6,10 @@ The rules from `CLAUDE.md` apply throughout: agents first, quiet black and white
 
 ## 1. Principles
 
-1. **Always say whose computer.** Every view of a shared project names the machine its agents run on.
+1. **Always say whose computer.** Every view of a shared project names the machine its agents work on: where files, commands and tests run.
 2. **Who did what is never ambiguous.** Every message, answer and change shows a person, once more than one person is involved.
 3. **One person working alone sees nothing new.** All of this appears only when a project has more than one member.
+4. **Your turns use your account.** In a project shared from someone's desktop, what you ask the agents for runs on your own provider keys and spending limits, while files and commands stay on that desktop. Muon never moves a turn to someone else's account without that person asking (§9).
 
 ## 2. "You're on Tobi's Mac"
 
@@ -16,7 +17,7 @@ The computer a project runs on is shown in three places, all the time:
 
 - **Sidebar, project row:** the project name, then the computer in muted text: `shop-app · Tobi's Mac`. For your own machine nothing is added; local is the default and needs no label.
 - **Thread header,** beside the title: a small computer glyph and the name, `Tobi's Mac`. Hover: "Agents in this thread run on Tobi's Mac. Files, commands and tests run there, not on your computer."
-- **Composer placeholder:** "Message the agent on Tobi's Mac".
+- **Composer placeholder:** "Message the agent on Tobi's Mac". The model picker beside it lists your own models; hover: "Your Anthropic key. Commands run on Tobi's Mac."
 
 States of the indicator:
 
@@ -25,11 +26,11 @@ States of the indicator:
 | Your own computer | Nothing (single player) or `This Mac` once the project is shared, so the owner also knows it's theirs |
 | Someone else's computer | `Tobi's Mac` |
 | A server | `build-box` or `Acme server`; hover adds "Runs in a sandbox" when the host says so |
-| Offline | `Tobi's Mac · offline` in muted text (§11) |
+| Offline | `Tobi's Mac · offline` in muted text (§12) |
 
 The name is the one you accepted when joining. If the host renames itself, a one-line notice in the project row offers "Rename to Tobi's Studio?"; nothing changes on its own.
 
-Sharing your own computer adds one quiet glyph to the window's title area while anyone else is connected, with the count: `2 here`. Clicking it opens the members panel (§9). It's the reminder that other people can see this project and can ask agents to run things on your machine.
+Sharing your own computer adds one quiet glyph to the window's title area while anyone else is connected, with the count: `2 here`. Clicking it opens the members panel (§10). It's the reminder that other people can see this project and can ask agents to run things on your machine.
 
 ## 3. Sharing a project
 
@@ -41,7 +42,8 @@ Share shop-app
   Name        [ Mom                          ]
   Role        ( Viewer ▾ )      Can see threads, diffs and files.
   Expires     ( 1 day ▾ )
-  [x] Ask me before they join
+
+  Turns use   ( Each person's own account ▾ )
 
   Reachable through   Tailscale (tobis-mac.tail4a2b.ts.net)    Change
 
@@ -54,21 +56,28 @@ Share shop-app
 |---|---|
 | Viewer | Can see threads, diffs and files. |
 | Commenter | Can also comment. |
-| Collaborator | Can also message agents. Agents run on this Mac. |
+| Collaborator | Can also message agents, on their own account. Commands run on this Mac. |
 | Approver | Can also allow commands and merge. |
 | Admin | Can also invite people and change settings. |
 
-- **Ask me before they join** is on, and can't be turned off for Collaborator and above.
+- **Everyone waits for you to let them in** (§5). There's no option to skip it, so the dialog doesn't show one.
+- **Turns use** starts at "Each person's own account" on a desktop: everyone's messages run on their own provider keys and limits. The other choice, "This Mac's keys", pays for everyone from your keys and adds the daily budget below. On a runner or server the default is the machine's keys.
 - **Reachable through** shows how others will connect: Tailscale when this Mac has it, a relay if one is set up, or "Not reachable from other networks yet" with a Set up link. It checks before you send anything, so you don't share a link that can't work.
 - The first time you share a project, the dialog has one more section, above the buttons:
 
 ```text
   Everyone you invite sees every thread in shop-app, including what agents ran
   and printed. They can't see your other projects, your keys or your settings.
-  Commands they ask for wait for an approver.
+  Their turns use their own keys. Commands they ask for run on this Mac and
+  wait for an approver.
 
-  Daily budget per person   ( $5 ▾ )      Your keys pay for their turns.
   [x] Keep this Mac awake while shared
+```
+
+With "This Mac's keys" chosen, the section gains one row, and its third line becomes "Your keys pay for their turns.":
+
+```text
+  Daily budget per person   ( $5 ▾ )
 ```
 
 **Copy link** copies a `muon://join#…` link. **Show code** shows `7KQ4-XM2P-9DRT-Q3VB` large, with the address underneath, for reading out loud.
@@ -85,7 +94,8 @@ Join shop-app
   Computer     Tobi's Mac
                7Q2M X4KD HW3R A5NT J6BZ YFE2 LUQ8 C3VA
   You can      see threads, diffs and files, and message agents.
-               Agents run on Tobi's Mac, not on your computer.
+               Your turns use your own keys. Commands run on
+               Tobi's Mac, not on your computer.
   Expires      tomorrow at 14:02
 
   Your name    [ Gisela                    ]
@@ -94,6 +104,7 @@ Join shop-app
 ```
 
 - Joining by code adds one line under the fingerprint: "Muon couldn't check this computer in advance. Compare the code on the next screen with Tobi."
+- In a project that runs on the host's keys, the second line reads "Turns use Tobi's Mac's keys, with a daily budget."
 - If the invite was edited, expired or used up, the sheet says so in one line and offers nothing else: "This invite has expired. Ask Tobi for a new one."
 
 After **Join**, the waiting screen:
@@ -144,6 +155,7 @@ Once a second person has written in a thread, user messages show who wrote them:
 
 - The name sits where the timestamp already is, with a small dot in the person's color before it; the text itself stays black. Your own messages say **You**.
 - Agent rows are unchanged. The agent is never shown with a person's name or color.
+- A turn that ran in someone else's Muon shows their small avatar (initials in their color) at the start of the turn, so it's visible without hovering. Your own turns, and turns on the host's keys, show none. The stats card adds the detail on hover: "Ran in Ana's Muon · Sonnet 4.5". It's not repeated on every row. A handover is one muted line: "Sam took over this turn."
 - Things people do appear as single muted lines in the transcript, the way notices do now: "Sam stopped the agent." "Tobi switched to Opus." "Ana renamed this thread."
 - Queued and steering messages waiting for the agent show their author in the pending list: "Ana · next turn", "Sam · at the next step".
 - Threads in the sidebar don't show who started them unless you hover (the stats card gains "Started by Ana").
@@ -165,12 +177,44 @@ A permission prompt in a shared project looks like today's, with one line added 
 
 - **Approvers** see the buttons, and the prompt goes into their Needs you list with a notification.
 - **Everyone else** sees the same card without buttons, and a muted line: "Waiting for an approver: Tobi, Sam". The agent row shows "waiting for approval", as it does now.
-- If self-approval is off and it's your own turn, you see "Needs another approver."
+- Approvers don't allow their own turns' prompts unless the project allows it, so on your own turn you see "Needs another approver." The owner's turns are the exception: they run on the owner's own Mac.
 - **After:** the card collapses to one line, "Allowed by Sam", or "Denied by Tobi".
 - **Two at once:** whoever is second sees the card update to "Sam already allowed this." Nothing else.
 - When a thread first becomes shared-input (someone other than the owner wrote in it) while the owner's default is Auto-allow, one muted line in the transcript says so: "Commands in this thread now ask an approver, because others are writing in it." Shown once per thread.
 
-## 9. Members panel
+## 9. Turns on your account
+
+In a project shared from someone's desktop, the agent's model runs on the account of whoever asked. Files, commands and tests are on Tobi's Mac, but your messages use your provider keys and your spending limits.
+
+- **Model picker.** The composer's picker lists your own models, as in your own projects. People in one thread can use different models; each turn's stats card names its model.
+- **No provider yet.** A collaborator who hasn't added a provider sees the composer disabled, with one line: "Add a provider to message agents. Your turns use your own keys." and a link to Settings. If the owner pays for them (§10, M2), the composer works and its hint says "Your turns use Tobi's keys, up to $5 a day."
+- **Usage.** What you use in a shared project counts towards your own limits, as anywhere else. The members panel shows everyone's usage, marked "reported by their Muon".
+- **Steering someone else's turn.** While Ana's turn runs, the composer says under the send button: "Reaches Ana's turn at the next step, on her account." The mode menu's **Queue** makes it your own turn instead, after hers.
+
+**When someone's Muon goes away mid-turn,** the turn waits where it stopped:
+
+```text
+  Paused · Ana's Muon went offline at 14:02
+
+  [ Resume ]                               shown to Ana
+  [ Continue on my account ]   Stop        shown to others who can send
+```
+
+- **Continue on my account** asks first: "Continue Ana's turn on your account? The rest of it uses your OpenAI key, starting from about 84k tokens of context."
+- After a takeover, one muted line in the transcript: "Sam took over this turn."
+- Your own paused turns are in your Needs you list when you come back, each with **Resume**.
+- A queued message whose author is offline shows "Ana · waiting for Ana" in the pending list, with **Run on my account**, and **Move to end** for approvers.
+
+**Scheduled threads:**
+
+- A schedule's card names whose account runs it: "Every weekday at 9:00 · runs on Ana's account".
+- Confirming a schedule an agent proposed says so on the button: **Confirm · runs on your account**.
+- A run that's due while its person is away shows "Waiting for Ana" on the sidebar row. After 12 hours it becomes "Missed the 9:00 run. Ana was offline."
+- The owner has one switch, in the members panel: "Run scheduled threads on my keys when their person is away", off by default.
+
+**On a runner or a server,** turns use the machine's keys and none of this shows. The share dialog's budget applies, and the join sheet says "Turns use build-box's keys, with a daily budget."
+
+## 10. Members panel
 
 A dock panel, **People**, opened from the title-area glyph, the project menu or ⌘K. One list per project:
 
@@ -186,18 +230,19 @@ A dock panel, **People**, opened from the title-area glyph, the project menu or 
     Design review link   Viewer   2 of 5 used   expires Fri    Revoke
 ```
 
-- Click a person: their role (admins can change it, within the limits in protocol §4.1), their devices with fingerprints, today's usage and budget, and **Remove from shop-app**.
+- Click a person: their role (admins can change it, within the limits in protocol §4.1), their devices with fingerprints, today's usage (and budget, when this Mac's keys pay), and **Remove from shop-app**.
+- In a project where each person's turns use their own account, the owner also sees **Uses my keys** for each person, with a daily budget beside it ($5 to start). For someone without a provider, such as a family member: their turns then run on this Mac's keys, under that budget. Off by default. (M2.)
 - Members who aren't admins see the list without the controls, and their own usage.
 - Admins also get **Activity**, the audit log as a plain list: "Ana let in Sam · 14:02", "Tobi changed Sam to Approver · 14:10".
 
-## 10. Leaving, removing, and in-flight work
+## 11. Leaving, removing, and in-flight work
 
 **Leaving** (project menu, **Leave shop-app**):
 
 ```text
   Leave shop-app?
-  Your queued messages are withdrawn. Threads you started keep running on
-  Tobi's Mac, and stay visible to others.
+  Your queued messages are withdrawn. Turns running on your account pause,
+  and others can continue them on theirs. Your threads stay.
   [ Leave ]  Cancel
 ```
 
@@ -216,18 +261,19 @@ A dock panel, **People**, opened from the title-area glyph, the project menu or 
 
 **Unsharing** a project (owner or admin) works like removing everyone, after one confirmation that says how many people lose access.
 
-## 11. When the host is offline
+## 12. When the host is offline
 
 When the computer can't be reached (asleep, quit, no network):
 
 - The project row and thread header show `Tobi's Mac · offline` in muted text, and when it was last seen on hover: "Last reachable at 14:02".
-- Threads stay readable from your copy (if the project allows copies). Agents' last known status shows, with no live line.
+- Threads stay readable only if the project lets members keep copies, which is off by default. Otherwise the view keeps what was on screen, with "Tobi's Mac is offline." Agents' last known status shows, with no live line.
+- If your own turn was running, it holds for two minutes and carries on if the Mac is back in time. After that it shows "Paused · Tobi's Mac went offline" and **Resume** once the Mac is back.
 - The composer stays usable for drafting; **Send** is disabled with "Tobi's Mac is offline." Nothing is queued on your side: a message sent hours later could act on a project that has moved on, and nobody else could see it waiting.
 - Presence avatars disappear.
 - When it comes back, the view catches up from where it left off, and one muted line marks the gap in each thread that changed: "Back · 3 updates".
 - On the host's side, "Keep this Mac awake while shared" (in the share dialog and the members panel) prevents sleep while a shared project has running agents. For a project people rely on, the members panel suggests moving it to an always-on runner, once.
 
-## 12. Editing files (M3)
+## 13. Editing files (M3)
 
 Muon's code view is read-only today, so this arrives with an editor for people:
 
@@ -236,7 +282,7 @@ Muon's code view is read-only today, so this arrives with an editor for people:
 - Saving over a file an agent changed in the meantime opens the compare view with three columns (what you started from, yours, now) and **Keep mine**, **Keep theirs**, **Merge**.
 - An agent that tries to write the file while you hold the lease shows, in its step list, "Waited: Ana is editing src/cart.ts".
 
-## 13. Copy reference
+## 14. Copy reference
 
 Short, plain, and the same everywhere:
 
@@ -245,12 +291,17 @@ Short, plain, and the same everywhere:
 | Forbidden action (rare: the UI hides what you can't do) | "Needs the Approver role in shop-app." |
 | Deleted while typing | "Tobi deleted this thread. Your draft is kept." |
 | Host key changed | "This isn't the computer you joined. Ask Tobi for a new invite." |
-| Budget reached | "Your daily budget in shop-app is used up. It resets at midnight, or ask Tobi to raise it." |
-| Turn paused at budget | "Waiting: Ana's daily budget is used up" |
+| Budget reached (host's keys) | "Your daily budget in shop-app is used up. It resets at midnight, or ask Tobi to raise it." |
+| Turn paused at budget (host's keys) | "Waiting: Ana's daily budget is used up" |
+| Your own limit reached | "Paused · your Anthropic limit for today is used up" |
+| Turn paused, its person gone | "Paused · Ana's Muon went offline at 14:02" |
+| Taking over | "Continue Ana's turn on your account?" |
+| No provider | "Add a provider to message agents. Your turns use your own keys." |
+| Schedule waiting | "Waiting for Ana" / "Missed the 9:00 run. Ana was offline." |
 | Rate limited | "Too many messages. Try again in a few seconds." |
 | Invite problems | "This invite isn't valid." / "has expired." / "has been used." / "was withdrawn." |
 | Plain http to a public address | "Tobi's Mac isn't reachable securely at this address." |
 
-## 14. Not shown
+## 15. Not shown
 
 To keep the interface quiet, these are deliberately left out: join and leave toasts (they're in Activity and the members panel), read receipts, "seen by" lists under messages, cursors following people's mouse across the window, avatars of offline people outside the members panel, and any badge or color for roles beyond the text.

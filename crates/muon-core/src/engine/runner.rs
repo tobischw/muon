@@ -1,7 +1,13 @@
 //! The agent loop: call the model, run the tools it asks for, repeat.
+//!
+//! The loop calls the model, routes, decides on compaction and keeps its own
+//! copy of the history. Everything that touches the project (the context,
+//! tool calls with their permission checks, recording steps) goes through
+//! the turn's [`TurnHost`]: [`LocalTurnHost`] for this engine's own threads
+//! and subagents, or a Chamber host for a shared project's remote turn
+//! (docs/multiplayer/plan.md, R6).
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use futures::future::join_all;
 use serde_json::{Value, json};
@@ -9,31 +15,26 @@ use tokio_util::sync::CancellationToken;
 
 use super::Inner;
 use super::agent::{Agent, UserMessage};
-use super::external::tool as ask_external;
-use super::hook_points::{self, StopGate};
+use super::compaction;
 use super::step_stream::StepStream;
-use super::{
-    api_errors, ask, collapse, compaction, delegate, mcp_add, schedule, scout, suggest_layout,
-    tasks, widgets,
-};
+use super::turns::local::{append_step, emit_user_message};
+use super::turns::{self, LocalTurnHost, Step, ToolCallRequest, TurnEnd, TurnHost};
 use crate::git;
-use crate::hooks::Hooks;
 use crate::image_fit;
-use crate::permissions::{self, Rule, Subject, Verdict};
 use crate::preferences::keys;
 use crate::protocol::{
-    AgentEvent, AgentKind, AgentStatus, HookDecision, NotificationKind, PermissionDecision,
-    PermissionRequest, StreamedKind, ToolCall, ToolResult,
+    AgentEvent, AgentKind, AgentStatus, MemberId, NotificationKind, StreamedKind, Usage,
 };
 use crate::provider::{ModelRequest, ProviderError, StopReason, StreamEvent};
-use crate::tools::{Access, CallView, ToolContext, ToolOutput, truncate_middle};
 
-/// How much tool output the UI keeps per call.
-const MAX_DISPLAY_OUTPUT: usize = 20_000;
+// The tool modules reach the helpers for running a call here.
+pub(crate) use super::turns::local::{PendingCall, decide, finish_call};
 
 pub(crate) enum LoopError {
     Cancelled,
     Failed(String),
+    /// The turn's host failed, or stopped the turn (a remote turn paused).
+    Host(anyhow::Error),
 }
 
 impl From<ProviderError> for LoopError {
@@ -52,6 +53,7 @@ pub(crate) async fn run_thread_turn(inner: &Arc<Inner>, agent: &Arc<Agent>, mess
         inner.set_archived(agent, false, false).await;
     }
     let cancel = agent.start_turn();
+    let by = message.by.clone();
     // Hooks may block the message, rewrite it or add context for the agent.
     let (mut message, notes) = match inner.before_turn(agent, message).await {
         Ok(prepared) => prepared,
@@ -67,9 +69,10 @@ pub(crate) async fn run_thread_turn(inner: &Arc<Inner>, agent: &Arc<Agent>, mess
     let ask_first = std::mem::take(&mut message.ask_first);
     let asked = (!ask_first.is_empty())
         .then(|| (message.text.clone(), message.attached.attachments.clone()));
+    inner.begin_turn(&agent.info.id, message.by.clone());
     let turn = {
         let mut conversation = agent.conversation.lock().await;
-        conversation.push_user_message(&message);
+        super::turns::local::push_message(inner, agent, &mut conversation, &mut message);
         for note in &notes {
             conversation.push_user_text(note);
         }
@@ -82,7 +85,7 @@ pub(crate) async fn run_thread_turn(inner: &Arc<Inner>, agent: &Arc<Agent>, mess
             .await;
     }
 
-    complete_turn(inner, agent, turn, &cancel).await;
+    complete_turn(inner, agent, turn, &cancel, by.as_ref()).await;
 }
 
 /// Run the last turn's failed step again ("Retry" on a failed turn): no new
@@ -98,24 +101,37 @@ pub(crate) async fn retry_thread_turn(inner: &Arc<Inner>, agent: &Arc<Agent>) {
         }
         conversation.next_turn()
     };
-    complete_turn(inner, agent, turn, &cancel).await;
+    complete_turn(inner, agent, turn, &cancel, None).await;
 }
 
 /// The agent loop for a turn whose messages are in, and what follows it.
+/// `by` sent the message; in a shared project their own Muon may run the
+/// loop (docs/multiplayer/protocol.md §9.3).
 async fn complete_turn(
     inner: &Arc<Inner>,
     agent: &Arc<Agent>,
     turn: u32,
     cancel: &CancellationToken,
+    by: Option<&MemberId>,
 ) {
-    let result = run_loop(inner, agent, cancel).await;
+    let remote = turns::remote_author(inner, agent, by).await;
+    let result = match &remote {
+        Some(author) => turns::run_remote(inner, agent, turn, author, cancel).await,
+        None => {
+            let host = LocalTurnHost::new(inner, agent, cancel.clone());
+            run_loop(inner, agent, &host, cancel).await
+        }
+    };
     match result {
         Ok(()) => {
             if agent.info.kind == AgentKind::Context {
                 inner.save_built_context(agent).await;
             }
             inner.after_thread_turn(agent).await;
-            inner.review_title(agent, turn);
+            // A title call would run on this host's keys.
+            if remote.is_none() {
+                inner.review_title(agent, turn);
+            }
             agent.set_status(&inner.emitter, AgentStatus::Idle, None);
             let message = format!("{} finished", agent.title());
             inner.notify_hooks(agent, NotificationKind::Finished, &message);
@@ -125,7 +141,8 @@ async fn complete_turn(
             AgentStatus::Cancelled,
             Some("Stopped".into()),
         ),
-        Err(LoopError::Failed(message)) => {
+        Err(error) => {
+            let message = error.reason();
             agent.emit(
                 &inner.emitter,
                 AgentEvent::Notice {
@@ -153,46 +170,6 @@ fn queue_late_steering(agent: &Agent) {
             tracing::warn!("couldn't queue a late message: {e:#}");
         }
     }
-}
-
-/// Messages the user sent mid-turn join the conversation at this step,
-/// unless a hook blocks them.
-async fn deliver_steering(inner: &Inner, agent: &Agent) {
-    for (message_id, message) in agent.take_steering() {
-        let (message, notes) = match inner.before_steering(agent, message).await {
-            Ok(prepared) => prepared,
-            Err(reason) => {
-                agent.emit(&inner.emitter, AgentEvent::MessageDelivered { message_id });
-                let message = format!("A hook blocked this message: {reason}");
-                agent.emit(&inner.emitter, AgentEvent::Notice { message });
-                continue;
-            }
-        };
-        let turn = {
-            let mut conversation = agent.conversation.lock().await;
-            conversation.push_user_message(&message);
-            for note in &notes {
-                conversation.push_user_text(note);
-            }
-            conversation.next_turn()
-        };
-        agent.emit(&inner.emitter, AgentEvent::MessageDelivered { message_id });
-        emit_user_message(inner, agent, turn, message);
-    }
-}
-
-/// The UI's copy of a user message: its text and where its files were saved, not their bytes.
-fn emit_user_message(inner: &Inner, agent: &Agent, turn: u32, message: UserMessage) {
-    let UserMessage { text, attached, .. } = message;
-    let attachments = attached.attachments;
-    agent.emit(
-        &inner.emitter,
-        AgentEvent::UserMessage {
-            turn,
-            text,
-            attachments,
-        },
-    );
 }
 
 /// Record the turn boundary, checkpoint the worktree, and save the thread.
@@ -243,13 +220,85 @@ async fn commit_leftovers(inner: &Inner, agent: &Agent, turn: u32) {
     }
 }
 
+impl LoopError {
+    /// Why the turn ended early, for the transcript.
+    pub(crate) fn reason(self) -> String {
+        match self {
+            Self::Cancelled => "Stopped".into(),
+            Self::Failed(reason) => reason,
+            Self::Host(error) => format!("{error:#}"),
+        }
+    }
+}
+
+/// The loop's copy of the history, kept in step with its host's: the host
+/// appends what it adds (results, notes, steering), and the loop appends
+/// its own steps the way the host records them.
+pub(crate) struct TurnHistory {
+    pub messages: Vec<Value>,
+    /// The next step's index in the turn.
+    next_step: u32,
+}
+
+impl TurnHistory {
+    /// Record a step with the host, then keep it here too.
+    pub(crate) async fn record(
+        &mut self,
+        host: &dyn TurnHost,
+        content: Vec<Value>,
+        model: &str,
+        usage: Usage,
+    ) -> Result<(), LoopError> {
+        let step = Step {
+            index: self.next_step,
+            content: content.clone(),
+            model: model.to_owned(),
+            usage,
+        };
+        self.next_step += 1;
+        host.step(step).await.map_err(LoopError::Host)?;
+        append_step(&mut self.messages, content);
+        Ok(())
+    }
+}
+
+/// Run `agent`'s loop against `host` until the model is done, then tell the
+/// host how the turn ended.
 pub(crate) async fn run_loop(
     inner: &Arc<Inner>,
     agent: &Arc<Agent>,
+    host: &dyn TurnHost,
     cancel: &CancellationToken,
 ) -> Result<(), LoopError> {
-    let mut upkeep = tasks::upkeep::Upkeep::default();
-    let mut stop_gate = StopGate::default();
+    let result = drive(inner, agent, host, cancel).await;
+    let end = match &result {
+        Ok(()) => TurnEnd::Done,
+        Err(LoopError::Cancelled) => TurnEnd::Cancelled,
+        Err(LoopError::Failed(error)) => TurnEnd::Failed {
+            error: error.clone(),
+        },
+        Err(LoopError::Host(error)) => TurnEnd::Failed {
+            error: format!("{error:#}"),
+        },
+    };
+    let ended = host.end(end).await.map_err(LoopError::Host);
+    result.and(ended)
+}
+
+async fn drive(
+    inner: &Arc<Inner>,
+    agent: &Arc<Agent>,
+    host: &dyn TurnHost,
+    cancel: &CancellationToken,
+) -> Result<(), LoopError> {
+    let mut history = TurnHistory {
+        messages: Vec::new(),
+        next_step: 0,
+    };
+    // The whole context at first and after the host changed what was sent;
+    // after that, only what's new.
+    let mut whole = true;
+    let (mut system, mut tools) = (String::new(), Vec::new());
     // The first request answers the user's message; later ones follow tool rounds.
     let mut turn_start = true;
     // A paused server-side turn (a long web search) is resumed by sending the
@@ -263,35 +312,41 @@ pub(crate) async fn run_loop(
             return Err(LoopError::Cancelled);
         }
         if !std::mem::take(&mut resuming) {
-            // Notes left for this agent (e.g. the user talked to one of its subagents)
-            // join the latest user message, after any tool results.
-            for note in inner.take_notes(agent) {
-                agent.conversation.lock().await.push_user_text(&note);
+            let after = (!whole).then_some(history.messages.len() as u64);
+            let context = host.context(after).await.map_err(LoopError::Host)?;
+            match std::mem::take(&mut whole) {
+                true => history.messages = context.history,
+                false => history.messages.extend(context.history),
             }
-            deliver_steering(inner, agent).await;
+            (system, tools) = (context.system, context.tools);
         }
-        inner.load_mcp_tools(agent, turn_start).await;
-        inner.note_provider_tools(agent).await;
-        let hooks = inner.hooks_for(agent);
         agent.set_status(
             &inner.emitter,
             AgentStatus::Thinking,
             Some("Thinking".into()),
         );
 
-        let tools = tool_definitions(inner, agent);
-        let plan = compaction::before_request(inner, agent, &tools, turn_start, cancel).await?;
+        let plan = compaction::before_request(
+            inner,
+            agent,
+            host,
+            &mut history,
+            &system,
+            &tools,
+            turn_start,
+            cancel,
+        )
+        .await?;
         turn_start = false;
         let options = agent.options();
         let registry = inner.providers();
         let (provider, model) = registry.route(&options.model)?;
         let provider_id = registry.provider_id(&options.model);
-        let history = agent.conversation.lock().await.messages.clone();
         let request = ModelRequest {
             model,
-            system: agent.system_prompt.clone(),
-            messages: image_fit::sendable_history(history).await,
-            tools,
+            system: system.clone(),
+            messages: image_fit::sendable_history(history.messages.clone()).await,
+            tools: tools.clone(),
             effort: options.effort,
             compact_at_tokens: plan.compact_at_tokens,
             clear_tool_outputs: plan.clear_tool_outputs.clone(),
@@ -301,7 +356,7 @@ pub(crate) async fn run_loop(
             server_tools: inner.provider_tool_requests(agent),
         };
         let mut server_cleared = None;
-        let mut step = StepStream::new(inner, agent);
+        let mut step = StepStream::new(inner, agent, host);
         let mut on_event = |event: StreamEvent| match event {
             StreamEvent::ThinkingDelta(text) => step.text(StreamedKind::Thinking, text),
             StreamEvent::TextDelta(text) => step.text(StreamedKind::Text, text),
@@ -323,413 +378,125 @@ pub(crate) async fn run_loop(
         let response = match provider.stream(&request, &mut on_event, cancel).await {
             Ok(response) => response,
             Err(ProviderError::Api(error)) => {
-                if !fed_back
-                    && api_errors::feed_back(inner, agent, &provider, &request, &error).await
+                let rejected = (!fed_back)
+                    .then(|| provider.rejected_block(&request, &error))
+                    .flatten();
+                let sent = request.messages.len();
+                if host
+                    .refused(&error, rejected, sent)
+                    .await
+                    .map_err(LoopError::Host)?
                 {
                     fed_back = true;
+                    whole = true;
                     continue;
                 }
-                api_errors::note_failure(inner, agent, &error);
                 return Err(LoopError::Failed(error));
             }
             Err(other) => return Err(other.into()),
         };
         fed_back = false;
-        agent.add_usage(&inner.emitter, &response.usage);
-        agent.reads.next_step();
+        // A refused reply counts its usage but never joins the history.
+        let refused = response.stop_reason == StopReason::Refusal;
+        let content = match refused {
+            true => Vec::new(),
+            false => response.content.clone(),
+        };
+        history
+            .record(host, content, &options.model, response.usage)
+            .await?;
         if let Some(provider_id) = &provider_id {
             inner.record_rate_limits(provider_id, &response.rate_limits);
             inner.refresh_balances(Some(provider_id));
         }
-        if response.stop_reason == StopReason::Refusal {
+        if refused {
             return Err(LoopError::Failed(
                 "The model declined to continue this request.".into(),
             ));
         }
 
-        let calls: Vec<PendingCall> = response
+        let sent = request.messages.len();
+        compaction::after_response(
+            inner,
+            agent,
+            &plan,
+            sent,
+            &response,
+            server_cleared,
+            &history.messages,
+        );
+        let calls: Vec<&Value> = response
             .content
             .iter()
             .filter(|block| block["type"] == "tool_use")
-            .map(|block| PendingCall {
-                id: block["id"].as_str().unwrap_or_default().to_owned(),
-                name: block["name"].as_str().unwrap_or_default().to_owned(),
-                input: block["input"].clone(),
-                invalid_json: response
-                    .invalid_tool_inputs
-                    .get(block["id"].as_str().unwrap_or_default())
-                    .cloned(),
-            })
             .collect();
-        agent
-            .conversation
-            .lock()
-            .await
-            .messages
-            .push(json!({ "role": "assistant", "content": response.content.clone() }));
-        let sent = request.messages.len();
-        compaction::after_response(inner, agent, &plan, sent, &response, server_cleared).await;
 
         if calls.is_empty() {
             if response.stop_reason == StopReason::PauseTurn {
                 resuming = true;
                 continue;
             }
-            // The user said something while it was answering: keep going so it's heard.
-            if agent.has_steering() {
+            let cut_off = response.stop_reason == StopReason::MaxTokens;
+            if host.goes_on(cut_off).await.map_err(LoopError::Host)? {
                 continue;
             }
-            if response.stop_reason == StopReason::MaxTokens {
+            if cut_off {
                 let message = "The reply hit the output limit and was cut off.".to_owned();
                 agent.emit(&inner.emitter, AgentEvent::Notice { message });
-                return Ok(());
-            }
-            // One nudge to settle a task left in progress, then the stop
-            // hooks (which may run tests) on the settled work; then the turn ends.
-            if upkeep.remind_at_turn_end(inner, agent)
-                || stop_gate.keeps_working(inner, agent, &hooks).await
-            {
-                continue;
             }
             return Ok(());
         }
 
         // A reply cut off at max_tokens may hold a truncated call; never run it.
         let truncated = response.stop_reason == StopReason::MaxTokens;
-        upkeep.after_calls(inner, agent, &calls);
-        let results = join_all(
-            calls
-                .into_iter()
-                .map(|call| execute_call(inner, agent, &hooks, call, truncated, cancel)),
-        )
-        .await;
-        let results = image_fit::fit_new_blocks(results).await;
-        agent
-            .conversation
-            .lock()
-            .await
-            .messages
-            .push(json!({ "role": "user", "content": results }));
-        // Save after every round, so quitting mid-turn loses nothing.
-        if agent.inbox().is_some() {
-            inner.save(agent).await;
-        } else if agent.info.kind == AgentKind::Subagent {
-            inner.save_subagent(agent, agent.status(), None).await;
-        }
+        let calls = calls.into_iter().map(|block| {
+            let id = block["id"].as_str().unwrap_or_default().to_owned();
+            let invalid = response.invalid_tool_inputs.get(&id).cloned();
+            let request = ToolCallRequest {
+                call_id: id,
+                name: block["name"].as_str().unwrap_or_default().to_owned(),
+                input: block["input"].clone(),
+            };
+            send_call(host, request, invalid, truncated)
+        });
+        // Every call runs to its end, even when another one's host call failed.
+        let sent: anyhow::Result<Vec<()>> = join_all(calls).await.into_iter().collect();
+        sent.map_err(LoopError::Host)?;
     }
 }
 
-fn tool_definitions(inner: &Inner, agent: &Agent) -> Vec<Value> {
-    let prefs = inner.prefs();
-    let mut definitions = agent.tools.definitions(prefs.bool(keys::EFFICIENT_READS));
-    if agent.own_tools_only {
-        return definitions;
-    }
-    if delegate::can_delegate(inner, agent) {
-        definitions.push(delegate::definition(prefs.bool(keys::SMART_MODELS)));
-        definitions.push(delegate::list_definition());
-    }
-    if scout::offered(inner, agent, &prefs) {
-        definitions.push(scout::definition());
-    }
-    // Context agents run unattended, so they never stop to ask, keep a plan or tidy their transcript.
-    if agent.info.kind != AgentKind::Context {
-        definitions.push(ask::definition());
-        definitions.push(widgets::definition());
-        definitions.push(tasks::definition());
-        definitions.push(collapse::definition());
-    }
-    // Offered only when some external agent may be asked (docs/external-agents.md §9).
-    if let Some(definition) = ask_external::definition(inner, agent) {
-        definitions.push(definition);
-    }
-    if schedule::offered(agent) {
-        definitions.push(schedule::definition());
-        definitions.push(schedule::reminder_definition());
-        definitions.push(schedule::list_definition());
-    }
-    if mcp_add::offered(agent) {
-        definitions.push(mcp_add::definition());
-    }
-    if suggest_layout::offered(agent, &prefs) {
-        definitions.push(suggest_layout::definition(inner, agent));
-    }
-    definitions
-}
-
-pub(crate) struct PendingCall {
-    pub id: String,
-    pub name: String,
-    pub input: Value,
-    pub invalid_json: Option<String>,
-}
-
-/// Run one tool call and return its `tool_result` block. Never fails: every
-/// problem becomes an error result the model can react to. `PreToolUse`
-/// hooks run first and may block the call or rewrite its input;
-/// `PostToolUse` hooks run after and may add to its result.
-async fn execute_call(
-    inner: &Arc<Inner>,
-    agent: &Arc<Agent>,
-    hooks: &Hooks,
-    mut call: PendingCall,
+/// Send one call to the host, or tell it why the call won't run.
+async fn send_call(
+    host: &dyn TurnHost,
+    call: ToolCallRequest,
+    invalid_json: Option<String>,
     truncated: bool,
-    cancel: &CancellationToken,
-) -> Value {
-    if let Some(raw) = &call.invalid_json {
-        return tool_result(
-            &call.id,
-            &ToolOutput::error(json!({ "INVALID_JSON": raw }).to_string()),
-        );
+) -> anyhow::Result<()> {
+    if let Some(raw) = invalid_json {
+        let error = json!({ "INVALID_JSON": raw }).to_string();
+        return host.refuse_call(&call.call_id, &error).await;
     }
     if truncated {
-        let message =
+        let error =
             "Your reply was cut off before this call was complete. Retry with a smaller input.";
-        return tool_result(&call.id, &ToolOutput::error(message));
+        return host.refuse_call(&call.call_id, error).await;
     }
-    let pre = hooks
-        .pre_tool(&hook_points::context(agent), &call.name, &call.input)
-        .await;
-    if pre.stops() {
-        return tool_result(&call.id, &hook_points::denied_by_hook(&pre));
-    }
-    if let Some(input) = pre.updated_input {
-        call.input = input;
-    }
-    let mut output = run_call(inner, agent, hooks, &call, pre.decision, cancel).await;
-    hook_points::after_tool(hooks, agent, &call.name, &call.input, &mut output).await;
-    tool_result(&call.id, &output)
+    host.tool_call(call).await.map(drop)
 }
 
-/// Run a call the hooks let through. `hook_decision` is `PreToolUse`'s
-/// `allow` or `ask`, which the permission check combines with the policy.
-async fn run_call(
+/// [`Engine::run_turn_with`](super::Engine::run_turn_with): `agent`'s loop
+/// against `host`, stopped like the agent's other turns. A stopped turn
+/// isn't an error; the host hears how it ended either way.
+pub(crate) async fn run_turn_with(
     inner: &Arc<Inner>,
-    agent: &Arc<Agent>,
-    hooks: &Hooks,
-    call: &PendingCall,
-    hook_decision: Option<HookDecision>,
-    cancel: &CancellationToken,
-) -> ToolOutput {
-    if agent.own_tools_only && agent.tools.get(&call.name).is_none() {
-        return ToolOutput::error(format!("Unknown tool {}.", call.name));
-    }
-    if call.name == widgets::TOOL_NAME {
-        return widgets::run(inner, agent, call, cancel).await;
-    }
-    if call.name == ask::TOOL_NAME {
-        return ask::run(inner, agent, call, cancel).await;
-    }
-    if call.name == tasks::TOOL_NAME {
-        return tasks::run(inner, agent, call);
-    }
-    if call.name == collapse::TOOL_NAME {
-        return collapse::run(inner, agent, call).await;
-    }
-    if call.name == delegate::LIST_TOOL_NAME {
-        return delegate::list(inner, agent, call);
-    }
-    if schedule::offered(agent) && call.name == schedule::TOOL_NAME {
-        return schedule::run(inner, agent, call, cancel).await;
-    }
-    if schedule::offered(agent) && call.name == schedule::REMINDER_TOOL_NAME {
-        return schedule::set_reminder(inner, agent, call).await;
-    }
-    if schedule::offered(agent) && call.name == schedule::LIST_TOOL_NAME {
-        return schedule::list_threads(inner, agent, call).await;
-    }
-    if mcp_add::offered(agent) && call.name == mcp_add::TOOL_NAME {
-        return mcp_add::run(inner, agent, call, cancel).await;
-    }
-    if call.name == suggest_layout::TOOL_NAME && suggest_layout::offered(agent, &inner.prefs()) {
-        return suggest_layout::run(inner, agent, call);
-    }
-    if call.name == delegate::TOOL_NAME {
-        if !delegate::can_delegate(inner, agent) {
-            let message = "Subagents can't be nested any deeper. Do this part yourself.";
-            return ToolOutput::error(message);
-        }
-        return delegate::run(inner, agent, call, cancel).await;
-    }
-    if call.name == ask_external::TOOL_NAME {
-        return ask_external::run(inner, agent, call, cancel).await;
-    }
-    if call.name == scout::TOOL_NAME {
-        return scout::run(inner, agent, call, cancel).await;
-    }
-    let Some(tool) = agent.tools.get(&call.name) else {
-        return ToolOutput::error(format!("Unknown tool {}.", call.name));
-    };
-
-    let view = tool.view(&call.input);
-    let tool_call = ToolCall {
-        id: call.id.clone(),
-        name: call.name.clone(),
-        title: view.title.clone(),
-        detail: view.detail.clone(),
-        child_agent_id: None,
-    };
-    agent.emit(&inner.emitter, AgentEvent::ToolStarted { call: tool_call });
-    agent.tool_started(&inner.emitter, &call.id, &view.title);
-
-    let roots = inner.roots(agent);
-    let subject = match tool.command(&call.input) {
-        Some(command) => Subject::Command(command, &roots),
-        None => Subject::Tool(&call.name),
-    };
-    let permission = Permission {
-        access: tool.access(&call.input),
-        subject,
-        hook_decision,
-    };
-    let output = match authorize(inner, agent, hooks, call, permission, &view, cancel).await {
-        Ok(()) => {
-            let ctx = ToolContext {
-                roots,
-                cancel: cancel.clone(),
-                command_timeout: Duration::from_secs(inner.prefs().u64(keys::COMMAND_TIMEOUT)),
-                processes: inner.process_scope(agent, Some(&call.id)),
-                reads: inner
-                    .prefs()
-                    .bool(keys::EFFICIENT_READS)
-                    .then(|| agent.reads.clone()),
-            };
-            tool.run(call.input.clone(), &ctx).await
-        }
-        Err(denied) => ToolOutput::error(denied),
-    };
-
-    finish_call(inner, agent, &call.id, &output);
-    output
-}
-
-pub(crate) fn finish_call(inner: &Inner, agent: &Agent, call_id: &str, output: &ToolOutput) {
-    let result = ToolResult {
-        call_id: call_id.to_owned(),
-        ok: output.ok,
-        summary: output.summary.clone(),
-        output: truncate_middle(&output.content, MAX_DISPLAY_OUTPUT),
-        patch: output.patch.clone(),
-        images: output.images.clone(),
-        links: Vec::new(),
-    };
-    agent.emit(&inner.emitter, AgentEvent::ToolFinished { result });
-    agent.tool_finished(&inner.emitter, call_id);
-}
-
-pub(crate) fn tool_result(call_id: &str, output: &ToolOutput) -> Value {
-    let content = match &output.image_for_model {
-        Some(image) => json!([
-            { "type": "text", "text": output.content },
-            { "type": "image", "source": { "type": "base64", "media_type": image.media_type, "data": image.base64 } },
-        ]),
-        None => json!(output.content),
-    };
-    json!({ "type": "tool_result", "tool_use_id": call_id, "content": content, "is_error": !output.ok })
-}
-
-/// What a call's permission check weighs.
-struct Permission<'a> {
-    access: Access,
-    subject: Subject<'a>,
-    /// A `PreToolUse` hook's `allow` (skip the prompt for this call) or
-    /// `ask` (prompt even if the policy allows it). Its `deny` never gets here.
-    hook_decision: Option<HookDecision>,
-}
-
-const USER_DENIED: &str = "The user denied this action. Ask them how to proceed if it is needed.";
-
-/// Decide whether a call may run, asking the user if the policy or a hook
-/// says so. `PermissionRequest` hooks may answer for the user. The error
-/// is what the agent is told.
-async fn authorize(
-    inner: &Inner,
-    agent: &Agent,
-    hooks: &Hooks,
-    call: &PendingCall,
-    permission: Permission<'_>,
-    view: &CallView,
-    cancel: &CancellationToken,
-) -> Result<(), String> {
-    let project = &agent.info.project_id;
-    // Project rules plus the commands allowed everywhere in settings.
-    let mut rules = inner.store.rules(project);
-    rules
-        .commands
-        .extend(inner.prefs().strings(keys::ALLOWED_COMMANDS));
-    let policy = permissions::evaluate(
-        agent.options().mode,
-        permission.access,
-        permission.subject,
-        &rules,
-    );
-    let suggested_rule = match (permission.hook_decision, policy) {
-        (Some(HookDecision::Allow), _) => return Ok(()),
-        // Asked only because of the hook: "Always allow" would change nothing.
-        (Some(HookDecision::Ask), Verdict::Allow) => None,
-        (_, Verdict::Allow) => return Ok(()),
-        (_, Verdict::Ask { suggested_rule }) => suggested_rule,
-    };
-
-    let (request_id, decision) = inner.broker.register();
-    let request = PermissionRequest {
-        id: request_id.clone(),
-        tool: call.name.clone(),
-        title: view.title.clone(),
-        detail: view.detail.clone(),
-        suggested_rule: suggested_rule.as_ref().map(|rule| rule.label().to_owned()),
-        rule_runs_project_code: suggested_rule.as_ref().is_some_and(Rule::runs_project_code),
-        external_ask: None,
-    };
-    let answer = hooks
-        .permission_request(&hook_points::context(agent), &request, &call.input)
-        .await;
-    match answer.decision {
-        Some(HookDecision::Allow) => {
-            inner.broker.forget(&request_id);
-            return Ok(());
-        }
-        Some(HookDecision::Deny) => {
-            inner.broker.forget(&request_id);
-            return Err(hook_points::permission_denied_by_hook(&answer));
-        }
-        _ => {}
-    }
-    let activity = format!("Needs approval: {}", view.title);
-    agent.emit(&inner.emitter, AgentEvent::PermissionRequested { request });
-    agent.set_status(&inner.emitter, AgentStatus::Waiting, Some(activity.clone()));
-    inner.notify_hooks(agent, NotificationKind::Waiting, &activity);
-
-    let decision = tokio::select! {
-        decision = decision => decision.unwrap_or(PermissionDecision::Deny),
-        _ = cancel.cancelled() => {
-            inner.broker.forget(&request_id);
-            PermissionDecision::Deny
-        }
-    };
-    agent.emit(
-        &inner.emitter,
-        AgentEvent::PermissionResolved {
-            request_id,
-            decision,
-        },
-    );
-
-    if decision == PermissionDecision::AllowAlways
-        && let Some(rule) = suggested_rule
-    {
-        let saved = inner
-            .store
-            .update_rules(project, |rules| permissions::remember(rules, &rule));
-        if let Err(e) = saved {
-            tracing::error!("failed to save permission rule: {e:#}");
-        }
-    }
-    if !cancel.is_cancelled() {
-        agent.report_running(&inner.emitter);
-    }
-    match decision {
-        PermissionDecision::Deny => Err(USER_DENIED.into()),
-        _ => Ok(()),
+    agent: &str,
+    host: Arc<dyn TurnHost>,
+) -> anyhow::Result<()> {
+    let agent = inner.agent(agent)?;
+    let cancel = agent.turn_token();
+    match run_loop(inner, &agent, &*host, &cancel).await {
+        Ok(()) | Err(LoopError::Cancelled) => Ok(()),
+        Err(LoopError::Failed(reason)) => Err(anyhow::anyhow!(reason)),
+        Err(LoopError::Host(error)) => Err(error),
     }
 }

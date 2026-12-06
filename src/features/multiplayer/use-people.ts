@@ -1,0 +1,59 @@
+// Hooks over the shared-project state: whose computer, who you are, your role.
+import { useShallow } from "zustand/react/shallow";
+import type { AgentId, ProjectId, Role } from "@/lib/protocol";
+import { usePreferences } from "@/features/preferences/store";
+import { useRunners } from "@/features/runners/store";
+import { useAgents } from "@/store/agents-store";
+import type { SharedProject } from "@/store/shared-projects";
+import { approvalControls, authorOf, computerOf, hasSeveralAuthors, roleIn, type ApprovalControls, type Author, type Computer } from "./people";
+
+export const MULTIPLAYER_ENABLED = "multiplayer.enabled";
+
+/** Shared projects are experimental and off by default: everything here hides while they're off. */
+export function useMultiplayerEnabled(): boolean {
+  return usePreferences((s) => s.prefs?.values[MULTIPLAYER_ENABLED] === true);
+}
+
+/** The computer a shared project runs on; null for a project nobody shares. */
+export function useComputer(projectId: ProjectId | null | undefined): Computer | null {
+  return useRunners(useShallow((s) => (projectId ? computerOf(projectId, s.list) : null)));
+}
+
+export function useSharedProject(projectId: ProjectId | null | undefined): SharedProject | undefined {
+  return useAgents((s) => (projectId ? s.shared[projectId] : undefined));
+}
+
+/** Your member id where the project runs; null on your own Mac. */
+export function useYou(projectId: ProjectId | null | undefined): string | null {
+  return useRunners((s) => (projectId ? (computerOf(projectId, s.list)?.runner.you?.id ?? null) : null));
+}
+
+export function useRole(projectId: ProjectId | null | undefined): Role | null {
+  const project = useSharedProject(projectId);
+  return useRunners((s) => (projectId ? roleIn(projectId, s.list, project) : null));
+}
+
+/** Who wrote something in a project, from this desktop's point of view. */
+export function useAuthor(projectId: ProjectId, by: string | undefined): Author {
+  const you = useYou(projectId);
+  const project = useSharedProject(projectId);
+  return authorOf(by, you, project);
+}
+
+/** Whether a thread's messages show who wrote them: once a second person has written in it. */
+export function useShowsAuthors(agentId: AgentId): boolean {
+  return useAgents((s) => {
+    const agent = s.agents[agentId];
+    return agent ? hasSeveralAuthors(agent.transcript) : false;
+  });
+}
+
+const ALL_APPROVALS: ApprovalControls = { answer: true, always: true, autoAllow: true };
+
+/** Which answers a permission prompt offers you; everything outside shared projects. */
+export function useApprovalControls(projectId: ProjectId): ApprovalControls {
+  const enabled = useMultiplayerEnabled();
+  const computer = useComputer(projectId);
+  const role = useRole(projectId);
+  return enabled ? approvalControls(computer, role) : ALL_APPROVALS;
+}

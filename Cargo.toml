@@ -1,5 +1,5 @@
 [workspace]
-members = ["src-tauri", "crates/muon-core", "crates/muon-runner"]
+members = ["src-tauri", "crates/muon-core", "crates/muon-relay", "crates/muon-runner"]
 resolver = "3"
 
 [workspace.package]

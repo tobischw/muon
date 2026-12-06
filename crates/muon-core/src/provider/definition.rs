@@ -664,7 +664,14 @@ mod tests {
         let ids: Vec<String> = loaded.into_iter().map(|(_, def)| def.unwrap().id).collect();
         assert_eq!(
             ids,
-            ["anthropic", "bedrock", "gemini", "openai", "openrouter"]
+            [
+                "anthropic",
+                "bedrock",
+                "gemini",
+                "inception",
+                "openai",
+                "openrouter"
+            ]
         );
         assert!(parse(TEMPLATE).is_ok());
     }

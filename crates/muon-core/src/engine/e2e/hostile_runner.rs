@@ -62,6 +62,7 @@ fn thread(id: &str, project: &str, branch: Option<&str>) -> AgentInfo {
         created_at: 0,
         updates_context: false,
         runner: None,
+        started_by: None,
     }
 }
 
@@ -75,6 +76,7 @@ fn stream_of(threads: &[AgentInfo]) -> String {
             agent_id: agent_id.into(),
             at: now_ms(),
             by: None,
+            loop_owner: None,
             event,
         };
         let frame = serde_json::to_string(&Frame::Event { n, envelope }).unwrap();

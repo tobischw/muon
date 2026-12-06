@@ -24,7 +24,7 @@ Each provider file sorts its models into three tiers with model id globs, best f
 
 **Titles.** `fast` also names threads, which replaces `titleModel`. Files that still say `titleModel` keep working: it is read as `tiers.fast` when that is empty.
 
-The built-in providers declare all three tiers:
+The built-in providers declare these tiers. Mercury is quick and cheap, so Inception lists it as fast only; a profile can still use it for every tier.
 
 | Provider | frontier | standard | fast |
 |---|---|---|---|
@@ -32,6 +32,7 @@ The built-in providers declare all three tiers:
 | Bedrock | the same, as `*anthropic.claude-…` | | |
 | OpenAI | `gpt-*-astra` | `gpt-*-sol` | `gpt-*-luna`, `gpt-*-terra` |
 | Gemini | `gemini-*-carbon*` | `gemini-*-neon*` | `gemini-*-flash-lite*`, `gemini-*-hydrogen*` |
+| Inception | | | `mercury-3*`, `mercury-2.5*` |
 | OpenRouter | each of the above under its vendor | | |
 
 ## The user's bounds

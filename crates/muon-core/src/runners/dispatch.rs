@@ -1,23 +1,42 @@
 //! Running a [`Command`] on a runner's engine. Both transports end here:
-//! the in-process one directly, the HTTP one through the runner host.
+//! the in-process one directly, the HTTP one through the runner host; and a
+//! shared host's members through the Chamber session loop.
 
 use anyhow::Result;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::auth::{Identity, authorize};
-use super::wire::{Command, Subject};
+use super::auth::{Caller, Identity, authorize, looseness, not_found};
+use super::wire::{Action, Command, Subject};
+use crate::chamber::{ChamberError, ErrorCode};
 use crate::engine::{Engine, NewMessage, NewThread, as_actor};
 
 /// Check that `identity` may run `command`, then run it as them.
 pub async fn dispatch(engine: &Engine, identity: &Identity, command: Command) -> Result<Value> {
-    check(engine, identity, &command)?;
-    as_actor(identity.actor(), run(engine, command)).await
+    dispatch_as(engine, &Caller::Client(identity), command).await
 }
 
-/// Whether `identity` may run `command`, in the project it's about.
-pub fn check(engine: &Engine, identity: &Identity, command: &Command) -> Result<()> {
-    let project = match command.subject() {
+/// Check that `caller` may run `command`, then run it as them. A member's
+/// answers to commands about no project in particular hold only their
+/// projects' threads and processes.
+pub async fn dispatch_as(engine: &Engine, caller: &Caller<'_>, command: Command) -> Result<Value> {
+    check(engine, caller, &command)?;
+    let lists = matches!(
+        command,
+        Command::ListThreads | Command::ListProcesses { thread_id: None }
+    );
+    let value = as_actor(caller.actor(), run(engine, command)).await?;
+    Ok(match caller {
+        Caller::Member { .. } if lists => visible_only(engine, caller, value),
+        _ => value,
+    })
+}
+
+/// The project `command` is about: for an answer to a permission request,
+/// question or proposal, the project of the agent that asked.
+pub fn project_of(engine: &Engine, command: &Command) -> Option<String> {
+    match command.subject() {
+        Subject::Project(id) => Some(id.to_owned()),
         Subject::Agent(id) => engine.project_of(id),
         Subject::Pending(id) => engine.project_of_pending(id),
         Subject::NewThread => match command {
@@ -26,8 +45,103 @@ pub fn check(engine: &Engine, identity: &Identity, command: &Command) -> Result<
             _ => None,
         },
         Subject::Everyone => None,
+    }
+}
+
+/// Whether `caller` may run `command`, in the project it's about.
+pub fn check(engine: &Engine, caller: &Caller, command: &Command) -> Result<()> {
+    if let (Caller::Member { .. }, Command::Pin { .. } | Command::MoveToFolder { .. }) =
+        (caller, command)
+    {
+        // One person's sidebar: kept on each client (protocol §4.2).
+        return Err(ChamberError::new(
+            ErrorCode::Unsupported,
+            "Pins and folders are kept on your own computer.",
+        )
+        .into());
+    }
+    let project = project_of(engine, command);
+    // Seeing the project comes first, so the ownership rules below can't
+    // tell a member anything about a project they aren't in. Something
+    // that doesn't exist looks the same as something hidden.
+    match &project {
+        Some(project) => authorize(caller, Some(project), Action::View)?,
+        None if caller.member().is_some() && command.subject() != Subject::Everyone => {
+            return Err(not_found().into());
+        }
+        None => {}
+    }
+    authorize(caller, project.as_deref(), action(engine, caller, command))
+}
+
+/// The command's action, with protocol §4.2's rules about whose thing it
+/// is: acting on what another person started, loosening an agent's
+/// permissions, or answering a question addressed to someone else needs
+/// `approve`.
+fn action(engine: &Engine, caller: &Caller, command: &Command) -> Action {
+    use Command::*;
+    let me = caller.actor();
+    let unless_mine = |owner: Option<String>| {
+        if owner == me {
+            Action::Send
+        } else {
+            Action::Approve
+        }
     };
-    authorize(identity, project.as_deref(), command.action())
+    match command {
+        CancelQueuedMessage {
+            agent_id,
+            message_id,
+        }
+        | InterruptWith {
+            agent_id,
+            message_id,
+        } => unless_mine(engine.queued_by(agent_id, message_id)),
+        Rename { agent_id, .. } | Archive { agent_id, .. } => {
+            unless_mine(engine.thread_starter(agent_id))
+        }
+        UpdateSchedule { thread_id, .. }
+        | CancelSchedule { thread_id }
+        | CancelReminder { thread_id, .. }
+        | RunNow { thread_id } => unless_mine(engine.thread_starter(thread_id)),
+        Configure { agent_id, options } => {
+            let now = engine.permission_mode(agent_id);
+            match now {
+                Some(now) if looseness(options.mode) > looseness(now) => Action::Approve,
+                _ => Action::Send,
+            }
+        }
+        AnswerQuestion { request_id, .. } => {
+            let to = engine.question_to(request_id);
+            if to.is_empty() || me.as_ref().is_some_and(|m| to.contains(m)) {
+                Action::Send
+            } else {
+                Action::Approve
+            }
+        }
+        Usage { member, .. } => match member {
+            Some(member) if Some(member) == me.as_ref() => Action::View,
+            _ => Action::Admin,
+        },
+        _ => command.action(),
+    }
+}
+
+/// A list of threads or processes, without those of projects `caller` isn't in.
+fn visible_only(engine: &Engine, caller: &Caller, mut value: Value) -> Value {
+    if let Value::Array(items) = &mut value {
+        items.retain(|item| {
+            let project = match item.get("projectId").and_then(Value::as_str) {
+                Some(project) => Some(project.to_owned()),
+                None => item
+                    .get("threadId")
+                    .and_then(Value::as_str)
+                    .and_then(|thread| engine.project_of(thread)),
+            };
+            project.is_some_and(|p| caller.sees(&p))
+        });
+    }
+    value
 }
 
 fn json(value: impl Serialize) -> Result<Value> {
@@ -180,5 +294,31 @@ async fn run(engine: &Engine, command: Command) -> Result<Value> {
         } => json(engine.resize_process(&process_id, cols, rows)?),
         OpenTerminal { thread_id } => json(engine.open_terminal(&thread_id)?),
         ListThreads => json(engine.hosted_threads()),
+        // The turn waiting for its offline author goes to the end (§9.7).
+        MoveQueuedToEnd { agent_id, .. } => json(engine.move_waiting_turn_to_end(&agent_id)?),
+        // Shared projects (docs/multiplayer/plan.md): WP2 routes these to
+        // the members directory, the turn commands to `Engine::serve_turn`.
+        ListMembers { .. }
+        | CreateInvite { .. }
+        | ListInvites { .. }
+        | RevokeInvite { .. }
+        | Admit { .. }
+        | Deny { .. }
+        | SetRole { .. }
+        | RemoveMember { .. }
+        | RevokeDevice { .. }
+        | RotateDeviceKey { .. }
+        | SetProjectPolicy { .. }
+        | SetBudget { .. }
+        | Usage { .. }
+        | AuditLog { .. }
+        | AddComment { .. }
+        | RemoveComment { .. }
+        | AcquireLease { .. }
+        | RenewLease { .. }
+        | ReleaseLease { .. }
+        | SaveFile { .. }
+        | FetchBranch { .. }
+        | Turn(_) => Err(ChamberError::unsupported("Shared projects").into()),
     }
 }

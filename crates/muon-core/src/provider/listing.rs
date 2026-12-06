@@ -62,25 +62,34 @@ impl ModelLister for OpenAiCompatible {
     }
 }
 
+/// Plain OpenAI lists carry ids only. OpenRouter adds capabilities and
+/// prices; Inception reports the same facts under other names.
 fn openai_models(page: &Value) -> Vec<ListedModel> {
     let entries = page["data"]
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
+    let has = |list: &Value, item: &str| list.as_array().map(|l| l.iter().any(|v| v == item));
     entries
         .iter()
+        // Inception lists models for other endpoints (`decisions`, `edit`) too.
+        .filter(|m| has(&m["supported_endpoints"], "chat.completions") != Some(false))
         .filter_map(|m| {
-            let has =
-                |list: &Value, item: &str| list.as_array().map(|l| l.iter().any(|v| v == item));
-            let modalities = &m["architecture"]["input_modalities"];
+            let modalities = first_present(
+                &m["architecture"]["input_modalities"],
+                &m["input_modalities"],
+            );
             let parameters = &m["supported_parameters"];
             Some(ListedModel {
                 id: m["id"].as_str()?.to_owned(),
                 label: m["name"].as_str().map(str::to_owned),
                 context_window: m["context_length"].as_u64(),
-                max_output_tokens: m["top_provider"]["max_completion_tokens"]
-                    .as_u64()
-                    .and_then(|n| u32::try_from(n).ok()),
+                max_output_tokens: first_present(
+                    &m["top_provider"]["max_completion_tokens"],
+                    &m["max_output_length"],
+                )
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok()),
                 pricing: per_token_pricing(&m["pricing"]),
                 reasoning: has(parameters, "reasoning"),
                 images: has(modalities, "image"),
@@ -94,7 +103,7 @@ fn openai_models(page: &Value) -> Vec<ListedModel> {
                             .filter_map(|e| serde_json::from_value(e.clone()).ok())
                             .collect()
                     }),
-                tools: has(parameters, "tools"),
+                tools: has(parameters, "tools").or(has(&m["supported_features"], "tools")),
                 compaction: None,
                 created: m["created"].as_i64(),
             })
@@ -102,10 +111,16 @@ fn openai_models(page: &Value) -> Vec<ListedModel> {
         .collect()
 }
 
+fn first_present<'a>(value: &'a Value, fallback: &'a Value) -> &'a Value {
+    if value.is_null() { fallback } else { value }
+}
+
 /// OpenRouter's prices: USD per token, as strings. Negative means "varies".
+/// Inception spells the cache keys in the plural.
 fn per_token_pricing(pricing: &Value) -> Option<ModelPricing> {
     let per_million = |key: &str| {
-        let price: f64 = pricing[key].as_str()?.parse().ok()?;
+        let price = first_present(&pricing[key], &pricing[format!("{key}s")]);
+        let price: f64 = price.as_str()?.parse().ok()?;
         (price >= 0.0).then_some(price * 1_000_000.0)
     };
     let pricing = ModelPricing {
@@ -487,6 +502,37 @@ mod tests {
             ["gpt-6.2-sol", "acme/coder"],
             "models without tools are hidden"
         );
+    }
+
+    #[test]
+    fn reads_inception_lists_and_skips_models_for_other_endpoints() {
+        let page = json!({"data": [
+            {"id": "mercury-3", "name": "Inception: Mercury 3", "created": 1743465660,
+             "input_modalities": ["text"], "context_length": 1000000, "max_output_length": 131072,
+             "pricing": {"prompt": "0.0000001", "completion": "0.00000035",
+                         "input_cache_reads": "0.00000001", "input_cache_writes": "0"},
+             "supported_features": ["tools", "json_mode", "structured_outputs"],
+             "supported_endpoints": ["chat.completions"]},
+            {"id": "mercury-decide", "name": "Inception: Mercury Decide",
+             "supported_features": [], "supported_endpoints": ["decisions"]},
+        ]});
+        let models = openai_models(&page);
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["mercury-3"]);
+        let mercury = &models[0];
+        assert_eq!(
+            (mercury.context_window, mercury.max_output_tokens),
+            (Some(1_000_000), Some(131_072))
+        );
+        assert_eq!(
+            (mercury.images, mercury.pdfs, mercury.tools),
+            (Some(false), Some(false), Some(true))
+        );
+        let pricing = mercury.pricing.as_ref().unwrap();
+        assert!((pricing.input.unwrap() - 0.1).abs() < 1e-9);
+        assert!((pricing.output.unwrap() - 0.35).abs() < 1e-9);
+        assert!((pricing.cache_read.unwrap() - 0.01).abs() < 1e-9);
+        assert_eq!(pricing.cache_write, Some(0.0));
     }
 
     #[test]

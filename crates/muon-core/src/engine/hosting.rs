@@ -11,7 +11,9 @@ use anyhow::{Result, anyhow};
 use super::Engine;
 use super::emitter::ACTOR;
 use crate::git;
-use crate::protocol::{AgentEvent, AgentId, Project, ProjectId};
+use crate::protocol::{
+    AgentEvent, AgentId, EngineEvent, MemberId, PermissionMode, Project, ProjectId,
+};
 use crate::store::Store;
 
 /// A thread a runner has, for the desktop to compare with what it mirrors.
@@ -26,6 +28,12 @@ impl Engine {
     /// Where this engine keeps its files: settings, keys and threads.
     pub(crate) fn store(&self) -> &Arc<Store> {
         &self.inner.store
+    }
+
+    /// The folder this engine keeps its files in (`~/.muon` on a desktop).
+    pub fn data_dir(&self) -> PathBuf {
+        let settings = self.inner.store.settings_path();
+        settings.parent().map(Path::to_path_buf).unwrap_or(settings)
     }
 
     /// Register `path` as project `id`, as a desktop names it, unless it's
@@ -91,8 +99,84 @@ impl Engine {
                 };
                 (introduced == id).then(|| e.agent_id.clone())
             })
-        })?;
+        });
+        // A remote turn's lease, whoever holds it.
+        let agent = agent.or_else(|| self.inner.turns.server.lease_thread(id))?;
         self.project_of(&agent)
+    }
+
+    /// Stop treating `project` as shared: its turns run here, as before.
+    pub fn unshare_project(&self, project: &str) {
+        self.inner.unshare_project(project);
+    }
+
+    /// Who started the thread `agent` belongs to, in a shared project: the
+    /// owner of its renames, archiving and schedule (protocol §4.2). `None`
+    /// for the host's own user.
+    pub fn thread_starter(&self, agent: &str) -> Option<MemberId> {
+        let root = self.inner.emitter.root_of(agent)?;
+        self.inner.emitter.info_of(&root)?.started_by
+    }
+
+    /// Who queued message `message_id` in `agent`'s thread; `None` for the
+    /// host's own user or a message that isn't there.
+    pub fn queued_by(&self, agent: &str, message_id: &str) -> Option<String> {
+        self.inner.emitter.read(|events| {
+            events.iter().rev().find_map(|e| match &e.event {
+                AgentEvent::MessageQueued { message_id: id, .. }
+                    if id == message_id && e.agent_id == agent =>
+                {
+                    Some(e.by.clone())
+                }
+                _ => None,
+            })
+        })?
+    }
+
+    /// The members a question was addressed to; empty when anyone may answer.
+    pub fn question_to(&self, request_id: &str) -> Vec<MemberId> {
+        self.inner.emitter.read(|events| {
+            events
+                .iter()
+                .rev()
+                .find_map(|e| match &e.event {
+                    AgentEvent::QuestionAsked { request } if request.id == request_id => {
+                        Some(request.to.clone())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_default()
+        })
+    }
+
+    /// An agent's permission mode now.
+    pub fn permission_mode(&self, agent: &str) -> Option<PermissionMode> {
+        let agent = self.inner.agent(agent).ok()?;
+        let mode = agent.options.lock().expect("options lock").mode;
+        Some(mode)
+    }
+
+    /// Who answered a permission request or question: `Some(None)` for the
+    /// host's own user, `None` while it's unanswered.
+    pub fn answered_by(&self, request_id: &str) -> Option<Option<String>> {
+        self.inner.emitter.read(|events| {
+            events.iter().rev().find_map(|e| match &e.event {
+                AgentEvent::PermissionResolved { request_id: id, .. }
+                | AgentEvent::QuestionAnswered { request_id: id, .. }
+                    if id == request_id =>
+                {
+                    Some(e.by.clone())
+                }
+                _ => None,
+            })
+        })
+    }
+
+    /// Engine-wide news from a host serving this engine, such as someone in
+    /// a shared project's waiting room: to this engine's own window, and to
+    /// whoever its stream is served to.
+    pub fn announce(&self, event: EngineEvent) {
+        self.inner.emitter.engine_event(event);
     }
 
     /// A thread's repository (the project's) and its branch, for git sync.

@@ -340,6 +340,7 @@ mod tests {
             agent_id: agent.into(),
             at,
             by: None,
+            loop_owner: None,
             event,
         }
     }
@@ -368,6 +369,7 @@ mod tests {
             created_at: at,
             updates_context: false,
             runner: None,
+            started_by: None,
         };
         envelope(id, at, AgentEvent::Spawned { agent })
     }

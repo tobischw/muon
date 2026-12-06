@@ -24,6 +24,8 @@ export type PanelSpec =
   | { kind: "newThread"; newProject?: boolean }
   | { kind: "agent"; agentId: AgentId }
   | { kind: "project"; projectId?: ProjectId }
+  /** Who's in a shared project (docs/multiplayer/ux.md §10); the tab's project without an id. */
+  | { kind: "people"; projectId?: ProjectId }
   /** With `turn`, only what that turn changed (between checkpoints). */
   | { kind: "changes"; rootId?: AgentId; turn?: number }
   /** `view: "changes"` shows the file's diff instead, for a file a conversation is about. */
@@ -75,6 +77,7 @@ export const PANEL_KINDS: readonly PanelKind[] = [
   "newThread",
   "agent",
   "project",
+  "people",
   "changes",
   "file",
   "diff",
@@ -87,6 +90,9 @@ export const PANEL_KINDS: readonly PanelKind[] = [
   "extension",
   "browser",
 ];
+
+/** Shown again like standalone kinds, but only while shared projects are on (`multiplayer.enabled`). */
+export const MULTIPLAYER_KINDS = ["people"] as const satisfies readonly PanelKind[];
 
 /** Kinds that need nothing to show: closed, they can be shown again from ⌘K, a group's + menu or the empty dock. */
 export const STANDALONE_KINDS = ["threads", "fileTree", "changes", "artifacts", "processes", "search", "project", "browser", "terminal"] as const satisfies readonly PanelKind[];
@@ -121,7 +127,8 @@ export function panelKey(spec: PanelSpec): string {
     case "artifacts":
       return `${spec.kind}:${spec.rootId ?? "active"}`;
     case "project":
-      return `project:${spec.projectId ?? "active"}`;
+    case "people":
+      return `${spec.kind}:${spec.projectId ?? "active"}`;
     // Opening a page that's already open focuses it; a new blank tab focuses a blank one.
     case "browser":
       return `browser:${spec.url ?? ""}`;
@@ -135,6 +142,7 @@ const STATIC_TITLES: Partial<Record<PanelKind, string>> = {
   fileTree: "Files",
   newThread: "New thread",
   project: "Project",
+  people: "People",
   changes: "Changes",
   search: "Search",
   artifacts: "Artifacts",

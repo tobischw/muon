@@ -18,6 +18,7 @@ use tokio_util::sync::CancellationToken;
 use super::agent::Agent;
 use super::routing::{self, TierRequest};
 use super::runner::{LoopError, PendingCall, finish_call, run_loop};
+use super::turns::LocalTurnHost;
 use super::{Inner, tasks};
 use crate::preferences::keys;
 use crate::protocol::{AgentEvent, AgentKind, AgentOptions, AgentStatus, Outcome, ToolCall};
@@ -193,10 +194,14 @@ pub(crate) async fn run_subagent(
             turn,
             text: prompt.to_owned(),
             attachments: vec![],
+            mentions: Vec::new(),
         },
     );
-    // Boxed: run_loop → execute_call → delegate::run → here → run_loop is a recursive future.
-    let result = Box::pin(run_loop(inner, child, &child.turn_token())).await;
+    // Its loop runs against a host of its own, as its parent's does. Boxed:
+    // run_loop → the host's tool_call → delegate::run → here → run_loop is a recursive future.
+    let cancel = child.turn_token();
+    let host = LocalTurnHost::new(inner, child, cancel.clone());
+    let result = Box::pin(run_loop(inner, child, &host, &cancel)).await;
 
     let (status, outcome, end) = match result {
         Ok(()) => {
@@ -215,13 +220,16 @@ pub(crate) async fn run_subagent(
             )
         }
         Err(LoopError::Cancelled) => (AgentStatus::Cancelled, Outcome::Cancelled, RunEnd::Stopped),
-        Err(LoopError::Failed(error)) => (
-            AgentStatus::Failed,
-            Outcome::Failed {
-                error: error.clone(),
-            },
-            RunEnd::Failed(error),
-        ),
+        Err(error) => {
+            let error = error.reason();
+            (
+                AgentStatus::Failed,
+                Outcome::Failed {
+                    error: error.clone(),
+                },
+                RunEnd::Failed(error),
+            )
+        }
     };
     let activity = match &end {
         RunEnd::Done(_) => None,

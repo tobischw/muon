@@ -168,6 +168,7 @@ fn spawn(
         skills: &[],
         custom_instructions: "",
         project_context: project_context.as_deref(),
+        memory: None,
         other_threads: &[],
         auto_commit: false,
         visual: false,

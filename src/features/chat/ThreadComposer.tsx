@@ -4,6 +4,10 @@ import { useDone } from "@/features/agents/done-store";
 import { useMentionableAgents } from "@/features/external/store";
 import { offerProjectModel } from "@/features/project/actions";
 import { recordModelUse } from "@/features/providers";
+import { ComputerLabel } from "@/features/multiplayer/ComputerLabel";
+import { ThreadHeaderPresence } from "@/features/multiplayer/PresenceAvatars";
+import { noteTyping } from "@/features/multiplayer/presence-store";
+import { useSharedComposer } from "@/features/multiplayer/use-shared-composer";
 import { RunnerLabel } from "@/features/runners/RunnerBadges";
 import { sendBlocked } from "@/features/runners/runners";
 import { useRunner } from "@/features/runners/store";
@@ -23,7 +27,8 @@ export function ThreadComposer({ agent, onSent }: { agent: AgentState; onSent?: 
   const externalAgents = useMentionableAgents(agent.info.projectId);
   const joined = useMemo(() => agent.participants.map((p) => p.id), [agent.participants]);
   const runnerId = agent.info.runner;
-  const blocked = sendBlocked(useRunner(runnerId));
+  const shared = useSharedComposer(agent.info.projectId);
+  const blocked = sendBlocked(useRunner(runnerId)) ?? shared.blocked;
 
   const configure = async (options: AgentOptions) => {
     const previous = agent.info.options.model;
@@ -51,12 +56,20 @@ export function ThreadComposer({ agent, onSent }: { agent: AgentState; onSent?: 
       }}
       mentions={{ agents: externalAgents, joined }}
       attachKey={id}
-      placeholder={agent.archived ? "Reply to reopen this thread" : "Reply"}
+      placeholder={agent.archived ? "Reply to reopen this thread" : (shared.placeholder ?? "Reply")}
       draft={draft}
-      onDraftChange={(text) => setDraft(id, text)}
+      onDraftChange={(text) => {
+        setDraft(id, text);
+        noteTyping(id, text);
+      }}
       steering={isActive(agent.status)}
       focusKey={restored}
-      runner={runnerId && <RunnerLabel runnerId={runnerId} />}
+      runner={
+        <>
+          {runnerId ? <RunnerLabel runnerId={runnerId} /> : <ComputerLabel projectId={agent.info.projectId} className="h-8 px-2 text-sm" />}
+          <ThreadHeaderPresence projectId={agent.info.projectId} threadId={id} />
+        </>
+      }
       blocked={blocked}
     />
   );

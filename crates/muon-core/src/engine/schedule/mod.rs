@@ -34,7 +34,7 @@ use crate::git;
 use crate::pending::Pending;
 use crate::protocol::{
     AgentEvent, AgentId, AgentInfo, AgentKind, AgentOptions, AgentStatus, EngineEvent, Envelope,
-    Millis, Project, ProjectId, Schedule, ScheduleBase, ScheduleCondition, ScheduleEdit,
+    MemberId, Millis, Project, ProjectId, Schedule, ScheduleBase, ScheduleCondition, ScheduleEdit,
     ScheduleProposal, ScheduleRequest, ScheduleState, now_ms,
 };
 
@@ -102,7 +102,7 @@ impl Scheduler {
         self.stopped.cancel();
     }
 
-    fn wake(&self) {
+    pub(super) fn wake(&self) {
         self.wake.notify_one();
     }
 
@@ -270,11 +270,18 @@ impl Engine {
             let Some(schedule) = pending_mut(&mut conversation) else {
                 bail!("This thread isn't waiting to start");
             };
+            let mut changed = false;
             if let Some(prompt) = edit.prompt.filter(|p| !p.trim().is_empty()) {
                 schedule.prompt = prompt;
+                changed = true;
             }
             if let Some(trigger) = trigger {
                 schedule.trigger = trigger;
+                changed = true;
+            }
+            // Whoever changes what it does or when becomes its payer.
+            if changed {
+                schedule.payer = acting_member();
             }
             if let Some(base) = base {
                 schedule.base = base;
@@ -695,6 +702,7 @@ impl Inner {
             state: ScheduleState::Waiting,
             blocked_reason: None,
             scheduled_by: new.scheduled_by,
+            payer: acting_member(),
         };
         let info = AgentInfo {
             id: id.clone(),
@@ -711,6 +719,7 @@ impl Inner {
             created_at: now_ms(),
             updates_context: false,
             runner: None,
+            started_by: None,
         };
         let conversation = Conversation {
             base_sha: workspace.base_sha,
@@ -829,6 +838,13 @@ fn dep_or_deleted(deps: &HashMap<AgentId, Dep>, id: &str) -> Dep {
         title: "A deleted thread".into(),
         state: DepState::Deleted,
     })
+}
+
+/// Who pays for a schedule someone creates, confirms or changes now: the
+/// member a shared host runs the command for (protocol §9.9). `None` is
+/// this machine's own person, whose turns run on its keys.
+fn acting_member() -> Option<MemberId> {
+    super::emitter::ACTOR.try_with(Clone::clone).ok()
 }
 
 fn capitalized(text: &str) -> String {

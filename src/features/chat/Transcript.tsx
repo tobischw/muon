@@ -20,6 +20,8 @@ import { participantOf } from "@/features/external/reply";
 import { useLiveReply } from "@/features/external/store";
 import { DiffOriginContext } from "@/features/diffs/origin";
 import { FocusRow } from "@/features/file-chat/FocusRow";
+import { MessageAuthor, SharedNotice, TurnLoopAvatar } from "@/features/multiplayer/TranscriptPeople";
+import { TypingLine } from "@/features/multiplayer/TypingLine";
 import { forkAt, resumeTurn, retryTurn, stopAgent } from "./actions";
 import { timeLabel } from "./sent-at";
 import { COLUMN, COLUMN_INSET } from "./column";
@@ -29,6 +31,7 @@ import { CheckpointDivider } from "./items/CheckpointDivider";
 import { citedMarkdown } from "./items/citations";
 import { CompactedDivider } from "./items/CompactedDivider";
 import { HookRow } from "./items/HookRow";
+import { MemoryRow } from "./items/MemoryRow";
 import { Markdown } from "./items/Markdown";
 import { NoticeRow } from "./items/NoticeRow";
 import { OutcomeRow } from "./items/OutcomeRow";
@@ -103,10 +106,11 @@ export function Transcript({ agent }: { agent: AgentState }) {
       {/* A classic scrollbar takes room on both sides, so the column stays centered under the composer. */}
       <div ref={scrollRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
         <div className={COLUMN}>
-          <div className={cn(COLUMN_INSET, "flex flex-col gap-[22px] py-7")}>
+          <div className={cn(COLUMN_INSET, "flex flex-col gap-7 py-8")}>
             <EntryRuns entries={shown} renderEntry={renderEntry} />
             {isActive(agent.status) && <LiveLine agent={agent} />}
             <PendingMessages agent={agent} />
+            <TypingLine projectId={agent.info.projectId} threadId={agent.info.rootId} />
           </div>
         </div>
       </div>
@@ -126,7 +130,7 @@ function EntryRuns({ entries, renderEntry }: EntryRunsProps) {
   return entryRuns(entries).map((run) => {
     if (run.kind === "single") return renderEntry(run.entry, i++);
     return (
-      <div key={runKey(run)} className="flex flex-col gap-1">
+      <div key={runKey(run)} className="flex flex-col gap-2.5">
         {run.entries.map((entry) => renderEntry(entry, i++))}
       </div>
     );
@@ -150,7 +154,7 @@ function Row({ itemKey, arrival, spaced, children }: RowProps) {
     <div
       ref={arrival ? ENTRANCES[arrival] : undefined}
       data-item-key={itemKey}
-      className={cn("flex flex-col rounded-lg transition-colors duration-700", spaced && "mt-4")}
+      className={cn("flex flex-col rounded-lg transition-colors duration-700", spaced && "mt-6")}
     >
       {children}
     </div>
@@ -195,14 +199,18 @@ const Item = memo(function Item({ item, info, everJoined, isFirst, ...facts }: I
     case "user": {
       const canBranch = info.kind !== "subagent" && facts.canBranch;
       return (
-        <UserMessage
-          agentId={id}
-          at={item.at}
-          text={item.text}
-          attachments={item.attachments}
-          label={info.kind === "subagent" ? (isFirst ? "Task" : "Resumed") : undefined}
-          onBranch={canBranch ? () => void forkAt(id, item.turn - 1) : undefined}
-        />
+        <>
+          <UserMessage
+            agentId={id}
+            at={item.at}
+            text={item.text}
+            attachments={item.attachments}
+            label={info.kind === "subagent" ? (isFirst ? "Task" : "Resumed") : undefined}
+            author={<MessageAuthor projectId={info.projectId} agentId={id} by={item.by} />}
+            onBranch={canBranch ? () => void forkAt(id, item.turn - 1) : undefined}
+          />
+          <TurnLoopAvatar projectId={info.projectId} agentId={id} turn={item.turn} />
+        </>
       );
     }
     case "text":
@@ -239,6 +247,7 @@ const Item = memo(function Item({ item, info, everJoined, isFirst, ...facts }: I
       return (
         <PermissionCard
           agentId={id}
+          projectId={info.projectId}
           options={info.options}
           request={item.request}
           decision={item.decision}
@@ -297,6 +306,8 @@ const Item = memo(function Item({ item, info, everJoined, isFirst, ...facts }: I
       return <ScheduleFiredRow reason={item.reason} />;
     case "reminder":
       return <ReminderFiredRow message={item.message} />;
+    case "memory":
+      return <MemoryRow projectId={info.projectId} change={item} />;
     case "widget":
       return <WidgetView agentId={id} item={item} />;
     case "mention": {
@@ -312,6 +323,11 @@ const Item = memo(function Item({ item, info, everJoined, isFirst, ...facts }: I
         />
       );
     }
+    case "turnPaused":
+    case "turnTakenOver":
+    case "waitingForBudget":
+    case "scheduleRunMissed":
+      return <SharedNotice projectId={info.projectId} agentId={id} item={item} />;
     case "external":
       return (
         <ExternalMessageRow

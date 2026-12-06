@@ -830,7 +830,57 @@ mod tests {
         let names: Vec<&str> = summaries.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(
             names,
-            ["anthropic", "bedrock", "gemini", "openai", "openrouter"]
+            [
+                "anthropic",
+                "bedrock",
+                "gemini",
+                "inception",
+                "openai",
+                "openrouter"
+            ]
+        );
+    }
+
+    #[test]
+    fn inception_offers_mercury_3_first_as_its_fast_model() {
+        use crate::protocol::Effort;
+
+        let registry = registry(
+            &[],
+            &[("inception", "k")],
+            &[("inception", &["mercury-2", "mercury-2.5", "mercury-3"])],
+        );
+        let models = registry.models();
+        let shown: Vec<(&str, &str)> = models
+            .iter()
+            .map(|m| (m.id.as_str(), m.label.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("inception:mercury-3", "Mercury 3"),
+                ("inception:mercury-2.5", "Mercury 2.5"),
+                ("inception:mercury-2", "Mercury 2"),
+            ]
+        );
+        assert_eq!(
+            registry.default_model().as_deref(),
+            Some("inception:mercury-3")
+        );
+        // Mercury is quick and cheap: fast only, so a profile can give it quick work under any model.
+        assert_eq!(
+            registry
+                .tier_model("inception:mercury-2", Tier::Fast)
+                .as_deref(),
+            Some("inception:mercury-3")
+        );
+        assert_eq!(registry.model_tier("inception:mercury-3"), Some(Tier::Fast));
+        let (entry, _) = registry.resolve("inception:mercury-3").unwrap();
+        let mercury = &entry.models[0];
+        assert!(mercury.reasoning);
+        assert_eq!(
+            mercury.efforts.as_deref(),
+            Some([Effort::Low, Effort::Medium, Effort::High].as_slice())
         );
     }
 

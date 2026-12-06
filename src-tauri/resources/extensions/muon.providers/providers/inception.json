@@ -1,0 +1,15 @@
+{
+  "id": "inception",
+  "name": "Inception",
+  "api": "openai-chat",
+  "baseUrl": "https://api.inceptionlabs.ai/v1",
+  "auth": { "env": "INCEPTION_API_KEY", "header": "Authorization", "prefix": "Bearer " },
+  "preferred": ["mercury-3*", "mercury-2.5*", "mercury-2"],
+  "tiers": { "fast": ["mercury-3*", "mercury-2.5*"] },
+  "modelHints": [
+    { "match": "mercury-*", "reasoning": true, "efforts": ["low", "medium", "high"] },
+    { "match": "mercury-3", "label": "Mercury 3", "note": "Best" },
+    { "match": "mercury-2.5", "label": "Mercury 2.5" },
+    { "match": "mercury-2", "label": "Mercury 2" }
+  ]
+}

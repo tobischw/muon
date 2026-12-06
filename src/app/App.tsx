@@ -8,6 +8,9 @@ import { OnboardingGate } from "@/features/onboarding/OnboardingGate";
 import { followProcessOutput } from "@/features/processes/output-store";
 import { followExternalAgents } from "@/features/external/store";
 import { followModelChanges } from "@/features/providers";
+import { MultiplayerDialogs } from "@/features/multiplayer/MultiplayerDialogs";
+import { followMultiplayer } from "@/features/multiplayer/store";
+import { usePresenceReport } from "@/features/multiplayer/use-presence-report";
 import { followRunners } from "@/features/runners/store";
 import { followUpdates } from "@/features/updates/store";
 import { DeleteArtifactDialog } from "@/features/artifacts/DeleteArtifactDialog";
@@ -37,6 +40,7 @@ export function App() {
   useNativeMenuGuard();
   useApplyPreferences();
   useExtensionsRuntime();
+  usePresenceReport();
 
   useEffect(() => {
     let stop: (() => void) | undefined;
@@ -51,14 +55,16 @@ export function App() {
       followProcessOutput(),
       followExternalAgents(),
       followRunners(),
+      followMultiplayer(),
     ])
-      .then(([, unlistenAgents, unlistenModels, unlistenOutput, unlistenExternal, unlistenRunners]) => {
+      .then(([, unlistenAgents, unlistenModels, unlistenOutput, unlistenExternal, unlistenRunners, unlistenMultiplayer]) => {
         const unlisten = () => {
           unlistenAgents();
           unlistenModels();
           unlistenOutput();
           unlistenExternal();
           unlistenRunners();
+          unlistenMultiplayer();
         };
         if (cancelled) unlisten();
         else stop = unlisten;
@@ -90,6 +96,7 @@ export function App() {
         <ExtensionHost />
         <DeleteArtifactDialog />
         <DiscardFileDialog />
+        <MultiplayerDialogs />
       </OnboardingGate>
       <Toaster position="bottom-right" />
     </TooltipProvider>

@@ -35,11 +35,13 @@ import type {
   MarketplaceSourceSummary,
   McpServerAdd,
   McpServerStatus,
+  MemoryScope,
   MessageMode,
   ModelInfo,
   ModelProfileSummary,
   NewProject,
   ProjectContext,
+  ProjectMemory,
   ProjectHookFileStatus,
   QuestionAnswer,
   PermissionDecision,
@@ -51,6 +53,19 @@ import type {
   ProjectId,
   RunnerId,
   RunnerSummary,
+  AwayRuns,
+  CreatedInvite,
+  DeviceId,
+  InviteId,
+  InvitePreview,
+  InviteSummary,
+  JoinStatus,
+  MemberEntry,
+  MemberId,
+  PresencePlace,
+  Role,
+  TurnMode,
+  TurnOfferReason,
   ProviderLimits,
   ProviderSummary,
   ScheduleEdit,
@@ -159,6 +174,13 @@ export const api = {
   rebuildProjectContext: (projectId: ProjectId) => invoke<AgentId>("rebuild_project_context", { projectId }),
   /** Null when the document already describes the project's current commit. */
   updateProjectContext: (projectId: ProjectId) => invoke<AgentId | null>("update_project_context", { projectId }),
+  /** The project's memory: the entries of its shared MEMORY.md and the user's private ones. */
+  projectMemory: (projectId: ProjectId) => invoke<ProjectMemory>("project_memory", { projectId }),
+  /** Adds an entry, or puts it in place of `replaces`; returns the memory after. */
+  saveMemory: (projectId: ProjectId, scope: MemoryScope, text: string, replaces: string | null = null) =>
+    invoke<ProjectMemory>("save_memory", { projectId, scope, text, replaces }),
+  removeMemory: (projectId: ProjectId, scope: MemoryScope, text: string) =>
+    invoke<ProjectMemory>("remove_memory", { projectId, scope, text }),
 
   // Agents
   /** Every event recorded so far, in order. Fold these before subscribing to live events. */
@@ -316,6 +338,42 @@ export const api = {
   runnerStatus: (runnerId: RunnerId) => invoke<RunnerSummary>("runner_status", { runnerId }),
   /** Where new threads run unless told otherwise; `"local"` for this computer. */
   setDefaultRunner: (runnerId: RunnerId) => invoke<void>("set_default_runner", { runnerId }),
+
+  // Shared projects (docs/multiplayer/). Hosts you joined are runners of kind `shared`; their
+  // project items arrive as `projectEvent` engine events and in the snapshot's `projectEvents`.
+  /** What an invite link says, or that it's a code. Never redeems it. */
+  parseInvite: (text: string) => invoke<InvitePreview>("parse_invite", { text }),
+  /** Redeems an invite (a link, or a code with the host's `address`); answers the code to read out. */
+  joinProject: (invite: string, name: string, address: string | null = null) =>
+    invoke<JoinStatus>("join_project", { invite, name, address }),
+  /** Resolves once the host lets this device in; rejects with why not ("Tobi didn't let you in."). */
+  awaitAdmission: (runnerId: RunnerId) => invoke<RunnerSummary>("await_admission", { runnerId }),
+  leaveProject: (projectId: ProjectId) => invoke<void>("leave_project", { projectId }),
+  /** Where this person is looking, for others in shared projects; no view is idle. */
+  reportPresence: (view: PresencePlace | null, typing: AgentId | null) => invoke<void>("report_presence", { view, typing }),
+  /** Shares one of this Mac's projects; this Mac starts listening if nothing was shared yet. */
+  shareProject: (projectId: ProjectId, turns: TurnMode) => invoke<void>("share_project", { projectId, turns }),
+  /** The addresses invites carry (Tailscale, then relays, then this Mac); before sharing, the ones they would. */
+  sharingAddresses: () => invoke<string[]>("sharing_addresses"),
+  /** `expiresIn` in milliseconds. */
+  createInvite: (projectId: ProjectId, role: Role, label: string, expiresIn: number | null = null, uses: number | null = null) =>
+    invoke<CreatedInvite>("create_invite", { projectId, role, label, expiresIn, uses }),
+  listMembers: (projectId: ProjectId) => invoke<MemberEntry[]>("list_members", { projectId }),
+  listInvites: (projectId: ProjectId) => invoke<InviteSummary[]>("list_invites", { projectId }),
+  /** Lets someone in from the waiting room, once their code matched. */
+  admit: (device: DeviceId) => invoke<void>("admit", { device }),
+  deny: (device: DeviceId) => invoke<void>("deny", { device }),
+  setRole: (projectId: ProjectId, member: MemberId, role: Role) => invoke<void>("set_role", { projectId, member, role }),
+  removeMember: (projectId: ProjectId, member: MemberId) => invoke<void>("remove_member", { projectId, member }),
+  revokeInvite: (invite: InviteId) => invoke<void>("revoke_invite", { invite }),
+  /** Continues someone's paused or waiting turn on your own account. */
+  takeOverTurn: (agentId: AgentId, turn: number) => invoke<void>("take_over_turn", { agentId, turn }),
+  /** Runs a turn a host offered you, after you said yes. */
+  claimOffer: (agentId: AgentId, turn: number, reason: TurnOfferReason) => invoke<void>("claim_offer", { agentId, turn, reason }),
+  /** An approver moves a queued turn whose author is away to the end of the queue. */
+  moveQueuedToEnd: (agentId: AgentId, messageId: string) => invoke<void>("move_queued_to_end", { agentId, messageId }),
+  /** Whether scheduled turns whose person is away run on the host's keys. */
+  setAwayRuns: (projectId: ProjectId, awayRuns: AwayRuns) => invoke<void>("set_away_runs", { projectId, awayRuns }),
 
   // Settings
   models: () => invoke<ModelInfo[]>("models"),

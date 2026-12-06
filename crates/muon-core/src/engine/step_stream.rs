@@ -3,11 +3,14 @@
 
 use super::Inner;
 use super::agent::Agent;
+use super::turns::{StreamDelta, TurnHost};
 use crate::protocol::{AgentEvent, AgentStatus, StreamedKind, StreamedPart};
 
 pub(super) struct StepStream<'a> {
     inner: &'a Inner,
     agent: &'a Agent,
+    /// Where the live text goes: the turn's host shows it to whoever watches.
+    host: &'a dyn TurnHost,
     /// What this try streamed so far, in order, runs of one kind merged.
     parts: Vec<StreamedPart>,
     /// The status says it's retrying; the next output says otherwise.
@@ -15,10 +18,11 @@ pub(super) struct StepStream<'a> {
 }
 
 impl<'a> StepStream<'a> {
-    pub fn new(inner: &'a Inner, agent: &'a Agent) -> Self {
+    pub fn new(inner: &'a Inner, agent: &'a Agent, host: &'a dyn TurnHost) -> Self {
         Self {
             inner,
             agent,
+            host,
             parts: Vec::new(),
             retrying: false,
         }
@@ -31,11 +35,7 @@ impl<'a> StepStream<'a> {
             Some(last) if last.kind == kind => last.length += length,
             _ => self.parts.push(StreamedPart { kind, length }),
         }
-        let event = match kind {
-            StreamedKind::Text => AgentEvent::TextDelta { text },
-            StreamedKind::Thinking => AgentEvent::ThinkingDelta { text },
-        };
-        self.agent.emit(&self.inner.emitter, event);
+        self.host.stream(StreamDelta { kind, text });
     }
 
     /// The model began writing a tool call.

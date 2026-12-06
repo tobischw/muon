@@ -1,0 +1,1254 @@
+//! A shared host's side of Chamber (docs/multiplayer/protocol.md): one loop
+//! per session, from `welcome` to close.
+//!
+//! - Who the device is comes from the handshake and the host's member book,
+//!   never from a message (§4.3). A stranger may only redeem an invite; a
+//!   waiting device only waits (§2.4, §2.5).
+//! - A member subscribes to the host's stream from a cursor, filtered to
+//!   their projects (§3.6), and calls commands, each checked against the
+//!   role table first ([`crate::runners::auth`]).
+//! - Everything that leaves for anyone but the owner is redacted (§4.4).
+//! - Removing someone or revoking a device closes their sessions at once.
+//!
+//! Membership commands are in `membership`, what each member sees in
+//! `visibility`, the shared projects in `shared`, who's looking where in
+//! `presence`.
+
+mod membership;
+mod presence;
+mod shared;
+mod visibility;
+
+use std::collections::HashMap;
+use std::net::IpAddr;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
+
+use anyhow::{Result, anyhow};
+use serde_json::{Value, json};
+use tokio::sync::{broadcast, mpsc};
+
+pub use shared::{SharedProject, SharedProjects};
+pub use visibility::SharedDirectory;
+
+use super::audit::{AuditEntry, AuditLog};
+use super::keys::{KeyPair, KeyRole};
+use super::limits::{Bucket, Limiter, defaults};
+use super::members::{DeviceStatus, Members};
+use super::presence::{PresenceBook, Report};
+use super::redact::{Redactor, refuse_secret_file, skip_secret_files};
+use super::session::{NoiseSession, close};
+use super::{
+    BlobPurpose, ChamberError, DeviceId, Directory, ErrorCode, Incoming, Member, MemberId, Message,
+    Roster, RosterChange, Session,
+};
+use crate::engine::Engine;
+use crate::engine::turns::{TurnCommand, TurnNews, TurnOffer};
+use crate::protocol::{
+    AgentId, EngineEvent, LOCAL_RUNNER, MemberInfo, ProjectEvent, ProjectPolicy, Role,
+};
+use crate::runners::Command;
+use crate::runners::auth::{Caller, forbidden, not_found};
+use crate::runners::dispatch::{check, dispatch_as, project_of};
+use crate::runners::journal::{Feed, Journal};
+use crate::runners::wire::Frame;
+
+/// The protocol version this host speaks.
+pub const PROTOCOL: &str = "0.1";
+
+/// What this host offers (§3.3).
+const CAPS: &[&str] = &["presence", "turns.remote"];
+
+/// How often open sessions are checked against the member book, which
+/// another process (`muon-runner admit`, `revoke-device`) may change.
+const BOOK_EVERY: Duration = Duration::from_secs(1);
+
+/// Sessions one member may have open at once (§10.5).
+const MAX_SESSIONS: usize = 10;
+
+/// Refused commands in a row before a session is closed for abuse.
+const MAX_REFUSALS: u32 = 100;
+
+/// How long the host's secrets are cached for redaction.
+const SECRETS_FOR: Duration = Duration::from_secs(1);
+
+/// Serves Chamber sessions for one engine.
+pub struct ChamberHost {
+    engine: Engine,
+    journal: Arc<Journal>,
+    members: Arc<Members>,
+    directory: Arc<SharedDirectory>,
+    shared: Arc<SharedProjects>,
+    audit: AuditLog,
+    key: Arc<KeyPair>,
+    name: String,
+    /// Where the host is reached, for invite links.
+    addrs: Mutex<Vec<String>>,
+    sessions: Mutex<HashMap<u64, Live>>,
+    next_session: AtomicU64,
+    redeems: Mutex<Limiter<IpAddr>>,
+    /// Messages to agents and new threads, per member (§10.5).
+    messages: Mutex<Limiter<MemberId>>,
+    threads: Mutex<Limiter<MemberId>>,
+    /// Who answered each permission request and question here, for the
+    /// loser of a race (`answeredBy`, §5.3).
+    answered: Mutex<HashMap<String, MemberId>>,
+    redactor: Mutex<Option<(Instant, Arc<Redactor>)>>,
+    /// Who's looking where, in memory only (§7).
+    presence: PresenceBook,
+    /// The engine runs a window here (a desktop), which hears project items
+    /// as engine events.
+    window: bool,
+}
+
+/// A session the host can reach from outside its loop.
+struct Live {
+    device: DeviceId,
+    member: Option<MemberId>,
+    out: mpsc::UnboundedSender<Out>,
+}
+
+/// What other parts of the host hand a session's loop.
+enum Out {
+    Message(Message),
+    /// Presence news, for a session that subscribed.
+    Presence(Message),
+    /// A call's answer, with its turn context to send as a blob first.
+    Answer {
+        id: u64,
+        answer: Result<Answer>,
+    },
+    /// Admitted from the waiting room: a member from now on.
+    Admitted(Member),
+    /// Say `notice` (a code and a message), then close with `code`.
+    Close {
+        code: u16,
+        notice: Option<(&'static str, String)>,
+    },
+}
+
+/// A command's answer.
+struct Answer {
+    value: Value,
+    /// A turn's context, which goes as a blob (§12.6, `claimTurn`).
+    context: Option<Value>,
+}
+
+impl From<Value> for Answer {
+    fn from(value: Value) -> Self {
+        Self {
+            value,
+            context: None,
+        }
+    }
+}
+
+/// Where a device stands in its session.
+enum Standing {
+    Stranger,
+    Waiting,
+    Member(Member),
+}
+
+impl ChamberHost {
+    /// Serve `engine`, whose stream `journal` records, keeping the member
+    /// book, audit log and shared projects in `dir`. `name` is the host's
+    /// name; `owner` the name of the person who runs it; `window` whether
+    /// the engine runs a window here (a desktop).
+    pub fn open(
+        engine: Engine,
+        journal: Arc<Journal>,
+        dir: &Path,
+        name: &str,
+        owner: &str,
+        window: bool,
+    ) -> Result<Arc<Self>> {
+        std::fs::create_dir_all(dir)?;
+        let key = Arc::new(KeyPair::load_or_create(engine.store(), KeyRole::Host)?);
+        let members = Arc::new(Members::open(dir.join("members.json"))?);
+        members.ensure_owner(owner)?;
+        let shared = Arc::new(SharedProjects::open(dir.join("shared.json"))?);
+        let news = engine.turn_news();
+        let host = Arc::new(Self {
+            directory: Arc::new(SharedDirectory {
+                members: members.clone(),
+                shared: shared.clone(),
+            }),
+            audit: AuditLog::open(dir.join("audit.jsonl"))?,
+            engine,
+            journal,
+            members,
+            shared,
+            key,
+            name: name.to_owned(),
+            addrs: Mutex::default(),
+            sessions: Mutex::default(),
+            next_session: AtomicU64::new(1),
+            redeems: Mutex::new(Limiter::new(defaults::redeems())),
+            messages: Mutex::new(Limiter::new([defaults::messages()])),
+            threads: Mutex::new(Limiter::new([defaults::threads()])),
+            answered: Mutex::default(),
+            redactor: Mutex::default(),
+            presence: PresenceBook::default(),
+            window,
+        });
+        tokio::spawn(tell_turn_news(Arc::downgrade(&host), news));
+        tokio::spawn(follow_book(Arc::downgrade(&host)));
+        tokio::spawn(presence::expire_silent(Arc::downgrade(&host)));
+        Ok(host)
+    }
+
+    pub fn members(&self) -> &Arc<Members> {
+        &self.members
+    }
+
+    pub fn shared(&self) -> &Arc<SharedProjects> {
+        &self.shared
+    }
+
+    pub fn key(&self) -> &Arc<KeyPair> {
+        &self.key
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The host's owner, as a member.
+    pub fn owner(&self) -> Member {
+        self.members
+            .owner()
+            .expect("the owner is made when the host opens")
+    }
+
+    /// Where the host is reached (`host:port`), for the invites it makes.
+    pub fn set_addrs(&self, addrs: Vec<String>) {
+        *self.addrs.lock().expect("addrs lock") = addrs;
+    }
+
+    /// Start sharing `project` under `policy`, with its owner as its first
+    /// member. Sharing it again changes the policy.
+    pub fn share(&self, project: &str, policy: ProjectPolicy) -> Result<()> {
+        let name = self
+            .engine
+            .projects()
+            .into_iter()
+            .find(|p| p.id == project)
+            .map(|p| p.name)
+            .ok_or_else(|| anyhow!("No project {project}"))?;
+        let owner = self.owner();
+        let again = self.shared.is_shared(project);
+        self.shared.insert(
+            project,
+            SharedProject {
+                name: name.clone(),
+                policy: policy.clone(),
+            },
+        )?;
+        if again {
+            self.record(
+                project,
+                &owner.id,
+                ProjectEvent::PolicyChanged {
+                    policy: policy.clone(),
+                },
+            );
+        } else {
+            self.record(
+                project,
+                &owner.id,
+                ProjectEvent::Shared {
+                    name,
+                    policy: policy.clone(),
+                },
+            );
+            let member = info(&owner, Role::Owner);
+            self.record(
+                project,
+                &owner.id,
+                ProjectEvent::MemberJoined {
+                    member,
+                    invite: None,
+                },
+            );
+        }
+        if let Err(e) = self
+            .engine
+            .share_project(project, self.roster(project), policy)
+        {
+            tracing::debug!("the engine didn't take the shared project: {e:#}");
+        }
+        self.audit(AuditEntry::new(&owner.id, "shared").project(project));
+        Ok(())
+    }
+
+    /// Stop sharing `project`. Its members' sessions get a notice; those
+    /// left in no shared project are closed.
+    pub fn unshare(&self, project: &str) -> Result<()> {
+        if !self.shared.remove(project)? {
+            return Ok(());
+        }
+        let owner = self.owner();
+        self.record(project, &owner.id, ProjectEvent::Unshared);
+        self.engine.unshare_project(project);
+        self.audit(AuditEntry::new(&owner.id, "unshared").project(project));
+        for listed in self.members.list(project) {
+            self.left_project(&listed.info.id, project, "unshared");
+        }
+        Ok(())
+    }
+
+    /// Whether anything is shared, so the host should listen.
+    pub fn is_sharing(&self) -> bool {
+        !self.shared.is_empty()
+    }
+
+    /// Whether `member` has a session open.
+    pub fn is_online(&self, member: &MemberId) -> bool {
+        self.sessions
+            .lock()
+            .expect("sessions lock")
+            .values()
+            .any(|s| s.member.as_ref() == Some(member))
+    }
+
+    /// Offer `member`'s devices a turn to run on their account (§9.4).
+    pub fn offer_turn(&self, member: &MemberId, offer: &TurnOffer) {
+        let message = json!({
+            "t": "turnOffer",
+            "agentId": offer.agent_id,
+            "turn": offer.turn,
+            "reason": offer.reason,
+        });
+        self.to_member(member, message);
+    }
+
+    /// Tell `member`'s devices an offer is gone: claimed, taken over or ended.
+    pub fn withdraw_offer(
+        &self,
+        member: &MemberId,
+        agent: &AgentId,
+        turn: u32,
+        claimed_by: Option<&MemberId>,
+    ) {
+        let mut message = json!({ "t": "turnOfferGone", "agentId": agent, "turn": turn });
+        if let Some(by) = claimed_by {
+            message["claimedBy"] = json!(by);
+        }
+        self.to_member(member, message);
+    }
+
+    /// Run `command` as the host's owner: their own desktop's Share, invite
+    /// and admit buttons, which never cross the network.
+    pub async fn call_as_owner(&self, command: Command) -> Result<Value> {
+        let owner = self.owner();
+        let device = DeviceId::new();
+        Ok(self.call(&owner.id, &device, command).await?.value)
+    }
+
+    /// Serve one session of the WebSocket server (`chamber::server`).
+    pub async fn serve_noise(self: Arc<Self>, session: NoiseSession, ip: IpAddr) {
+        self.serve(Box::new(session), Some(ip)).await;
+    }
+
+    /// Serve one session until it ends. `ip` is where it came from, for
+    /// rate limits and the audit log.
+    pub async fn serve(self: Arc<Self>, mut session: Box<dyn Session>, ip: Option<IpAddr>) {
+        let device = session.peer().device_id();
+        let (out, mut outbox) = mpsc::unbounded_channel();
+        let id = self.next_session.fetch_add(1, Ordering::Relaxed);
+        let standing = match self.members.status(&device) {
+            DeviceStatus::Member(member) if self.sessions_of(&member.id) >= MAX_SESSIONS => {
+                close_now(&mut session, close::RATE_LIMITED, "tooManySessions").await;
+                return;
+            }
+            DeviceStatus::Member(member) if self.may_connect(&member.id) => {
+                Standing::Member(member)
+            }
+            DeviceStatus::Member(_) => {
+                close_now(&mut session, close::REVOKED, "removed").await;
+                return;
+            }
+            DeviceStatus::Waiting(_) => Standing::Waiting,
+            DeviceStatus::Denied => {
+                close_now(&mut session, close::DENIED, "denied").await;
+                return;
+            }
+            DeviceStatus::Stranger => Standing::Stranger,
+        };
+        self.sessions.lock().expect("sessions lock").insert(
+            id,
+            Live {
+                device: device.clone(),
+                member: member_id(&standing),
+                out: out.clone(),
+            },
+        );
+        if let Some(member) = member_id(&standing) {
+            self.engine.turn_device_connected(&member, &device);
+        }
+        let by = member_id(&standing).unwrap_or_else(|| "host".into());
+        self.audit(AuditEntry::new(&by, "sessionOpened").details(json!({
+            "device": device, "ip": ip.map(|ip| ip.to_string()),
+        })));
+        let mut loop_ = SessionLoop {
+            host: self.clone(),
+            session,
+            id,
+            device,
+            ip,
+            standing,
+            out,
+            feed: None,
+            commands: Bucket::new(defaults::commands()),
+            refusals: 0,
+            next_blob: 1,
+        };
+        let code = loop_.run(&mut outbox).await;
+        self.sessions.lock().expect("sessions lock").remove(&id);
+        self.presence_closed(&loop_.device);
+        // A member admitted during the session counts too.
+        if let Some(member) = loop_.member() {
+            self.engine
+                .turn_device_disconnected(&member.id, &loop_.device);
+        }
+        let _ = loop_.session.close(code).await;
+        self.audit(AuditEntry::new(&by, "sessionClosed").details(json!({
+            "device": loop_.device, "code": code,
+        })));
+    }
+
+    /// Sessions `member` has open.
+    fn sessions_of(&self, member: &MemberId) -> usize {
+        let sessions = self.sessions.lock().expect("sessions lock");
+        sessions
+            .values()
+            .filter(|s| s.member.as_ref() == Some(member))
+            .count()
+    }
+
+    /// Refuse a message or a new thread over `member`'s rate (§10.5).
+    fn within_limits(&self, member: &MemberId, command: &Command) -> Result<()> {
+        let limiter = match command {
+            Command::SendMessage { .. } => &self.messages,
+            Command::CreateThread { .. } | Command::ScheduleThread { .. } => &self.threads,
+            _ => return Ok(()),
+        };
+        let taken = limiter.lock().expect("limiter lock").take(member);
+        taken.map_err(|wait| {
+            let mut refusal =
+                ChamberError::new(ErrorCode::RateLimited, "Too many at once. Try again later.");
+            refusal
+                .details
+                .insert("retryAfterMs".into(), json!(wait.as_millis() as u64));
+            refusal.into()
+        })
+    }
+
+    /// A member with no shared project left (removed, or every project
+    /// unshared) can't connect; the owner always can.
+    fn may_connect(&self, member: &MemberId) -> bool {
+        self.directory.is_owner(member) || !self.directory.projects_of(member).is_empty()
+    }
+
+    /// The welcome message (§12.4) for a device standing as `standing`.
+    fn welcome(&self, device: &DeviceId, standing: &Standing) -> Message {
+        let you = match standing {
+            Standing::Stranger => json!({ "status": "stranger", "device": device }),
+            Standing::Waiting => {
+                let entry = self
+                    .members
+                    .waiting(None)
+                    .into_iter()
+                    .find(|w| &w.device == device);
+                json!({
+                    "status": "waiting",
+                    "device": device,
+                    "code": entry.as_ref().map(|e| e.code.clone()),
+                    "expires": entry.map(|e| e.expires),
+                })
+            }
+            Standing::Member(member) => json!({
+                "status": "member",
+                "device": device,
+                "member": self.member_card(member),
+            }),
+        };
+        json!({
+            "t": "welcome",
+            "protocol": PROTOCOL,
+            "caps": CAPS,
+            "host": { "id": self.key.public().host_id(), "name": self.name },
+            "you": you,
+            "streamEnd": self.journal.end(),
+        })
+    }
+
+    /// A member with their shared projects and roles, as `welcome` and
+    /// `admitted` carry them.
+    fn member_card(&self, member: &Member) -> Value {
+        let projects: Vec<Value> = self
+            .shared
+            .ids()
+            .into_iter()
+            .filter_map(|project| {
+                let role = self.directory.role(&member.id, &project)?;
+                let name = self.shared.get(&project)?.name;
+                Some(json!({ "id": project, "name": name, "role": role }))
+            })
+            .collect();
+        json!({
+            "id": member.id,
+            "label": member.label,
+            "name": member.name,
+            "color": member.color,
+            "projects": projects,
+        })
+    }
+
+    /// Run one command for `member`, whose session's device is `device`.
+    async fn call(&self, member: &MemberId, device: &DeviceId, command: Command) -> Result<Answer> {
+        let caller = Caller::Member {
+            member,
+            directory: &*self.directory,
+        };
+        if let Some(value) = membership::run(self, &caller, member, device, &command).await? {
+            return Ok(value.into());
+        }
+        if let Command::Turn(turn) = command {
+            return self.turn(&caller, member, turn).await;
+        }
+        check(&self.engine, &caller, &command)?;
+        self.within_limits(member, &command)?;
+        let project = project_of(&self.engine, &command);
+        let below_admin = project
+            .as_deref()
+            .and_then(|p| self.directory.role(member, p))
+            .is_none_or(|role| role < Role::Admin);
+        if below_admin {
+            refuse_secret_file(&command)?;
+        }
+        if let Command::CreateThread { base: Some(_), .. }
+        | Command::ScheduleThread { base: Some(_), .. } = &command
+        {
+            // Code lives on the host; members don't push it (§5.1).
+            return Err(ChamberError::new(
+                ErrorCode::Invalid,
+                "A shared project starts from the host's code.",
+            )
+            .into());
+        }
+        let answering = match &command {
+            Command::ResolvePermission { request_id, .. }
+            | Command::AnswerQuestion { request_id, .. } => Some(request_id.clone()),
+            _ => None,
+        };
+        let searched = command.clone();
+        let mut value = match dispatch_as(&self.engine, &caller, command).await {
+            Ok(value) => value,
+            Err(e) => match answering {
+                Some(request) => return Err(self.lost_race(&request, e).await),
+                None => return Err(e),
+            },
+        };
+        if let Some(request) = answering {
+            self.answered
+                .lock()
+                .expect("answers lock")
+                .insert(request, member.clone());
+        }
+        if below_admin {
+            skip_secret_files(&searched, &mut value);
+        }
+        Ok(value.into())
+    }
+
+    /// A turn command (§9.4), after the role check: to the engine, which
+    /// checks the lease. A claim's context goes back as a blob.
+    async fn turn(
+        &self,
+        caller: &Caller<'_>,
+        member: &MemberId,
+        turn: TurnCommand,
+    ) -> Result<Answer> {
+        let claim = matches!(
+            turn,
+            TurnCommand::ClaimTurn { .. }
+                | TurnCommand::TakeOverTurn { .. }
+                | TurnCommand::ResumeTurn { .. }
+        );
+        let command = Command::Turn(turn);
+        // Claims name their thread, and a live lease names its thread too:
+        // the role check is in that thread's project. A lease that names
+        // nothing is the engine's to refuse (`no_lease`), but someone who
+        // may send in none of their projects is refused first.
+        if claim || project_of(&self.engine, &command).is_some() {
+            check(&self.engine, caller, &command)?;
+        } else if !self
+            .directory
+            .projects_of(member)
+            .iter()
+            .any(|p| caller.role_in(p) >= Some(Role::Collaborator))
+            && !self.directory.is_owner(member)
+        {
+            return Err(forbidden(Role::Collaborator).into());
+        }
+        let Command::Turn(turn) = command else {
+            unreachable!("built just above")
+        };
+        let mut value = self.engine.serve_turn(member, turn).await?;
+        let context = claim
+            .then(|| value.get_mut("context").map(Value::take))
+            .flatten();
+        Ok(Answer { value, context })
+    }
+
+    /// The error for an answer to a request someone else answered first:
+    /// `conflict`, saying who (§5.3). Other failures pass through.
+    async fn lost_race(&self, request: &str, error: anyhow::Error) -> anyhow::Error {
+        if error.downcast_ref::<ChamberError>().is_some() {
+            return error;
+        }
+        // The winner's answer may still be on its way to being recorded.
+        for attempt in 0..3 {
+            if let Some(by) = self.answered_by(request) {
+                let mut conflict =
+                    ChamberError::new(ErrorCode::Conflict, "This request is no longer pending.");
+                conflict.details.insert("answeredBy".into(), json!(by));
+                return conflict.into();
+            }
+            if attempt < 2 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+        error
+    }
+
+    /// Who answered `request`: a member here, or whoever the engine
+    /// recorded (the host's own user is its owner).
+    fn answered_by(&self, request: &str) -> Option<MemberId> {
+        if let Some(by) = self.answered.lock().expect("answers lock").get(request) {
+            return Some(by.clone());
+        }
+        let by = self.engine.answered_by(request)?;
+        Some(by.unwrap_or_else(|| self.owner().id))
+    }
+
+    /// The roster of `project`, for the engine.
+    fn roster(&self, project: &str) -> Roster {
+        Roster {
+            owner: self.owner().id,
+            members: self
+                .members
+                .list(project)
+                .into_iter()
+                .map(|l| l.info)
+                .collect(),
+        }
+    }
+
+    /// Record a project item, ordered with everything else in the stream.
+    fn record(&self, project: &str, by: &MemberId, event: ProjectEvent) {
+        match self
+            .journal
+            .record_project(project, Some(by.clone()), event)
+        {
+            Ok(envelope) if self.window => self.engine.announce(EngineEvent::ProjectEvent {
+                runner: LOCAL_RUNNER.into(),
+                envelope,
+            }),
+            Ok(_) => {}
+            Err(e) => tracing::error!("couldn't record a project item: {e:#}"),
+        }
+    }
+
+    /// Close every session: the host stops serving.
+    pub fn close_all(&self) {
+        self.each_session(
+            |_| true,
+            || Out::Close {
+                code: close::SHUTTING_DOWN,
+                notice: Some(("hostShuttingDown", "The host stopped sharing.".into())),
+            },
+        );
+    }
+
+    fn audit(&self, entry: AuditEntry) {
+        if let Err(e) = self.audit.append(entry) {
+            tracing::error!("couldn't write the audit log: {e:#}");
+        }
+    }
+
+    /// The redaction for what leaves for members, with the host's current secrets.
+    fn redactor(&self) -> Arc<Redactor> {
+        let mut cached = self.redactor.lock().expect("redactor lock");
+        match &*cached {
+            Some((at, redactor)) if at.elapsed() < SECRETS_FOR => redactor.clone(),
+            _ => {
+                let fresh = Arc::new(Redactor::for_engine(&self.engine));
+                *cached = Some((Instant::now(), fresh.clone()));
+                fresh
+            }
+        }
+    }
+
+    fn to_member(&self, member: &MemberId, message: Message) {
+        self.each_session(
+            |s| s.member.as_ref() == Some(member),
+            || Out::Message(message.clone()),
+        );
+    }
+
+    /// Close every session of `member`.
+    fn close_member(&self, member: &MemberId, code: u16, notice: &'static str, message: &str) {
+        self.each_session(
+            |s| s.member.as_ref() == Some(member),
+            || Out::Close {
+                code,
+                notice: Some((notice, message.to_owned())),
+            },
+        );
+    }
+
+    /// Close every session of `device`.
+    fn close_device(&self, device: &DeviceId, code: u16, notice: &'static str, message: &str) {
+        self.each_session(
+            |s| &s.device == device,
+            || Out::Close {
+                code,
+                notice: Some((notice, message.to_owned())),
+            },
+        );
+    }
+
+    /// `member` is out of `project`. Their sessions are told, and closed if
+    /// that was their last shared project.
+    fn left_project(&self, member: &MemberId, project: &str, why: &'static str) {
+        if self.may_connect(member) {
+            let notice = json!({ "t": "notice", "code": why, "message": "You're no longer in a project.", "project": project });
+            self.to_member(member, notice);
+        } else {
+            self.close_member(
+                member,
+                close::REVOKED,
+                why,
+                "You're no longer in any project here.",
+            );
+        }
+    }
+
+    /// `device` was admitted as `member`: its waiting sessions become theirs.
+    /// Marked here at once, so the book's watcher doesn't admit it twice.
+    fn let_in(&self, device: &DeviceId, member: &Member) {
+        let mut sessions = self.sessions.lock().expect("sessions lock");
+        for live in sessions.values_mut().filter(|s| &s.device == device) {
+            live.member = Some(member.id.clone());
+            let _ = live.out.send(Out::Admitted(member.clone()));
+        }
+    }
+
+    /// Bring open sessions in line with the member book, which `muon-runner
+    /// admit`, `remove` and `revoke-device` change from another process:
+    /// admit who was let in, close who was denied, removed or revoked.
+    fn follow_book(&self) {
+        let sessions: Vec<(DeviceId, Option<MemberId>)> = {
+            let sessions = self.sessions.lock().expect("sessions lock");
+            sessions
+                .values()
+                .map(|s| (s.device.clone(), s.member.clone()))
+                .collect()
+        };
+        for (device, member) in sessions {
+            match (self.members.status(&device), member) {
+                (DeviceStatus::Member(joined), None) => {
+                    for project in self.directory.projects_of(&joined.id) {
+                        let Some(role) = self.directory.role(&joined.id, &project) else {
+                            continue;
+                        };
+                        let info = info(&joined, role);
+                        let event = ProjectEvent::MemberJoined {
+                            member: info.clone(),
+                            invite: None,
+                        };
+                        // Admitted from the command line: by the owner.
+                        self.record(&project, &self.owner().id, event);
+                        if let Err(e) = self
+                            .engine
+                            .update_roster(&project, RosterChange::Joined(info))
+                        {
+                            tracing::debug!("the engine didn't take a roster change: {e:#}");
+                        }
+                    }
+                    self.let_in(&device, &joined);
+                }
+                (DeviceStatus::Member(member), Some(_)) if !self.may_connect(&member.id) => {
+                    self.close_device(
+                        &device,
+                        close::REVOKED,
+                        "removed",
+                        "You're no longer in any project here.",
+                    );
+                }
+                (DeviceStatus::Member(_) | DeviceStatus::Waiting(_), _) => {}
+                (DeviceStatus::Denied, _) => {
+                    self.close_device(&device, close::DENIED, "denied", "You weren't let in.");
+                }
+                (DeviceStatus::Stranger, Some(_)) => {
+                    self.close_device(
+                        &device,
+                        close::REVOKED,
+                        "revoked",
+                        "This device was revoked.",
+                    );
+                }
+                (DeviceStatus::Stranger, None) => {}
+            }
+        }
+    }
+
+    fn each_session(&self, matches: impl Fn(&Live) -> bool, out: impl Fn() -> Out) {
+        for live in self.sessions.lock().expect("sessions lock").values() {
+            if matches(live) {
+                let _ = live.out.send(out());
+            }
+        }
+    }
+}
+
+/// One session's loop: the session itself, where its device stands, and
+/// its subscription.
+struct SessionLoop {
+    host: Arc<ChamberHost>,
+    session: Box<dyn Session>,
+    id: u64,
+    device: DeviceId,
+    ip: Option<IpAddr>,
+    standing: Standing,
+    out: mpsc::UnboundedSender<Out>,
+    feed: Option<Feed>,
+    commands: Bucket,
+    refusals: u32,
+    next_blob: u32,
+}
+
+/// What woke the loop.
+enum Woke {
+    Incoming(Result<Incoming>),
+    Out(Option<Out>),
+    /// Boxed: a frame is much larger than the rest.
+    Frame(Option<Box<Frame>>),
+}
+
+impl SessionLoop {
+    /// Run until the session ends; answers the close code.
+    async fn run(&mut self, outbox: &mut mpsc::UnboundedReceiver<Out>) -> u16 {
+        let welcome = self.host.welcome(&self.device, &self.standing);
+        if self.session.send(&welcome).await.is_err() {
+            return close::NORMAL;
+        }
+        loop {
+            let woke = tokio::select! {
+                incoming = self.session.recv() => Woke::Incoming(incoming),
+                out = outbox.recv() => Woke::Out(out),
+                frame = next_live(&mut self.feed), if self.feed.is_some() => Woke::Frame(frame.map(Box::new)),
+            };
+            let step = match woke {
+                Woke::Incoming(Ok(Incoming::Message(message))) => self.received(message).await,
+                // Blobs come with commands that use them; M1 has none.
+                Woke::Incoming(Ok(Incoming::Blob { .. })) => Ok(None),
+                Woke::Incoming(Err(_)) | Woke::Out(None) => return close::NORMAL,
+                Woke::Out(Some(out)) => self.handle(out).await,
+                Woke::Frame(Some(frame)) => self.send_frame(&frame).await.map(|()| None),
+                Woke::Frame(None) => self.resubscribe().map(|()| None),
+            };
+            match step {
+                Ok(None) => {}
+                Ok(Some(code)) => return code,
+                Err(_) => return close::NORMAL,
+            }
+        }
+    }
+
+    fn member(&self) -> Option<&Member> {
+        match &self.standing {
+            Standing::Member(member) => Some(member),
+            _ => None,
+        }
+    }
+
+    /// Whether what leaves this session is redacted: for all but the owner.
+    fn redacts(&self) -> bool {
+        self.member()
+            .is_none_or(|m| !self.host.directory.is_owner(&m.id))
+    }
+
+    async fn send(&mut self, mut message: Message) -> Result<()> {
+        if self.redacts() {
+            self.host.redactor().value(&mut message);
+        }
+        self.session.send(&message).await
+    }
+
+    /// One message from the client. `Some(code)` closes the session.
+    async fn received(&mut self, message: Message) -> Result<Option<u16>> {
+        let id = message.get("id").and_then(Value::as_u64);
+        let kind = message
+            .get("t")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        if id.is_some() && self.commands.take().is_err() {
+            return self
+                .refuse(
+                    id,
+                    ChamberError::new(ErrorCode::RateLimited, "Too many requests."),
+                )
+                .await;
+        }
+        let member = self.member().cloned();
+        match (kind.as_str(), member) {
+            ("ping", _) => {
+                let at = message.get("at").cloned().unwrap_or(Value::Null);
+                self.send(json!({ "t": "pong", "at": at })).await?;
+            }
+            ("pong", _) => {}
+            ("redeem", _) => self.redeem(id, &message).await?,
+            (_, None) => {
+                if let Some(id) = id {
+                    let refusal =
+                        ChamberError::new(ErrorCode::NotAdmitted, "You haven't been let in yet.");
+                    return self.refuse(Some(id), refusal).await;
+                }
+            }
+            ("subscribe", Some(member)) => self.subscribe(id, &message, &member.id).await?,
+            ("unsubscribe", Some(_)) => {
+                self.feed = None;
+                self.reply(id, Ok(json!({}).into())).await?;
+            }
+            ("call", Some(member)) => {
+                let Some(id) = id else { return Ok(None) };
+                match serde_json::from_value::<Command>(
+                    message.get("cmd").cloned().unwrap_or_default(),
+                ) {
+                    Ok(command) => self.spawn_call(id, member.id, command),
+                    Err(e) => {
+                        let refusal =
+                            ChamberError::new(ErrorCode::Invalid, format!("Not a command: {e}"));
+                        return self.refuse(Some(id), refusal).await;
+                    }
+                }
+            }
+            ("stream", Some(member)) => self.stream(&message, member.id),
+            ("leave", Some(member)) => {
+                let project = message
+                    .get("project")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                let left = membership::leave(&self.host, &member.id, &project);
+                self.reply(id, left.map(|()| json!({}).into())).await?;
+            }
+            ("presence", Some(member)) => {
+                // A malformed report is dropped like an extra one.
+                if let Ok(report) = serde_json::from_value::<Report>(message) {
+                    self.host.hear_presence(&member.id, &self.device, report);
+                }
+            }
+            (_, Some(_)) => {
+                if let Some(id) = id {
+                    let refusal = ChamberError::new(
+                        ErrorCode::Unsupported,
+                        format!("Unknown message {kind}."),
+                    );
+                    return self.refuse(Some(id), refusal).await;
+                }
+            }
+        }
+        self.refusals = 0;
+        Ok(None)
+    }
+
+    /// Answer `id` with `error`, closing the session after too many in a row.
+    async fn refuse(&mut self, id: Option<u64>, error: ChamberError) -> Result<Option<u16>> {
+        self.refusals += 1;
+        if self.refusals > MAX_REFUSALS {
+            return Ok(Some(close::RATE_LIMITED));
+        }
+        self.reply(id, Err(error.into())).await?;
+        Ok(None)
+    }
+
+    async fn reply(&mut self, id: Option<u64>, answer: Result<Answer>) -> Result<()> {
+        let Some(id) = id else { return Ok(()) };
+        let message = match answer {
+            Ok(Answer { mut value, context }) => {
+                if let Some(mut context) = context {
+                    if self.redacts() {
+                        self.host.redactor().value(&mut context);
+                    }
+                    let blob = self.next_blob;
+                    self.next_blob += 1;
+                    self.session
+                        .send_blob(blob, BlobPurpose::Context, &serde_json::to_vec(&context)?)
+                        .await?;
+                    value["context"] = json!(blob);
+                }
+                json!({ "t": "result", "id": id, "value": value })
+            }
+            Err(e) => error_message(id, &e),
+        };
+        self.send(message).await
+    }
+
+    /// Run a call off the loop: it may wait on an approver for a long time.
+    fn spawn_call(&self, id: u64, member: MemberId, command: Command) {
+        let host = self.host.clone();
+        let device = self.device.clone();
+        let out = self.out.clone();
+        tokio::spawn(async move {
+            let answer = host.call(&member, &device, command).await;
+            let _ = out.send(Out::Answer { id, answer });
+        });
+    }
+
+    /// A loop owner's live delta, one-way (§9.6). The engine checks the
+    /// lease and the rate.
+    fn stream(&self, message: &Message, member: MemberId) {
+        let mut command = message.clone();
+        command["method"] = json!("stream");
+        let Ok(command) = serde_json::from_value::<TurnCommand>(command) else {
+            return;
+        };
+        let engine = self.host.engine.clone();
+        tokio::spawn(async move {
+            if let Err(e) = engine.serve_turn(&member, command).await {
+                tracing::debug!("dropped a stream delta: {e:#}");
+            }
+        });
+    }
+
+    async fn handle(&mut self, out: Out) -> Result<Option<u16>> {
+        match out {
+            Out::Message(message) => self.send(message).await?,
+            Out::Presence(message) if self.feed.is_some() => self.send(message).await?,
+            Out::Presence(_) => {}
+            Out::Answer { id, answer } => self.reply(Some(id), answer).await?,
+            Out::Admitted(member) => {
+                let card = self.host.member_card(&member);
+                self.standing = Standing::Member(member.clone());
+                if let Some(live) = self
+                    .host
+                    .sessions
+                    .lock()
+                    .expect("sessions lock")
+                    .get_mut(&self.id)
+                {
+                    live.member = Some(member.id.clone());
+                }
+                self.host
+                    .engine
+                    .turn_device_connected(&member.id, &self.device);
+                self.send(json!({ "t": "admitted", "member": card }))
+                    .await?;
+            }
+            Out::Close { code, notice } => {
+                if let Some((notice, message)) = notice {
+                    let _ = self
+                        .send(json!({ "t": "notice", "code": notice, "message": message }))
+                        .await;
+                }
+                return Ok(Some(code));
+            }
+        }
+        Ok(None)
+    }
+
+    /// `redeem` (§2.4): from a stranger, or a member joining another project.
+    async fn redeem(&mut self, id: Option<u64>, message: &Message) -> Result<()> {
+        let limited = self.ip.is_some_and(|ip| {
+            self.host
+                .redeems
+                .lock()
+                .expect("redeems lock")
+                .take(&ip)
+                .is_err()
+        });
+        let answer = if limited {
+            Err(ChamberError::new(
+                ErrorCode::RateLimited,
+                "Too many attempts. Try again later.",
+            )
+            .into())
+        } else {
+            let invite = message
+                .get("invite")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let name = message
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            membership::redeem(
+                &self.host,
+                self.session.peer(),
+                invite,
+                name,
+                &self.session.handshake_hash(),
+            )
+        };
+        let answer = answer.map(|entry| {
+            if matches!(self.standing, Standing::Stranger) {
+                self.standing = Standing::Waiting;
+            }
+            json!({ "status": "waiting", "code": entry.code, "expires": entry.expires }).into()
+        });
+        self.reply(id, answer).await
+    }
+
+    /// `subscribe { after }`: what's recorded after the cursor, `live`, then
+    /// new items, all through this member's filter (§3.6).
+    async fn subscribe(
+        &mut self,
+        id: Option<u64>,
+        message: &Message,
+        member: &MemberId,
+    ) -> Result<()> {
+        let after = message.get("after").and_then(Value::as_u64).unwrap_or(0);
+        self.reply(id, Ok(json!({}).into())).await?;
+        if self.host.journal.is_stale(after) {
+            self.feed = None;
+            let end = self.host.journal.end();
+            return self.send(json!({ "t": "reset", "end": end })).await;
+        }
+        let filter = visibility::filter(
+            self.host.directory.clone(),
+            self.host.journal.clone(),
+            member.clone(),
+        );
+        let mut feed = self.host.journal.subscribe(after, filter)?;
+        while let Some(frame) = feed.next_recorded() {
+            self.send_frame(&frame).await?;
+        }
+        let n = feed.sent();
+        self.feed = Some(feed);
+        self.send(json!({ "t": "live", "n": n })).await?;
+        let everyone = self.host.presence_all(member);
+        self.send(everyone).await
+    }
+
+    /// The live feed fell behind: pick it up again from where it was.
+    fn resubscribe(&mut self) -> Result<()> {
+        let (Some(feed), Some(member)) = (self.feed.take(), self.member()) else {
+            return Ok(());
+        };
+        let filter = visibility::filter(
+            self.host.directory.clone(),
+            self.host.journal.clone(),
+            member.id.clone(),
+        );
+        self.feed = Some(self.host.journal.subscribe(feed.sent(), filter)?);
+        Ok(())
+    }
+
+    async fn send_frame(&mut self, frame: &Frame) -> Result<()> {
+        let message = match frame {
+            Frame::Event { n, envelope } => json!({ "t": "event", "n": n, "envelope": envelope }),
+            Frame::Project { n, envelope } => json!({
+                "t": "project",
+                "n": n,
+                "projectId": envelope.project_id,
+                "at": envelope.at,
+                "by": envelope.by,
+                "event": envelope.event,
+            }),
+            Frame::Engine { event } => json!({ "t": "engine", "event": event }),
+        };
+        self.send(message).await
+    }
+}
+
+/// Follow the member book while the host is open ([`ChamberHost::follow_book`]).
+async fn follow_book(host: Weak<ChamberHost>) {
+    let mut every = tokio::time::interval(BOOK_EVERY);
+    loop {
+        every.tick().await;
+        let Some(host) = host.upgrade() else { return };
+        host.follow_book();
+    }
+}
+
+/// Tell people's devices about turns waiting for them (protocol §9.4),
+/// as the engine's turn server decides, until the host is gone.
+async fn tell_turn_news(host: Weak<ChamberHost>, mut news: broadcast::Receiver<TurnNews>) {
+    loop {
+        let item = match news.recv().await {
+            Ok(item) => item,
+            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(broadcast::error::RecvError::Closed) => return,
+        };
+        let Some(host) = host.upgrade() else { return };
+        match item {
+            TurnNews::Offer { member, offer } => host.offer_turn(&member, &offer),
+            TurnNews::OfferGone {
+                member,
+                agent_id,
+                turn,
+                claimed_by,
+            } => host.withdraw_offer(&member, &agent_id, turn, claimed_by.as_ref()),
+        }
+    }
+}
+
+/// The next live frame of `feed`, which is there (the select's guard).
+async fn next_live(feed: &mut Option<Feed>) -> Option<Frame> {
+    match feed {
+        Some(feed) => feed.next_live().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// An `error` answer (§12.7). Failures that aren't Chamber errors (an
+/// engine's "No such thread") go as `invalid`, with their message.
+fn error_message(id: u64, error: &anyhow::Error) -> Message {
+    match error.downcast_ref::<ChamberError>() {
+        Some(e) => json!({
+            "t": "error", "id": id, "code": e.code, "message": e.message, "details": e.details,
+        }),
+        None => {
+            json!({ "t": "error", "id": id, "code": ErrorCode::Invalid, "message": format!("{error:#}") })
+        }
+    }
+}
+
+/// Say why, then end a session that may not go on.
+async fn close_now(session: &mut Box<dyn Session>, code: u16, notice: &str) {
+    let message = json!({ "t": "notice", "code": notice, "message": "This device can't connect." });
+    let _ = session.send(&message).await;
+    let _ = session.close(code).await;
+}
+
+fn member_id(standing: &Standing) -> Option<MemberId> {
+    match standing {
+        Standing::Member(member) => Some(member.id.clone()),
+        _ => None,
+    }
+}
+
+fn info(member: &Member, role: Role) -> MemberInfo {
+    MemberInfo {
+        id: member.id.clone(),
+        label: member.label.clone(),
+        name: member.name.clone(),
+        color: member.color,
+        role,
+    }
+}
+
+/// A member who can't see `project` gets `not_found` for it (§4.2).
+fn visible(directory: &SharedDirectory, member: &MemberId, project: &str) -> Result<Role> {
+    directory
+        .role(member, project)
+        .ok_or_else(|| not_found().into())
+}

@@ -1,6 +1,7 @@
 // Top-level tabs: one per open project, detached workspaces holding a single panel, Settings and Extensions.
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import { notePanel } from "@/features/multiplayer/presence-store";
 import type { AgentId, ProjectId } from "@/lib/protocol";
 import { removeLayout } from "./layout-storage";
 import type { PanelParams, PanelSpec } from "./panels";
@@ -148,6 +149,7 @@ export function trackFocus(tabId: string, panel: PanelParams | PanelSpec | null)
   if (panel?.kind === "agent") useTabs.getState().setActiveAgent(tabId, panel.agentId);
   if (panel?.kind === "newThread") useTabs.getState().clearActiveAgent(tabId);
   if (panel?.kind === "file") useTabs.getState().setActivePath(tabId, panel.path);
+  notePanel(tabId, panel);
 }
 
 /** The project a tab belongs to; Settings and Extensions belong to none. */

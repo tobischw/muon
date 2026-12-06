@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::agent::Agent;
+use super::multiplayer::{self, as_author};
 use super::runner::{PendingCall, finish_call};
 use super::{Engine, Inner};
 use crate::protocol::{
@@ -88,7 +89,12 @@ impl Engine {
         request_id: &str,
         answers: Option<Vec<QuestionAnswer>>,
     ) -> Result<()> {
+        let project = self.project_of_pending(request_id);
+        if let Some(by) = project.and_then(|p| self.inner.author(&p)) {
+            self.inner.answered(request_id, by);
+        }
         if !self.inner.questions.resolve(request_id, answers) {
+            self.inner.take_answer(request_id);
             bail!("These questions are no longer waiting for an answer");
         }
         Ok(())
@@ -116,9 +122,15 @@ pub(crate) async fn run(
     agent.emit(&inner.emitter, AgentEvent::ToolStarted { call: tool_call });
 
     let (request_id, answer) = inner.questions.register();
+    let people = inner.project_with_people(&agent.info.project_id);
+    let to = people
+        .as_ref()
+        .map(|shared| multiplayer::addressees(&call.input, &shared.roster))
+        .unwrap_or_default();
     let request = QuestionRequest {
         id: request_id.clone(),
         questions,
+        to,
     };
     agent.emit(&inner.emitter, AgentEvent::QuestionAsked { request });
     let activity = format!("Asks: {first}");
@@ -132,17 +144,23 @@ pub(crate) async fn run(
             None
         }
     };
-    agent.emit(
-        &inner.emitter,
-        AgentEvent::QuestionAnswered {
-            request_id,
-            answers: answers.clone(),
-        },
-    );
+    let by = inner.take_answer(&request_id);
+    let answered = AgentEvent::QuestionAnswered {
+        request_id,
+        answers: answers.clone(),
+    };
+    as_author(by.as_ref(), || agent.emit(&inner.emitter, answered));
 
     let output = match (&answers, cancel.is_cancelled()) {
         (_, true) => ToolOutput::error("Cancelled."),
-        (Some(answers), false) => ToolOutput::ok(format_answers(answers), "answered"),
+        (Some(answers), false) => {
+            // In a project with people, the agent hears who answered.
+            let mut text = format_answers(answers);
+            if let (Some(shared), Some(by)) = (&people, &by) {
+                text = format!("{}.\n{text}", multiplayer::answered_by(&shared.member(by)));
+            }
+            ToolOutput::ok(text, "answered")
+        }
         (None, false) => ToolOutput::ok(
             "The user skipped these questions. Use your best judgment and say what you assumed.",
             "skipped",

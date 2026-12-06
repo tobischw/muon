@@ -5,10 +5,12 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::engine::turns::TurnCommand;
 use crate::protocol::{
-    AgentId, AgentOptions, AttachmentUpload, EngineEvent, Envelope, McpServerAdd, MessageMode,
-    PermissionDecision, ProjectId, QuestionAnswer, ScheduleEdit, ScheduleRequest, SearchOptions,
-    TaskOp,
+    AdmitMode, AgentId, AgentOptions, AttachmentUpload, CommentTarget, DeviceId, EngineEvent,
+    Envelope, InviteId, McpServerAdd, MemberId, MessageMode, Millis, PermissionDecision,
+    ProjectEnvelope, ProjectId, ProjectPolicy, QuestionAnswer, Role, ScheduleEdit, ScheduleRequest,
+    SearchOptions, TaskOp,
 };
 
 /// The version of this protocol; a runner refuses clients of another.
@@ -25,6 +27,9 @@ pub enum Frame {
     Event { n: u64, envelope: Envelope },
     /// Engine-wide news; live only, never replayed.
     Engine { event: EngineEvent },
+    /// A shared project's item (docs/multiplayer/protocol.md §12.5), in
+    /// the same numbering as `Event`.
+    Project { n: u64, envelope: ProjectEnvelope },
 }
 
 /// What `GET /v1/hello` answers.
@@ -248,6 +253,128 @@ pub enum Command {
     },
     /// The runner's threads, for the desktop to drop mirrored ones that are gone.
     ListThreads,
+
+    // ---- Shared projects (docs/multiplayer/protocol.md §12.6) ----
+    ListMembers {
+        project: ProjectId,
+    },
+    CreateInvite {
+        project: ProjectId,
+        role: Role,
+        label: String,
+        #[serde(default)]
+        expires_in: Option<Millis>,
+        #[serde(default)]
+        uses: Option<u32>,
+        #[serde(default)]
+        admit: Option<AdmitMode>,
+        /// Adds a device to this existing member instead (§2.7).
+        #[serde(default)]
+        member: Option<MemberId>,
+    },
+    ListInvites {
+        project: ProjectId,
+    },
+    RevokeInvite {
+        invite: InviteId,
+    },
+    Admit {
+        device: DeviceId,
+    },
+    Deny {
+        device: DeviceId,
+    },
+    SetRole {
+        project: ProjectId,
+        member: MemberId,
+        role: Role,
+    },
+    RemoveMember {
+        project: ProjectId,
+        member: MemberId,
+    },
+    RevokeDevice {
+        device: DeviceId,
+    },
+    /// The new Ed25519 key and its signature over the old one, base64url.
+    RotateDeviceKey {
+        new_key: String,
+        sig: String,
+    },
+    SetProjectPolicy {
+        project: ProjectId,
+        policy: ProjectPolicy,
+    },
+    /// US dollars; `member: None` sets the project's limits.
+    SetBudget {
+        project: ProjectId,
+        #[serde(default)]
+        member: Option<MemberId>,
+        #[serde(default)]
+        daily: Option<f64>,
+        #[serde(default)]
+        monthly: Option<f64>,
+    },
+    Usage {
+        project: ProjectId,
+        #[serde(default)]
+        member: Option<MemberId>,
+    },
+    AuditLog {
+        project: ProjectId,
+        #[serde(default)]
+        before: Option<u64>,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+    AddComment {
+        agent_id: AgentId,
+        target: CommentTarget,
+        text: String,
+    },
+    RemoveComment {
+        agent_id: AgentId,
+        comment_id: String,
+    },
+    AcquireLease {
+        agent_id: AgentId,
+        path: String,
+    },
+    RenewLease {
+        lease_id: String,
+    },
+    ReleaseLease {
+        lease_id: String,
+    },
+    /// `content`, or the blob it was sent as.
+    SaveFile {
+        agent_id: AgentId,
+        path: String,
+        base: String,
+        #[serde(default)]
+        content: Option<String>,
+        #[serde(default)]
+        blob: Option<u32>,
+        lease_id: String,
+        #[serde(default)]
+        if_at: Option<u64>,
+    },
+    /// A thread's branch, without the commits in `have`.
+    FetchBranch {
+        agent_id: AgentId,
+        have: Vec<String>,
+    },
+    /// An approver moves a queued turn whose author is offline to the end of
+    /// the queue (protocol §9.7).
+    MoveQueuedToEnd {
+        agent_id: AgentId,
+        message_id: String,
+    },
+    /// The turn commands of a loop owner's Muon, under their own methods
+    /// (`claimTurn`, `step`, `toolCall`, …). Last, so every method above is
+    /// tried first.
+    #[serde(untagged)]
+    Turn(TurnCommand),
 }
 
 /// What a command is about, which decides the runner it goes to.
@@ -255,22 +382,29 @@ pub enum Command {
 pub enum Subject<'a> {
     /// A new thread or schedule in a project, on the target the caller picks.
     NewThread,
+    /// A shared project as a whole: its members, invites and policy.
+    Project(&'a str),
     /// An agent (or the thread it belongs to).
     Agent(&'a str),
     /// A permission request, question, schedule proposal or process, which
-    /// the runner that announced it owns.
+    /// the runner that announced it owns. Also a shared host's invites,
+    /// waiting devices, file leases and turn leases.
     Pending(&'a str),
     /// Every runner: the answers are combined.
     Everyone,
 }
 
-/// What a command may do, for role checks (docs/remote-runners.md §10).
+/// What a command may do, for role checks: the actions of
+/// docs/multiplayer/protocol.md §4.2, each allowed from one role up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     View,
+    Comment,
     Send,
     Approve,
     Admin,
+    /// A terminal, or typing into a process: owner only.
+    Shell,
 }
 
 impl Command {
@@ -326,9 +460,46 @@ impl Command {
             | WriteProcessInput { process_id, .. }
             | ResizeProcess { process_id, .. } => Subject::Pending(process_id),
             ListProcesses { thread_id: None } | ListThreads => Subject::Everyone,
+            ListMembers { project }
+            | CreateInvite { project, .. }
+            | ListInvites { project }
+            | SetRole { project, .. }
+            | RemoveMember { project, .. }
+            | SetProjectPolicy { project, .. }
+            | SetBudget { project, .. }
+            | Usage { project, .. }
+            | AuditLog { project, .. } => Subject::Project(project),
+            AddComment { agent_id, .. }
+            | RemoveComment { agent_id, .. }
+            | AcquireLease { agent_id, .. }
+            | SaveFile { agent_id, .. }
+            | FetchBranch { agent_id, .. }
+            | MoveQueuedToEnd { agent_id, .. } => Subject::Agent(agent_id),
+            RevokeInvite { invite } => Subject::Pending(invite),
+            Admit { device } | Deny { device } | RevokeDevice { device } => {
+                Subject::Pending(device)
+            }
+            RenewLease { lease_id } | ReleaseLease { lease_id } => Subject::Pending(lease_id),
+            // A device's key is the same on every host it's on.
+            RotateDeviceKey { .. } => Subject::Everyone,
+            Turn(turn) => match turn {
+                TurnCommand::ClaimTurn { agent_id, .. }
+                | TurnCommand::TakeOverTurn { agent_id, .. }
+                | TurnCommand::ResumeTurn { agent_id } => Subject::Agent(agent_id),
+                TurnCommand::TurnContext { lease, .. }
+                | TurnCommand::Step { lease, .. }
+                | TurnCommand::ToolCall { lease, .. }
+                | TurnCommand::RefuseCall { lease, .. }
+                | TurnCommand::GoesOn { lease, .. }
+                | TurnCommand::PauseTurn { lease, .. }
+                | TurnCommand::EndTurn { lease, .. }
+                | TurnCommand::Stream { lease, .. } => Subject::Pending(lease),
+            },
         }
     }
 
+    /// The action of docs/multiplayer/protocol.md §4.2's table. Its
+    /// ownership and question rules (\*, ‡) are the caller's.
     pub fn action(&self) -> Action {
         use Command::*;
         match self {
@@ -343,18 +514,38 @@ impl Command {
             | ListArtifacts { .. }
             | ListProcesses { .. }
             | ProcessOutput { .. }
-            | ListThreads => Action::View,
+            | ListThreads
+            | ListMembers { .. }
+            | FetchBranch { .. }
+            // Your own; everyone's needs `Admin` (the caller checks `member`).
+            | Usage { .. }
+            // Any member may rotate their own device's key.
+            | RotateDeviceKey { .. } => Action::View,
+            AddComment { .. } | RemoveComment { .. } => Action::Comment,
             ResolvePermission { .. }
-            | AnswerQuestion { .. }
             | ResolveScheduleProposal { .. }
-            | ResolveMcpServerProposal { .. } => Action::Approve,
-            // A shell is as much as the runner's own account can do.
-            Delete { .. }
+            | RunWidgetCommand { .. }
             | DiscardFileChanges { .. }
-            | DeleteArtifact { .. }
             | Commit { .. }
             | Merge { .. }
-            | OpenTerminal { .. } => Action::Admin,
+            | DeleteArtifact { .. }
+            | MoveQueuedToEnd { .. } => Action::Approve,
+            Delete { .. }
+            | ResolveMcpServerProposal { .. }
+            | CreateInvite { .. }
+            | ListInvites { .. }
+            | RevokeInvite { .. }
+            | Admit { .. }
+            | Deny { .. }
+            | SetRole { .. }
+            | RemoveMember { .. }
+            // Your own device: any role (the caller checks).
+            | RevokeDevice { .. }
+            | SetProjectPolicy { .. }
+            | SetBudget { .. }
+            | AuditLog { .. } => Action::Admin,
+            // A shell is as much as the host's own account can do.
+            OpenTerminal { .. } | WriteProcessInput { .. } | ResizeProcess { .. } => Action::Shell,
             _ => Action::Send,
         }
     }
@@ -376,5 +567,21 @@ mod tests {
         );
         let back: Command = serde_json::from_value(json).unwrap();
         assert_eq!(back.subject(), Subject::Agent("t_1"));
+    }
+
+    #[test]
+    fn turn_commands_go_by_their_own_methods() {
+        let json = serde_json::json!({ "method": "claimTurn", "agentId": "t_1", "turn": 3 });
+        let command: Command = serde_json::from_value(json.clone()).unwrap();
+        assert!(matches!(
+            command,
+            Command::Turn(TurnCommand::ClaimTurn { turn: 3, .. })
+        ));
+        assert_eq!(serde_json::to_value(&command).unwrap(), json);
+        // The thread command keeps its own variant.
+        let resume: Command =
+            serde_json::from_value(serde_json::json!({ "method": "resumeTurn", "agentId": "t_1" }))
+                .unwrap();
+        assert!(matches!(resume, Command::ResumeTurn { .. }));
     }
 }

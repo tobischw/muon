@@ -3,6 +3,7 @@ import { HoverCard } from "radix-ui";
 import type { AgentId } from "@/lib/protocol";
 import { useAgents } from "@/store/agents-store";
 import { useWorkspace } from "@/store/workspace";
+import { ThreadParticipants } from "@/features/multiplayer/ThreadParticipants";
 import { StatusGlyph } from "./StatusGlyph";
 import { cardFigures, cardRows, cardSubtitle, type CardFigure } from "./thread-card";
 import { threadStats } from "./thread-stats";
@@ -91,6 +92,7 @@ export function ThreadCard({ agentId }: { agentId: AgentId }) {
           ))}
         </dl>
       )}
+      <ThreadParticipants agentId={agentId} />
     </div>
   );
 }

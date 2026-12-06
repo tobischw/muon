@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { agentEvents } from "./__fixtures__/protocol/agent-events";
 import { engineEvents } from "./__fixtures__/protocol/engine-events";
+import { projectEvents } from "./__fixtures__/protocol/project-events";
 import * as summaries from "./__fixtures__/protocol/summaries";
 import type {
   AgentEvent,
@@ -17,6 +18,8 @@ import type {
   MarketplaceQuery,
   ProcessInfo,
   Project,
+  ProjectEvent,
+  ProjectPolicy,
   ProviderSummary,
 } from "./protocol";
 
@@ -89,6 +92,16 @@ const AGENT_EVENT_TAGS: Record<AgentEvent["type"], true> = {
   mcpServerProposed: true,
   mcpServerProposalResolved: true,
   layoutSuggested: true,
+  memoryChanged: true,
+  commented: true,
+  commentRemoved: true,
+  fileEdited: true,
+  waitingForBudget: true,
+  turnPaused: true,
+  turnResumed: true,
+  turnTakenOver: true,
+  turnWaiting: true,
+  scheduleRunMissed: true,
   finished: true,
 };
 
@@ -99,6 +112,7 @@ const ENGINE_EVENT_TAGS: Record<EngineEvent["type"], true> = {
   extensionInstallProgress: true,
   extensionProblem: true,
   mcpServersChanged: true,
+  memoryChanged: true,
   marketplacesChanged: true,
   processOutput: true,
   foldersChanged: true,
@@ -106,6 +120,25 @@ const ENGINE_EVENT_TAGS: Record<EngineEvent["type"], true> = {
   externalDelta: true,
   runtimeSetup: true,
   runnerStatus: true,
+  presence: true,
+  projectEvent: true,
+  waiting: true,
+  turnOffer: true,
+};
+
+const PROJECT_EVENT_TAGS: Record<ProjectEvent["type"], true> = {
+  shared: true,
+  unshared: true,
+  memberJoined: true,
+  memberLeft: true,
+  memberRemoved: true,
+  roleChanged: true,
+  deviceAdded: true,
+  deviceRevoked: true,
+  inviteCreated: true,
+  inviteRevoked: true,
+  policyChanged: true,
+  hostRenamed: true,
 };
 
 function tagsOf(events: readonly { type: string }[]): string[] {
@@ -121,13 +154,21 @@ describe("protocol fixtures from Rust", () => {
     expect(tagsOf(engineEvents)).toEqual(Object.keys(ENGINE_EVENT_TAGS).sort());
   });
 
+  it("has one sample per ProjectEvent case, and TS knows every Rust case", () => {
+    expect(tagsOf(projectEvents.map((envelope) => envelope.event))).toEqual(Object.keys(PROJECT_EVENT_TAGS).sort());
+  });
+
   // The Rust samples fill every optional field, so their keys are exactly the TS type's.
   const summaryKeys: [string, object, object][] = [
     ["AgentInfo", summaries.agentInfo, {
       id: true, parentId: true, rootId: true, projectId: true, kind: true, title: true, color: true,
       options: true, cwd: true, branch: true, forkedFrom: true, createdAt: true, updatesContext: true,
-      runner: true,
+      runner: true, startedBy: true,
     } satisfies AllKeys<AgentInfo>],
+    ["ProjectPolicy", summaries.projectPolicy, {
+      turns: true, awayRuns: true, floor: true, selfApprove: true, inviteMaxRole: true, budgets: true,
+      keepCopies: true, allowGitFetch: true, shell: true,
+    } satisfies AllKeys<ProjectPolicy>],
     ["Project", summaries.project, {
       id: true, name: true, path: true, isGit: true, defaultModel: true,
     } satisfies AllKeys<Project>],

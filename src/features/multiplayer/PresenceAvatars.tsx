@@ -1,0 +1,71 @@
+import { HoverCard } from "radix-ui";
+import type { AgentId, ProjectId } from "@/lib/protocol";
+import { cn } from "@/lib/utils";
+import { useAgents } from "@/store/agents-store";
+import { ROLE_LABEL } from "./people";
+import { PersonAvatar } from "./PersonAvatar";
+import { avatarRow, viewingLine } from "./presence";
+import { useLookingAt, type PersonShown } from "./use-presence";
+
+/** Who's looking at a thread, on its sidebar row: up to three small avatars, then `+2` (ux §6). */
+export function ThreadRowPresence({ projectId, threadId, className }: { projectId: ProjectId; threadId: AgentId; className?: string }) {
+  const looking = useLookingAt(projectId, threadId);
+  if (looking.length === 0) return null;
+  const { shown, more } = avatarRow(looking);
+  return (
+    <span className={cn("flex shrink-0 items-center", className)}>
+      <span className="flex -space-x-1">
+        {shown.map(({ member }) => (
+          <PersonAvatar key={member.id} name={member.label} color={member.color} className="ring-1 ring-background" />
+        ))}
+      </span>
+      {more > 0 && <span className="pl-1 text-[11px] text-muted-foreground tabular-nums">+{more}</span>}
+    </span>
+  );
+}
+
+/** Who's looking at a thread, beside its computer: larger avatars, each with a card saying what they're viewing. */
+export function ThreadHeaderPresence({ projectId, threadId }: { projectId: ProjectId; threadId: AgentId }) {
+  const looking = useLookingAt(projectId, threadId);
+  if (looking.length === 0) return null;
+  const { shown, more } = avatarRow(looking);
+  return (
+    <span className="flex shrink-0 items-center gap-1">
+      {shown.map((shown) => (
+        <PersonHoverCard key={shown.member.id} shown={shown} />
+      ))}
+      {more > 0 && <span className="text-xs text-muted-foreground tabular-nums">+{more}</span>}
+    </span>
+  );
+}
+
+function PersonHoverCard({ shown: { person, member } }: { shown: PersonShown }) {
+  const thread = person.view?.thread;
+  const title = useAgents((s) => (thread ? s.agents[thread]?.info.title : undefined));
+  const viewing = viewingLine(person.view, () => title);
+  return (
+    <HoverCard.Root openDelay={200} closeDelay={100}>
+      <HoverCard.Trigger asChild>
+        <span>
+          <PersonAvatar name={member.label} color={member.color} size="md" />
+        </span>
+      </HoverCard.Trigger>
+      <HoverCard.Portal>
+        <HoverCard.Content
+          side="top"
+          sideOffset={6}
+          collisionPadding={12}
+          className="z-50 flex w-56 items-center gap-2.5 rounded-lg border bg-popover p-3 text-sm text-popover-foreground shadow-md outline-none"
+        >
+          <PersonAvatar name={member.label} color={member.color} size="md" />
+          <span className="min-w-0">
+            <span className="block truncate font-medium">{member.label}</span>
+            <span className="block truncate text-xs text-muted-foreground">
+              {ROLE_LABEL[member.role]} · {viewing}
+            </span>
+          </span>
+        </HoverCard.Content>
+      </HoverCard.Portal>
+    </HoverCard.Root>
+  );
+}

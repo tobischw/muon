@@ -1,6 +1,10 @@
-//! Who may use a runner (docs/remote-runners.md §10). Each paired client
-//! has its own token, stored only as a hash, so one can be revoked without
-//! the others; a single user is the case with one client.
+//! Who may use a runner, and what they may do there.
+//!
+//! Two kinds of caller: a paired client of HTTP v1 (docs/remote-runners.md
+//! §10), with its own token stored only as a hash and one role everywhere;
+//! and a member of a shared host (docs/multiplayer/protocol.md §4), whose
+//! role in each project comes from the host's [`Directory`], read fresh at
+//! every command. [`authorize`] is the role table of protocol §4.2 for both.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -11,10 +15,12 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::wire::Action;
-use crate::protocol::{Millis, now_ms};
+use crate::chamber::{ChamberError, Directory, ErrorCode};
+pub use crate::protocol::Role;
+use crate::protocol::{MemberId, Millis, PermissionMode, ProjectPolicy, now_ms};
 use crate::store::{OWNER_ONLY, write_atomic};
 
-/// Who a connection is.
+/// Who a token connection is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Identity {
@@ -39,20 +45,158 @@ impl Identity {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Role {
-    /// May do everything. The only role so far.
-    Owner,
+/// Who is running a command.
+#[derive(Clone, Copy)]
+pub enum Caller<'a> {
+    /// A paired client or the local user: the same role on every project.
+    Client(&'a Identity),
+    /// A member of a shared host. Their role in a project is read from
+    /// `directory` at every command, never taken from the message (§4.3).
+    Member {
+        member: &'a MemberId,
+        directory: &'a dyn Directory,
+    },
 }
 
-/// Whether `identity` may do `action` in `project`. Called for every
-/// command; roles finer than `Owner` will decide per project here.
-pub fn authorize(identity: &Identity, project: Option<&str>, action: Action) -> Result<()> {
-    let _ = (project, action);
-    match identity.role {
-        Role::Owner => Ok(()),
+impl Caller<'_> {
+    /// Their role in `project`; `None` when they aren't in it.
+    pub fn role_in(&self, project: &str) -> Option<Role> {
+        match self {
+            Caller::Client(identity) => Some(identity.role),
+            Caller::Member { member, directory } => directory.role(member, project),
+        }
     }
+
+    /// The id events they cause carry as `by`.
+    pub fn actor(&self) -> Option<String> {
+        match self {
+            Caller::Client(identity) => identity.actor(),
+            Caller::Member { member, .. } => Some((*member).clone()),
+        }
+    }
+
+    /// Their member id on a shared host.
+    pub fn member(&self) -> Option<&MemberId> {
+        match self {
+            Caller::Client(_) => None,
+            Caller::Member { member, .. } => Some(member),
+        }
+    }
+
+    /// Whether they may see `project` at all.
+    pub fn sees(&self, project: &str) -> bool {
+        self.role_in(project).is_some()
+    }
+}
+
+/// The lowest role that may do `action` (protocol §4.2).
+pub fn lowest_role(action: Action) -> Role {
+    match action {
+        Action::View => Role::Viewer,
+        Action::Comment => Role::Commenter,
+        Action::Send => Role::Collaborator,
+        Action::Approve => Role::Approver,
+        Action::Admin => Role::Admin,
+        Action::Shell => Role::Owner,
+    }
+}
+
+/// Whether `caller` may do `action` in `project`. Called for every command,
+/// before it has any effect.
+///
+/// A member gets `not_found` for a project they aren't in, or for a command
+/// whose project is unknown, so they can't probe for what exists elsewhere
+/// on the host; `forbidden` is for what they can see but may not do.
+pub fn authorize(caller: &Caller, project: Option<&str>, action: Action) -> Result<()> {
+    let role = match (caller, project) {
+        (_, Some(project)) => caller.role_in(project),
+        (Caller::Client(identity), None) => Some(identity.role),
+        // Commands about no project (listing threads or processes) only
+        // view, and their answers are filtered to the member's projects.
+        (Caller::Member { .. }, None) if action == Action::View => Some(Role::Viewer),
+        (Caller::Member { .. }, None) => None,
+    };
+    let Some(role) = role else {
+        return Err(not_found().into());
+    };
+    let needed = lowest_role(action);
+    if role >= needed {
+        return Ok(());
+    }
+    if let Caller::Client(_) = caller {
+        // Paired clients are all owners today.
+        bail!("Only the owner may use this runner.");
+    }
+    Err(forbidden(needed).into())
+}
+
+/// Whether `granter` may give someone `role` in a project with `policy`
+/// (§4.1): admins up to approver (or the policy's lower limit), only the
+/// owner makes admins, and nobody is ever made owner.
+pub fn may_grant(granter: Role, role: Role, policy: &ProjectPolicy) -> Result<()> {
+    if granter < Role::Admin {
+        return Err(forbidden(Role::Admin).into());
+    }
+    let refusal = if role == Role::Owner {
+        Some("Nobody can be made owner.")
+    } else if role == Role::Admin && granter < Role::Owner {
+        Some("Only the owner can make someone an admin.")
+    } else if granter < Role::Owner && role > policy.invite_max_role {
+        Some("This project's policy doesn't allow giving that role.")
+    } else {
+        None
+    };
+    match refusal {
+        Some(message) => Err(ChamberError::new(ErrorCode::Forbidden, message).into()),
+        None => Ok(()),
+    }
+}
+
+/// Whether someone with `role` may set `policy` (§12.6): admins, except that the
+/// loosest floor and admin terminals need the owner.
+pub fn may_set_policy(role: Role, policy: &ProjectPolicy) -> Result<()> {
+    if role < Role::Admin {
+        return Err(forbidden(Role::Admin).into());
+    }
+    let owner_only = policy.floor == PermissionMode::FullAuto || policy.shell < Role::Owner;
+    if owner_only && role < Role::Owner {
+        return Err(ChamberError::new(
+            ErrorCode::Forbidden,
+            "Only the owner can allow Full auto or terminals for admins.",
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// How loose a permission mode is: `Ask` is the strictest.
+pub fn looseness(mode: PermissionMode) -> u8 {
+    match mode {
+        PermissionMode::Ask => 0,
+        PermissionMode::AutoEdit => 1,
+        PermissionMode::FullAuto => 2,
+    }
+}
+
+/// What a member gets for what they can't see, or what doesn't exist.
+pub fn not_found() -> ChamberError {
+    ChamberError::new(ErrorCode::NotFound, "Not found.")
+}
+
+/// What a member gets for what they see but may not do; names the role needed.
+pub fn forbidden(needed: Role) -> ChamberError {
+    let role = match needed {
+        Role::Viewer => "viewer",
+        Role::Commenter => "commenter",
+        Role::Collaborator => "collaborator",
+        Role::Approver => "approver",
+        Role::Admin => "admin",
+        Role::Owner => "owner",
+    };
+    ChamberError::new(
+        ErrorCode::Forbidden,
+        format!("This needs the {role} role in this project."),
+    )
 }
 
 /// A paired client as `clients.json` keeps it.
@@ -213,6 +357,103 @@ fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chamber::{DeviceId, Member, ProjectId};
+
+    /// Ana is an approver in `shop` and a viewer in `blog`; Tobi owns the host.
+    struct Fixed;
+
+    impl Directory for Fixed {
+        fn member_of(&self, _: &DeviceId) -> Option<Member> {
+            None
+        }
+        fn role(&self, member: &MemberId, project: &str) -> Option<Role> {
+            match (member.as_str(), project) {
+                ("m_tobi", _) => Some(Role::Owner),
+                ("m_ana", "shop") => Some(Role::Approver),
+                ("m_ana", "blog") => Some(Role::Viewer),
+                _ => None,
+            }
+        }
+        fn projects_of(&self, _: &MemberId) -> Vec<ProjectId> {
+            Vec::new()
+        }
+    }
+
+    fn code(result: Result<()>) -> Option<ErrorCode> {
+        result.err().map(|e| {
+            e.downcast_ref::<ChamberError>()
+                .expect("a chamber error")
+                .code
+        })
+    }
+
+    #[test]
+    fn members_get_the_role_table_with_not_found_for_other_projects() {
+        let ana = "m_ana".to_owned();
+        let ana = Caller::Member {
+            member: &ana,
+            directory: &Fixed,
+        };
+        assert_eq!(code(authorize(&ana, Some("shop"), Action::Approve)), None);
+        assert_eq!(
+            code(authorize(&ana, Some("shop"), Action::Admin)),
+            Some(ErrorCode::Forbidden)
+        );
+        assert_eq!(code(authorize(&ana, Some("blog"), Action::View)), None);
+        assert_eq!(
+            code(authorize(&ana, Some("blog"), Action::Comment)),
+            Some(ErrorCode::Forbidden)
+        );
+        assert_eq!(
+            code(authorize(&ana, Some("secret"), Action::View)),
+            Some(ErrorCode::NotFound)
+        );
+        // Unknown things look like hidden things.
+        assert_eq!(
+            code(authorize(&ana, None, Action::Send)),
+            Some(ErrorCode::NotFound)
+        );
+        assert_eq!(code(authorize(&ana, None, Action::View)), None);
+
+        let tobi = "m_tobi".to_owned();
+        let tobi = Caller::Member {
+            member: &tobi,
+            directory: &Fixed,
+        };
+        assert_eq!(code(authorize(&tobi, Some("secret"), Action::Shell)), None);
+        assert_eq!(
+            code(authorize(&ana, Some("shop"), Action::Shell)),
+            Some(ErrorCode::Forbidden)
+        );
+    }
+
+    #[test]
+    fn only_the_owner_makes_admins_and_nobody_makes_owners() {
+        let policy = ProjectPolicy::default();
+        assert!(may_grant(Role::Admin, Role::Approver, &policy).is_ok());
+        assert!(may_grant(Role::Admin, Role::Admin, &policy).is_err());
+        assert!(may_grant(Role::Owner, Role::Admin, &policy).is_ok());
+        assert!(may_grant(Role::Owner, Role::Owner, &policy).is_err());
+        assert!(may_grant(Role::Approver, Role::Viewer, &policy).is_err());
+        let strict = ProjectPolicy {
+            invite_max_role: Role::Commenter,
+            ..ProjectPolicy::default()
+        };
+        assert!(may_grant(Role::Admin, Role::Collaborator, &strict).is_err());
+        assert!(may_grant(Role::Owner, Role::Collaborator, &strict).is_ok());
+    }
+
+    #[test]
+    fn the_loosest_floor_and_admin_terminals_need_the_owner() {
+        let loose = ProjectPolicy {
+            floor: PermissionMode::FullAuto,
+            ..ProjectPolicy::default()
+        };
+        assert!(may_set_policy(Role::Admin, &ProjectPolicy::default()).is_ok());
+        assert!(may_set_policy(Role::Admin, &loose).is_err());
+        assert!(may_set_policy(Role::Owner, &loose).is_ok());
+        assert!(may_set_policy(Role::Approver, &ProjectPolicy::default()).is_err());
+    }
 
     #[test]
     fn tokens_identify_their_client_until_revoked() {

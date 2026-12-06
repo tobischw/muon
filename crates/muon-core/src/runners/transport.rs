@@ -24,6 +24,13 @@ pub enum LinkError {
     /// A bundle built on commits the runner doesn't have; send a full one.
     #[error("The runner lacks the commits this bundle builds on")]
     MissingPrerequisites,
+    /// A shared host presented a key other than the one pinned when joining
+    /// (docs/multiplayer/protocol.md §2.6). Never retried on its own.
+    #[error("This isn't the computer you joined")]
+    HostKeyChanged,
+    /// A shared host removed this member or revoked this device (close 4003).
+    #[error("You were removed")]
+    Removed,
 }
 
 #[async_trait]

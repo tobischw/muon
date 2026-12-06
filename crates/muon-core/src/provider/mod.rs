@@ -33,7 +33,6 @@ pub(crate) mod sse;
 
 #[cfg(test)]
 pub(crate) use anthropic::{assemble as assemble_anthropic, for_anthropic};
-#[cfg(test)]
 pub(crate) use content::CLEARED_BLOCK;
 pub(crate) use content::{cleared_ids, cleared_outputs, client_compaction, visible_start};
 pub use definition::{TEMPLATE as PROVIDER_TEMPLATE, Tier, parse as parse_definition};

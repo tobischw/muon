@@ -13,9 +13,9 @@ import {
   type RunnersState,
 } from "./runners";
 
-const local: RunnerSummary = { id: "local", name: "This computer", url: "", local: true, isDefault: true, state: "connected" };
-const studio: RunnerSummary = { id: "r_1", name: "Studio", url: "http://127.0.0.1:7390", local: false, isDefault: false, state: "connected" };
-const box: RunnerSummary = { id: "r_2", name: "Box", url: "http://box:7390", local: false, isDefault: false, state: "connecting" };
+const local: RunnerSummary = { id: "local", name: "This computer", url: "", local: true, isDefault: true, state: "connected", kind: "own" };
+const studio: RunnerSummary = { id: "r_1", name: "Studio", url: "http://127.0.0.1:7390", local: false, isDefault: false, state: "connected", kind: "own" };
+const box: RunnerSummary = { id: "r_2", name: "Box", url: "http://box:7390", local: false, isDefault: false, state: "connecting", kind: "own" };
 
 const loaded = (runners: RunnerSummary[]): RunnersState => reduceRunners(NO_RUNNERS, { type: "loaded", runners });
 
@@ -112,5 +112,18 @@ describe("addFormProblem", () => {
     expect(addFormProblem("127.0.0.1:7390", "t")).toBe("Enter the runner's http:// or https:// URL");
     expect(addFormProblem("http://127.0.0.1:7390", " ")).toBe("Paste the token `muon-runner pair` printed");
     expect(addFormProblem(" https://studio.tail.ts.net ", "abc")).toBeNull();
+  });
+});
+
+describe("a shared host", () => {
+  const host: RunnerSummary = { id: "r_3", name: "Tobi's Mac", url: "wss://x", local: false, isDefault: false, state: "unreachable", kind: "shared" };
+  it("is offline rather than unreachable, and nothing is queued for it", () => {
+    expect(sendBlocked(host)).toBe("Tobi's Mac is offline.");
+    expect(connectionNotice(host)).toEqual({ text: "Tobi's Mac is offline.", repair: false });
+  });
+  it("says why it refused us, with no pairing to repair", () => {
+    const changed = { ...host, state: "authFailed" as const, error: "This isn't the computer you joined. Ask Tobi for a new invite." };
+    expect(connectionNotice(changed)?.text).toBe(changed.error);
+    expect(connectionNotice(changed)?.repair).toBe(false);
   });
 });

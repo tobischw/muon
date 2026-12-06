@@ -57,4 +57,20 @@
   .markdown input[type="checkbox"] {
     @apply mr-2 align-[-0.1em] accent-foreground;
   }
+  /* A README's own HTML: centered rows, images that fit the column, badges inline. */
+  .markdown [align="center"] {
+    @apply text-center;
+  }
+  .markdown-image {
+    @apply inline h-auto max-w-full align-middle;
+  }
+  .markdown-image-pending {
+    @apply inline-block h-32 w-32 max-w-full rounded-md bg-muted align-middle;
+  }
+  .markdown summary {
+    @apply cursor-pointer;
+  }
+  .markdown kbd {
+    @apply rounded border px-1 font-mono text-[0.85em];
+  }
 }

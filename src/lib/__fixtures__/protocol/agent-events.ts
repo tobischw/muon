@@ -26,7 +26,8 @@ export const agentEvents = [
       },
       "createdAt": 1700000000000,
       "updatesContext": true,
-      "runner": "r_1"
+      "runner": "r_1",
+      "startedBy": "m_4kqzv7hx2w6pe3na"
     }
   },
   {
@@ -53,6 +54,9 @@ export const agentEvents = [
         "kind": "image",
         "bytes": 1024
       }
+    ],
+    "mentions": [
+      "m_4kqzv7hx2w6pe3na"
     ]
   },
   {
@@ -248,6 +252,9 @@ export const agentEvents = [
         "kind": "image",
         "bytes": 1024
       }
+    ],
+    "mentions": [
+      "m_4kqzv7hx2w6pe3na"
     ]
   },
   {
@@ -274,6 +281,9 @@ export const agentEvents = [
           ],
           "multiSelect": false
         }
+      ],
+      "to": [
+        "m_4kqzv7hx2w6pe3na"
       ]
     }
   },
@@ -522,7 +532,8 @@ export const agentEvents = [
         "threadId": "agent-1",
         "branch": "muon/ui-refactor-1"
       },
-      "scheduledBy": "agent-1"
+      "scheduledBy": "agent-1",
+      "payer": "m_4kqzv7hx2w6pe3na"
     }
   },
   {
@@ -548,7 +559,8 @@ export const agentEvents = [
         "threadId": "agent-1",
         "branch": "muon/ui-refactor-1"
       },
-      "scheduledBy": "agent-1"
+      "scheduledBy": "agent-1",
+      "payer": "m_4kqzv7hx2w6pe3na"
     }
   },
   {
@@ -680,6 +692,63 @@ export const agentEvents = [
       "title": "Browser beside the thread",
       "reason": "The dev server is up"
     }
+  },
+  {
+    "type": "memoryChanged",
+    "scope": "shared",
+    "text": "We deploy with fly",
+    "previous": "We deploy with heroku"
+  },
+  {
+    "type": "commented",
+    "comment": {
+      "id": "comment-1",
+      "target": {
+        "path": "src/cart.ts",
+        "line": 42,
+        "turn": 3
+      },
+      "text": "Round to cents here"
+    }
+  },
+  {
+    "type": "commentRemoved",
+    "commentId": "comment-1"
+  },
+  {
+    "type": "fileEdited",
+    "path": "src/cart.ts",
+    "sha": "9f2c4e1"
+  },
+  {
+    "type": "waitingForBudget",
+    "member": "m_4kqzv7hx2w6pe3na"
+  },
+  {
+    "type": "turnPaused",
+    "turn": 4,
+    "reason": "loopGone",
+    "loop": "m_4kqzv7hx2w6pe3na"
+  },
+  {
+    "type": "turnResumed",
+    "turn": 4,
+    "loop": "m_4kqzv7hx2w6pe3na"
+  },
+  {
+    "type": "turnTakenOver",
+    "turn": 4,
+    "from": "m_4kqzv7hx2w6pe3na",
+    "to": "m_tobixq2w7hpe4nva"
+  },
+  {
+    "type": "turnWaiting",
+    "turn": 5,
+    "for": "m_4kqzv7hx2w6pe3na"
+  },
+  {
+    "type": "scheduleRunMissed",
+    "due": 1700000000000
   },
   {
     "type": "finished",

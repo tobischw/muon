@@ -30,8 +30,9 @@ export default defineConfig({
   build: { chunkSizeWarningLimit: 8000 },
   test: {
     environment: "node",
-    // tools/ has its own node:test suites (`pnpm test:marketplace`).
-    exclude: [...configDefaults.exclude, "tools/**"],
+    // tools/ has its own node:test suites (`pnpm test:marketplace`); target/ holds build output
+    // and, at times, other checkouts of this repo.
+    exclude: [...configDefaults.exclude, "tools/**", "target/**"],
     // Stylesheets load empty in tests; the dock theme is read as text by Workspace.test.tsx.
     css: { include: [/dock-theme\.css/] },
   },

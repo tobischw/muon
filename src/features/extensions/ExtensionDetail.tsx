@@ -76,7 +76,7 @@ export function ExtensionDetail({ selection }: { selection: ExtensionSelection }
           <TabsTrigger value="capabilities">What it can do</TabsTrigger>
           {(market || changelog) && <TabsTrigger value="versions">Versions</TabsTrigger>}
         </TabsList>
-        <TabsContent value="overview">{readme ? <Markdown text={readme} /> : <p className="text-sm text-muted-foreground">No README.</p>}</TabsContent>
+        <TabsContent value="overview">{readme ? <Markdown text={readme} html /> : <p className="text-sm text-muted-foreground">No README.</p>}</TabsContent>
         {detail && (
           <TabsContent value="contributions">
             <ContributionsList extensionId={detail.id} contributions={detail.contributions} />

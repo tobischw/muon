@@ -4,21 +4,29 @@
 
 pub mod auth;
 mod connection;
-mod dispatch;
+mod desktop_host;
+pub(crate) mod dispatch;
 mod git_sync;
 mod host;
 mod http;
 mod hub;
 mod in_process;
-mod journal;
+pub mod journal;
 mod link;
 mod mirror;
+mod offers;
+mod presence;
 mod registry;
+pub mod shared;
+mod sharing;
 pub mod transport;
+mod turn_link;
 pub mod wire;
 
+pub use desktop_host::DesktopHost;
 pub use host::Host;
 pub use http::Http;
 pub use hub::Hub;
 pub use registry::RunnerEntry;
+pub use sharing::preview_invite;
 pub use wire::Command;

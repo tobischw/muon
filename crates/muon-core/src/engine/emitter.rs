@@ -45,10 +45,18 @@ tokio::task_local! {
     /// The client a runner is running a command for (docs/remote-runners.md
     /// §12). Events emitted while it runs say who caused them.
     pub(crate) static ACTOR: String;
+
+    /// The member whose Muon runs the remote turn being recorded
+    /// (docs/multiplayer/protocol.md §9.6): its events carry `loop`.
+    pub(crate) static LOOP: String;
 }
 
 fn current_actor() -> Option<String> {
     ACTOR.try_with(Clone::clone).ok()
+}
+
+fn current_loop() -> Option<String> {
+    LOOP.try_with(Clone::clone).ok()
 }
 
 /// What the emit lock guards.
@@ -60,6 +68,9 @@ struct State {
     /// Threads deleted this session. Whatever their agents still say as they
     /// wind down goes nowhere: not to the UI, the history or the log.
     deleted: HashSet<AgentId>,
+    /// Loops this engine runs for turns another host records (a shared
+    /// project's remote turns): what they say is the host's to record.
+    muted: HashSet<AgentId>,
 }
 
 impl Emitter {
@@ -92,6 +103,7 @@ impl Emitter {
                 history,
                 spawned,
                 deleted: HashSet::new(),
+                muted: HashSet::new(),
             }),
             sink: spawn_delivery(sink),
             store,
@@ -100,7 +112,8 @@ impl Emitter {
 
     /// Publish `event` for `agent`, recorded in the log of `thread`.
     pub fn emit(&self, thread: &AgentId, agent: &AgentId, event: AgentEvent) {
-        self.publish(thread, agent.clone(), now_ms(), current_actor(), event);
+        let (by, loop_owner) = (current_actor(), current_loop());
+        self.publish(thread, agent.clone(), now_ms(), by, loop_owner, event);
     }
 
     /// Publish an envelope a runner sent, under the next local `seq` but
@@ -111,6 +124,7 @@ impl Emitter {
             agent_id,
             at,
             by,
+            loop_owner,
             event,
             ..
         } = envelope;
@@ -118,7 +132,7 @@ impl Emitter {
             AgentEvent::Deleted => {
                 self.forget_thread(thread, at, by);
             }
-            event => self.publish(thread, agent_id, at, by, event),
+            event => self.publish(thread, agent_id, at, by, loop_owner, event),
         }
     }
 
@@ -128,11 +142,12 @@ impl Emitter {
         agent: AgentId,
         at: u64,
         by: Option<String>,
+        loop_owner: Option<String>,
         event: AgentEvent,
     ) {
         let envelope = {
             let mut state = self.state.lock().expect("emit lock");
-            if state.deleted.contains(thread) {
+            if state.deleted.contains(thread) || state.muted.contains(thread) {
                 return;
             }
             if let AgentEvent::Spawned { agent: info } = &event {
@@ -146,6 +161,7 @@ impl Emitter {
                 agent_id: agent,
                 at,
                 by,
+                loop_owner,
                 event,
             };
             // Fails only once the delivery thread is gone (shutting down).
@@ -184,10 +200,22 @@ impl Emitter {
             agent_id: thread.clone(),
             at,
             by,
+            loop_owner: None,
             event: AgentEvent::Deleted,
         };
         let _ = self.sink.send(Delivery::Agent(envelope));
         agents
+    }
+
+    /// Drop what agents of `thread` say, unseen and unlogged, until
+    /// [`Self::unmute`]: the loop of a remote turn, whose host records it.
+    pub fn mute(&self, thread: &AgentId) {
+        let mut state = self.state.lock().expect("emit lock");
+        state.muted.insert(thread.clone());
+    }
+
+    pub fn unmute(&self, thread: &AgentId) {
+        self.state.lock().expect("emit lock").muted.remove(thread);
     }
 
     /// Tell the UI something engine-wide. Never persisted.
@@ -207,6 +235,8 @@ impl Emitter {
         Snapshot {
             events: state.history.events().to_vec(),
             last_seq: self.seq.load(Ordering::SeqCst),
+            // [WP5] Shared hosts' project items, kept by the hub.
+            project_events: Vec::new(),
         }
     }
 

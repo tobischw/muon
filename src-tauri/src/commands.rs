@@ -3,17 +3,23 @@
 //! strings for the UI. Keep in sync with src/lib/api.ts.
 
 use muon_core::Engine;
+use muon_core::chamber::presence::Report;
 use muon_core::protocol::{
     AgentId, AgentOptions, AttachmentUpload, AutoGroupResult, CodeHookRegistration,
     ExtensionAgentCall, ExtensionCommandOutput, ExtensionDetail, ExtensionList, ExtensionSummary,
     ExternalAgentSummary, FetchRequest, FetchResponse, HookOutput, InstallPlan, InstallRequest,
     MarketplaceDetail, MarketplaceQuery, MarketplaceRating, MarketplaceResults,
-    MarketplaceSourceSummary, McpServerStatus, MessageMode, ModelInfo, ModelProfileSummary,
-    NewProject, PermissionDecision, Preferences, Project, ProjectContext, ProjectHookFileStatus,
-    ProviderLimits, ProviderSummary, QuestionAnswer, RunnerSummary, SearchOptions, Settings,
-    Snapshot, StorageOp, TaskOp, ThreadFolder, UiContributions,
+    MarketplaceSourceSummary, McpServerStatus, MemoryScope, MessageMode, ModelInfo,
+    ModelProfileSummary, NewProject, PermissionDecision, Preferences, Project, ProjectContext,
+    ProjectHookFileStatus, ProjectMemory, ProviderLimits, ProviderSummary, QuestionAnswer,
+    RunnerSummary, SearchOptions, Settings, Snapshot, StorageOp, TaskOp, ThreadFolder,
+    UiContributions,
 };
-use muon_core::runners::{Command, Hub};
+use muon_core::protocol::{
+    AwayRuns, CreatedInvite, InvitePreview, InviteSummary, JoinStatus, MemberEntry, PresencePlace,
+    Role, TurnMode, TurnOfferReason,
+};
+use muon_core::runners::{Command, DesktopHost, Hub};
 use serde_json::Value;
 use tauri::{State, Wry};
 
@@ -54,12 +60,34 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         set_project_context,
         rebuild_project_context,
         update_project_context,
+        project_memory,
+        save_memory,
+        remove_memory,
         snapshot,
         list_runners,
         add_runner,
         remove_runner,
         runner_status,
         set_default_runner,
+        parse_invite,
+        join_project,
+        await_admission,
+        leave_project,
+        report_presence,
+        share_project,
+        sharing_addresses,
+        create_invite,
+        list_members,
+        list_invites,
+        admit,
+        deny,
+        set_role,
+        remove_member,
+        revoke_invite,
+        take_over_turn,
+        claim_offer,
+        move_queued_to_end,
+        set_away_runs,
         create_thread,
         send_message,
         cancel_queued_message,
@@ -180,10 +208,11 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
     ]
 }
 
-/// The projects lock is held while projects.json is written (and synced).
+/// This desktop's projects and those shared with it. The projects lock is
+/// held while projects.json is written (and synced).
 #[tauri::command]
-async fn list_projects(engine: State<'_, Engine>) -> Result<Vec<Project>> {
-    off_main(&engine, |engine| Ok(engine.projects())).await
+async fn list_projects(hub: State<'_, Hub>) -> Result<Vec<Project>> {
+    off_main(&hub, |hub| Ok(hub.projects())).await
 }
 
 #[tauri::command]
@@ -266,6 +295,38 @@ async fn update_project_context(
         .map_err(ui_error)
 }
 
+#[tauri::command]
+async fn project_memory(engine: State<'_, Engine>, project_id: String) -> Result<ProjectMemory> {
+    off_main(&engine, move |engine| engine.project_memory(&project_id)).await
+}
+
+#[tauri::command]
+async fn save_memory(
+    engine: State<'_, Engine>,
+    project_id: String,
+    scope: MemoryScope,
+    text: String,
+    replaces: Option<String>,
+) -> Result<ProjectMemory> {
+    off_main(&engine, move |engine| {
+        engine.save_memory(&project_id, scope, &text, replaces.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn remove_memory(
+    engine: State<'_, Engine>,
+    project_id: String,
+    scope: MemoryScope,
+    text: String,
+) -> Result<ProjectMemory> {
+    off_main(&engine, move |engine| {
+        engine.remove_memory(&project_id, scope, &text)
+    })
+    .await
+}
+
 /// Copies the whole history under the emit lock, so it's kept off the main thread.
 #[tauri::command]
 async fn snapshot(hub: State<'_, Hub>) -> Result<Snapshot> {
@@ -310,6 +371,248 @@ async fn runner_status(hub: State<'_, Hub>, runner_id: String) -> Result<RunnerS
 #[tauri::command]
 async fn set_default_runner(hub: State<'_, Hub>, runner_id: String) -> Result<()> {
     off_main(&hub, move |hub| hub.set_default_runner(&runner_id)).await
+}
+
+// ---- Shared projects (docs/multiplayer/) ----------------------------------
+
+/// What an invite link says, or that it's a code; checked, never redeemed.
+#[tauri::command]
+fn parse_invite(text: String) -> InvitePreview {
+    muon_core::runners::preview_invite(&text, muon_core::protocol::now_ms())
+}
+
+/// Redeem an invite; answers the code to read to the inviter.
+#[tauri::command]
+async fn join_project(
+    hub: State<'_, Hub>,
+    invite: String,
+    address: Option<String>,
+    name: String,
+) -> Result<JoinStatus> {
+    hub.join_project(&invite, address.as_deref(), &name)
+        .await
+        .map_err(ui_error)
+}
+
+/// Resolves once the host lets this device in, or fails with why not.
+#[tauri::command]
+async fn await_admission(hub: State<'_, Hub>, runner_id: String) -> Result<RunnerSummary> {
+    hub.await_admission(&runner_id).await.map_err(ui_error)
+}
+
+#[tauri::command]
+async fn leave_project(hub: State<'_, Hub>, project_id: String) -> Result<()> {
+    hub.leave_project(&project_id).await.map_err(ui_error)
+}
+
+/// Where the person is looking, for others in shared projects (protocol §7):
+/// to the host of the project, and to this Mac's own host when it shares.
+/// No view is idle.
+#[tauri::command]
+async fn report_presence(
+    hub: State<'_, Hub>,
+    desktop: State<'_, DesktopHost>,
+    view: Option<PresencePlace>,
+    typing: Option<AgentId>,
+) -> Result<()> {
+    let report = Report {
+        view,
+        focus: None,
+        typing,
+    };
+    hub.report_presence(&report);
+    if let Some(chamber) = desktop.chamber().await {
+        chamber.report_owner_presence(report);
+    }
+    Ok(())
+}
+
+/// Share one of this Mac's projects: it starts listening if nothing was shared yet.
+#[tauri::command]
+async fn share_project(
+    hub: State<'_, Hub>,
+    desktop: State<'_, DesktopHost>,
+    project_id: String,
+    turns: TurnMode,
+) -> Result<()> {
+    let policy = hub.new_share_policy(turns);
+    desktop.share(&project_id, policy).await.map_err(ui_error)
+}
+
+/// Where others reach this Mac while it shares, for the share dialog.
+#[tauri::command]
+async fn sharing_addresses(desktop: State<'_, DesktopHost>) -> Result<Vec<String>> {
+    Ok(desktop.addresses().await)
+}
+
+/// A shared project's command: to the host it's on, or, for this Mac's
+/// own, to its Chamber host as the owner.
+async fn on_shared(hub: &Hub, desktop: &DesktopHost, command: Command) -> Result<Value> {
+    if hub.is_for_shared_host(&command) {
+        return on_runner(hub, command).await;
+    }
+    desktop.call_as_owner(command).await.map_err(ui_error)
+}
+
+/// A shared project's command whose answer has a known shape.
+async fn on_project<T: serde::de::DeserializeOwned>(
+    hub: &Hub,
+    desktop: &DesktopHost,
+    command: Command,
+) -> Result<T> {
+    let value = on_shared(hub, desktop, command).await?;
+    serde_json::from_value(value).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn create_invite(
+    hub: State<'_, Hub>,
+    desktop: State<'_, DesktopHost>,
+    project_id: String,
+    role: Role,
+    label: String,
+    expires_in: Option<u64>,
+    uses: Option<u32>,
+) -> Result<CreatedInvite> {
+    let command = Command::CreateInvite {
+        project: project_id,
+        role,
+        label,
+        expires_in,
+        uses,
+        admit: None,
+        member: None,
+    };
+    on_project(&hub, &desktop, command).await
+}
+
+#[tauri::command]
+async fn list_members(
+    hub: State<'_, Hub>,
+    desktop: State<'_, DesktopHost>,
+    project_id: String,
+) -> Result<Vec<MemberEntry>> {
+    let command = Command::ListMembers {
+        project: project_id,
+    };
+    on_project(&hub, &desktop, command).await
+}
+
+#[tauri::command]
+async fn list_invites(
+    hub: State<'_, Hub>,
+    desktop: State<'_, DesktopHost>,
+    project_id: String,
+) -> Result<Vec<InviteSummary>> {
+    let command = Command::ListInvites {
+        project: project_id,
+    };
+    on_project(&hub, &desktop, command).await
+}
+
+/// Let someone in from the waiting room, once their code matched.
+#[tauri::command]
+async fn admit(hub: State<'_, Hub>, desktop: State<'_, DesktopHost>, device: String) -> Result<()> {
+    on_shared(&hub, &desktop, Command::Admit { device })
+        .await
+        .map(drop)
+}
+
+#[tauri::command]
+async fn deny(hub: State<'_, Hub>, desktop: State<'_, DesktopHost>, device: String) -> Result<()> {
+    on_shared(&hub, &desktop, Command::Deny { device })
+        .await
+        .map(drop)
+}
+
+#[tauri::command]
+async fn set_role(
+    hub: State<'_, Hub>,
+    desktop: State<'_, DesktopHost>,
+    project_id: String,
+    member: String,
+    role: Role,
+) -> Result<()> {
+    let command = Command::SetRole {
+        project: project_id,
+        member,
+        role,
+    };
+    on_shared(&hub, &desktop, command).await.map(drop)
+}
+
+#[tauri::command]
+async fn remove_member(
+    hub: State<'_, Hub>,
+    desktop: State<'_, DesktopHost>,
+    project_id: String,
+    member: String,
+) -> Result<()> {
+    let command = Command::RemoveMember {
+        project: project_id,
+        member,
+    };
+    on_shared(&hub, &desktop, command).await.map(drop)
+}
+
+#[tauri::command]
+async fn revoke_invite(
+    hub: State<'_, Hub>,
+    desktop: State<'_, DesktopHost>,
+    invite: String,
+) -> Result<()> {
+    on_shared(&hub, &desktop, Command::RevokeInvite { invite })
+        .await
+        .map(drop)
+}
+
+/// Continue someone's paused or waiting turn on this person's account.
+#[tauri::command]
+async fn take_over_turn(hub: State<'_, Hub>, agent_id: String, turn: u32) -> Result<()> {
+    hub.take_over_turn(&agent_id, turn).map_err(ui_error)
+}
+
+/// Run a turn a host offered, after the person said yes.
+#[tauri::command]
+async fn claim_offer(
+    hub: State<'_, Hub>,
+    agent_id: String,
+    turn: u32,
+    reason: TurnOfferReason,
+) -> Result<()> {
+    hub.claim_offer(&agent_id, turn, reason).map_err(ui_error)
+}
+
+/// An approver moves a queued turn whose author is away to the end of the queue.
+#[tauri::command]
+async fn move_queued_to_end(
+    hub: State<'_, Hub>,
+    desktop: State<'_, DesktopHost>,
+    agent_id: String,
+    message_id: String,
+) -> Result<()> {
+    let command = Command::MoveQueuedToEnd {
+        agent_id,
+        message_id,
+    };
+    on_shared(&hub, &desktop, command).await.map(drop)
+}
+
+/// Whether scheduled turns whose person is away run on the host's keys.
+#[tauri::command]
+async fn set_away_runs(
+    hub: State<'_, Hub>,
+    desktop: State<'_, DesktopHost>,
+    project_id: String,
+    away_runs: AwayRuns,
+) -> Result<()> {
+    let mut policy = hub.project_policy(&project_id).map_err(ui_error)?;
+    policy.away_runs = away_runs;
+    let command = Command::SetProjectPolicy {
+        project: project_id,
+        policy,
+    };
+    on_shared(&hub, &desktop, command).await.map(drop)
 }
 
 #[tauri::command]

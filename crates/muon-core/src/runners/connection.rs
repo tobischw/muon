@@ -36,8 +36,9 @@ pub(super) fn start(hub: Weak<HubInner>, link: Arc<Link>) {
                 outcome = follow(&hub, &link, &mut wait) => outcome,
             };
             match outcome {
-                Err(e) if matches!(e.downcast_ref(), Some(LinkError::Refused)) => {
-                    set_state(&hub, &link, RunnerState::AuthFailed, Some(e.to_string()));
+                Err(e) if refused_for_good(&e) => {
+                    let why = refusal(&hub, &link, &e);
+                    set_state(&hub, &link, RunnerState::AuthFailed, Some(why));
                     // Only re-adding the runner (with a new token) tries again.
                     link.stop.cancelled().await;
                     return;
@@ -65,11 +66,38 @@ pub(super) fn start(hub: Weak<HubInner>, link: Arc<Link>) {
     });
 }
 
+/// Errors that retrying won't fix: a refused token, a shared host with
+/// another key, or one that removed this member (protocol §12.8).
+fn refused_for_good(e: &anyhow::Error) -> bool {
+    matches!(
+        e.downcast_ref(),
+        Some(LinkError::Refused | LinkError::HostKeyChanged | LinkError::Removed)
+    )
+}
+
+/// What to tell the person, naming the host's owner where there's one.
+fn refusal(hub: &Weak<HubInner>, link: &Link, e: &anyhow::Error) -> String {
+    let owner = hub
+        .upgrade()
+        .and_then(|_| link.owner_name())
+        .unwrap_or_else(|| "its owner".to_owned());
+    match e.downcast_ref() {
+        Some(LinkError::HostKeyChanged) => {
+            format!("This isn't the computer you joined. Ask {owner} for a new invite.")
+        }
+        Some(LinkError::Removed) => format!("{owner} removed you."),
+        _ => e.to_string(),
+    }
+}
+
 fn set_state(hub: &Weak<HubInner>, link: &Link, state: RunnerState, error: Option<String>) {
     if link.set_state(state, error)
         && let Some(hub) = hub.upgrade()
     {
         hub.announce(link);
+        if state != RunnerState::Connected {
+            hub.forget_presence(link);
+        }
     }
 }
 
@@ -93,16 +121,23 @@ async fn follow(hub: &Weak<HubInner>, link: &Arc<Link>, wait: &mut Duration) -> 
         let Some(hub) = hub.upgrade() else {
             return Ok(());
         };
+        if link.is_shared() {
+            link.welcome(&hello.identity);
+        }
         set_state(&Arc::downgrade(&hub), link, RunnerState::Connected, None);
         *wait = FIRST_RETRY;
         reconcile(&hub, link, &threads);
-        let mirrored: Vec<AgentId> = link
-            .threads
-            .lock()
-            .expect("threads lock")
-            .iter()
-            .cloned()
-            .collect();
+        // A shared host's code stays there (git fetch is for later).
+        let mirrored: Vec<AgentId> = match link.is_shared() {
+            true => Vec::new(),
+            false => link
+                .threads
+                .lock()
+                .expect("threads lock")
+                .iter()
+                .cloned()
+                .collect(),
+        };
         for thread in mirrored {
             pull_soon(&hub, link, thread);
         }
@@ -194,6 +229,7 @@ async fn pull(hub: &Arc<HubInner>, link: &Link, thread: &AgentId) {
                 agent_id: thread.clone(),
                 at: now_ms(),
                 by: None,
+                loop_owner: None,
                 event: AgentEvent::Notice { message },
             };
             hub.emitter.relay(thread, envelope);

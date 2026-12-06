@@ -30,6 +30,9 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 libc = "0.2"
 notify = { version = "8.2", default-features = false, features = ["macos_fsevent"] }
 regex = "1"
+# Chamber's WebSocket client over TLS (docs/multiplayer/protocol.md §3.2); already built for reqwest.
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std"] }
+rustls-platform-verifier = "0.7.1"
 reqwest = { version = "0.13", features = ["json", "stream"] }
 rmcp = { version = "3.11", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest"] }
 semver = "1.0"
@@ -37,13 +40,20 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 serde_path_to_error = "0.1"
 sha2 = "0.10"
+# Chamber's Noise session (protocol §3.2), with aws-lc-rs underneath (`chamber::noise`).
+snow = { version = "=0.10.0", default-features = false, features = ["std"] }
 tar = { version = "0.4.44", default-features = false }
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
+tokio-rustls = { version = "0.26.6", default-features = false }
+# Chamber's WebSocket (protocol §3.2); TLS comes from tokio-rustls, so redirects are never followed.
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 tokio-util = "0.7"
 tracing = "0.1"
 # Derives the TypeScript wire types (src/lib/protocol.generated.ts) from `protocol.rs`.
 ts-rs = { version = "12.0.1", features = ["serde-json-impl", "no-serde-warnings"] }
+# Compares member labels without case or accents (protocol §2.2); already built for url.
+unicode-normalization = "0.1.26"
 uuid = { version = "1", features = ["v4"] }
 
 [build-dependencies]
@@ -51,6 +61,10 @@ uuid = { version = "1", features = ["v4"] }
 sha2 = "0.10"
 
 [dev-dependencies]
+# A real relay on localhost for the end-to-end tests (engine/e2e/relay.rs).
+muon-relay = { path = "../muon-relay" }
 # The server side, for the stdio MCP server the tests run.
 rmcp = { version = "3.11", default-features = false, features = ["server", "transport-io"] }
 tempfile = "3"
+# Paused clocks for rate limits, pings and leases.
+tokio = { version = "1", features = ["test-util"] }

@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::convert::Infallible;
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -16,15 +17,18 @@ use hyper::{Method, Request, Response, StatusCode, header};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
-use tokio::sync::{Semaphore, broadcast, mpsc};
+use tokio::sync::{Semaphore, mpsc};
 use tokio_util::sync::CancellationToken;
 
-use super::auth::{Clients, Identity, authorize};
+use super::auth::{Caller, Clients, Identity, authorize};
 use super::dispatch::{check, dispatch};
 use super::git_sync::RunnerRepos;
-use super::journal::{Journal, position};
+use super::journal::{Feed, Journal, everything};
 use super::transport::LinkError;
 use super::wire::{Action, Command, Frame, Hello, PROTOCOL};
+use crate::chamber::host::ChamberHost;
+use crate::chamber::noise::LocalIdentity;
+use crate::chamber::server::{Upgrader, computer_name};
 use crate::engine::Engine;
 
 type Body = UnsyncBoxBody<Bytes, Infallible>;
@@ -45,6 +49,10 @@ const MAX_CONNECTIONS: usize = 64;
 pub struct Host {
     engine: Engine,
     journal: Arc<Journal>,
+    /// Chamber sessions, at `/chamber` (docs/multiplayer/protocol.md).
+    chamber: Arc<ChamberHost>,
+    upgrader: Arc<Upgrader>,
+    /// HTTP v1's paired clients. A desktop has none: it serves only Chamber.
     clients: Clients,
     repos: RunnerRepos,
     /// Cancelling one closes that client's streams (revoked, or a test
@@ -60,13 +68,40 @@ impl Host {
             .with_context(|| format!("cannot create {}", data.display()))?;
         let journal = Arc::new(Journal::open(data.join("stream.jsonl"))?);
         let engine = Engine::open(data.clone(), bundled_extensions, journal.clone())?;
+        let (name, owner) = names();
+        let chamber =
+            ChamberHost::open(engine.clone(), journal.clone(), &data, &name, &owner, false)?;
         Ok(Arc::new(Self {
+            upgrader: upgrader(&chamber),
             engine,
             journal,
+            chamber,
             clients: Clients::open(data.join("clients.json"))?,
             repos: RunnerRepos::new(data.join("repos")),
             streams: Mutex::default(),
         }))
+    }
+
+    /// Serve `engine`, which runs already (a desktop's), whose stream
+    /// `journal` records. It keeps its Chamber state in `<data>/chamber`.
+    pub fn for_engine(engine: Engine, journal: Arc<Journal>) -> Result<Arc<Self>> {
+        let dir = engine.data_dir().join("chamber");
+        let (name, owner) = names();
+        let chamber =
+            ChamberHost::open(engine.clone(), journal.clone(), &dir, &name, &owner, true)?;
+        Ok(Arc::new(Self {
+            upgrader: upgrader(&chamber),
+            clients: Clients::open(dir.join("clients.json"))?,
+            repos: RunnerRepos::new(dir.join("repos")),
+            engine,
+            journal,
+            chamber,
+            streams: Mutex::default(),
+        }))
+    }
+
+    pub fn chamber(&self) -> &Arc<ChamberHost> {
+        &self.chamber
     }
 
     pub fn engine(&self) -> &Engine {
@@ -95,24 +130,48 @@ impl Host {
         let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
         loop {
             let slot = slots.clone().acquire_owned().await?;
-            let (stream, _) = listener.accept().await?;
+            let (stream, peer) = listener.accept().await?;
             let host = self.clone();
             tokio::spawn(async move {
                 let _slot = slot;
                 let service = service_fn(move |request| {
                     let host = host.clone();
-                    async move { Ok::<_, Infallible>(host.handle(request).await) }
+                    async move { Ok::<_, Infallible>(host.answer(request, peer.ip()).await) }
                 });
+                // Upgraded Chamber connections leave the slot to the session.
                 let served = hyper::server::conn::http1::Builder::new()
                     .timer(TokioTimer::new())
                     .header_read_timeout(HEADER_TIMEOUT)
                     .serve_connection(TokioIo::new(stream), service)
+                    .with_upgrades()
                     .await;
                 if let Err(e) = served {
                     tracing::debug!("connection ended: {e}");
                 }
             });
         }
+    }
+
+    /// Stay registered at `relays` (`multiplayer.relays`) until `stop`,
+    /// serving each session one brings like one that reached the listener
+    /// (docs/multiplayer/protocol.md §3.7).
+    pub fn serve_relays(&self, relays: &[String], stop: CancellationToken) {
+        let chamber = self.chamber.clone();
+        let serve = move |session| chamber.clone().serve(Box::new(session), None);
+        crate::chamber::relay::host::keep(relays, self.upgrader.clone(), serve, stop);
+    }
+
+    /// `/chamber` (a WebSocket for a Chamber session), or HTTP v1.
+    async fn answer(self: Arc<Self>, request: Request<Incoming>, peer: IpAddr) -> Response<Body> {
+        if !Upgrader::wants(&request) {
+            return self.handle(request).await;
+        }
+        let chamber = self.chamber.clone();
+        self.upgrader
+            .upgrade(request, peer, move |session| {
+                chamber.serve_noise(session, peer)
+            })
+            .map(BodyExt::boxed_unsync)
     }
 
     async fn handle(self: Arc<Self>, request: Request<Incoming>) -> Response<Body> {
@@ -171,7 +230,7 @@ impl Host {
         let body = read_body(request, MAX_COMMAND).await?;
         let command: Command = serde_json::from_slice(&body).context("Not a command")?;
         // Before anything moves: a new thread's base is checked out first.
-        check(&self.engine, identity, &command)?;
+        check(&self.engine, &Caller::Client(identity), &command)?;
         let base = match &command {
             Command::CreateThread {
                 project_id, base, ..
@@ -201,7 +260,7 @@ impl Host {
         name: Option<String>,
         request: Request<Incoming>,
     ) -> Result<Response<Body>> {
-        authorize(identity, Some(project), Action::Send)?;
+        authorize(&Caller::Client(identity), Some(project), Action::Send)?;
         let bytes = read_body(request, MAX_BUNDLE).await?;
         let head = self.repos.import(&project.to_owned(), &bytes).await?;
         let name = name.unwrap_or_else(|| project.to_owned());
@@ -218,7 +277,7 @@ impl Host {
         request: Request<Incoming>,
     ) -> Result<Response<Body>> {
         authorize(
-            identity,
+            &Caller::Client(identity),
             self.engine.project_of(thread).as_deref(),
             Action::View,
         )?;
@@ -246,8 +305,8 @@ impl Host {
         token: String,
         after: u64,
     ) -> Result<Response<Body>> {
-        authorize(identity, None, Action::View)?;
-        let (recorded, live) = self.journal.subscribe(after)?;
+        authorize(&Caller::Client(identity), None, Action::View)?;
+        let feed = self.journal.subscribe(after, everything())?;
         let closed = self
             .streams
             .lock()
@@ -258,7 +317,7 @@ impl Host {
         let (sender, mut receiver) = mpsc::channel::<Bytes>(64);
         // A client revoked from the command line loses its stream at the next ping.
         let still_paired = move || self.clients.identify(&token).is_some();
-        tokio::spawn(feed(recorded, live, sender, closed, still_paired));
+        tokio::spawn(forward(feed, sender, closed, still_paired));
         let body = StreamBody::new(futures::stream::poll_fn(move |cx| {
             receiver
                 .poll_recv(cx)
@@ -273,23 +332,16 @@ impl Host {
     }
 }
 
-/// Write the recorded frames, then live ones (skipping those already
-/// written), with pings, until the client goes or the stream is closed.
-async fn feed(
-    recorded: Vec<Frame>,
-    mut live: broadcast::Receiver<Frame>,
+/// Write the feed's frames, with pings, until the client goes or the
+/// stream is closed.
+async fn forward(
+    mut feed: Feed,
     sender: mpsc::Sender<Bytes>,
     closed: CancellationToken,
     still_paired: impl Fn() -> bool,
 ) {
-    let mut sent = 0;
-    for frame in recorded {
-        sent = position(&frame);
-        if sender.send(event(&frame)).await.is_err() {
-            return;
-        }
-    }
     let mut ping = tokio::time::interval(PING_EVERY);
+    ping.tick().await;
     loop {
         let chunk = tokio::select! {
             () = closed.cancelled() => return,
@@ -299,14 +351,10 @@ async fn feed(
                 }
                 Bytes::from_static(b": ping\n\n")
             }
-            frame = live.recv() => match frame {
-                Ok(Frame::Event { n, .. }) if n <= sent => continue,
-                Ok(frame) => {
-                    sent = sent.max(position(&frame));
-                    event(&frame)
-                }
+            frame = feed.next() => match frame {
+                Some(frame) => event(&frame),
                 // Fell behind: end, and the client resumes from its cursor.
-                Err(_) => return,
+                None => return,
             },
         };
         if sender.send(chunk).await.is_err() {
@@ -318,6 +366,21 @@ async fn feed(
 fn event(frame: &Frame) -> Bytes {
     let json = serde_json::to_string(frame).unwrap_or_default();
     Bytes::from(format!("data: {json}\n\n"))
+}
+
+/// What answers `/chamber`: the WebSocket upgrade and the host's side of
+/// the handshake, as `chamber`'s host key.
+fn upgrader(chamber: &ChamberHost) -> Arc<Upgrader> {
+    let software = format!("Muon {}", crate::build_info::VERSION);
+    let identity = LocalIdentity::host(chamber.key().clone(), chamber.name(), &software);
+    Arc::new(Upgrader::new(identity))
+}
+
+/// This computer's name and its user's, until people name them: what
+/// members see the host and its owner as.
+fn names() -> (String, String) {
+    let owner = std::env::var("USER").unwrap_or_else(|_| "Owner".into());
+    (computer_name(), owner)
 }
 
 fn bearer(request: &Request<Incoming>) -> Option<String> {

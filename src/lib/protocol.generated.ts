@@ -1,6 +1,6 @@
 // Generated from crates/muon-core/src/protocol.rs by crates/muon-core/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: f4f1d35dfd34
+// Source hash: db870dd627aa
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -18,6 +18,12 @@ export type Envelope = {
    * the local user and for what agents do on their own.
    */
   by?: string;
+  /**
+   * Whose Muon called the model for this event, in a shared project's
+   * `members` mode (docs/multiplayer/protocol.md §9.6). Absent for steps
+   * the host's own loop ran.
+   */
+  loop?: string;
   event: AgentEvent;
 };
 
@@ -26,7 +32,14 @@ export type Envelope = {
  * `last_seq` can exceed every event's own `seq`: merged streaming deltas keep their first `seq`.
  * Live events at or below it are already in `events`, so the UI drops them.
  */
-export type Snapshot = { events: Array<Envelope>; lastSeq: number };
+export type Snapshot = {
+  events: Array<Envelope>;
+  lastSeq: number;
+  /**
+   * Shared hosts' project items (membership, roles, policy), oldest first.
+   */
+  projectEvents?: Array<ProjectEnvelope>;
+};
 
 export type AgentEvent =
   | { type: "spawned"; agent: AgentInfo }
@@ -40,6 +53,10 @@ export type AgentEvent =
        * Files sent with the message. Absent from older logs.
        */
       attachments?: Array<Attachment>;
+      /**
+       * Members the message mentions, in a shared project.
+       */
+      mentions?: Array<string>;
     }
   | { type: "thinkingDelta"; text: string }
   | { type: "textDelta"; text: string }
@@ -68,6 +85,10 @@ export type AgentEvent =
       text: string;
       mode: MessageMode;
       attachments?: Array<Attachment>;
+      /**
+       * Members the message mentions, in a shared project.
+       */
+      mentions?: Array<string>;
     }
   | { type: "messageDelivered"; messageId: string }
   | { type: "messageCancelled"; messageId: string }
@@ -192,6 +213,16 @@ export type AgentEvent =
   | { type: "mcpServerProposed"; proposal: McpServerProposal }
   | { type: "mcpServerProposalResolved"; proposalId: string; addedAs: string | null }
   | { type: "layoutSuggested"; suggestion: LayoutSuggestion }
+  | { type: "memoryChanged"; scope: MemoryScope; text?: string; previous?: string }
+  | { type: "commented"; comment: Comment }
+  | { type: "commentRemoved"; commentId: string }
+  | { type: "fileEdited"; path: string; sha: string }
+  | { type: "waitingForBudget"; member: string }
+  | { type: "turnPaused"; turn: number; reason: PauseReason; loop: string }
+  | { type: "turnResumed"; turn: number; loop: string }
+  | { type: "turnTakenOver"; turn: number; from: string; to: string }
+  | { type: "turnWaiting"; turn: number; for: string }
+  | { type: "scheduleRunMissed"; due: number }
   | { type: "finished"; outcome: Outcome };
 
 export type AgentInfo = {
@@ -225,6 +256,11 @@ export type AgentInfo = {
    * this machine. Set by the desktop's hub, never by an engine.
    */
   runner?: string;
+  /**
+   * Who started the thread, in a shared project. Absent in older logs,
+   * and for threads that aren't shared.
+   */
+  startedBy?: string;
 };
 
 export type AgentKind = "thread" | "subagent" | "fork" | "context";
@@ -324,7 +360,14 @@ export type PermissionRequest = {
   externalAsk?: ExternalAskRequest;
 };
 
-export type QuestionRequest = { id: string; questions: Array<Question> };
+export type QuestionRequest = {
+  id: string;
+  questions: Array<Question>;
+  /**
+   * The members the agent addressed (`ask_user` with `to`); empty: anyone who may answer.
+   */
+  to?: Array<string>;
+};
 
 export type Question = {
   question: string;
@@ -579,6 +622,7 @@ export type EngineEvent =
     }
   | { type: "extensionProblem"; id: string; message: string }
   | { type: "mcpServersChanged"; projectId: string }
+  | { type: "memoryChanged"; projectId: string }
   | { type: "marketplacesChanged"; sources: Array<MarketplaceSourceSummary> }
   | {
       type: "processOutput";
@@ -621,7 +665,32 @@ export type EngineEvent =
        */
       error: string | null;
     }
-  | { type: "runnerStatus"; runner: RunnerSummary };
+  | { type: "runnerStatus"; runner: RunnerSummary }
+  | { type: "presence"; runner: string; entries: Array<PresenceEntry> }
+  | { type: "projectEvent"; runner: string; envelope: ProjectEnvelope }
+  | {
+      type: "waiting";
+      runner: string;
+      projectId: string;
+      device: string;
+      /**
+       * The invite's label for them.
+       */
+      label: string;
+      /**
+       * The role the invite grants.
+       */
+      role: Role;
+      /**
+       * The six-digit verification code, as `482 913`.
+       */
+      code: string;
+      /**
+       * When the entry lapses.
+       */
+      expires: number;
+    }
+  | { type: "turnOffer"; runner: string; agentId: string; turn: number; reason: TurnOfferReason };
 
 /**
  * A runner threads can run on, and how the desktop's link to it is doing.
@@ -643,7 +712,27 @@ export type RunnerSummary = {
    * Why it's unreachable or refused us.
    */
   error?: string;
+  /**
+   * A runner of your own, or a host someone shared projects from.
+   */
+  kind: RunnerKind;
+  /**
+   * Who you are on a shared host.
+   */
+  you?: MemberInfo;
+  /**
+   * The projects shared on it: with you, on a shared host; by you, on
+   * this Mac or a runner of your own.
+   */
+  projects?: Array<SharedProjectRef>;
 };
+
+/**
+ * A shared project, as the runner list names it.
+ */
+export type SharedProjectRef = { id: string; name: string };
+
+export type RunnerKind = "own" | "shared";
 
 export type RunnerState = "connected" | "connecting" | "unreachable" | "authFailed";
 
@@ -703,6 +792,26 @@ export type ProjectContext = {
    * "merging `muon/fix-tabs`". `None` for builds and the user's edits.
    */
   reason: string | null;
+};
+
+/**
+ * Where a project memory entry is kept: `MEMORY.md` in the project's
+ * checkout, which teammates see, or this user's own copy under `~/.muon`.
+ */
+export type MemoryScope = "shared" | "private";
+
+/**
+ * A project's memory: facts and preferences people or agents chose to keep.
+ */
+export type ProjectMemory = {
+  /**
+   * The entries of `MEMORY.md` in the project's checkout, in file order.
+   */
+  shared: Array<string>;
+  /**
+   * This user's own entries for the project.
+   */
+  private: Array<string>;
 };
 
 export type ArtifactFile = {
@@ -2605,6 +2714,11 @@ export type Schedule = {
    * The thread whose agent scheduled it; `None` when the user did.
    */
   scheduledBy?: string;
+  /**
+   * Whose account runs it, in a shared project: whoever created,
+   * confirmed or last changed it (docs/multiplayer/protocol.md §9.9).
+   */
+  payer?: string;
 };
 
 export type ScheduleCondition =
@@ -2788,4 +2902,342 @@ export type LayoutSuggestion = {
    * Why, in one short sentence.
    */
   reason: string;
+};
+
+/**
+ * What a person may do in one shared project (docs/multiplayer/protocol.md
+ * §4.1). Ordered: each role includes everything the ones before it can do.
+ */
+export type Role = "viewer" | "commenter" | "collaborator" | "approver" | "admin" | "owner";
+
+/**
+ * A member as others see them, with their role in the project at hand.
+ */
+export type MemberInfo = {
+  id: string;
+  /**
+   * What the inviter called them; shown first (§2.2).
+   */
+  label: string;
+  /**
+   * What they call themselves.
+   */
+  name: string;
+  /**
+   * Index into the UI's person palette, derived by the host from `id`.
+   */
+  color: number;
+  role: Role;
+};
+
+/**
+ * A person's note on part of a thread.
+ */
+export type Comment = { id: string; target: CommentTarget; text: string };
+
+/**
+ * What a comment is attached to. Told apart by their fields: `{ path }`,
+ * `{ toolCallId }` or `{ turn }`.
+ */
+export type CommentTarget =
+  { path: string; line?: number; turn?: number } | { toolCallId: string } | { turn: number };
+
+/**
+ * Why a turn in `members` mode paused (§9.7).
+ */
+export type PauseReason = "loopGone" | "budget" | "left";
+
+/**
+ * Why a host offers a device a turn (§9.4).
+ */
+export type TurnOfferReason = "message" | "schedule" | "queued";
+
+/**
+ * One project item a shared host recorded, in the host's order.
+ */
+export type ProjectEnvelope = {
+  /**
+   * Monotonic across the host's project items.
+   */
+  seq: number;
+  projectId: string;
+  at: number;
+  /**
+   * Who did it; absent for what the host did on its own.
+   */
+  by?: string;
+  event: ProjectEvent;
+};
+
+/**
+ * What happened to a shared project as a whole (§12.5).
+ */
+export type ProjectEvent =
+  | { type: "shared"; name: string; policy: ProjectPolicy }
+  | { type: "unshared" }
+  | {
+      type: "memberJoined";
+      member: MemberInfo;
+      /**
+       * The invite they redeemed; absent for the owner.
+       */
+      invite?: string;
+    }
+  | { type: "memberLeft"; member: string }
+  | { type: "memberRemoved"; member: string }
+  | { type: "roleChanged"; member: string; role: Role }
+  | { type: "deviceAdded"; member: string; device: string }
+  | { type: "deviceRevoked"; member: string; device: string }
+  | { type: "inviteCreated"; invite: InviteSummary }
+  | { type: "inviteRevoked"; invite: string }
+  | { type: "policyChanged"; policy: ProjectPolicy }
+  | { type: "hostRenamed"; name: string };
+
+/**
+ * An invite's terms, as admins see them (§2.3). Never its secret.
+ */
+export type InviteSummary = {
+  id: string;
+  role: Role;
+  label: string;
+  expires: number;
+  /**
+   * How many people may redeem it.
+   */
+  uses: number;
+  admit: AdmitMode;
+  /**
+   * Set when it adds a device to an existing member (§2.7).
+   */
+  member?: string;
+};
+
+/**
+ * How someone who redeemed an invite gets in.
+ */
+export type AdmitMode = "confirm";
+
+/**
+ * A shared project's policy (§4.5): shared state on the host, set by
+ * admins and recorded as `policyChanged`. Missing fields take their defaults.
+ */
+export type ProjectPolicy = {
+  /**
+   * Where the model is called from, and whose keys pay (§9.1).
+   */
+  turns: TurnMode;
+  /**
+   * In `members` mode, what a schedule does when it fires while its payer is offline.
+   */
+  awayRuns: AwayRuns;
+  /**
+   * The loosest permission mode a turn with input from someone other
+   * than the owner may run in (§8.5).
+   */
+  floor: PermissionMode;
+  /**
+   * Whether an approver may answer prompts their own turns raised. The
+   * owner's own turns are exempt.
+   */
+  selfApprove: boolean;
+  /**
+   * The highest role admins may invite.
+   */
+  inviteMaxRole: Role;
+  budgets: Budgets;
+  /**
+   * Whether members' clients keep a copy of the project's stream for offline reading.
+   */
+  keepCopies: boolean;
+  /**
+   * The lowest role that may fetch a thread's branch to their own machine.
+   */
+  allowGitFetch: Role;
+  /**
+   * Who may use terminals: the owner, or admins on sandboxed hosts.
+   */
+  shell: Role;
+};
+
+/**
+ * Where a shared project's turns call the model from (§9.1).
+ */
+export type TurnMode = "members" | "host";
+
+/**
+ * What a `members`-mode schedule does when it fires while its payer is offline (§9.9).
+ */
+export type AwayRuns = "wait" | "host";
+
+/**
+ * Limits on what the host's keys pay for, in US dollars (§9.11).
+ */
+export type Budgets = {
+  /**
+   * Each member's daily limit; absent: no limit.
+   */
+  memberDaily?: number;
+  /**
+   * The whole project's monthly limit; absent: no limit.
+   */
+  projectMonthly?: number;
+  /**
+   * Particular members' own limits, and in `members` mode the people
+   * whose turns the host's keys pay for (plan.md §6, question 12; M2).
+   */
+  members: { [key in string]: MemberBudget };
+};
+
+/**
+ * One member's budget on the host's keys.
+ */
+export type MemberBudget = {
+  /**
+   * Their daily limit, in place of `memberDaily`.
+   */
+  daily?: number;
+  /**
+   * In a `members`-mode project, their turns run on the host's keys, as
+   * in `host` mode: the owner's "Uses my keys" for someone without a
+   * provider (M2).
+   */
+  usesHostKeys: boolean;
+};
+
+/**
+ * One device's presence on a shared host (§7). Live only, never recorded.
+ */
+export type PresenceEntry = {
+  member: string;
+  device: string;
+  /**
+   * What they're looking at.
+   */
+  view?: PresencePlace;
+  /**
+   * Where their cursor or selection is.
+   */
+  focus?: PresencePlace;
+  /**
+   * The thread whose composer they're typing in.
+   */
+  typing?: string;
+  at: number;
+};
+
+/**
+ * A place in a shared project someone is looking at.
+ */
+export type PresencePlace = {
+  kind: PresenceKind;
+  /**
+   * The shared project it's in. The host sets it from the thread when
+   * there is one, so clients can tell which project people are in.
+   */
+  project?: string;
+  thread?: string;
+  /**
+   * A file's project-relative path, or a browser page's URL path (no query).
+   */
+  path?: string;
+  /**
+   * `[startLine, startColumn, endLine, endColumn]` ranges, 1-based.
+   */
+  selection?: Array<[number, number, number, number]>;
+};
+
+export type PresenceKind = "project" | "thread" | "file" | "diff" | "page";
+
+/**
+ * What an invite says, for the join sheet (docs/multiplayer/ux.md §4). A
+ * link carries the terms, signed by the host; a code carries none of them.
+ */
+export type InvitePreview = {
+  /**
+   * A typed code: the host's key couldn't be checked in advance, and the
+   * person also gives the address.
+   */
+  byCode: boolean;
+  /**
+   * The terms below are absent for a code.
+   */
+  projectName?: string;
+  hostName?: string;
+  /**
+   * The host key's fingerprint, eight groups of four (protocol §2.1).
+   */
+  fingerprint?: string;
+  role?: Role;
+  /**
+   * The inviter's name.
+   */
+  inviter?: string;
+  expires?: number;
+  /**
+   * Why it can't be used, when it can't.
+   */
+  problem?: InviteProblem;
+};
+
+export type InviteProblem = "invalid" | "expired";
+
+/**
+ * A redeemed invite, waiting to be let in (protocol §2.5).
+ */
+export type JoinStatus = {
+  /**
+   * The shared host's runner on this desktop, once admitted.
+   */
+  runner: string;
+  /**
+   * The six-digit verification code to read to the inviter, as `482 913`.
+   */
+  code: string;
+  /**
+   * When the waiting room gives up.
+   */
+  expires: number;
+};
+
+/**
+ * A new invite (protocol §12.6 `createInvite`).
+ */
+export type CreatedInvite = {
+  /**
+   * `muon://join#c1.…`
+   */
+  link: string;
+  /**
+   * `7KQ4-XM2P-9DRT-Q3VB`, for reading out with the address.
+   */
+  code: string;
+  invite: InviteSummary;
+};
+
+/**
+ * One person in a shared project, for the members panel.
+ */
+export type MemberEntry = {
+  /**
+   * Has a device connected now.
+   */
+  online: boolean;
+  /**
+   * Their devices; listed for admins only.
+   */
+  devices?: Array<string>;
+  id: string;
+  /**
+   * What the inviter called them; shown first (§2.2).
+   */
+  label: string;
+  /**
+   * What they call themselves.
+   */
+  name: string;
+  /**
+   * Index into the UI's person palette, derived by the host from `id`.
+   */
+  color: number;
+  role: Role;
 };
