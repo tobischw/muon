@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { announceMissedReminders, notifyOnEvent } from "@/features/agents/notifications";
+import { useDockCommands } from "@/features/dock/dock-commands";
 import { OnboardingGate } from "@/features/onboarding/OnboardingGate";
 import { followProcessOutput } from "@/features/processes/output-store";
 import { followExternalAgents } from "@/features/external/store";
@@ -32,6 +33,7 @@ import { useShortcuts } from "./use-shortcuts";
 
 export function App() {
   useShortcuts();
+  useDockCommands();
   useNativeMenuGuard();
   useApplyPreferences();
   useExtensionsRuntime();

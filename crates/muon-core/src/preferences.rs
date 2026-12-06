@@ -100,6 +100,7 @@ pub mod keys {
     pub const PREVIEW_ASSOCIATIONS: &str = "preview.associations";
     pub const DISABLED_EXTERNAL_AGENTS: &str = "externalAgents.disabled";
     pub const MAX_AGENT_CALLS_PER_TURN: &str = "externalAgents.maxAgentCallsPerTurn";
+    pub const DOCK_BADGE: &str = "notifications.dockBadge";
 }
 
 struct Spec {
@@ -661,6 +662,15 @@ fn declarations() -> Vec<Spec> {
             kind: SettingKind::Boolean,
             default: json!(true),
             applies_to: Ui,
+        },
+        Spec {
+            key: keys::DOCK_BADGE,
+            category: "Notifications",
+            title: "Dock badge",
+            description: "Show on Muon's Dock icon how many threads are waiting on you. macOS only.",
+            kind: SettingKind::Boolean,
+            default: json!(true),
+            applies_to: Engine,
         },
         Spec {
             key: "updates.checkAutomatically",

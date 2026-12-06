@@ -7,6 +7,7 @@ mod assets;
 mod attachments;
 pub mod build_info;
 mod child_env;
+pub mod dock;
 mod engine;
 mod extensions;
 mod git;

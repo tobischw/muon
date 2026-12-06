@@ -48,6 +48,11 @@ impl Engine {
         self.inner.store.save_settings_text(&text)
     }
 
+    /// One on/off setting's effective value, read fresh from settings.json.
+    pub fn preference_on(&self, key: &str) -> bool {
+        self.inner.prefs().bool(key)
+    }
+
     pub fn preferences(&self) -> Preferences {
         let text = self.inner.store.settings_text();
         let extensions = self.inner.extensions();

@@ -3138,7 +3138,9 @@ name = "muon"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "muda",
  "muon-core",
+ "objc2",
  "serde",
  "serde_json",
  "tauri",
