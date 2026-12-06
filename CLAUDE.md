@@ -17,14 +17,14 @@ Extension UI should use Muon's design system from the SDK (`_sdk/`: tokens, styl
 ## Layout
 
 - `crates/muon-core/` holds the engine. It has no UI and no Tauri, and everything is testable without the app.
-  - `protocol.rs` holds every wire type, mirrored **by hand** in `src/lib/protocol.ts`; keep them in sync.
+  - `protocol.rs` holds every wire type. `pnpm gen:protocol` generates their TypeScript (ts-rs) into `src/lib/protocol.generated.ts`, which `src/lib/protocol.ts` re-exports with the few things ts-rs can't carry (id aliases, constants). Never edit the generated file.
   - `engine/` is the agent loop (`runner.rs`) and the engine-level tools (`ask_user`, `task`, `tasks`, `show_widget`, `collapse_steps`, …).
   - `provider/` holds the model providers: JSON definitions plus translators. History is canonical Anthropic content blocks; other APIs translate.
   - `extensions/`, `mcp/` and `hooks/` are the extension system.
   - The rest: `tools/`, `permissions.rs`, `git.rs`, `store.rs` (`~/.muon`) and `preferences.rs` (the settings registry; the settings UI renders from it).
 - `src-tauri/` is a thin shell: commands call the engine, and events go to the window. Bundled extensions (built-in providers in `muon.providers`, themes, building defaults, presets, guardrails) live in `src-tauri/resources/extensions/`.
 - `src/` is the React UI:
-  - `lib/` holds `protocol.ts` and the typed `api.ts` command wrappers.
+  - `lib/` holds `protocol.ts` (the wire types, generated) and the typed `api.ts` command wrappers.
   - `store/agents.ts` is a pure reducer that folds engine events.
   - `features/*` holds one folder per feature.
   - `components/ui` holds the shadcn components.
@@ -45,6 +45,7 @@ pnpm dev:steady                     # run the app without hot reload or Rust reb
 pnpm exec tsc --noEmit && pnpm test # UI typecheck + vitest
 pnpm build                          # UI production build
 cargo test -p muon-core             # engine tests, incl. scripted end-to-end runs (engine/e2e.rs)
+pnpm gen:protocol                   # regenerate the TypeScript wire types and fixtures from protocol.rs
 cargo clippy --workspace --all-targets
 rustfmt --edition 2024 <files>      # format only the files you touched
 ```
@@ -57,7 +58,7 @@ All of these must pass before work counts as done. UI work also needs a look in 
   - Engine behaviour gets an e2e test with a scripted model in `engine/e2e.rs`; make no live API calls in tests.
   - UI logic lives in pure `.ts` modules with vitest tests next to them. Components stay thin.
 - **Fast Refresh:** a `.tsx` file exports components only. Helpers go in a `.ts` file, or every edit triggers a full reload.
-- **Wire changes:** a new engine command means a Rust method, a Tauri command (registered in `commands.rs`) and a typed wrapper in `api.ts`. A new agent event means `protocol.rs`, `protocol.ts` and the reducer.
+- **Wire changes:** a new engine command means a Rust method, a Tauri command (registered in `commands.rs`) and a typed wrapper in `api.ts`. A new agent event means `protocol.rs`, a sample in `tests/protocol_fixtures.rs`, `pnpm gen:protocol` and the reducer. Mark an `Option` field serde skips when `None` with `#[ts(optional)]`, so TypeScript sees `field?: T` rather than `T | null`.
 - **Dock panels** are registered in `features/workspace/panels.ts`, `panels/registry.ts` and `panel-icons.ts`. Reopenable ones are added to `STANDALONE_KINDS`, which feeds ⌘K, the "+" menu and the empty dock. Panels that show an agent carry `agentId`, so they close when it's deleted.
 - **Settings** are declared once in `preferences.rs`, never as ad hoc config.
 - **New dependencies:** only when needed. Pin versions that are at least two weeks old.
@@ -65,7 +66,8 @@ All of these must pass before work counts as done. UI work also needs a look in 
 ## Working with several agents
 
 Parallel agents are normal here. For agents editing at the same time:
-- Each owns a set of files; edit shared files (`protocol.rs`, `runner.rs`, `engine/mod.rs`, `commands.rs`, `api.ts`, `protocol.ts`, `agents.ts`) only with small additive changes, re-reading right before.
+- Each owns a set of files; edit shared files (`protocol.rs`, `runner.rs`, `engine/mod.rs`, `commands.rs`, `api.ts`, `agents.ts`) only with small additive changes, re-reading right before.
+- Don't hand-edit `protocol.generated.ts` or the protocol fixtures: change `protocol.rs`, then run `pnpm gen:protocol`. Two agents regenerating produce the same file, so a conflict there resolves by regenerating.
 - Keep `cargo build --workspace` green after every step: write a module completely before declaring it with `mod`, and change a signature and its callers together.
 - Use a separate `CARGO_TARGET_DIR` (e.g. `target/<task>`) so builds don't queue on cargo's lock.
 - Run `rustfmt` on the files you touched, never on module roots or the whole workspace.

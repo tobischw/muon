@@ -59,3 +59,7 @@ jobs:
       - run: git config --global user.email ci@example.com && git config --global user.name CI
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace --no-fail-fast
+      # The TypeScript wire types and protocol fixtures are generated from protocol.rs and committed;
+      # a regeneration must reproduce them exactly.
+      - run: pnpm gen:protocol
+      - run: git diff --exit-code -- src/lib/protocol.generated.ts src/lib/__fixtures__/protocol

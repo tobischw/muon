@@ -972,7 +972,7 @@ New dependencies:
 - `store.rs`: `extensions_dir()` and `project_extensions_path(project)`.
 - `EventSink` gains `fn emit_app(&self, event: &AppEvent) {}`, with a default no-op so tests keep compiling. `src-tauri/src/lib.rs` forwards it on the new channel `muon://app`. If the providers rewrite has added an app-level event channel by then, reuse it.
 
-### Protocol (Rust `protocol.rs`, mirrored in `src/lib/protocol.ts`)
+### Protocol (Rust `protocol.rs`, generated into `src/lib/protocol.generated.ts`)
 
 ```ts
 type ExtensionSource = { kind: "bundled" } | { kind: "marketplace"; url: string; sha256: string }
@@ -1040,7 +1040,7 @@ Start after these in-flight changes land:
 
 - **Owns**:
   - `crates/muon-core/src/protocol.rs`: the extension types above;
-  - `src/lib/protocol.ts`: the mirror;
+  - `src/lib/protocol.generated.ts`: regenerated with `pnpm gen:protocol`;
   - `src/lib/api.ts`: wrappers and `onAppEvent`;
   - `src-tauri/src/commands.rs`: every command stubbed to call an `Engine` method that returns `Err("not implemented")`;
   - the `EventSink::emit_app` default method and the `muon://app` forwarding in `src-tauri/src/lib.rs`;
@@ -1219,7 +1219,7 @@ Read this first. It records exactly what Phase 0 added, folding in §17 (multipl
 | Path | What | Builds it |
 |---|---|---|
 | `crates/muon-core/src/protocol.rs` | Every wire type below (sections "Extensions", "Marketplaces", "Hooks"), new `EngineEvent` variants, `AgentEvent::HookRan`, `ProviderSummary.extension_id`, `SettingSpec.extension_id` | shared; additive edits only |
-| `src/lib/protocol.ts` | Hand-written mirror of the above | shared |
+| `src/lib/protocol.generated.ts` | Generated from the above (`pnpm gen:protocol`) | shared |
 | `src/lib/api.ts` | One wrapper per command (names below) | shared |
 | `src/lib/extension-host-api.ts` | The frame postMessage contract: messages, methods, permissions, limits | WP-E (bridge and SDK) |
 | `src-tauri/src/commands.rs` | Every command, registered, in the "Extensions" section at the end | shared |
@@ -1644,7 +1644,7 @@ This amends WP-C. `docs/marketplace-protocol.md` is now `muon-marketplace/1.1`: 
 
 `contributes.editorThemes` (§6) is built as follows.
 - **Engine:** `extensions/editor_themes.rs` strips JSONC, detects the format and checks the file; `validate.rs` loads each entry into `Package.editor_themes`; `contributions::editor_themes` turns them into wire form for the effective set and the detail page. The capability id is `editorThemes`.
-- **Wire types** (`protocol.rs`, mirrored in `protocol.ts`): `ThemeAppearance` (`light | dark`), `EditorThemeFormat` (`monaco | vscode`) and `EditorThemeContribution { id, extensionId, title, appearance, format, theme }`, where `id` is `<extId>/<themeId>` and `theme` is the checked file without comments, reduced to the keys its format uses (Monaco: `base`, `inherit`, `rules`, `colors`; VS Code: `type`, `colors`, `tokenColors`). `UiContributions.editorThemes` and `ContributionSummary.editorThemes` carry them.
+- **Wire types** (`protocol.rs`, generated into `protocol.generated.ts`): `ThemeAppearance` (`light | dark`), `EditorThemeFormat` (`monaco | vscode`) and `EditorThemeContribution { id, extensionId, title, appearance, format, theme }`, where `id` is `<extId>/<themeId>` and `theme` is the checked file without comments, reduced to the keys its format uses (Monaco: `base`, `inherit`, `rules`, `colors`; VS Code: `type`, `colors`, `tokenColors`). `UiContributions.editorThemes` and `ContributionSummary.editorThemes` carry them.
 - **Setting:** `editor.theme` in the Editor category, default `auto`; `preferences::Additions.editor_themes` adds an option per contributed theme, described as "Light" or "Dark".
 - **Bundled:** `muon.themes` contributes `muon-light` and `muon-dark` (`editor/*.json`, Monaco format). They replace the `editor` palettes its color theme used to carry, so Muon's default editor look goes through the same path as any other editor theme. The `editor` palette field on color themes is still supported, and `auto` lays it over Muon Light or Muon Dark.
 - **Schema:** `contributes.editorThemes` in `docs/schemas/muon-extension.schema.json`.
