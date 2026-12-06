@@ -39,7 +39,7 @@ pub use definition::{TEMPLATE as PROVIDER_TEMPLATE, Tier, parse as parse_definit
 #[cfg(test)]
 pub(crate) use registry::testing;
 pub use profile::{ModelProfile, names_exactly as profile_names_exactly};
-pub use registry::{ProfilePick, Registry, Sources};
+pub use registry::{ContributedProvider, ProfilePick, Registry, Sources};
 pub use rejected::RejectedBlock;
 pub use server_tools::{NAMES as SERVER_TOOL_NAMES, ServerToolRequest, WEB_FETCH, WEB_SEARCH};
 

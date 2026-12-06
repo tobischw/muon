@@ -17,7 +17,6 @@ use super::aws::{self, CredentialSource};
 use super::definition::{self, DEFAULT_PROVIDER, ModelDef, ModelList, ProviderDef, Tier};
 use super::profile;
 use super::{ListedModel, Provider, ProviderError, connect};
-use crate::extensions::ExtensionProvider;
 use crate::protocol::{KeyStatus, ModelInfo, ModelPricing, ProviderApi, ProviderSummary};
 
 #[derive(Clone)]
@@ -48,10 +47,23 @@ struct Entry {
     provider: Option<Arc<dyn Provider>>,
 }
 
+/// One provider definition file an extension contributes, in the format of
+/// docs/providers.md.
+#[derive(Debug, Clone)]
+pub struct ContributedProvider {
+    pub extension_id: String,
+    /// From a bundled extension: listed as built in, and never removable.
+    pub bundled: bool,
+    /// For problems that name the file.
+    pub path: PathBuf,
+    /// The file's text with variables substituted.
+    pub json: String,
+}
+
 /// Where a registry's providers, keys and cached model lists come from.
 pub struct Sources<'a> {
     /// Definitions from active extensions, by extension id.
-    pub contributed: &'a [ExtensionProvider],
+    pub contributed: &'a [ContributedProvider],
     pub user_dir: &'a Path,
     pub keys: &'a BTreeMap<String, String>,
     /// The last model list fetched for a provider.
@@ -580,11 +592,11 @@ pub(crate) mod testing {
     }
 
     /// The `muon.providers` definitions, as the extension registry hands them over.
-    fn bundled_providers() -> Vec<ExtensionProvider> {
+    fn bundled_providers() -> Vec<ContributedProvider> {
         definition::load_dir(&definition::repo_builtins_dir())
             .unwrap()
             .into_iter()
-            .map(|(path, _)| ExtensionProvider {
+            .map(|(path, _)| ContributedProvider {
                 extension_id: "muon.providers".into(),
                 bundled: true,
                 json: std::fs::read_to_string(&path).unwrap(),
@@ -993,7 +1005,7 @@ mod tests {
 
     #[test]
     fn extension_providers_are_tagged_and_the_first_extension_keeps_an_id() {
-        let ollama = |extension_id: &str, name: &str| ExtensionProvider {
+        let ollama = |extension_id: &str, name: &str| ContributedProvider {
             extension_id: extension_id.into(),
             bundled: false,
             path: PathBuf::from(format!("/ext/{extension_id}/ollama.json")),
@@ -1001,7 +1013,7 @@ mod tests {
                 r#"{{"id":"ollama","name":"{name}","api":"openai-chat","baseUrl":"http://localhost:11434/v1","modelList":"none","models":["qwen3"]}}"#
             ),
         };
-        let broken = ExtensionProvider {
+        let broken = ContributedProvider {
             json: "{".into(),
             ..ollama("acme.broken", "")
         };
@@ -1047,7 +1059,7 @@ mod tests {
             } else {
                 ""
             };
-            ExtensionProvider {
+            ContributedProvider {
                 extension_id: extension_id.into(),
                 bundled,
                 path: PathBuf::from(format!("/ext/{extension_id}/{id}.json")),

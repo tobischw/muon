@@ -23,7 +23,7 @@ use crate::prompt::Role;
 use crate::protocol::{
     InstructionRole, PresetContribution, RunnerProfile, TeamInfo, UiContributions,
 };
-use crate::provider::{ModelProfile, ServerToolRequest};
+use crate::provider::{ContributedProvider, ModelProfile, ServerToolRequest};
 
 /// All enabled extensions' instructions together, at most (§5).
 pub const MAX_TOTAL_INSTRUCTION_BYTES: usize = 32 * 1024;
@@ -36,7 +36,7 @@ pub struct EffectiveSet {
     skills_roots: Vec<ExtensionSkillRoot>,
     instructions: Vec<ExtensionInstruction>,
     writing_style: Option<String>,
-    providers: Vec<ExtensionProvider>,
+    providers: Vec<ContributedProvider>,
     mcp_servers: Vec<ServerSpec>,
     /// Servers left out of threads whose model has this provider tool.
     mcp_servers_unless: HashMap<String, String>,
@@ -77,7 +77,7 @@ impl EffectiveSet {
     }
 
     /// Provider definitions, by extension id. The user's own files override them.
-    pub fn providers(&self) -> &[ExtensionProvider] {
+    pub fn providers(&self) -> &[ContributedProvider] {
         &self.providers
     }
 
@@ -156,18 +156,6 @@ pub struct ExtensionInstruction {
     pub extension_id: String,
     pub roles: Vec<InstructionRole>,
     pub text: String,
-}
-
-/// One provider definition file, in the format of docs/providers.md.
-#[derive(Debug, Clone)]
-pub struct ExtensionProvider {
-    pub extension_id: String,
-    /// From a bundled extension: listed as built in, and never removable.
-    pub bundled: bool,
-    /// For problems that name the file.
-    pub path: PathBuf,
-    /// The file's text with variables substituted.
-    pub json: String,
 }
 
 /// A provider tool an active extension turns on, with its options read
@@ -350,14 +338,14 @@ fn instructions(
     all
 }
 
-fn providers(ext: &Extension, package: &Package, vars: &Vars) -> Vec<ExtensionProvider> {
+fn providers(ext: &Extension, package: &Package, vars: &Vars) -> Vec<ContributedProvider> {
     package
         .providers
         .iter()
         .filter_map(|(path, text)| {
             let mut def: serde_json::Value = serde_json::from_str(text).ok()?;
             vars.apply_json(&mut def);
-            Some(ExtensionProvider {
+            Some(ContributedProvider {
                 extension_id: ext.id.clone(),
                 bundled: ext.is_bundled(),
                 path: path.clone(),

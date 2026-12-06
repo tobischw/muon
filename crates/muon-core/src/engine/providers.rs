@@ -6,13 +6,14 @@ use std::sync::Arc;
 use anyhow::{Context, Result, anyhow, bail};
 
 use super::{Engine, Inner, settings};
-use crate::extensions::ExtensionProvider;
 use crate::protocol::{AgentOptions, EngineEvent, Project, ProviderSummary};
-use crate::provider::{ListedModel, PROVIDER_TEMPLATE, Registry, Sources, parse_definition};
+use crate::provider::{
+    ContributedProvider, ListedModel, PROVIDER_TEMPLATE, Registry, Sources, parse_definition,
+};
 use crate::store::Store;
 
 /// Providers from the globally active extensions, overridden by the user's files.
-pub(super) fn load_registry(store: &Store, contributed: &[ExtensionProvider]) -> Registry {
+pub(super) fn load_registry(store: &Store, contributed: &[ContributedProvider]) -> Registry {
     let config = store.config();
     let cached = |id: &str| store.model_cache::<Vec<ListedModel>>(id);
     let registry = Registry::load(&Sources {
