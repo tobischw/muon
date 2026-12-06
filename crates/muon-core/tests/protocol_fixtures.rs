@@ -26,8 +26,13 @@ const REGENERATE: &str = "pnpm gen:protocol";
 fn protocol_fixtures_match_rust() {
     let agent_events = agent_event_samples();
     let engine_events = engine_event_samples();
+    let project_events = project_event_samples();
     check_covers_every_variant(&agent_events, agent_event_tag);
     check_covers_every_variant(&engine_events, engine_event_tag);
+    check_covers_every_variant(&project_events, project_event_tag);
+    check_round_trips(&agent_events);
+    check_round_trips(&engine_events);
+    check_round_trips(&project_events);
 
     let modules = [
         (
@@ -39,6 +44,14 @@ fn protocol_fixtures_match_rust() {
             module(&[("engineEvents", "EngineEvent[]", to_value(&engine_events))]),
         ),
         ("summaries.ts", module(&summary_samples())),
+        (
+            "project-events.ts",
+            module(&[(
+                "projectEvents",
+                "ProjectEnvelope[]",
+                to_value(&project_envelopes(project_events)),
+            )]),
+        ),
     ];
 
     let dir = fixtures_dir();
@@ -134,6 +147,17 @@ fn check_covers_every_variant<T: Serialize + DeserializeOwned>(
     assert!(missing.is_empty(), "no sample for {missing:?}");
 }
 
+/// Each sample reads back as what it was written from: every field, new
+/// ones included, survives serde both ways.
+fn check_round_trips<T: Serialize + DeserializeOwned>(samples: &[T]) {
+    for sample in samples {
+        let written = to_value(sample);
+        let read: T = serde_json::from_value(written.clone())
+            .unwrap_or_else(|e| panic!("{written} doesn't read back: {e}"));
+        assert_eq!(to_value(&read), written);
+    }
+}
+
 /// The `type` tags serde accepts, read from its "unknown variant" error.
 fn variant_tags<T: DeserializeOwned>() -> BTreeSet<String> {
     let error = serde_json::from_value::<T>(json!({ "type": "\u{0}" }))
@@ -222,6 +246,15 @@ fn agent_event_tag(event: &AgentEvent) -> &'static str {
         AgentEvent::McpServerProposalResolved { .. } => "mcpServerProposalResolved",
         AgentEvent::LayoutSuggested { .. } => "layoutSuggested",
         AgentEvent::MemoryChanged { .. } => "memoryChanged",
+        AgentEvent::Commented { .. } => "commented",
+        AgentEvent::CommentRemoved { .. } => "commentRemoved",
+        AgentEvent::FileEdited { .. } => "fileEdited",
+        AgentEvent::WaitingForBudget { .. } => "waitingForBudget",
+        AgentEvent::TurnPaused { .. } => "turnPaused",
+        AgentEvent::TurnResumed { .. } => "turnResumed",
+        AgentEvent::TurnTakenOver { .. } => "turnTakenOver",
+        AgentEvent::TurnWaiting { .. } => "turnWaiting",
+        AgentEvent::ScheduleRunMissed { .. } => "scheduleRunMissed",
         AgentEvent::Finished { .. } => "finished",
     }
 }
@@ -242,6 +275,7 @@ fn agent_event_samples() -> Vec<AgentEvent> {
             turn: 1,
             text: "Fix the failing test".into(),
             attachments: vec![attachment()],
+            mentions: vec![MEMBER.into()],
         },
         AgentEvent::ThinkingDelta {
             text: "Looking at".into(),
@@ -374,6 +408,7 @@ fn agent_event_samples() -> Vec<AgentEvent> {
             text: "Also update the docs".into(),
             mode: MessageMode::Steer,
             attachments: vec![attachment()],
+            mentions: vec![MEMBER.into()],
         },
         AgentEvent::MessageDelivered {
             message_id: "msg-1".into(),
@@ -393,6 +428,7 @@ fn agent_event_samples() -> Vec<AgentEvent> {
                     }],
                     multi_select: false,
                 }],
+                to: vec![MEMBER.into()],
             },
         },
         AgentEvent::QuestionAnswered {
@@ -646,6 +682,48 @@ fn agent_event_samples() -> Vec<AgentEvent> {
             text: Some("We deploy with fly".into()),
             previous: Some("We deploy with heroku".into()),
         },
+        AgentEvent::Commented {
+            comment: Comment {
+                id: "comment-1".into(),
+                target: CommentTarget::File {
+                    path: "src/cart.ts".into(),
+                    line: Some(42),
+                    turn: Some(3),
+                },
+                text: "Round to cents here".into(),
+            },
+        },
+        AgentEvent::CommentRemoved {
+            comment_id: "comment-1".into(),
+        },
+        AgentEvent::FileEdited {
+            path: "src/cart.ts".into(),
+            sha: "9f2c4e1".into(),
+        },
+        AgentEvent::WaitingForBudget {
+            member: MEMBER.into(),
+        },
+        AgentEvent::TurnPaused {
+            turn: 4,
+            reason: PauseReason::LoopGone,
+            loop_owner: MEMBER.into(),
+        },
+        AgentEvent::TurnResumed {
+            turn: 4,
+            loop_owner: MEMBER.into(),
+        },
+        AgentEvent::TurnTakenOver {
+            turn: 4,
+            from: MEMBER.into(),
+            to: OTHER_MEMBER.into(),
+        },
+        AgentEvent::TurnWaiting {
+            turn: 5,
+            waiting_for: MEMBER.into(),
+        },
+        AgentEvent::ScheduleRunMissed {
+            due: 1_700_000_000_000,
+        },
         AgentEvent::Finished {
             outcome: Outcome::Done {
                 summary: "Fixed".into(),
@@ -673,6 +751,10 @@ fn engine_event_tag(event: &EngineEvent) -> &'static str {
         EngineEvent::ExternalDelta { .. } => "externalDelta",
         EngineEvent::RuntimeSetup { .. } => "runtimeSetup",
         EngineEvent::RunnerStatus { .. } => "runnerStatus",
+        EngineEvent::Presence { .. } => "presence",
+        EngineEvent::ProjectEvent { .. } => "projectEvent",
+        EngineEvent::Waiting { .. } => "waiting",
+        EngineEvent::TurnOffer { .. } => "turnOffer",
     }
 }
 
@@ -776,9 +858,140 @@ fn engine_event_samples() -> Vec<EngineEvent> {
                 is_default: false,
                 state: RunnerState::Unreachable,
                 error: Some("connection refused".into()),
+                kind: RunnerKind::Shared,
+                you: Some(member_info()),
             },
         },
+        EngineEvent::Presence {
+            runner: "r_1".into(),
+            entries: vec![PresenceEntry {
+                member: MEMBER.into(),
+                device: DEVICE.into(),
+                view: Some(PresencePlace {
+                    kind: PresenceKind::Thread,
+                    thread: Some("agent-1".into()),
+                    path: None,
+                    selection: Vec::new(),
+                }),
+                focus: Some(PresencePlace {
+                    kind: PresenceKind::File,
+                    thread: Some("agent-1".into()),
+                    path: Some("src/cart.ts".into()),
+                    selection: vec![[42, 4, 42, 19]],
+                }),
+                typing: Some("agent-1".into()),
+                at: 1_700_000_000_000,
+            }],
+        },
+        EngineEvent::ProjectEvent {
+            runner: "r_1".into(),
+            envelope: project_envelope(ProjectEvent::RoleChanged {
+                member: MEMBER.into(),
+                role: Role::Approver,
+            }),
+        },
+        EngineEvent::Waiting {
+            runner: "r_1".into(),
+            project_id: "project-1".into(),
+            device: DEVICE.into(),
+            label: "Mom".into(),
+            role: Role::Collaborator,
+            code: "482 913".into(),
+            expires: 1_700_000_900_000,
+        },
+        EngineEvent::TurnOffer {
+            runner: "r_1".into(),
+            agent_id: "agent-1".into(),
+            turn: 4,
+            reason: TurnOfferReason::Message,
+        },
     ]
+}
+
+// ---- Project events ------------------------------------------------------------
+
+/// Exhaustive on purpose, like [`agent_event_tag`].
+fn project_event_tag(event: &ProjectEvent) -> &'static str {
+    match event {
+        ProjectEvent::Shared { .. } => "shared",
+        ProjectEvent::Unshared => "unshared",
+        ProjectEvent::MemberJoined { .. } => "memberJoined",
+        ProjectEvent::MemberLeft { .. } => "memberLeft",
+        ProjectEvent::MemberRemoved { .. } => "memberRemoved",
+        ProjectEvent::RoleChanged { .. } => "roleChanged",
+        ProjectEvent::DeviceAdded { .. } => "deviceAdded",
+        ProjectEvent::DeviceRevoked { .. } => "deviceRevoked",
+        ProjectEvent::InviteCreated { .. } => "inviteCreated",
+        ProjectEvent::InviteRevoked { .. } => "inviteRevoked",
+        ProjectEvent::PolicyChanged { .. } => "policyChanged",
+        ProjectEvent::HostRenamed { .. } => "hostRenamed",
+    }
+}
+
+fn project_event_samples() -> Vec<ProjectEvent> {
+    vec![
+        ProjectEvent::Shared {
+            name: "shop-app".into(),
+            policy: project_policy(),
+        },
+        ProjectEvent::Unshared,
+        ProjectEvent::MemberJoined {
+            member: member_info(),
+            invite: Some("i_q9x2hm4kz7wp3nca".into()),
+        },
+        ProjectEvent::MemberLeft {
+            member: MEMBER.into(),
+        },
+        ProjectEvent::MemberRemoved {
+            member: MEMBER.into(),
+        },
+        ProjectEvent::RoleChanged {
+            member: MEMBER.into(),
+            role: Role::Approver,
+        },
+        ProjectEvent::DeviceAdded {
+            member: MEMBER.into(),
+            device: DEVICE.into(),
+        },
+        ProjectEvent::DeviceRevoked {
+            member: MEMBER.into(),
+            device: DEVICE.into(),
+        },
+        ProjectEvent::InviteCreated {
+            invite: InviteSummary {
+                id: "i_q9x2hm4kz7wp3nca".into(),
+                role: Role::Collaborator,
+                label: "Mom".into(),
+                expires: 1_700_086_400_000,
+                uses: 1,
+                admit: AdmitMode::Confirm,
+                member: Some(MEMBER.into()),
+            },
+        },
+        ProjectEvent::InviteRevoked {
+            invite: "i_q9x2hm4kz7wp3nca".into(),
+        },
+        ProjectEvent::PolicyChanged {
+            policy: project_policy(),
+        },
+        ProjectEvent::HostRenamed {
+            name: "Tobi's MacBook".into(),
+        },
+    ]
+}
+
+fn project_envelopes(events: Vec<ProjectEvent>) -> Vec<ProjectEnvelope> {
+    events.into_iter().map(project_envelope).collect()
+}
+
+fn project_envelope(event: ProjectEvent) -> ProjectEnvelope {
+    ProjectEnvelope {
+        seq: 18_240,
+        project_id: "project-1".into(),
+        at: 1_700_000_000_000,
+        by: Some(OTHER_MEMBER.into()),
+        event,
+    }
 }
 
 // ---- Summaries returned by commands ------------------------------------------
@@ -794,10 +1007,32 @@ fn summary_samples() -> Vec<(&'static str, &'static str, Value)> {
                 agent_id: "agent-1".into(),
                 at: 1_700_000_000_000,
                 by: Some("c_1".into()),
+                loop_owner: Some(MEMBER.into()),
                 event: AgentEvent::Notice {
                     message: "Retrying".into(),
                 },
             }),
+        ),
+        ("memberInfo", "MemberInfo", to_value(&member_info())),
+        (
+            "projectPolicy",
+            "ProjectPolicy",
+            to_value(&project_policy()),
+        ),
+        (
+            "commentTargets",
+            "CommentTarget[]",
+            to_value(&vec![
+                CommentTarget::File {
+                    path: "src/cart.ts".into(),
+                    line: None,
+                    turn: None,
+                },
+                CommentTarget::ToolCall {
+                    tool_call_id: "call-1".into(),
+                },
+                CommentTarget::Turn { turn: 3 },
+            ]),
         ),
         ("agentInfo", "AgentInfo", to_value(&agent_info())),
         (
@@ -998,6 +1233,45 @@ fn summary_samples() -> Vec<(&'static str, &'static str, Value)> {
 
 // ---- Shared sample parts -----------------------------------------------------
 
+const MEMBER: &str = "m_4kqzv7hx2w6pe3na";
+const OTHER_MEMBER: &str = "m_tobixq2w7hpe4nva";
+const DEVICE: &str = "d_k3m9xq2w7hpe4nva5tz6bjy3lc";
+
+fn member_info() -> MemberInfo {
+    MemberInfo {
+        id: MEMBER.into(),
+        label: "Ana".into(),
+        name: "Ana Lopes".into(),
+        color: 3,
+        role: Role::Collaborator,
+    }
+}
+
+fn project_policy() -> ProjectPolicy {
+    ProjectPolicy {
+        turns: TurnMode::Members,
+        away_runs: AwayRuns::Host,
+        floor: PermissionMode::Ask,
+        self_approve: true,
+        invite_max_role: Role::Collaborator,
+        budgets: Budgets {
+            member_daily: Some(5.0),
+            project_monthly: Some(100.0),
+            members: [(
+                MEMBER.to_owned(),
+                MemberBudget {
+                    daily: Some(2.5),
+                    uses_host_keys: true,
+                },
+            )]
+            .into(),
+        },
+        keep_copies: true,
+        allow_git_fetch: Role::Approver,
+        shell: Role::Admin,
+    }
+}
+
 fn agent_options() -> AgentOptions {
     AgentOptions {
         model: "anthropic:claude".into(),
@@ -1025,6 +1299,7 @@ fn agent_info() -> AgentInfo {
         created_at: 1_700_000_000_000,
         updates_context: true,
         runner: Some("r_1".into()),
+        started_by: Some(MEMBER.into()),
     }
 }
 
@@ -1107,6 +1382,7 @@ fn schedule() -> Schedule {
         blocked_reason: None,
         base: schedule_base(),
         scheduled_by: Some("agent-1".into()),
+        payer: Some(MEMBER.into()),
     }
 }
 

@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use super::auth::{Identity, authorize};
 use super::wire::{Command, Subject};
+use crate::chamber::ChamberError;
 use crate::engine::{Engine, NewMessage, NewThread, as_actor};
 
 /// Check that `identity` may run `command`, then run it as them.
@@ -18,6 +19,7 @@ pub async fn dispatch(engine: &Engine, identity: &Identity, command: Command) ->
 /// Whether `identity` may run `command`, in the project it's about.
 pub fn check(engine: &Engine, identity: &Identity, command: &Command) -> Result<()> {
     let project = match command.subject() {
+        Subject::Project(id) => Some(id.to_owned()),
         Subject::Agent(id) => engine.project_of(id),
         Subject::Pending(id) => engine.project_of_pending(id),
         Subject::NewThread => match command {
@@ -180,5 +182,30 @@ async fn run(engine: &Engine, command: Command) -> Result<Value> {
         } => json(engine.resize_process(&process_id, cols, rows)?),
         OpenTerminal { thread_id } => json(engine.open_terminal(&thread_id)?),
         ListThreads => json(engine.hosted_threads()),
+        // Shared projects (docs/multiplayer/plan.md): WP2 routes these to
+        // the members directory, the turn commands to `Engine::serve_turn`.
+        ListMembers { .. }
+        | CreateInvite { .. }
+        | ListInvites { .. }
+        | RevokeInvite { .. }
+        | Admit { .. }
+        | Deny { .. }
+        | SetRole { .. }
+        | RemoveMember { .. }
+        | RevokeDevice { .. }
+        | RotateDeviceKey { .. }
+        | SetProjectPolicy { .. }
+        | SetBudget { .. }
+        | Usage { .. }
+        | AuditLog { .. }
+        | AddComment { .. }
+        | RemoveComment { .. }
+        | AcquireLease { .. }
+        | RenewLease { .. }
+        | ReleaseLease { .. }
+        | SaveFile { .. }
+        | FetchBranch { .. }
+        | MoveQueuedToEnd { .. }
+        | Turn(_) => Err(ChamberError::unsupported("Shared projects").into()),
     }
 }

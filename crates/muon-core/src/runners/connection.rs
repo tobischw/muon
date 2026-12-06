@@ -194,6 +194,7 @@ async fn pull(hub: &Arc<HubInner>, link: &Link, thread: &AgentId) {
                 agent_id: thread.clone(),
                 at: now_ms(),
                 by: None,
+                loop_owner: None,
                 event: AgentEvent::Notice { message },
             };
             hub.emitter.relay(thread, envelope);

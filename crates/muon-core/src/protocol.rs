@@ -21,6 +21,14 @@ pub type AgentId = String;
 pub const ARTIFACT_PREFIX: &str = "artifact:";
 pub type ProjectId = String;
 
+/// A person in a shared project, as the host names them: `m_` and 16
+/// base32 characters (docs/multiplayer/protocol.md §2.1).
+pub type MemberId = String;
+
+/// One of a person's devices: `d_` and the first 26 base32 characters of
+/// the SHA-256 of its Ed25519 public key.
+pub type DeviceId = String;
+
 /// Milliseconds since the Unix epoch.
 pub type Millis = u64;
 
@@ -44,6 +52,12 @@ pub struct Envelope {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub by: Option<String>,
+    /// Whose Muon called the model for this event, in a shared project's
+    /// `members` mode (docs/multiplayer/protocol.md §9.6). Absent for steps
+    /// the host's own loop ran.
+    #[serde(rename = "loop", default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub loop_owner: Option<MemberId>,
     pub event: AgentEvent,
 }
 
@@ -55,6 +69,9 @@ pub struct Envelope {
 pub struct Snapshot {
     pub events: Vec<Envelope>,
     pub last_seq: u64,
+    /// Shared hosts' project items (membership, roles, policy), oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub project_events: Vec<ProjectEnvelope>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -83,6 +100,9 @@ pub enum AgentEvent {
         /// Files sent with the message. Absent from older logs.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<Attachment>,
+        /// Members the message mentions, in a shared project.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        mentions: Vec<MemberId>,
     },
     /// Streamed reasoning summary. Deltas; concatenate per turn.
     ThinkingDelta {
@@ -185,6 +205,9 @@ pub enum AgentEvent {
         mode: MessageMode,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<Attachment>,
+        /// Members the message mentions, in a shared project.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        mentions: Vec<MemberId>,
     },
     /// A queued message reached the agent (a `userMessage` follows).
     MessageDelivered {
@@ -442,6 +465,57 @@ pub enum AgentEvent {
         #[ts(optional)]
         previous: Option<String>,
     },
+    // ---- Shared projects (docs/multiplayer/protocol.md §12.5) ----
+    /// A person commented on a transcript item, a diff line or a file line.
+    /// Comments are for people: the agent never sees them.
+    Commented {
+        comment: Comment,
+    },
+    CommentRemoved {
+        comment_id: String,
+    },
+    /// A person saved a file in the thread's worktree (§6.2). No content.
+    FileEdited {
+        path: String,
+        sha: String,
+    },
+    /// The turn stopped at a step because `member`'s budget on the host's
+    /// keys is used up (`host` mode, §9.11). It goes on once it's raised.
+    WaitingForBudget {
+        member: MemberId,
+    },
+    /// The turn is paused: its loop owner's Muon went away, ran out of
+    /// budget, or they left the project (§9.7).
+    TurnPaused {
+        turn: u32,
+        reason: PauseReason,
+        #[serde(rename = "loop")]
+        loop_owner: MemberId,
+    },
+    /// The loop owner resumed their paused turn.
+    TurnResumed {
+        turn: u32,
+        #[serde(rename = "loop")]
+        loop_owner: MemberId,
+    },
+    /// `to` continues `from`'s paused turn on their own account.
+    TurnTakenOver {
+        turn: u32,
+        from: MemberId,
+        to: MemberId,
+    },
+    /// A queued or scheduled turn waits for its author or payer to come
+    /// online (§9.7, §9.9).
+    TurnWaiting {
+        turn: u32,
+        #[serde(rename = "for")]
+        waiting_for: MemberId,
+    },
+    /// This scheduled thread's run, due at `due`, was missed: its payer
+    /// stayed offline for longer than 12 hours (§9.9).
+    ScheduleRunMissed {
+        due: Millis,
+    },
     /// Terminal for subagents. Threads emit this only when cancelled or failed;
     /// a thread that finished its turn goes `Idle` and can continue.
     Finished {
@@ -475,6 +549,11 @@ pub struct AgentInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub runner: Option<RunnerId>,
+    /// Who started the thread, in a shared project. Absent in older logs,
+    /// and for threads that aren't shared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub started_by: Option<MemberId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -638,6 +717,9 @@ pub struct PermissionRequest {
 pub struct QuestionRequest {
     pub id: String,
     pub questions: Vec<Question>,
+    /// The members the agent addressed (`ask_user` with `to`); empty: anyone who may answer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub to: Vec<MemberId>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -716,7 +798,7 @@ pub struct ContextUsage {
     pub compact_at: u64,
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Usage {
     pub input_tokens: u64,
@@ -995,6 +1077,39 @@ pub enum EngineEvent {
     },
     /// A runner's connection changed (docs/remote-runners.md §4).
     RunnerStatus { runner: RunnerSummary },
+    /// Who is in a shared host's projects now, and where they're looking:
+    /// the whole list for `runner` each time (docs/multiplayer/protocol.md §7).
+    Presence {
+        runner: RunnerId,
+        entries: Vec<PresenceEntry>,
+    },
+    /// A project item from a shared host: membership, roles, policy (§12.5).
+    ProjectEvent {
+        runner: RunnerId,
+        envelope: ProjectEnvelope,
+    },
+    /// Someone is in a shared project's waiting room (§2.5). An admin
+    /// compares `code` with them, then admits or denies `device`.
+    Waiting {
+        runner: RunnerId,
+        project_id: ProjectId,
+        device: DeviceId,
+        /// The invite's label for them.
+        label: String,
+        /// The role the invite grants.
+        role: Role,
+        /// The six-digit verification code, as `482 913`.
+        code: String,
+        /// When the entry lapses.
+        expires: Millis,
+    },
+    /// A shared host offers this device a turn to run on its account (§9.4).
+    TurnOffer {
+        runner: RunnerId,
+        agent_id: AgentId,
+        turn: u32,
+        reason: TurnOfferReason,
+    },
 }
 
 /// Names a runner: `local` for this machine, or an id from `runners.list`.
@@ -1019,6 +1134,23 @@ pub struct RunnerSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub error: Option<String>,
+    /// A runner of your own, or a host someone shared projects from.
+    #[serde(default)]
+    pub kind: RunnerKind,
+    /// Who you are on a shared host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub you: Option<MemberInfo>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum RunnerKind {
+    /// Paired with a token or a device key of your own: you're its owner.
+    #[default]
+    Own,
+    /// Someone else's host, joined with an invite (docs/multiplayer/).
+    Shared,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -3305,6 +3437,11 @@ pub struct Schedule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub scheduled_by: Option<AgentId>,
+    /// Whose account runs it, in a shared project: whoever created,
+    /// confirmed or last changed it (docs/multiplayer/protocol.md §9.9).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub payer: Option<MemberId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -3511,4 +3648,344 @@ pub struct LayoutSuggestion {
     pub title: String,
     /// Why, in one short sentence.
     pub reason: String,
+}
+
+// ---- Shared projects (docs/multiplayer/) -----------------------------------
+
+/// An invite's id: `i_` and 16 base32 characters.
+pub type InviteId = String;
+
+/// What a person may do in one shared project (docs/multiplayer/protocol.md
+/// §4.1). Ordered: each role includes everything the ones before it can do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum Role {
+    /// Sees threads, transcripts, diffs, files and who's here.
+    Viewer,
+    /// Also comments.
+    Commenter,
+    /// Also starts threads, sends messages and runs their own turns.
+    Collaborator,
+    /// Also answers permission prompts, commits and merges.
+    Approver,
+    /// Also invites people, changes roles and sets the project's policy.
+    Admin,
+    /// The host's operator: everything, on every project. Never invited.
+    Owner,
+}
+
+/// A member as others see them, with their role in the project at hand.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberInfo {
+    pub id: MemberId,
+    /// What the inviter called them; shown first (§2.2).
+    pub label: String,
+    /// What they call themselves.
+    pub name: String,
+    /// Index into the UI's person palette, derived by the host from `id`.
+    pub color: u8,
+    pub role: Role,
+}
+
+/// A person's note on part of a thread.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Comment {
+    pub id: String,
+    pub target: CommentTarget,
+    pub text: String,
+}
+
+/// What a comment is attached to. Told apart by their fields: `{ path }`,
+/// `{ toolCallId }` or `{ turn }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+pub enum CommentTarget {
+    /// A file, or one of its lines; in a turn's version when `turn` is set.
+    File {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        line: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        turn: Option<u32>,
+    },
+    ToolCall {
+        tool_call_id: String,
+    },
+    Turn {
+        turn: u32,
+    },
+}
+
+/// Why a turn in `members` mode paused (§9.7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum PauseReason {
+    /// The loop owner's Muon stayed away longer than the lease lasts.
+    LoopGone,
+    /// The loop owner's own spending limit was reached.
+    Budget,
+    /// The loop owner left the project.
+    Left,
+}
+
+/// Why a host offers a device a turn (§9.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum TurnOfferReason {
+    /// A message its person just sent.
+    Message,
+    /// A schedule its person pays for fired.
+    Schedule,
+    /// Its person's queued message came up.
+    Queued,
+}
+
+/// One project item a shared host recorded, in the host's order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectEnvelope {
+    /// Monotonic across the host's project items.
+    pub seq: u64,
+    pub project_id: ProjectId,
+    pub at: Millis,
+    /// Who did it; absent for what the host did on its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub by: Option<MemberId>,
+    pub event: ProjectEvent,
+}
+
+/// What happened to a shared project as a whole (§12.5).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ProjectEvent {
+    Shared {
+        name: String,
+        policy: ProjectPolicy,
+    },
+    Unshared,
+    /// An admin admitted someone, with the role their invite granted.
+    MemberJoined {
+        member: MemberInfo,
+        /// The invite they redeemed; absent for the owner.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        invite: Option<InviteId>,
+    },
+    MemberLeft {
+        member: MemberId,
+    },
+    MemberRemoved {
+        member: MemberId,
+    },
+    RoleChanged {
+        member: MemberId,
+        role: Role,
+    },
+    DeviceAdded {
+        member: MemberId,
+        device: DeviceId,
+    },
+    DeviceRevoked {
+        member: MemberId,
+        device: DeviceId,
+    },
+    /// Sent to admins only.
+    InviteCreated {
+        invite: InviteSummary,
+    },
+    /// Sent to admins only.
+    InviteRevoked {
+        invite: InviteId,
+    },
+    /// The whole policy, after an admin changed it.
+    PolicyChanged {
+        policy: ProjectPolicy,
+    },
+    /// The host's operator renamed it; members' clients treat it as a suggestion (§2.6).
+    HostRenamed {
+        name: String,
+    },
+}
+
+/// An invite's terms, as admins see them (§2.3). Never its secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InviteSummary {
+    pub id: InviteId,
+    pub role: Role,
+    pub label: String,
+    pub expires: Millis,
+    /// How many people may redeem it.
+    pub uses: u32,
+    pub admit: AdmitMode,
+    /// Set when it adds a device to an existing member (§2.7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub member: Option<MemberId>,
+}
+
+/// How someone who redeemed an invite gets in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum AdmitMode {
+    /// They wait until an admin compares the verification code and admits
+    /// them. The only mode in Chamber 0.1.
+    #[default]
+    Confirm,
+}
+
+/// A shared project's policy (§4.5): shared state on the host, set by
+/// admins and recorded as `policyChanged`. Missing fields take their defaults.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProjectPolicy {
+    /// Where the model is called from, and whose keys pay (§9.1).
+    pub turns: TurnMode,
+    /// In `members` mode, what a schedule does when it fires while its payer is offline.
+    pub away_runs: AwayRuns,
+    /// The loosest permission mode a turn with input from someone other
+    /// than the owner may run in (§8.5).
+    pub floor: PermissionMode,
+    /// Whether an approver may answer prompts their own turns raised. The
+    /// owner's own turns are exempt.
+    pub self_approve: bool,
+    /// The highest role admins may invite.
+    pub invite_max_role: Role,
+    pub budgets: Budgets,
+    /// Whether members' clients keep a copy of the project's stream for offline reading.
+    pub keep_copies: bool,
+    /// The lowest role that may fetch a thread's branch to their own machine.
+    pub allow_git_fetch: Role,
+    /// Who may use terminals: the owner, or admins on sandboxed hosts.
+    pub shell: Role,
+}
+
+impl Default for ProjectPolicy {
+    /// The safe choices, with turns on each person's account: a desktop's
+    /// default. Runners and hosted servers share in `host` mode.
+    fn default() -> Self {
+        Self {
+            turns: TurnMode::Members,
+            away_runs: AwayRuns::Wait,
+            floor: PermissionMode::AutoEdit,
+            self_approve: false,
+            invite_max_role: Role::Approver,
+            budgets: Budgets::default(),
+            keep_copies: false,
+            allow_git_fetch: Role::Collaborator,
+            shell: Role::Owner,
+        }
+    }
+}
+
+/// Where a shared project's turns call the model from (§9.1).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum TurnMode {
+    /// From the Muon of the person whose turn it is, on their keys. Tools
+    /// still run on the host.
+    #[default]
+    Members,
+    /// From the host, on its keys, under budgets.
+    Host,
+}
+
+/// What a `members`-mode schedule does when it fires while its payer is offline (§9.9).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum AwayRuns {
+    /// Wait up to 12 hours for them, then record the run as missed.
+    #[default]
+    Wait,
+    /// Run it on the host's keys, under `budgets`, counted towards the payer.
+    Host,
+}
+
+/// Limits on what the host's keys pay for, in US dollars (§9.11).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Budgets {
+    /// Each member's daily limit; absent: no limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub member_daily: Option<f64>,
+    /// The whole project's monthly limit; absent: no limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project_monthly: Option<f64>,
+    /// Particular members' own limits, and in `members` mode the people
+    /// whose turns the host's keys pay for (plan.md §6, question 12; M2).
+    pub members: BTreeMap<MemberId, MemberBudget>,
+}
+
+/// One member's budget on the host's keys.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MemberBudget {
+    /// Their daily limit, in place of `memberDaily`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub daily: Option<f64>,
+    /// In a `members`-mode project, their turns run on the host's keys, as
+    /// in `host` mode: the owner's "Uses my keys" for someone without a
+    /// provider (M2).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub uses_host_keys: bool,
+}
+
+/// One device's presence on a shared host (§7). Live only, never recorded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PresenceEntry {
+    pub member: MemberId,
+    pub device: DeviceId,
+    /// What they're looking at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub view: Option<PresencePlace>,
+    /// Where their cursor or selection is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub focus: Option<PresencePlace>,
+    /// The thread whose composer they're typing in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub typing: Option<AgentId>,
+    pub at: Millis,
+}
+
+/// A place in a shared project someone is looking at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PresencePlace {
+    pub kind: PresenceKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub thread: Option<AgentId>,
+    /// A file's project-relative path, or a browser page's URL path (no query).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub path: Option<String>,
+    /// `[startLine, startColumn, endLine, endColumn]` ranges, 1-based.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub selection: Vec<[u32; 4]>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum PresenceKind {
+    Project,
+    Thread,
+    File,
+    Diff,
+    Page,
 }

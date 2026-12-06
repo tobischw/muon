@@ -176,7 +176,76 @@ export const engineEvents = [
       "local": false,
       "isDefault": false,
       "state": "unreachable",
-      "error": "connection refused"
+      "error": "connection refused",
+      "kind": "shared",
+      "you": {
+        "id": "m_4kqzv7hx2w6pe3na",
+        "label": "Ana",
+        "name": "Ana Lopes",
+        "color": 3,
+        "role": "collaborator"
+      }
     }
+  },
+  {
+    "type": "presence",
+    "runner": "r_1",
+    "entries": [
+      {
+        "member": "m_4kqzv7hx2w6pe3na",
+        "device": "d_k3m9xq2w7hpe4nva5tz6bjy3lc",
+        "view": {
+          "kind": "thread",
+          "thread": "agent-1"
+        },
+        "focus": {
+          "kind": "file",
+          "thread": "agent-1",
+          "path": "src/cart.ts",
+          "selection": [
+            [
+              42,
+              4,
+              42,
+              19
+            ]
+          ]
+        },
+        "typing": "agent-1",
+        "at": 1700000000000
+      }
+    ]
+  },
+  {
+    "type": "projectEvent",
+    "runner": "r_1",
+    "envelope": {
+      "seq": 18240,
+      "projectId": "project-1",
+      "at": 1700000000000,
+      "by": "m_tobixq2w7hpe4nva",
+      "event": {
+        "type": "roleChanged",
+        "member": "m_4kqzv7hx2w6pe3na",
+        "role": "approver"
+      }
+    }
+  },
+  {
+    "type": "waiting",
+    "runner": "r_1",
+    "projectId": "project-1",
+    "device": "d_k3m9xq2w7hpe4nva5tz6bjy3lc",
+    "label": "Mom",
+    "role": "collaborator",
+    "code": "482 913",
+    "expires": 1700000900000
+  },
+  {
+    "type": "turnOffer",
+    "runner": "r_1",
+    "agentId": "agent-1",
+    "turn": 4,
+    "reason": "message"
   }
 ] satisfies EngineEvent[];

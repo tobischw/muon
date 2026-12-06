@@ -12,6 +12,12 @@ export type ProjectId = string;
 /** `"local"` for this computer, or an id from `runners.list`. */
 export type RunnerId = string;
 export type ProcessId = string;
+/** A person in a shared project: `m_` and 16 base32 characters. */
+export type MemberId = string;
+/** One of a person's devices: `d_` and 26 base32 characters. */
+export type DeviceId = string;
+/** `i_` and 16 base32 characters. */
+export type InviteId = string;
 /** Small numbers, unique within one agent's list. */
 export type TaskId = number;
 

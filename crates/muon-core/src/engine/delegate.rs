@@ -193,6 +193,7 @@ pub(crate) async fn run_subagent(
             turn,
             text: prompt.to_owned(),
             attachments: vec![],
+            mentions: Vec::new(),
         },
     );
     // Boxed: run_loop → execute_call → delegate::run → here → run_loop is a recursive future.

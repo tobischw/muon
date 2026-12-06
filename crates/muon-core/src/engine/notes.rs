@@ -98,6 +98,7 @@ mod tests {
             agent_id: agent.into(),
             at: 0,
             by: None,
+            loop_owner: None,
             event,
         }
     }

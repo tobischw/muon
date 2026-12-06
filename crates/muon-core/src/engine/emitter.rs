@@ -146,6 +146,7 @@ impl Emitter {
                 agent_id: agent,
                 at,
                 by,
+                loop_owner: None,
                 event,
             };
             // Fails only once the delivery thread is gone (shutting down).
@@ -184,6 +185,7 @@ impl Emitter {
             agent_id: thread.clone(),
             at,
             by,
+            loop_owner: None,
             event: AgentEvent::Deleted,
         };
         let _ = self.sink.send(Delivery::Agent(envelope));
@@ -207,6 +209,8 @@ impl Emitter {
         Snapshot {
             events: state.history.events().to_vec(),
             last_seq: self.seq.load(Ordering::SeqCst),
+            // [WP5] Shared hosts' project items, kept by the hub.
+            project_events: Vec::new(),
         }
     }
 

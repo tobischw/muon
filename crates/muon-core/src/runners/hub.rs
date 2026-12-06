@@ -108,6 +108,10 @@ impl Hub {
             }
             Subject::Agent(id) | Subject::Pending(id) => inner.route(id),
             Subject::Everyone => return inner.call_everyone(command).await,
+            // [WP5] The shared host the project is on.
+            Subject::Project(_) => {
+                return Err(crate::chamber::ChamberError::unsupported("Shared projects").into());
+            }
         };
         if link.transport.shares_disk() {
             return link.transport.call(command).await;
@@ -360,6 +364,7 @@ impl HubInner {
             agent_id: thread.to_owned(),
             at: crate::protocol::now_ms(),
             by: None,
+            loop_owner: None,
             event: AgentEvent::Deleted,
         };
         self.emitter.relay(&thread.to_owned(), envelope);
@@ -451,6 +456,8 @@ impl HubInner {
                 }
                 link.cursor.store(n, std::sync::atomic::Ordering::SeqCst);
             }
+            // [WP5] Folded into the UI's project state.
+            Frame::Project { .. } => {}
         }
     }
 

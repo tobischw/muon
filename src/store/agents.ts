@@ -518,6 +518,17 @@ function reduceAgent(agent: AgentState, { event, seq, at }: Envelope): AgentStat
       const { type: _type, ...change } = event;
       return push(agent, { kind: "memory", ...change, ...meta });
     }
+    // Shared projects (docs/multiplayer/): folded in by the multiplayer UI work (plan.md WP5).
+    case "commented":
+    case "commentRemoved":
+    case "fileEdited":
+    case "waitingForBudget":
+    case "turnPaused":
+    case "turnResumed":
+    case "turnTakenOver":
+    case "turnWaiting":
+    case "scheduleRunMissed":
+      return agent;
     case "finished":
       return push(
         { ...transition(agent, statusForOutcome(event.outcome), at), outcome: event.outcome, activity: null },

@@ -194,6 +194,7 @@ mod tests {
             agent_id: agent.into(),
             at: 0,
             by: None,
+            loop_owner: None,
             event,
         }
     }
@@ -219,6 +220,7 @@ mod tests {
                     turn: 1,
                     text: "Fix the cart test".into(),
                     attachments: vec![],
+                    mentions: Vec::new(),
                 },
             ),
             env(2, "t", AgentEvent::ThinkingDelta { text: "hmm".into() }),

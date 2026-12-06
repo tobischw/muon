@@ -47,6 +47,7 @@ mod step_stream;
 mod suggest_layout;
 mod tasks;
 mod titles;
+pub mod turns;
 mod widgets;
 
 pub use emitter::EventSink;
@@ -64,6 +65,8 @@ use tokio_util::sync::CancellationToken;
 
 use self::agent::{Agent, Conversation, Inbound, NextTurn, UserMessage};
 pub(crate) use self::emitter::Emitter;
+use self::turns::{TurnCommand, TurnHost, TurnLink, TurnOffer};
+use crate::chamber::{ChamberError, Roster, RosterChange};
 use crate::history::EventHistory;
 use crate::mcp::McpManager;
 use crate::pending::Pending;
@@ -73,8 +76,8 @@ use crate::processes::Processes;
 use crate::prompt::{self, PromptInputs, Role};
 use crate::protocol::{
     AgentEvent, AgentId, AgentInfo, AgentKind, AgentOptions, AgentStatus, AttachmentUpload,
-    Envelope, ForkOrigin, MessageMode, Millis, PermissionDecision, Project, ProjectId,
-    QuestionAnswer, Snapshot, now_ms,
+    Envelope, ForkOrigin, MemberId, MessageMode, Millis, PermissionDecision, Project, ProjectId,
+    ProjectPolicy, QuestionAnswer, Snapshot, now_ms,
 };
 use crate::provider::Registry;
 use crate::skills::Skill;
@@ -608,6 +611,7 @@ impl Inner {
             created_at: now_ms(),
             updates_context: false,
             runner: None,
+            started_by: None,
         }
     }
 
@@ -694,6 +698,7 @@ impl Inner {
             text: message.text.clone(),
             mode,
             attachments: message.attached.attachments.clone(),
+            mentions: Vec::new(),
         };
         agent.emit(&self.emitter, event);
         match mode {
@@ -973,6 +978,7 @@ impl Engine {
             created_at: now_ms(),
             updates_context: false,
             runner: None,
+            started_by: None,
         };
         let conversation = Conversation {
             base_sha: workspace.base_sha,
@@ -1227,6 +1233,7 @@ impl Engine {
             created_at: now_ms(),
             updates_context: false,
             runner: None,
+            started_by: None,
         };
         self.inner.store.copy_artifacts(&source.info.root_id, &id)?;
         let agent = self.inner.start_thread(info.clone(), conversation);
@@ -1234,6 +1241,53 @@ impl Engine {
         agent.set_status(&self.inner.emitter, AgentStatus::Idle, None);
         self.inner.save(&agent).await;
         Ok(id)
+    }
+
+    // ---- Shared projects (docs/multiplayer/plan.md §2, R0) -----------------
+    // Each owner replaces its stub with one line into its own module.
+
+    /// Run `agent`'s turn against any [`TurnHost`]: this engine, or a Chamber host.
+    pub async fn run_turn_with(&self, agent: &str, host: Arc<dyn TurnHost>) -> Result<()> {
+        // [WP3]
+        let _ = (agent, host);
+        Err(ChamberError::unsupported("Running a turn against another host").into())
+    }
+
+    /// Start sharing `project` with `roster`, under `policy`.
+    pub fn share_project(
+        &self,
+        project: &str,
+        roster: Roster,
+        policy: ProjectPolicy,
+    ) -> Result<()> {
+        // [WP3]
+        let _ = (project, roster, policy);
+        Err(ChamberError::unsupported("Sharing a project").into())
+    }
+
+    /// Someone joined or left a shared project, or their role changed.
+    pub fn update_roster(&self, project: &str, change: RosterChange) -> Result<()> {
+        // [WP3]
+        let _ = (project, change);
+        Err(ChamberError::unsupported("Changing a shared project's members").into())
+    }
+
+    /// On the host: one turn command from `member`'s Muon, after the role check.
+    pub async fn serve_turn(
+        &self,
+        member: &MemberId,
+        cmd: TurnCommand,
+    ) -> Result<serde_json::Value> {
+        // [WP4]
+        let _ = (member, cmd);
+        Err(ChamberError::unsupported("Serving remote turns").into())
+    }
+
+    /// On a client: run an offered turn here, with this Muon's own providers, against its host.
+    pub async fn claim_remote_turn(&self, link: Arc<dyn TurnLink>, offer: TurnOffer) -> Result<()> {
+        // [WP4]
+        let _ = (link, offer);
+        Err(ChamberError::unsupported("Running a shared project's turn").into())
     }
 }
 

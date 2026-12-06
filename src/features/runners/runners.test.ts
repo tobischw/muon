@@ -13,9 +13,9 @@ import {
   type RunnersState,
 } from "./runners";
 
-const local: RunnerSummary = { id: "local", name: "This computer", url: "", local: true, isDefault: true, state: "connected" };
-const studio: RunnerSummary = { id: "r_1", name: "Studio", url: "http://127.0.0.1:7390", local: false, isDefault: false, state: "connected" };
-const box: RunnerSummary = { id: "r_2", name: "Box", url: "http://box:7390", local: false, isDefault: false, state: "connecting" };
+const local: RunnerSummary = { id: "local", name: "This computer", url: "", local: true, isDefault: true, state: "connected", kind: "own" };
+const studio: RunnerSummary = { id: "r_1", name: "Studio", url: "http://127.0.0.1:7390", local: false, isDefault: false, state: "connected", kind: "own" };
+const box: RunnerSummary = { id: "r_2", name: "Box", url: "http://box:7390", local: false, isDefault: false, state: "connecting", kind: "own" };
 
 const loaded = (runners: RunnerSummary[]): RunnersState => reduceRunners(NO_RUNNERS, { type: "loaded", runners });
 

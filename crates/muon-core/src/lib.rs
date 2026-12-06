@@ -6,6 +6,7 @@
 mod assets;
 mod attachments;
 pub mod build_info;
+pub mod chamber;
 mod child_env;
 pub mod dock;
 mod engine;
@@ -32,6 +33,8 @@ mod skills;
 mod store;
 mod tools;
 
+/// The seam between the agent loop and the project a turn works on (docs/multiplayer/plan.md).
+pub use engine::turns;
 pub use engine::{Engine, EventSink, NewMessage, NewThread};
 pub use extensions::ExtensionAsset;
 pub use protocol::Envelope;

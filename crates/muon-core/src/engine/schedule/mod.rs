@@ -695,6 +695,7 @@ impl Inner {
             state: ScheduleState::Waiting,
             blocked_reason: None,
             scheduled_by: new.scheduled_by,
+            payer: None,
         };
         let info = AgentInfo {
             id: id.clone(),
@@ -711,6 +712,7 @@ impl Inner {
             created_at: now_ms(),
             updates_context: false,
             runner: None,
+            started_by: None,
         };
         let conversation = Conversation {
             base_sha: workspace.base_sha,

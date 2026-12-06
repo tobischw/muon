@@ -119,6 +119,7 @@ pub(crate) async fn run(
     let request = QuestionRequest {
         id: request_id.clone(),
         questions,
+        to: Vec::new(),
     };
     agent.emit(&inner.emitter, AgentEvent::QuestionAsked { request });
     let activity = format!("Asks: {first}");

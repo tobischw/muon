@@ -98,7 +98,7 @@ impl EventSink for Journal {
 
 pub fn position(frame: &Frame) -> u64 {
     match frame {
-        Frame::Event { n, .. } => *n,
+        Frame::Event { n, .. } | Frame::Project { n, .. } => *n,
         Frame::Engine { .. } => 0,
     }
 }
@@ -131,6 +131,7 @@ mod tests {
             event: AgentEvent::Notice {
                 message: text.into(),
             },
+            loop_owner: None,
         }
     }
 

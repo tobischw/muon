@@ -780,6 +780,7 @@ pub(crate) mod tests {
             created_at: 0,
             updates_context: false,
             runner: None,
+            started_by: None,
         }
     }
 

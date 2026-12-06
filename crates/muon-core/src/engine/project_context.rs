@@ -109,6 +109,7 @@ impl Inner {
             created_at: now_ms(),
             updates_context,
             runner: None,
+            started_by: None,
         };
         self.context_refresh.add_run(&id, run);
         let agent = self.start_thread(info.clone(), Conversation::default());

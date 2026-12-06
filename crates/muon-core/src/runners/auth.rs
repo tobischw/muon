@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::wire::Action;
+pub use crate::protocol::Role;
 use crate::protocol::{Millis, now_ms};
 use crate::store::{OWNER_ONLY, write_atomic};
 
@@ -39,19 +40,15 @@ impl Identity {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Role {
-    /// May do everything. The only role so far.
-    Owner,
-}
-
 /// Whether `identity` may do `action` in `project`. Called for every
 /// command; roles finer than `Owner` will decide per project here.
 pub fn authorize(identity: &Identity, project: Option<&str>, action: Action) -> Result<()> {
     let _ = (project, action);
     match identity.role {
         Role::Owner => Ok(()),
+        // Paired clients are all owners; the role table of
+        // docs/multiplayer/protocol.md §4.2 replaces this (plan.md R2).
+        _ => bail!("Only the owner may use this runner."),
     }
 }
 

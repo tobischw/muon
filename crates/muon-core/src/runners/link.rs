@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::mirror::Mirror;
 use super::transport::Transport;
-use crate::protocol::{AgentId, LOCAL_RUNNER, RunnerId, RunnerState, RunnerSummary};
+use crate::protocol::{AgentId, LOCAL_RUNNER, RunnerId, RunnerKind, RunnerState, RunnerSummary};
 
 pub(super) struct Link {
     pub id: RunnerId,
@@ -92,6 +92,8 @@ impl Link {
             is_default: self.id == default,
             state,
             error,
+            kind: RunnerKind::Own,
+            you: None,
         }
     }
 

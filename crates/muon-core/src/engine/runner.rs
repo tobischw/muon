@@ -191,6 +191,7 @@ fn emit_user_message(inner: &Inner, agent: &Agent, turn: u32, message: UserMessa
             turn,
             text,
             attachments,
+            mentions: Vec::new(),
         },
     );
 }
