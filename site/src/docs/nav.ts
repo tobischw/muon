@@ -61,6 +61,7 @@ export const DOCS: DocGroup[] = [
     title: "Workspace",
     pages: [
       { slug: "workspace/dock", title: "The dock and panels" },
+      { slug: "workspace/git", title: "The Git panel" },
       { slug: "workspace/activity-bar", title: "The activity bar" },
       { slug: "workspace/layouts", title: "Layouts" },
       { slug: "workspace/command-palette", title: "⌘K and shortcuts" },
@@ -96,6 +97,7 @@ export const DOCS: DocGroup[] = [
       { slug: "multiplayer/presence", title: "Presence" },
       { slug: "multiplayer/reaching", title: "Reaching your Mac" },
       { slug: "multiplayer/relays", title: "Running a relay" },
+      { slug: "multiplayer/teams", title: "Teams and organizations" },
       { slug: "multiplayer/security", title: "Security model" },
       { slug: "multiplayer/protocol", title: "Chamber, the protocol" },
       { slug: "multiplayer/roadmap", title: "Roadmap" },

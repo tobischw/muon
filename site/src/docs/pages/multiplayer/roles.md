@@ -19,6 +19,6 @@ Each member has a role in each project they're in. Roles build on each other: ev
 
 ## Changing someone's role
 
-Open the **People** panel (project tab menu → **People**). Admins see a role menu beside each member, and **Remove**. Others see the same list without the controls.
+Open the **Multiplayer** panel (in the activity bar, or project tab menu → **Multiplayer**). Admins see a role menu beside each member, and **Remove**. Others see the same list without the controls.
 
 Removing someone stops agents working on their messages and withdraws their queued messages. Their threads stay. They keep what they've already seen, and see "Tobi removed you."

@@ -2,7 +2,7 @@
 
 Shared projects let several people work in one project with the same agents. One Mac keeps the project and runs every tool; the others join from their own Muon, see the threads as they happen, and message the agents.
 
-> Multiplayer is **experimental**. It's off until you turn on **Settings → Multiplayer → Shared projects**, and everyone who shares or joins needs it on. Expect rough edges; [Known limits](/docs/multiplayer/limits) lists the ones we know about.
+> Multiplayer is **experimental**. Muon stays single-player until you share or join a project, which turns on **Settings → Multiplayer → Shared projects**. Expect rough edges; [Known limits](/docs/multiplayer/limits) lists the ones we know about.
 
 ## How it works
 
@@ -14,16 +14,18 @@ Shared projects let several people work in one project with the same agents. One
 
 ## Setting up
 
-1. Turn on **Settings → Multiplayer → Shared projects**, on every Mac involved.
-2. Make sure the others can reach your Mac: over [Tailscale](/docs/multiplayer/reaching), or through a [relay](/docs/multiplayer/relays) you run.
-3. [Share the project](/docs/multiplayer/sharing) and send the invite.
-4. The other person [joins](/docs/multiplayer/joining), reads you a six-digit code, and you let them in.
+1. Make sure the others can reach your Mac: over [Tailscale](/docs/multiplayer/reaching), or through a [relay](/docs/multiplayer/relays) you or your team runs. The Share dialog checks this the first time.
+2. [Share the project](/docs/multiplayer/sharing): pick a preset and send the invite.
+3. The other person opens the link, [joins](/docs/multiplayer/joining), reads you a six-digit code, and you let them in.
+
+Share from the project tab's **Share…** or the **Multiplayer** panel in the activity bar. Join from a link, or ⌘K → **Join a project…**. For an organization, a [team extension](/docs/multiplayer/teams) sets up relays, servers and presets for everyone at once.
 
 ## In this section
 
 | Page | |
 |---|---|
 | [Roles](/docs/multiplayer/roles) | What each person may do |
+| [Teams and organizations](/docs/multiplayer/teams) | Team extensions, team servers and managed settings |
 | [Whose keys pay](/docs/multiplayer/keys) | Each person's own account, or the host's keys with a budget |
 | [Turns](/docs/multiplayer/turns) | What happens when someone goes offline mid-turn, queues, schedules and approvals |
 | [Presence](/docs/multiplayer/presence) | Who's here and what they're looking at |

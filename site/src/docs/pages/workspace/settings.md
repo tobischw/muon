@@ -19,6 +19,12 @@ All settings are in `~/.muon/settings.json`, shown at the top of Settings with *
 
 API keys and tokens are never in `settings.json`. They're in `~/.muon/config.json`, readable only by you.
 
+## Set by your organization
+
+Your organization's IT can set settings for every Mac with a [managed settings file](/docs/multiplayer/teams#managed-settings), read when Muon starts. Its values are defaults you can still change, except the ones it locks: those show a lock and "Set by your organization", and can't be changed here or in `settings.json`. It never holds keys or tokens.
+
+## Kept per project
+
 A few things are kept per project rather than in settings: the model new threads use, which extensions are on for the project, the commands you've always allowed, and the project's own `.mcp.json`.
 
 ## Settings worth knowing
@@ -36,7 +42,7 @@ A few things are kept per project rather than in settings: the model new threads
 | Theme | `appearance.theme` | Follow the system |
 | Text size | `appearance.fontSize` | 15 |
 | Open links in | `links.openIn` | Muon |
-| Shared projects | `multiplayer.enabled` | Off |
+| Shared projects | `multiplayer.enabled` | Off, until you first share or join |
 
 ## Appearance
 

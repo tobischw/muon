@@ -29,4 +29,4 @@ If the folder has a `CLAUDE.md`, an `AGENTS.md` or skills in `.claude/skills`, a
 
 ## Project menu
 
-Right-click a project's tab for **Project overview** (its context document and memory), **Reset layout**, **Copy path** and **Reveal in Finder**. With shared projects turned on, **Share…** and **People** are here too.
+Right-click a project's tab for **Project overview** (its context document and memory), **Reset layout**, **Copy path** and **Reveal in Finder**. **Share…** is here too, and once the project is shared, **Multiplayer**. See [Sharing a project](/docs/multiplayer/sharing).
