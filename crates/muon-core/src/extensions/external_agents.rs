@@ -9,7 +9,9 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
 use super::subst::Vars;
-use crate::protocol::{AgentContact, FileAccess, ShareMode};
+use crate::protocol::{AgentContact, ShareMode};
+
+pub use crate::permissions::FilesDecl;
 
 /// How long one reply may take, unless the declaration says otherwise.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(300);
@@ -48,18 +50,6 @@ pub struct ExternalAgentDecl {
     /// The user's choice in a project wins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_initiated: Option<AgentContact>,
-}
-
-/// The file access an agent declares as its default (docs/external-agents.md
-/// §8). The user's choices in a project always win.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct FilesDecl {
-    #[serde(default)]
-    pub access: FileAccess,
-    /// With `allowReads`: worktree globs sent without asking, e.g. `src/**`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub allow: Vec<String>,
 }
 
 /// Static credentials sent with every request to the agent.

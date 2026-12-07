@@ -9,8 +9,19 @@ use globset::{GlobBuilder, GlobMatcher, GlobSet, GlobSetBuilder};
 use serde::{Deserialize, Serialize};
 
 use super::ProjectRules;
-use crate::extensions::external_agents::FilesDecl;
 use crate::protocol::{ExternalFilePolicy, FileAccess};
+
+/// The file access an agent declares as its default (docs/external-agents.md
+/// §8). The user's choices in a project always win.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct FilesDecl {
+    #[serde(default)]
+    pub access: FileAccess,
+    /// With `allowReads`: worktree globs sent without asking, e.g. `src/**`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allow: Vec<String>,
+}
 
 /// The user's choices for one external agent in a project.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

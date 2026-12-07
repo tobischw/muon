@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 
 pub use self::external_contact::{AgentContactRule, contact_policy, set_contact_rule};
 pub use self::external_files::{
-    ExternalFileRule, FileGate, FileVerdict, check_file_glob, file_policy, remember_file_glob,
-    set_file_rule,
+    ExternalFileRule, FileGate, FileVerdict, FilesDecl, check_file_glob, file_policy,
+    remember_file_glob, set_file_rule,
 };
 use crate::hooks::project_file::HookFileDecision;
 use crate::mcp::ServerDecision;
