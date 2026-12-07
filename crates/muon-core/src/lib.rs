@@ -11,6 +11,7 @@ mod engine;
 mod extensions;
 mod git;
 mod history;
+mod key_commands;
 mod managed;
 mod mcp;
 mod memory;

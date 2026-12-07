@@ -132,9 +132,12 @@ impl Engine {
             preferences::with_setting(&self.inner.store.settings_text(), key, value, additions)
                 .map_err(|e| anyhow!(e))?;
         let providers_before = super::extensions::provider_files(&extensions);
+        let commands_before = self.inner.key_command_settings();
         self.inner.store.save_settings_text(&text)?;
         // Extension providers may use the value through `${setting:}`.
-        if super::extensions::provider_files(&extensions) != providers_before {
+        if super::extensions::provider_files(&extensions) != providers_before
+            || self.inner.key_command_settings() != commands_before
+        {
             self.inner.reload_providers();
         }
         Ok(self.preferences())
@@ -144,7 +147,11 @@ impl Engine {
     /// fit their setting are kept in the file and reported as problems.
     pub fn write_preferences_file(&self, text: &str) -> Result<Preferences> {
         preferences::parse_object(text).map_err(|e| anyhow!(e))?;
+        let commands_before = self.inner.key_command_settings();
         self.inner.store.save_settings_text(text)?;
+        if self.inner.key_command_settings() != commands_before {
+            self.inner.reload_providers();
+        }
         Ok(self.preferences())
     }
 }

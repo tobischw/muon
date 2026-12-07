@@ -186,6 +186,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         providers,
         model_profiles,
         set_provider_key,
+        set_key_command,
+        test_key_command,
         install_provider,
         remove_provider,
         reload_providers,
@@ -1706,6 +1708,32 @@ async fn set_provider_key(
         engine.set_provider_key(&provider_id, &key)
     })
     .await
+}
+
+/// An empty command removes it.
+#[tauri::command]
+async fn set_key_command(
+    engine: State<'_, Engine>,
+    provider_id: String,
+    command: String,
+) -> Result<()> {
+    off_main(&engine, move |engine| {
+        engine.set_key_command(&provider_id, &command)
+    })
+    .await
+}
+
+/// What the command printed, as `sk-…abcd`.
+#[tauri::command]
+async fn test_key_command(
+    engine: State<'_, Engine>,
+    provider_id: String,
+    command: String,
+) -> Result<String> {
+    engine
+        .test_key_command(&provider_id, &command)
+        .await
+        .map_err(ui_error)
 }
 
 #[tauri::command]

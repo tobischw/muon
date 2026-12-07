@@ -19,6 +19,9 @@ mod event_stream;
 pub mod fake_api;
 mod gemini;
 mod http;
+mod key_command;
+#[cfg(test)]
+mod key_command_tests;
 mod limits;
 mod listing;
 mod openai_chat;
@@ -36,7 +39,13 @@ pub mod sse;
 pub use anthropic::{assemble as assemble_anthropic, for_anthropic};
 pub use content::CLEARED_BLOCK;
 pub use content::{cleared_ids, cleared_outputs, client_compaction, visible_start};
-pub use definition::{ModelDef, TEMPLATE as PROVIDER_TEMPLATE, Tier, parse as parse_definition};
+pub use definition::{
+    DEFAULT_PROVIDER, ModelDef, TEMPLATE as PROVIDER_TEMPLATE, Tier, parse as parse_definition,
+};
+pub use key_command::{
+    KeyCommand, PROVIDER_VAR as KEY_COMMAND_PROVIDER_VAR, TIMEOUT as KEY_COMMAND_TIMEOUT,
+    masked as masked_key, run as run_key_command,
+};
 #[cfg(any(test, feature = "testing"))]
 pub use registry::testing;
 pub use profile::{ModelProfile, names_exactly as profile_names_exactly};
@@ -212,7 +221,7 @@ pub struct ModelResponse {
 #[derive(Debug, thiserror::Error)]
 pub enum ProviderError {
     /// Names the provider.
-    #[error("No API key for {0}. Add one in Settings.")]
+    #[error("No API key for {0}. Add one in Settings → Providers, or a command that prints one.")]
     MissingApiKey(String),
     #[error("cancelled")]
     Cancelled,
@@ -328,9 +337,11 @@ impl Provider for ApiProvider {
 
 fn connect(
     def: Arc<definition::ProviderDef>,
-    key: Option<String>,
+    credential: http::Credential,
     aws: Option<Arc<aws::Session>>,
     models: Arc<Vec<definition::ModelDef>>,
 ) -> Arc<dyn Provider> {
-    Arc::new(ApiProvider(http::Endpoint::new(def, key, aws, models)))
+    Arc::new(ApiProvider(http::Endpoint::new(
+        def, credential, aws, models,
+    )))
 }

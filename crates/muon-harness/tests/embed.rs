@@ -244,6 +244,7 @@ fn registry(provider: Scripted) -> Registry {
         }],
         user_dir: user_dir.path(),
         keys: &keys,
+        commands: &Default::default(),
         cached_models: &|_: &str| None,
     });
     registry.with_provider("scripted", Arc::new(provider))

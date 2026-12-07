@@ -97,8 +97,14 @@ export const providerSummary = {
   "api": "anthropic-messages",
   "builtIn": true,
   "path": "~/.muon/providers/anthropic.json",
-  "keyStatus": "saved",
+  "keyStatus": "command",
   "keyEnv": "ANTHROPIC_API_KEY",
+  "keyCommand": {
+    "command": "op read op://Work/Anthropic/credential",
+    "setting": "auth.command",
+    "byOrganization": true,
+    "locked": true
+  },
   "error": "bad override",
   "models": [
     {

@@ -10,6 +10,7 @@ import { useProviders } from "./store";
 const PLACEHOLDER: Record<ProviderSummary["keyStatus"], string> = {
   saved: "Paste a new key to replace it",
   env: "Paste a key to use instead",
+  command: "Paste a key (the command is used instead)",
   missing: "Paste API key",
   notNeeded: "Optional key",
 };

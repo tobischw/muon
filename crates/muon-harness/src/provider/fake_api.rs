@@ -1,10 +1,11 @@
 //! A local stand-in for a model API, for tests of what the network does to
 //! a request: replies streamed whole, streams that break off part way, error
 //! statuses, and a server that isn't listening yet. Speaks just enough
-//! HTTP/1.1 for one request per connection.
+//! HTTP/1.1 for one request per connection, and keeps each request's
+//! headers for tests of what was sent.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -21,23 +22,39 @@ pub enum Reply {
     Status(u16, String, Vec<(&'static str, String)>),
 }
 
-type Handler = Arc<dyn Fn(&str) -> Reply + Send + Sync>;
+/// A request's header lines, names in lowercase.
+pub type Head = [(String, String)];
+
+type Handler = Arc<dyn Fn(&Head, &str) -> Reply + Send + Sync>;
 
 pub struct FakeApi {
     port: u16,
     requests: Arc<AtomicUsize>,
+    heads: Heads,
 }
+
+/// Each request's header lines, in the order the requests arrived.
+type Heads = Arc<Mutex<Vec<Vec<(String, String)>>>>;
 
 impl FakeApi {
     /// Listen now; `handler` answers each request from its body.
     pub async fn start(handler: impl Fn(&str) -> Reply + Send + Sync + 'static) -> Self {
+        Self::start_with_headers(move |_, body| handler(body)).await
+    }
+
+    /// Listen now; `handler` answers each request from its headers and body.
+    pub async fn start_with_headers(
+        handler: impl Fn(&Head, &str) -> Reply + Send + Sync + 'static,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let port = listener.local_addr().expect("address").port();
         let api = Self {
             port,
             requests: Arc::default(),
+            heads: Heads::default(),
         };
-        tokio::spawn(serve(listener, Arc::new(handler), api.requests.clone()));
+        let counters = (api.requests.clone(), api.heads.clone());
+        tokio::spawn(serve(listener, Arc::new(handler), counters));
         api
     }
 
@@ -50,14 +67,16 @@ impl FakeApi {
         let api = Self {
             port,
             requests: Arc::default(),
+            heads: Heads::default(),
         };
-        let (handler, requests): (Handler, _) = (Arc::new(handler), api.requests.clone());
+        let handler: Handler = Arc::new(move |_: &Head, body: &str| handler(body));
+        let counters = (api.requests.clone(), api.heads.clone());
         tokio::spawn(async move {
             tokio::time::sleep(offline).await;
             let listener = TcpListener::bind(("127.0.0.1", port))
                 .await
                 .expect("rebind");
-            serve(listener, handler, requests).await;
+            serve(listener, handler, counters).await;
         });
         api
     }
@@ -75,6 +94,20 @@ impl FakeApi {
     pub fn requests(&self) -> usize {
         self.requests.load(Ordering::SeqCst)
     }
+
+    /// The value of header `name` (any case) in each request so far, in
+    /// order; `None` where a request didn't send it.
+    pub fn header(&self, name: &str) -> Vec<Option<String>> {
+        let heads = self.heads.lock().expect("heads lock");
+        heads
+            .iter()
+            .map(|head| {
+                head.iter()
+                    .find(|(n, _)| n.eq_ignore_ascii_case(name))
+                    .map(|(_, value)| value.clone())
+            })
+            .collect()
+    }
 }
 
 /// A port nothing listens on: bound, then let go.
@@ -83,21 +116,27 @@ fn unused_port() -> u16 {
     listener.local_addr().expect("address").port()
 }
 
-async fn serve(listener: TcpListener, handler: Handler, requests: Arc<AtomicUsize>) {
+async fn serve(
+    listener: TcpListener,
+    handler: Handler,
+    (requests, heads): (Arc<AtomicUsize>, Heads),
+) {
     while let Ok((mut stream, _)) = listener.accept().await {
-        let (handler, requests) = (handler.clone(), requests.clone());
+        let (handler, requests, heads) = (handler.clone(), requests.clone(), heads.clone());
         tokio::spawn(async move {
-            let Some(body) = read_request(&mut stream).await else {
+            let Some((head, body)) = read_request(&mut stream).await else {
                 return;
             };
+            let reply = handler(&head, &body);
+            heads.lock().expect("heads lock").push(head);
             requests.fetch_add(1, Ordering::SeqCst);
-            let _ = answer(&mut stream, handler(&body)).await;
+            let _ = answer(&mut stream, reply).await;
         });
     }
 }
 
-/// The request's body, once it has fully arrived.
-async fn read_request(stream: &mut TcpStream) -> Option<String> {
+/// The request's header lines and body, once it has fully arrived.
+async fn read_request(stream: &mut TcpStream) -> Option<(Vec<(String, String)>, String)> {
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 8192];
     loop {
@@ -109,14 +148,19 @@ async fn read_request(stream: &mut TcpStream) -> Option<String> {
         let Some(end) = buffer.windows(4).position(|w| w == b"\r\n\r\n") else {
             continue;
         };
-        let head = String::from_utf8_lossy(&buffer[..end]).to_lowercase();
-        let length: usize = head
+        let head: Vec<(String, String)> = String::from_utf8_lossy(&buffer[..end])
             .lines()
-            .find_map(|l| l.strip_prefix("content-length:"))
-            .and_then(|v| v.trim().parse().ok())
+            .skip(1)
+            .filter_map(|line| line.split_once(':'))
+            .map(|(name, value)| (name.trim().to_lowercase(), value.trim().to_owned()))
+            .collect();
+        let length: usize = head
+            .iter()
+            .find(|(name, _)| name == "content-length")
+            .and_then(|(_, v)| v.parse().ok())
             .unwrap_or(0);
         if let Some(body) = buffer.get(end + 4..end + 4 + length) {
-            return Some(String::from_utf8_lossy(body).into_owned());
+            return Some((head, String::from_utf8_lossy(body).into_owned()));
         }
     }
 }
@@ -200,7 +244,12 @@ pub fn anthropic_error(kind: &str, message: &str) -> Value {
 /// A provider that speaks Anthropic Messages to `base_url`, without a key.
 pub fn anthropic_provider(base_url: &str) -> Arc<dyn super::Provider> {
     let def = super::definition::parse(&anthropic_definition(base_url)).expect("valid definition");
-    super::connect(Arc::new(def), None, None, Arc::default())
+    super::connect(
+        Arc::new(def),
+        super::http::Credential::None,
+        None,
+        Arc::default(),
+    )
 }
 
 /// A provider file that sends Anthropic requests to `base_url`.

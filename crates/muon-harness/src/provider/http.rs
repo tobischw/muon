@@ -2,15 +2,16 @@
 //! base URL, retries with backoff, and reading a streamed response.
 
 use std::sync::{Arc, LazyLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use reqwest::{Method, RequestBuilder};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-use super::definition::{ModelDef, ProviderDef};
+use super::definition::{Auth, ModelDef, ProviderDef};
 use super::event_stream::EventStreamDecoder;
+use super::key_command::KeyCommand;
 use super::sse::{SseDecoder, SseMessage};
 use super::{ListedModel, ModelResponse, ProviderError, StreamEvent};
 use super::{aws, limits};
@@ -69,25 +70,49 @@ async fn error_body(response: reqwest::Response) -> String {
     }
 }
 
+/// Where the key in a provider's `auth` header comes from.
+pub(super) enum Credential {
+    /// Saved in Settings, or read from the environment.
+    Key(String),
+    /// Printed by a command, fetched when a request goes out.
+    Command(Arc<KeyCommand>),
+    /// No key: AWS signing, or no `auth` at all.
+    None,
+}
+
 /// A provider definition bound to its credentials and the models it offers.
 pub(super) struct Endpoint {
     pub def: Arc<ProviderDef>,
-    key: Option<String>,
+    credential: Credential,
     /// For providers on AWS: the region, and SigV4 signing when there's no key.
     aws: Option<Arc<aws::Session>>,
     models: Arc<Vec<ModelDef>>,
 }
 
+/// A request ready to send, and the key from a command it carries, so a
+/// refusal can renew that key.
+struct Authorized {
+    request: reqwest::Request,
+    command_key: Option<String>,
+}
+
+/// The provider refused a key a command printed: renewed once per request.
+struct Refused {
+    key: String,
+    at: Instant,
+    error: ProviderError,
+}
+
 impl Endpoint {
     pub fn new(
         def: Arc<ProviderDef>,
-        key: Option<String>,
+        credential: Credential,
         aws: Option<Arc<aws::Session>>,
         models: Arc<Vec<ModelDef>>,
     ) -> Self {
         Self {
             def,
-            key,
+            credential,
             aws,
             models,
         }
@@ -137,22 +162,27 @@ impl Endpoint {
     }
 
     /// A request to any URL of the provider, with auth and extra headers.
+    /// A key from a command is added when the request goes out.
     pub fn request_url(&self, method: Method, url: &str) -> Result<RequestBuilder, ProviderError> {
         let mut builder = client().request(method, url);
         if let Some(auth) = &self.def.auth {
-            match (&self.key, &self.aws) {
-                (Some(_), _) if http_guard::is_plain_http_off_loopback(url) => {
+            match (&self.credential, &self.aws) {
+                (Credential::Key(_) | Credential::Command(_), _)
+                    if http_guard::is_plain_http_off_loopback(url) =>
+                {
                     return Err(ProviderError::Api(format!(
                         "{}: Muon sends API keys only over https (or plain http to this computer). Use an https baseUrl.",
                         self.def.name
                     )));
                 }
-                (Some(key), _) => {
+                (Credential::Key(key), _) => {
                     builder = builder.header(&auth.header, format!("{}{key}", auth.prefix));
                 }
-                // Signed when sent, once the body is final.
-                (None, Some(_)) => {}
-                (None, None) => return Err(ProviderError::MissingApiKey(self.def.name.clone())),
+                // Signed or given its key when sent, once the body is final.
+                (Credential::Command(_), _) | (Credential::None, Some(_)) => {}
+                (Credential::None, None) => {
+                    return Err(ProviderError::MissingApiKey(self.def.name.clone()));
+                }
             }
         }
         for (name, value) in &self.def.headers {
@@ -161,17 +191,93 @@ impl Endpoint {
         Ok(builder)
     }
 
-    /// The request as it goes out: built, and signed if it goes to AWS
-    /// without a key. Signing per attempt keeps retries within the time a
-    /// signature is valid, and uses refreshed credentials.
-    async fn authorize(&self, request: RequestBuilder) -> Result<reqwest::Request, ProviderError> {
+    /// The request as it goes out: built, with the key a command prints
+    /// (`renewed`, right after a refusal), or signed if it goes to AWS without
+    /// a key. Doing this per attempt keeps retries within the time a signature
+    /// is valid, and uses refreshed credentials.
+    async fn authorize(
+        &self,
+        request: RequestBuilder,
+        renewed: Option<String>,
+    ) -> Result<Authorized, ProviderError> {
         let mut request = request
             .build()
             .map_err(|e| ProviderError::Api(format!("Invalid request: {e}")))?;
-        if let (Some(_), None, Some(aws)) = (&self.def.auth, &self.key, &self.aws) {
-            aws.sign(&mut request).await?;
+        let Some(auth) = &self.def.auth else {
+            return Ok(Authorized {
+                request,
+                command_key: None,
+            });
+        };
+        let command_key = match (&self.credential, &self.aws) {
+            (Credential::Command(command), _) => {
+                let key = match renewed {
+                    Some(key) => key,
+                    None => command
+                        .key(&self.def.id)
+                        .await
+                        .map_err(|e| self.command_failed(e))?,
+                };
+                self.set_key(&mut request, auth, &key)?;
+                Some(key)
+            }
+            (Credential::None, Some(aws)) => {
+                aws.sign(&mut request).await?;
+                None
+            }
+            _ => None,
+        };
+        Ok(Authorized {
+            request,
+            command_key,
+        })
+    }
+
+    fn set_key(
+        &self,
+        request: &mut reqwest::Request,
+        auth: &Auth,
+        key: &str,
+    ) -> Result<(), ProviderError> {
+        let name = reqwest::header::HeaderName::try_from(auth.header.as_str()).map_err(|_| {
+            ProviderError::Api(format!(
+                "{}: auth.header isn't a valid header name",
+                self.def.name
+            ))
+        })?;
+        // The command's output was checked to be visible ASCII; a prefix may not be.
+        let mut value = reqwest::header::HeaderValue::try_from(format!("{}{key}", auth.prefix))
+            .map_err(|_| {
+                ProviderError::Api(format!(
+                    "{}: auth.prefix can't go in a header",
+                    self.def.name
+                ))
+            })?;
+        value.set_sensitive(true);
+        request.headers_mut().insert(name, value);
+        Ok(())
+    }
+
+    fn command_failed(&self, why: String) -> ProviderError {
+        ProviderError::Api(format!(
+            "{}: couldn't get a key from its command. {why}",
+            self.def.name
+        ))
+    }
+
+    /// After the provider refused a key a command printed: a new key to try
+    /// once more with, unless this request already tried one.
+    async fn renew(&self, refused: Refused, tried: &mut bool) -> Result<String, ProviderError> {
+        let Credential::Command(command) = &self.credential else {
+            return Err(refused.error);
+        };
+        if std::mem::replace(tried, true) {
+            return Err(refused.error);
         }
-        Ok(request)
+        command
+            .renew(&self.def.id, &refused.key, refused.at)
+            .await
+            .map_err(|e| self.command_failed(e))
     }
 
     /// GET a JSON document, for model lists. Lists refresh in the background
@@ -179,11 +285,16 @@ impl Endpoint {
     /// couple of quick retries.
     pub async fn get_json(&self, request: RequestBuilder) -> Result<Value, ProviderError> {
         let mut retries = Retries::new(RetryPolicy::STANDARD.quick());
+        let (mut renewed, mut tried_renewing) = (None, false);
         loop {
             let attempt = request.try_clone().expect("GET requests can be cloned");
-            let retry = match self.get_json_once(attempt).await {
+            let retry = match self.get_json_once(attempt, renewed.take()).await {
                 Ok(json) => return Ok(json),
                 Err(AttemptError::Fatal(error)) => return Err(error),
+                Err(AttemptError::KeyRefused(refused)) => {
+                    renewed = Some(self.renew(refused, &mut tried_renewing).await?);
+                    continue;
+                }
                 Err(AttemptError::Retryable(retry)) => retry,
             };
             let Some(wait) = retries.next(retry.failure, retry.retry_after) else {
@@ -193,13 +304,17 @@ impl Endpoint {
         }
     }
 
-    async fn get_json_once(&self, request: RequestBuilder) -> Result<Value, AttemptError> {
-        let request = self
-            .authorize(request.timeout(Duration::from_secs(30)))
+    async fn get_json_once(
+        &self,
+        request: RequestBuilder,
+        renewed: Option<String>,
+    ) -> Result<Value, AttemptError> {
+        let authorized = self
+            .authorize(request.timeout(Duration::from_secs(30)), renewed)
             .await
             .map_err(AttemptError::Fatal)?;
         let response = client()
-            .execute(request)
+            .execute(authorized.request)
             .await
             .map_err(|e| self.send_failed(&e))?;
         let status = response.status();
@@ -209,7 +324,8 @@ impl Endpoint {
             .await
             .map_err(|e| AttemptError::Retryable(Retry::transient(net::describe(&e))))?;
         if !status.is_success() {
-            return Err(self.status_failed(status.as_u16(), &text, retry_after));
+            let failed = self.status_failed(status.as_u16(), &text, retry_after);
+            return Err(refused(status.as_u16(), authorized.command_key, failed));
         }
         serde_json::from_str(&text)
             .map_err(|e| AttemptError::Fatal(ProviderError::Api(format!("Unexpected reply: {e}"))))
@@ -248,13 +364,19 @@ impl Endpoint {
         cancel: &CancellationToken,
     ) -> Result<ModelResponse, ProviderError> {
         let mut retries = Retries::new(RetryPolicy::STANDARD);
+        let (mut renewed, mut tried_renewing) = (None, false);
         loop {
             let attempt = request
                 .try_clone()
                 .expect("JSON request bodies can be cloned");
-            let retry = match self.attempt(attempt, new_decoder(), on_event, cancel).await {
+            let sent = self.attempt(attempt, renewed.take(), new_decoder(), on_event, cancel);
+            let retry = match sent.await {
                 Ok(response) => return Ok(response),
                 Err(AttemptError::Fatal(error)) => return Err(error),
+                Err(AttemptError::KeyRefused(refused)) => {
+                    renewed = Some(self.renew(refused, &mut tried_renewing).await?);
+                    continue;
+                }
                 Err(AttemptError::Retryable(retry)) => retry,
             };
             if retry.emitted {
@@ -308,14 +430,21 @@ impl Endpoint {
     async fn attempt<D: StreamDecoder>(
         &self,
         request: RequestBuilder,
+        renewed: Option<String>,
         mut decoder: D,
         on_event: &mut (dyn FnMut(StreamEvent) + Send),
         cancel: &CancellationToken,
     ) -> Result<ModelResponse, AttemptError> {
         let send = async {
-            let request = self.authorize(request).await.map_err(AttemptError::Fatal)?;
-            match tokio::time::timeout(FIRST_BYTE_TIMEOUT, client().execute(request)).await {
-                Ok(response) => response.map_err(|e| self.send_failed(&e)),
+            let authorized = self
+                .authorize(request, renewed)
+                .await
+                .map_err(AttemptError::Fatal)?;
+            let execute = client().execute(authorized.request);
+            match tokio::time::timeout(FIRST_BYTE_TIMEOUT, execute).await {
+                Ok(response) => response
+                    .map(|r| (r, authorized.command_key))
+                    .map_err(|e| self.send_failed(&e)),
                 Err(_) => Err(AttemptError::Retryable(Retry::transient(format!(
                     "{} didn't answer within {}s",
                     self.def.name,
@@ -323,7 +452,7 @@ impl Endpoint {
                 )))),
             }
         };
-        let response = tokio::select! {
+        let (response, command_key) = tokio::select! {
             _ = cancel.cancelled() => return Err(AttemptError::Fatal(ProviderError::Cancelled)),
             result = send => result?,
         };
@@ -332,7 +461,8 @@ impl Endpoint {
         if !status.is_success() {
             let retry_after = retry_after(&response);
             let text = error_body(response).await;
-            return Err(self.status_failed(status.as_u16(), &text, retry_after));
+            let failed = self.status_failed(status.as_u16(), &text, retry_after);
+            return Err(refused(status.as_u16(), command_key, failed));
         }
 
         let rate_limits =
@@ -474,6 +604,21 @@ pub(super) trait StreamDecoder {
 enum AttemptError {
     Retryable(Retry),
     Fatal(ProviderError),
+    /// 401 or 403 for a key a command printed: it may have expired.
+    KeyRefused(Refused),
+}
+
+/// `failed`, or for a 401 or 403 that refused a key from a command, a refusal
+/// to renew the key for. Claude Code's `apiKeyHelper` is run again on both.
+fn refused(status: u16, command_key: Option<String>, failed: AttemptError) -> AttemptError {
+    match (status, command_key, failed) {
+        (401 | 403, Some(key), AttemptError::Fatal(error)) => AttemptError::KeyRefused(Refused {
+            key,
+            at: Instant::now(),
+            error,
+        }),
+        (_, _, failed) => failed,
+    }
 }
 
 /// A failed try that another may fix.
@@ -566,7 +711,7 @@ mod tests {
             r#"{"id":"x","name":"X","api":"anthropic-messages","baseUrl":"http://localhost:1"}"#,
         )
         .unwrap();
-        Endpoint::new(Arc::new(def), None, None, Arc::default())
+        Endpoint::new(Arc::new(def), Credential::None, None, Arc::default())
     }
 
     fn is_retried(error: &AttemptError) -> Option<(Failure, Option<Duration>, bool)> {
@@ -574,7 +719,7 @@ mod tests {
             AttemptError::Retryable(retry) => {
                 Some((retry.failure, retry.retry_after, retry.emitted))
             }
-            AttemptError::Fatal(_) => None,
+            AttemptError::Fatal(_) | AttemptError::KeyRefused(_) => None,
         }
     }
 
@@ -631,7 +776,12 @@ mod tests {
             r#"{"id":"x","name":"X","api":"anthropic-messages","baseUrl":"http://localhost:1","auth":{"header":"x-api-key"}}"#,
         )
         .unwrap();
-        let keyed = Endpoint::new(Arc::new(def), Some("sk".into()), None, Arc::default());
+        let keyed = Endpoint::new(
+            Arc::new(def),
+            Credential::Key("sk".into()),
+            None,
+            Arc::default(),
+        );
         assert!(
             keyed
                 .request_url(Method::POST, "http://10.0.0.5:8080/v1")

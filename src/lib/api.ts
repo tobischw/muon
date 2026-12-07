@@ -536,6 +536,10 @@ export const api = {
   providers: () => invoke<ProviderSummary[]>("providers").then((list) => list.map(normalizeProvider)),
   /** An empty key clears it. */
   setProviderKey: (providerId: string, key: string) => invoke<void>("set_provider_key", { providerId, key }),
+  /** Sets the command that prints the provider's key (`auth.command`); an empty one removes it. */
+  setKeyCommand: (providerId: string, command: string) => invoke<void>("set_key_command", { providerId, command }),
+  /** Runs a key command once and resolves to what it printed, masked ("sk-…abcd"); rejects with why it failed. */
+  testKeyCommand: (providerId: string, command: string) => invoke<string>("test_key_command", { providerId, command }),
   /** Validates and saves a provider file; rejects with a message naming the bad field. */
   installProvider: (json: string) => invoke<ProviderSummary>("install_provider", { json }).then(normalizeProvider),
   /** Deletes a user file. Removing a user override of a built-in restores the built-in. */

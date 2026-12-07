@@ -1,3 +1,4 @@
+export { KeyCommandField } from "./KeyCommandField";
 export { KeyField } from "./KeyField";
 export { ModelName, ModelPicker } from "./ModelPicker";
 export { ModelProfileMenu } from "./ModelProfileMenu";

@@ -112,6 +112,8 @@ pub(crate) struct Inner {
     tasks: tasks::TaskLists,
     /// Model providers; replaced whole when keys, files or model lists change.
     providers: RwLock<Arc<Registry>>,
+    /// Commands that print providers' keys, with the keys they printed.
+    key_commands: crate::key_commands::KeyCommands,
     /// What providers last said about their rate limits and credit.
     provider_limits: provider_limits::LimitsStore,
     /// Installed extensions and what outlives each reload of them.
@@ -770,8 +772,9 @@ impl Engine {
     ) -> Result<Self> {
         let store = Arc::new(Store::open(root)?);
         let registry = extensions::open_registry(&store, &bundled_extensions);
+        let key_commands = crate::key_commands::KeyCommands::default();
         let providers =
-            providers::load_registry(&store, registry.effective(None).providers());
+            providers::load_registry(&store, registry.effective(None).providers(), &key_commands);
         let history = store.events();
         let interrupted = interrupted_agents(&history);
         let quit = store.take_clean_exit();
@@ -807,6 +810,7 @@ impl Engine {
             tasks: Default::default(),
             notes,
             providers: RwLock::new(Arc::new(providers)),
+            key_commands,
             provider_limits: Default::default(),
             extensions: extensions::ExtensionRuntime::new(registry),
             marketplaces: crate::extensions::marketplace::Marketplaces::new(

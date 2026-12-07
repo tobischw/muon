@@ -923,15 +923,32 @@ pub enum ProviderApi {
 }
 
 /// Where a provider's key comes from: the keychain, an environment variable,
-/// nowhere, or not needed (local models).
+/// a command, nowhere, or not needed (local models).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum KeyStatus {
     Saved,
     /// Read from the environment variable the provider names.
     Env,
+    /// Printed by a command the user or their organization set
+    /// (`auth.command`), used instead of a saved key.
+    Command,
     Missing,
     NotNeeded,
+}
+
+/// A command that prints a provider's key, as Settings shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyCommandInfo {
+    pub command: String,
+    /// The setting that holds it: `auth.command` (Anthropic's, like Claude
+    /// Code's `apiKeyHelper`) or `auth.commands` (every other provider's).
+    pub setting: String,
+    /// The organization's managed.json sets it.
+    pub by_organization: bool,
+    /// The organization locked it, so it can't be changed here.
+    pub locked: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -945,6 +962,10 @@ pub struct ProviderSummary {
     pub path: Option<String>,
     pub key_status: KeyStatus,
     pub key_env: Option<String>,
+    /// The command its key comes from, when `key_status` is `command`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub key_command: Option<KeyCommandInfo>,
     /// Why the file couldn't be used. A broken override of a built-in
     /// provider is reported here while the built-in definition stays in use.
     pub error: Option<String>,

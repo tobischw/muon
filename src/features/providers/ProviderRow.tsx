@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
-import { Check, ChevronRight, CircleDashed, Laptop, Terminal, type LucideIcon } from "lucide-react";
+import { Check, ChevronRight, CircleDashed, Laptop, SquareTerminal, Terminal, type LucideIcon } from "lucide-react";
 import { Collapse } from "@/components/Collapse";
 import { Button } from "@/components/ui/button";
 import { FromExtensionLink } from "@/features/extensions/FromExtensionLink";
 import type { KeyStatus, ModelInfo, ProviderLimits, ProviderSummary } from "@/lib/protocol";
 import { revealInFinder } from "@/lib/os";
 import { cn } from "@/lib/utils";
+import { takesKeyCommand } from "./key-command";
+import { KeyCommandField } from "./KeyCommandField";
 import { KeyField } from "./KeyField";
 import { hasLimits } from "./limits";
 import { ProviderLimitsList } from "./ProviderLimitsList";
@@ -16,14 +18,21 @@ import { useProviders } from "./store";
 const KEY_GLYPH: Record<KeyStatus, LucideIcon> = {
   saved: Check,
   env: Terminal,
+  command: SquareTerminal,
   missing: CircleDashed,
   notNeeded: Laptop,
 };
 
-/** One provider: name and protocol, where its key comes from, the key field, what is left, and its models on demand. */
+/**
+ * One provider: name and protocol, where its key comes from, the key field or the command that
+ * prints the key, what is left, and its models on demand.
+ */
 export function ProviderRow({ provider, limits }: { provider: ProviderSummary; limits?: ProviderLimits }) {
   const [open, setOpen] = useState(false);
+  const [addingCommand, setAddingCommand] = useState(false);
   const broken = provider.error !== null;
+  const hasCommand = provider.keyCommand !== undefined;
+  const commandShown = takesKeyCommand(provider) && (hasCommand || addingCommand);
 
   return (
     <li className="flex flex-col gap-2 py-3">
@@ -44,9 +53,24 @@ export function ProviderRow({ provider, limits }: { provider: ProviderSummary; l
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pl-5.5">
         {broken && <p className="selectable min-w-0 flex-1 text-sm break-words text-destructive">{provider.error}</p>}
-        {!broken && provider.keyStatus !== "notNeeded" && <KeyField provider={provider} className="w-80" />}
+        {!broken && provider.keyStatus !== "notNeeded" && !commandShown && <KeyField provider={provider} className="w-80" />}
+        {takesKeyCommand(provider) && !commandShown && (
+          <Button variant="ghost" size="xs" onClick={() => setAddingCommand(true)} className="text-muted-foreground">
+            Key from a command…
+          </Button>
+        )}
         {provider.path && <FileActions id={provider.id} path={provider.path} builtIn={provider.builtIn} />}
       </div>
+      {commandShown && (
+        <KeyCommandField
+          key={provider.keyCommand?.command ?? ""}
+          provider={provider}
+          autoFocus={addingCommand && !hasCommand}
+          onClose={() => setAddingCommand(false)}
+          onSaved={() => setAddingCommand(false)}
+          className="pl-5.5"
+        />
+      )}
       {!broken && hasLimits(limits) && <ProviderLimitsList limits={limits} />}
       <Collapse open={open}>
         <ModelList models={provider.models} />

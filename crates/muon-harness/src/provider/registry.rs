@@ -3,8 +3,9 @@
 //!
 //! Definitions come from extensions (the bundled `muon.providers` holds the
 //! built-in ones); users add or override providers with files in
-//! `~/.muon/providers/`. A file that doesn't parse is reported and
-//! skipped, never fatal. Model lists come from
+//! `~/.muon/providers/`. A provider's key comes from a command when one is
+//! set for it (`key_command`), else from a saved key, the environment or AWS.
+//! A file that doesn't parse is reported and skipped, never fatal. Model lists come from
 //! each provider's API, falling back to the last list fetched, then to the
 //! file's `models`. A registry is an immutable snapshot; changes build a new one.
 
@@ -15,6 +16,8 @@ use std::sync::Arc;
 
 use super::aws::{self, CredentialSource};
 use super::definition::{self, DEFAULT_PROVIDER, ModelDef, ModelList, ProviderDef, Tier};
+use super::http::Credential;
+use super::key_command::KeyCommand;
 use super::profile;
 use super::{ListedModel, Provider, ProviderError, connect};
 use crate::protocol::{KeyStatus, ModelInfo, ModelPricing, ProviderApi, ProviderSummary};
@@ -37,6 +40,8 @@ struct Entry {
     /// `None` when the file is broken (and isn't an override of a built-in).
     def: Option<Arc<ProviderDef>>,
     key: Option<String>,
+    /// Prints the key; used instead of `key`.
+    command: Option<Arc<KeyCommand>>,
     key_status: KeyStatus,
     /// The environment variable the credentials come from, if they do.
     key_env: Option<String>,
@@ -66,6 +71,9 @@ pub struct Sources<'a> {
     pub contributed: &'a [ContributedProvider],
     pub user_dir: &'a Path,
     pub keys: &'a BTreeMap<String, String>,
+    /// Commands that print keys, by key slot like `keys`. Only ever from the
+    /// user's own settings or the organization's managed settings.
+    pub commands: &'a BTreeMap<String, Arc<KeyCommand>>,
     /// The last model list fetched for a provider.
     pub cached_models: &'a dyn Fn(&str) -> Option<Vec<ListedModel>>,
 }
@@ -137,7 +145,7 @@ impl Registry {
             }
         }
         for entry in &mut entries {
-            entry.connect(sources.keys, (sources.cached_models)(&entry.id));
+            entry.connect(sources, (sources.cached_models)(&entry.id));
         }
         Self { entries }
     }
@@ -391,6 +399,7 @@ impl Entry {
             error: None,
             def: Some(Arc::new(def)),
             key: None,
+            command: None,
             key_status: KeyStatus::Missing,
             key_env: None,
             aws: None,
@@ -408,6 +417,7 @@ impl Entry {
             error: Some(error),
             def: None,
             key: None,
+            command: None,
             key_status: KeyStatus::Missing,
             key_env: None,
             aws: None,
@@ -416,9 +426,11 @@ impl Entry {
         }
     }
 
-    /// Settle the credentials (a saved key, then the environment's, then
-    /// for AWS providers the AWS credential chain) and build the provider.
-    fn connect(&mut self, keys: &BTreeMap<String, String>, cached: Option<Vec<ListedModel>>) {
+    /// Settle the credentials (a command, a saved key, then the
+    /// environment's, then for AWS providers the AWS credential chain) and
+    /// build the provider.
+    fn connect(&mut self, sources: &Sources, cached: Option<Vec<ListedModel>>) {
+        let keys = sources.keys;
         let Some(def) = &self.def else { return };
         let auth = def.auth.as_ref();
         self.aws = auth.and_then(|a| a.aws.as_ref()).map(|aws| {
@@ -450,6 +462,11 @@ impl Entry {
                 CredentialSource::ConfigFiles => None,
             };
         }
+        // A command wins over every other key, as Claude Code's helper does.
+        self.command = auth.and(sources.commands.get(&self.key_slot()).cloned());
+        if self.command.is_some() {
+            self.key_status = KeyStatus::Command;
+        }
         self.set_models(cached);
     }
 
@@ -476,9 +493,14 @@ impl Entry {
             (preference, Reverse(m.created))
         });
         self.models = Arc::new(models);
+        let credential = match (&self.command, &self.key) {
+            (Some(command), _) => Credential::Command(command.clone()),
+            (None, Some(key)) => Credential::Key(key.clone()),
+            (None, None) => Credential::None,
+        };
         self.provider = Some(connect(
             def,
-            self.key.clone(),
+            credential,
             self.aws.clone(),
             self.models.clone(),
         ));
@@ -526,6 +548,7 @@ impl Entry {
             path: self.path.as_ref().map(|p| p.to_string_lossy().into_owned()),
             key_status: self.key_status,
             key_env: self.key_env.clone(),
+            key_command: self.command.as_ref().map(|c| c.info().clone()),
             error: self.error.clone(),
             models: self.model_infos(),
             extension_id: self.extension_id.clone(),
@@ -587,6 +610,7 @@ pub mod testing {
             contributed: &bundled_providers(),
             user_dir: user_dir.path(),
             keys: &keys,
+            commands: &BTreeMap::new(),
             cached_models: &cached,
         })
     }
@@ -1026,6 +1050,7 @@ mod tests {
             ],
             user_dir: Path::new("/nonexistent/user"),
             keys: &keys,
+            commands: &BTreeMap::new(),
             cached_models: &|_| None,
         });
         let summaries = registry.summaries();
@@ -1084,6 +1109,7 @@ mod tests {
             ],
             user_dir: Path::new("/nonexistent/user"),
             keys: &keys,
+            commands: &BTreeMap::new(),
             cached_models: &|_| None,
         });
         let anthropic = registry.summary("anthropic").unwrap();
@@ -1130,5 +1156,67 @@ mod tests {
         );
         assert_eq!(ids(&fresh), ["openai:gpt-6.2-astra", "openai:gpt-6.2-sol"]);
         assert_eq!(ids(&registry), ["openai:gpt-6-luna"]);
+    }
+
+    /// A command wins over a saved key, goes only to the provider whose slot
+    /// names it, and means nothing to a provider that takes no key.
+    #[test]
+    fn a_key_command_wins_over_a_saved_key_for_its_slot_only() {
+        let provider = |extension_id: &str, id: &str, auth: &str| ContributedProvider {
+            extension_id: extension_id.into(),
+            bundled: extension_id == "muon.providers",
+            path: PathBuf::from(format!("/ext/{extension_id}/{id}.json")),
+            json: format!(
+                r#"{{"id":"{id}","name":"{id}","api":"openai-chat","baseUrl":"https://{id}.dev","modelList":"none","models":["m"],"auth":{auth}}}"#
+            ),
+        };
+        let command = |text: &str| {
+            let info = crate::protocol::KeyCommandInfo {
+                command: text.into(),
+                setting: "auth.commands".into(),
+                by_organization: true,
+                locked: false,
+            };
+            Arc::new(KeyCommand::new(info, std::time::Duration::ZERO))
+        };
+        let keyed = r#"{"header":"authorization"}"#;
+        let keys: BTreeMap<String, String> = [("openai", "sk-saved")]
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .into();
+        let commands: BTreeMap<String, Arc<KeyCommand>> = [
+            ("openai", command("op read openai")),
+            // Slots, not ids: this one's for another extension's `local`.
+            ("local", command("op read local")),
+            ("ollama", command("op read ollama")),
+        ]
+        .map(|(slot, c)| (slot.to_owned(), c))
+        .into();
+        let registry = Registry::load(&Sources {
+            contributed: &[
+                provider("muon.providers", "openai", keyed),
+                provider("acme.kit", "local", keyed),
+                provider("acme.kit", "ollama", "null"),
+            ],
+            user_dir: Path::new("/nonexistent/user"),
+            keys: &keys,
+            commands: &commands,
+            cached_models: &|_| None,
+        });
+        let openai = registry.summary("openai").unwrap();
+        assert_eq!(openai.key_status, KeyStatus::Command);
+        let shown = openai.key_command.unwrap();
+        assert_eq!(shown.command, "op read openai");
+        assert!(shown.by_organization);
+        assert!(registry.usable("openai:m"));
+        let local = registry.summary("local").unwrap();
+        assert_eq!(
+            (local.key_status, local.key_command),
+            (KeyStatus::Missing, None)
+        );
+        let ollama = registry.summary("ollama").unwrap();
+        assert_eq!(
+            (ollama.key_status, ollama.key_command),
+            (KeyStatus::NotNeeded, None)
+        );
     }
 }

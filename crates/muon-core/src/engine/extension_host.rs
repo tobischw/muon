@@ -115,8 +115,13 @@ impl Grants {
         }
     }
 
-    /// Its own declared keys, or any key with `settings:write`.
+    /// Its own declared keys, or any key with `settings:write`, except the
+    /// commands that print provider keys: they run code, so only the user
+    /// and their organization set them.
     fn require_setting(&self, key: &str) -> Result<()> {
+        if crate::key_commands::SETTINGS.contains(&key) {
+            return Err(self.denied(&format!("can't use the setting \"{key}\"")));
+        }
         if self.own_settings.iter().any(|k| k == key) {
             return Ok(());
         }
@@ -700,6 +705,16 @@ mod tests {
                 .require_setting("agent.defaultMode")
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn key_commands_are_never_an_extensions_to_read_or_change() {
+        for key in ["auth.command", "auth.commands"] {
+            let error = grants(&["settings:write"])
+                .require_setting(key)
+                .unwrap_err();
+            assert!(error.to_string().contains(key), "{error}");
+        }
     }
 
     #[test]

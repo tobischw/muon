@@ -39,6 +39,7 @@ mod hostile_runner;
 mod interrupt_now;
 mod interruptions;
 mod keep_awake;
+mod key_commands;
 mod layouts;
 mod managed;
 mod mcp;

@@ -2,6 +2,7 @@
 // refreshModels(), so Settings, the model pickers and onboarding stay in sync.
 import { toast } from "sonner";
 import { create } from "zustand";
+import { reloadPreferencesSoon } from "@/features/preferences/store";
 import { api, onEngineEvent } from "@/lib/api";
 import { normalizeProvider } from "@/lib/normalize";
 import type { ProviderSummary } from "@/lib/protocol";
@@ -18,6 +19,8 @@ interface ProvidersStore {
   reload: () => Promise<void>;
   /** Saves (or, when empty, clears) a key; resolves false after a toast if the engine refuses. */
   setKey: (providerId: string, key: string) => Promise<boolean>;
+  /** Sets (or, when empty, removes) the command that prints the key; false after a toast if refused. */
+  setKeyCommand: (providerId: string, command: string) => Promise<boolean>;
   /** Installs a provider file. Rejects with the engine's message, for the editor to show inline. */
   install: (json: string) => Promise<ProviderSummary>;
   /** Removes a user file; resolves false after a toast if the engine refuses. */
@@ -94,6 +97,19 @@ export const useProviders = create<ProvidersStore>()((_, get) => ({
       toast.error(key ? "Couldn't save the key" : "Couldn't clear the key", { description: message(err) });
       return false;
     }
+    await refreshModels();
+    return true;
+  },
+
+  setKeyCommand: async (providerId, command) => {
+    try {
+      await api.setKeyCommand(providerId, command);
+    } catch (err) {
+      toast.error(command.trim() ? "Couldn't save the command" : "Couldn't remove the command", { description: message(err) });
+      return false;
+    }
+    // The command is a setting: Settings' own copy changes too.
+    reloadPreferencesSoon();
     await refreshModels();
     return true;
   },

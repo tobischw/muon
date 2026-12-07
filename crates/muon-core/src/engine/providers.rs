@@ -1,25 +1,42 @@
-//! Model providers: keys, installing and removing provider files, keeping
-//! model lists fresh, and choosing the default model.
+//! Model providers: keys and the commands that print them, installing and
+//! removing provider files, keeping model lists fresh, and choosing the
+//! default model.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
+use serde_json::Value;
 
 use super::{Engine, Inner, settings};
-use crate::protocol::{AgentOptions, EngineEvent, Project, ProviderSummary};
+use crate::key_commands::{self, KeyCommands};
+use crate::preferences::{Additions, keys};
+use crate::protocol::{
+    AgentOptions, EngineEvent, KeyCommandInfo, KeyStatus, Project, ProviderSummary,
+};
 use crate::provider::{
-    ContributedProvider, ListedModel, PROVIDER_TEMPLATE, Registry, Sources, parse_definition,
+    ContributedProvider, DEFAULT_PROVIDER, KEY_COMMAND_TIMEOUT, ListedModel, PROVIDER_TEMPLATE,
+    Registry, Sources, masked_key, parse_definition, run_key_command,
 };
 use crate::store::Store;
 
-/// Providers from the globally active extensions, overridden by the user's files.
-pub(super) fn load_registry(store: &Store, contributed: &[ContributedProvider]) -> Registry {
+/// Providers from the globally active extensions, overridden by the user's
+/// files, with their keys from config.json and the commands settings set.
+pub(super) fn load_registry(
+    store: &Store,
+    contributed: &[ContributedProvider],
+    key_commands: &KeyCommands,
+) -> Registry {
     let config = store.config();
     let cached = |id: &str| store.model_cache::<Vec<ListedModel>>(id);
+    // Only core settings are read here, so extensions' additions don't matter.
+    let commands = key_commands.update(&store.load_prefs(&Additions::default()), store.managed());
     let registry = Registry::load(&Sources {
         contributed,
         user_dir: &store.providers_dir(),
         keys: &config.api_keys,
+        commands: &commands,
         cached_models: &cached,
     });
     // Keys named by provider files stay out of child processes too.
@@ -32,11 +49,18 @@ impl Inner {
         self.providers.read().expect("providers lock").clone()
     }
 
+    /// What the settings say about key commands, to tell when they change.
+    pub(super) fn key_command_settings(&self) -> (BTreeMap<String, KeyCommandInfo>, Duration) {
+        let loaded = self.store.load_prefs(&Additions::default());
+        let configured = key_commands::configured(&loaded, self.store.managed());
+        (configured, key_commands::ttl(&loaded))
+    }
+
     /// Rebuild the registry from disk (files, keys, cached lists) and the
     /// active extensions.
     pub(super) fn reload_providers(&self) {
         let contributed = self.extensions().effective(None);
-        let registry = load_registry(&self.store, contributed.providers());
+        let registry = load_registry(&self.store, contributed.providers(), &self.key_commands);
         *self.providers.write().expect("providers lock") = Arc::new(registry);
         self.models_changed();
     }
@@ -119,6 +143,57 @@ impl Engine {
         self.inner.reload_providers();
         self.inner.refresh_models(Some(provider_id));
         Ok(())
+    }
+
+    /// Set (or, when empty, remove) the command that prints a provider's
+    /// key: `auth.command` for Anthropic, its slot in `auth.commands` for the
+    /// others. Refused when the organization locked it.
+    pub fn set_key_command(&self, provider_id: &str, command: &str) -> Result<()> {
+        let registry = self.inner.providers();
+        let (Some(slot), Some(summary)) = (
+            registry.key_slot(provider_id),
+            registry.summary(provider_id),
+        ) else {
+            bail!("There's no provider \"{provider_id}\"");
+        };
+        if summary.key_status == KeyStatus::NotNeeded {
+            bail!("{} doesn't use a key", summary.name);
+        }
+        let command = command.trim();
+        let (key, value) = if slot == DEFAULT_PROVIDER {
+            (keys::AUTH_COMMAND, Value::String(command.to_owned()))
+        } else {
+            let mut commands: BTreeMap<String, String> = self
+                .inner
+                .prefs()
+                .get(keys::AUTH_COMMANDS)
+                .unwrap_or_default();
+            match command {
+                "" => commands.remove(&slot),
+                _ => commands.insert(slot, command.to_owned()),
+            };
+            (keys::AUTH_COMMANDS, serde_json::json!(commands))
+        };
+        // Emptied, the setting goes back to its default, unless the
+        // organization sets one: then an explicit empty value is what
+        // removes theirs here.
+        let emptied = value == serde_json::json!("") || value == serde_json::json!({});
+        let organizations = self.inner.store.managed().settings.contains_key(key);
+        let value = (!emptied || organizations).then_some(value);
+        self.set_preference(key, value)?;
+        Ok(())
+    }
+
+    /// Run `command` as provider `provider_id`'s key command would run, and
+    /// say what it printed only as `sk-…abcd`. Keeps nothing.
+    pub async fn test_key_command(&self, provider_id: &str, command: &str) -> Result<String> {
+        if self.inner.providers().summary(provider_id).is_none() {
+            bail!("There's no provider \"{provider_id}\"");
+        }
+        let key = run_key_command(command.trim(), provider_id, KEY_COMMAND_TIMEOUT)
+            .await
+            .map_err(|e| anyhow!(e))?;
+        Ok(masked_key(&key))
     }
 
     /// Validate a provider definition and save it as

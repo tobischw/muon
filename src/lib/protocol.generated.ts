@@ -1,6 +1,6 @@
 // Generated from crates/muon-protocol/src/protocol.rs by crates/muon-protocol/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: fab2e9487ad3
+// Source hash: e876caa45a12
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -507,9 +507,29 @@ export type ProviderApi =
 
 /**
  * Where a provider's key comes from: the keychain, an environment variable,
- * nowhere, or not needed (local models).
+ * a command, nowhere, or not needed (local models).
  */
-export type KeyStatus = "saved" | "env" | "missing" | "notNeeded";
+export type KeyStatus = "saved" | "env" | "command" | "missing" | "notNeeded";
+
+/**
+ * A command that prints a provider's key, as Settings shows it.
+ */
+export type KeyCommandInfo = {
+  command: string;
+  /**
+   * The setting that holds it: `auth.command` (Anthropic's, like Claude
+   * Code's `apiKeyHelper`) or `auth.commands` (every other provider's).
+   */
+  setting: string;
+  /**
+   * The organization's managed.json sets it.
+   */
+  byOrganization: boolean;
+  /**
+   * The organization locked it, so it can't be changed here.
+   */
+  locked: boolean;
+};
 
 export type ProviderSummary = {
   id: string;
@@ -522,6 +542,10 @@ export type ProviderSummary = {
   path: string | null;
   keyStatus: KeyStatus;
   keyEnv: string | null;
+  /**
+   * The command its key comes from, when `key_status` is `command`.
+   */
+  keyCommand?: KeyCommandInfo;
   /**
    * Why the file couldn't be used. A broken override of a built-in
    * provider is reported here while the built-in definition stays in use.

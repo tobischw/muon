@@ -72,6 +72,9 @@ pub mod keys {
     pub const MODEL_PROFILE: &str = "agent.modelProfile";
     pub const MODEL_PROFILES: &str = "agent.modelProfiles";
     pub const EFFICIENT_READS: &str = "agent.efficientReads";
+    pub const AUTH_COMMAND: &str = "auth.command";
+    pub const AUTH_COMMANDS: &str = "auth.commands";
+    pub const AUTH_COMMAND_TTL: &str = "auth.commandTtlSeconds";
     pub const USE_WORKTREES: &str = "threads.useWorktrees";
     pub const CHECKPOINTS: &str = "threads.checkpoints";
     pub const AUTO_COMMIT: &str = "threads.autoCommit";
@@ -268,6 +271,35 @@ fn declarations() -> Vec<Spec> {
             description: "Agents screenshot what they build at milestones and when they finish, and look at the screenshots to check their work. Saved as artifacts. Uses Chrome, Chromium, Brave or Edge in the background.",
             kind: SettingKind::Boolean,
             default: json!(true),
+            applies_to: Engine,
+        },
+        // Keys from commands (`key_commands`). Settings → Providers shows them
+        // per provider rather than as rows.
+        Spec {
+            key: keys::AUTH_COMMAND,
+            category: "Providers",
+            title: "Anthropic key command",
+            description: "A command that prints the Anthropic API key, run instead of using a saved key. The same as Claude Code's apiKeyHelper.",
+            kind: SettingKind::String { multiline: false },
+            default: json!(""),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::AUTH_COMMANDS,
+            category: "Providers",
+            title: "Key commands",
+            description: "Commands that print other providers' keys, by provider id, e.g. { \"openai\": \"op read op://Work/OpenAI/credential\" }. A provider from an extension other than Muon's own is named <extension id>/<provider id>. Anthropic's is Anthropic key command.",
+            kind: SettingKind::Json,
+            default: json!({}),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::AUTH_COMMAND_TTL,
+            category: "Providers",
+            title: "Run key commands again after",
+            description: "Seconds a key from a command is used before the command runs again. A key the provider refuses is replaced right away. 0 runs the command for every request.",
+            kind: integer(0, 86_400),
+            default: json!(300),
             applies_to: Engine,
         },
         Spec {
@@ -956,6 +988,9 @@ pub fn is_core_key(key: &str) -> bool {
 
 /// Why `value` isn't acceptable for `spec`, if it isn't.
 fn check_setting(spec: &SettingSpec, value: &Value) -> Result<(), String> {
+    if spec.key == keys::AUTH_COMMANDS {
+        return check_key_commands(value);
+    }
     if spec.key == keys::MARKETPLACES {
         return serde_json::from_value::<Vec<MarketplaceSource>>(value.clone())
             .map(drop)
@@ -986,6 +1021,22 @@ fn check_setting(spec: &SettingSpec, value: &Value) -> Result<(), String> {
         };
     }
     check(&spec.kind, value)
+}
+
+/// Why `auth.commands` isn't an object of provider ids and commands, if it
+/// isn't. Anthropic's command has its own setting, so a provider's command
+/// is always in one place, and a lock on either key can't be sidestepped.
+fn check_key_commands(value: &Value) -> Result<(), String> {
+    let commands: std::collections::BTreeMap<String, String> =
+        serde_json::from_value(value.clone())
+            .map_err(|_| "expected an object of provider ids and commands".to_owned())?;
+    if commands.contains_key(crate::provider::DEFAULT_PROVIDER) {
+        return Err(format!(
+            "Anthropic's command goes in \"{}\"",
+            keys::AUTH_COMMAND
+        ));
+    }
+    Ok(())
 }
 
 /// Why `agent.modelProfiles` isn't a list of valid profiles, if it isn't.

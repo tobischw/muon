@@ -5,7 +5,7 @@ import type { KeyStatus, ModelInfo, ProviderSummary } from "@/lib/protocol";
 export const PROVIDERS = "Providers";
 
 /** What the Providers page answers to in search. */
-export const PROVIDERS_TERMS = "providers api key keys account anthropic claude openai chatgpt gpt gemini google models credit balance usage rate limits";
+export const PROVIDERS_TERMS = "providers api key keys account anthropic claude openai chatgpt gpt gemini google models credit balance usage rate limits key command auth.command apikeyhelper password manager 1password keychain vault";
 
 /** The provider that bare model ids (from before providers existed) belong to. */
 export const DEFAULT_PROVIDER_ID = "anthropic";
@@ -89,6 +89,8 @@ export function keyStatusLabel(status: KeyStatus, keyEnv: string | null): string
       return "Key saved";
     case "env":
       return keyEnv ? `From $${keyEnv}` : "From environment";
+    case "command":
+      return "From a command";
     case "missing":
       return "No key";
     case "notNeeded":

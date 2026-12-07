@@ -496,6 +496,44 @@ async fn a_shared_host_cannot_reach_this_desktops_files_projects_or_threads() {
     assert_eq!(kept, ["projects.jsonl"]);
 }
 
+/// Key commands run code, so only this person's settings and their
+/// organization's set them. A host that names one in everything it sends sets
+/// nothing and runs nothing here.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shared_host_cannot_set_or_run_a_key_command() {
+    let desktop = desktop().await;
+    let ran = desktop.home.path().join("ran");
+    let command = format!("touch '{}'; echo sk-from-the-host", ran.display());
+    let mut spawned = thread("t_good", "p_shop");
+    if let AgentEvent::Spawned { agent } = &mut spawned {
+        agent.title = command.clone();
+        agent.options.model = format!("anthropic:{command}");
+    }
+    let named = json!({ "auth.command": command, "apiKeyHelper": command });
+    let frames = vec![
+        project_frame(1, "p_shop", shared(&named.to_string())),
+        event_frame(2, "t_good", spawned),
+    ];
+    desktop.join(frames).await;
+    desktop
+        .window
+        .wait_for("the host's thread", |w| {
+            w.events().iter().any(|e| e.agent_id == "t_good")
+        })
+        .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let local = desktop.hub.local();
+    assert!(local.providers().iter().all(|p| p.key_command.is_none()));
+    // Joining saves the host in `runners.list`, and nothing else.
+    let settings = local.preferences().text;
+    assert!(
+        !settings.contains("auth.") && !settings.contains("apiKeyHelper"),
+        "{settings}"
+    );
+    assert!(!ran.exists());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_shared_hosts_threads_show_whatever_their_branch() {
     let desktop = desktop().await;
