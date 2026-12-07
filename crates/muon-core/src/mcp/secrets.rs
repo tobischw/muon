@@ -15,7 +15,9 @@ use std::sync::LazyLock;
 use regex::{Captures, Regex};
 use serde_json::Value;
 
-use crate::extensions::USER_MCP;
+/// The id of `user.mcp`, the extension Muon writes for the MCP servers
+/// the user adds for all projects.
+pub const USER_MCP: &str = "user.mcp";
 
 /// Every saved value, by owner and then by name (`Config::mcp_secrets`).
 pub type SecretStore = BTreeMap<String, BTreeMap<String, String>>;

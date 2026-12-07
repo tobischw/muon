@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 
 use super::manifest::McpServerDecl;
 
-pub const ID: &str = "user.mcp";
+pub use crate::mcp::secrets::USER_MCP as ID;
 pub const VERSION: &str = "1.0.0";
 
 /// The manifest with `name` added to the servers of `existing` (the current
