@@ -189,6 +189,9 @@ fn link_error(error: anyhow::Error) -> anyhow::Error {
         close::REVOKED => LinkError::Removed.into(),
         close::DISCONNECTED => LinkError::Disconnected.into(),
         close::AUTH_FAILED | close::DENIED => LinkError::Refused.into(),
+        close::NOT_LET_IN => {
+            LinkError::Unreachable("Nobody let you in in time. Ask for a new invite.".into()).into()
+        }
         _ => LinkError::Unreachable(closed.reason.clone()).into(),
     }
 }

@@ -19,7 +19,7 @@ Sharing a project lets other people's agents work on the host, and trusts the ho
 
 Over `wss://`, Tailscale or the same network, Muon runs its own encrypted session (Noise) between each device and the host, checked against the host's key from the invite. On the same network the connection around it is plain, so others on it can see that two Macs are talking, and how much, but not what they say. Across the internet Muon always uses `wss://`, Tailscale or a relay.
 
-While you share, your Mac also listens on its local network address. Anyone on that network can open a connection, but without an invite they get no further than the encrypted handshake, and attempts from each address are rate limited. Turn off **Settings → Multiplayer → Same network** on networks you don't trust.
+While you share, your Mac also listens on its local network address. Anyone on that network can open a connection, but without an invite they get no further than the encrypted handshake. Each address may hold only four connections that aren't let in yet, each for a minute unless it redeems an invite, and its attempts are rate limited. Turn off **Settings → Multiplayer → Same network** on networks you don't trust.
 
 | | The network | A relay | The host | Other members |
 |---|---|---|---|---|

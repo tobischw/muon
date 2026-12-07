@@ -29,5 +29,6 @@ The project's tab names its computer, like `Tobi's Mac`, and says `offline` when
 | This invite isn't valid. | It was cut off or changed when it was copied. |
 | You weren't let in. | They chose Deny. |
 | The host didn't answer in time. | Their Mac is asleep, offline, or not reachable from your network. |
+| Nobody let you in in time. Ask for a new invite. | Nobody let you in within 15 minutes of joining. |
 | … is plain ws:// outside your own network. | Their Mac can't be reached securely from here. See [how to reach it](/docs/multiplayer/pair#1-make-sure-they-can-reach-you). |
 | Your organization turned shared projects off on this Mac. | Your IT keeps them off. |

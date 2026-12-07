@@ -45,6 +45,9 @@ pub mod close {
     pub const SHUTTING_DOWN: u16 = 4011;
     /// Client-side only: the host's key isn't the pinned one.
     pub const HOST_KEY_MISMATCH: u16 = 4012;
+    /// A device that isn't a member wasn't let in in time: it didn't
+    /// redeem an invite soon enough, or its wait in the waiting room ran out.
+    pub const NOT_LET_IN: u16 = 4013;
 }
 
 /// Send a ping after this much silence, and close if nothing comes back

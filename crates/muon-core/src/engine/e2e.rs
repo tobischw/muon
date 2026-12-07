@@ -63,6 +63,7 @@ mod shared_folders;
 mod shared_layouts;
 mod sharing_setup;
 mod sso;
+mod strangers;
 mod team_directory;
 mod smart_models;
 mod teams;

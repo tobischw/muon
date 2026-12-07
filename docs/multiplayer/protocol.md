@@ -204,6 +204,7 @@ Rules:
 3. A redemption uses one of the invite's uses as soon as it reaches `waiting`. A denied person's use is not returned.
 4. The device's key is the one from the handshake. Anything in the `redeem` message that claims another identity is ignored.
 5. A device that is already a member of the project gets `already_member`.
+6. A device that isn't a member has 60 seconds from the handshake to `redeem`, `requestJoin` (§2.9) or `signIn` (§2.10), or the host closes the session with a `notice` (`notLetIn`) and 4013. On a host that takes company sign-in it has 5½ minutes instead, the 5 the browser gives the person plus time to check the code. Once waiting, it has until its waiting entry expires (§2.5), then the same close. A stranger's session holds the host's connections and costs nothing to open, so it can't be held for long.
 
 ### 2.5 Admitting, and the verification code
 
@@ -219,7 +220,7 @@ What this catches:
 - **The wrong person.** If a link was forwarded or leaked, the stranger shows up as a separate waiting entry with a different code. Nobody gets in on a link alone.
 - **A tampered link.** If someone swapped the host key and address in the link and relays the session to the real host, the joiner's session and the host's session have different handshake hashes, so the codes differ.
 
-A waiting device can't subscribe or send commands. It may only wait, send `leave`, or be told `admitted` or `denied`. Waiting entries expire after 15 minutes.
+A waiting device can't subscribe or send commands. It may only wait, send `leave`, or be told `admitted` or `denied`. Waiting entries expire after 15 minutes, and the session closes with 4013 then (§2.4).
 
 ### 2.6 How the host proves who it is
 
@@ -403,7 +404,7 @@ The relay protocol is small enough to self-host (§12.9; `relay.md` is the guide
 
 ### 3.8 Closing
 
-Sessions end with a WebSocket close code from §12.8, and, when the host has something to say first, a `notice`. A session the host turns away before `welcome` gets the `notice` and the close only. Clients reconnect with backoff (0.5 s doubling to 30 s), except after 4001, 4003, 4005 and 4012, which need the person to act.
+Sessions end with a WebSocket close code from §12.8, and, when the host has something to say first, a `notice`. A session the host turns away before `welcome` gets the `notice` and the close only. Clients reconnect with backoff (0.5 s doubling to 30 s), except after 4001, 4003, 4005, 4012 and 4013, which need the person to act. A device that isn't a member gets 4013 when it isn't let in in time (§2.4).
 
 ---
 
@@ -951,6 +952,8 @@ Defaults; hosts may set stricter ones. Exceeding a limit answers `rate_limited {
 |---|---|
 | Handshakes per IP address, before authentication | 20 per minute |
 | `redeem`, `requestJoin` and `signIn` attempts per IP address | 5 per minute, 30 per day |
+| Sessions not let in yet (strangers and the waiting room) per IP address | 4 at once; a fifth is closed with a `notice` (`tooManyFromAddress`) and 4008. Members' sessions don't count, and sessions through a relay have no address here, so the relay's own limits apply (§3.7) |
+| Time to get in | 60 s from the handshake to `redeem` or `requestJoin` (5½ minutes where company sign-in is offered), then the waiting entry's 15 minutes; then 4013 (§2.4) |
 | Failed redemptions of one invite | 10, then the invite is revoked and admins are told |
 | Waiting entries per project | 10 at once |
 | Commands per session | 50 per second, bursts of 200 |
@@ -1365,6 +1368,7 @@ Attachments by blob:
 | 4010 | No common protocol version | Tell the person to update |
 | 4011 | Host shutting down, project suspended or no longer shared | Reconnect with backoff |
 | 4012 | (client-side) Host key mismatch | Stop; never retry automatically |
+| 4013 | Not let in in time: no `redeem`, `requestJoin` or `signIn` within its time, or the waiting entry expired (§2.4) | Stop; tell the person to ask for a new invite |
 
 ### 12.9 Relay protocol
 

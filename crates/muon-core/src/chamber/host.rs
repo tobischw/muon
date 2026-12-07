@@ -76,6 +76,18 @@ const BOOK_EVERY: Duration = Duration::from_secs(1);
 /// Sessions one member may have open at once (§10.5).
 const MAX_SESSIONS: usize = 10;
 
+/// Sessions not let in yet, strangers and the waiting room's, open at once
+/// from one address (§10.5), so nobody holds a listener's connections.
+const MAX_NOT_LET_IN: usize = 4;
+
+/// How long a stranger has after the handshake to redeem an invite or ask
+/// to join (§2.4).
+const REDEEM_WITHIN: Duration = Duration::from_secs(60);
+/// The same where company sign-in is offered: as long as the browser gives
+/// the person, and a little more for the host to check the code.
+const SIGN_IN_WITHIN: Duration =
+    Duration::from_secs(crate::chamber::sso::browser::SIGN_IN_TIME.as_secs() + 30);
+
 /// Refused commands in a row before a session is closed for abuse.
 const MAX_REFUSALS: u32 = 100;
 
@@ -121,6 +133,8 @@ pub struct ChamberHost {
 struct Live {
     device: DeviceId,
     member: Option<MemberId>,
+    /// Where it came from; `None` through a relay.
+    ip: Option<IpAddr>,
     out: mpsc::UnboundedSender<Out>,
 }
 
@@ -452,14 +466,17 @@ impl ChamberHost {
             }
             DeviceStatus::Stranger => Standing::Stranger,
         };
-        self.sessions.lock().expect("sessions lock").insert(
-            id,
-            Live {
-                device: device.clone(),
-                member: member_id(&standing),
-                out: out.clone(),
-            },
-        );
+        let live = Live {
+            device: device.clone(),
+            member: member_id(&standing),
+            ip,
+            out: out.clone(),
+        };
+        if !self.count_in(id, live) {
+            close_now(&mut session, close::RATE_LIMITED, "tooManyFromAddress").await;
+            return;
+        }
+        let let_in_by = self.let_in_by(&device, &standing);
         if let Some(member) = member_id(&standing) {
             self.engine.turn_device_connected(&member, &device);
         }
@@ -474,6 +491,7 @@ impl ChamberHost {
             device,
             ip,
             standing,
+            let_in_by,
             out,
             feed: None,
             commands: Bucket::new(defaults::commands()),
@@ -493,6 +511,38 @@ impl ChamberHost {
         self.audit(AuditEntry::new(&by, "sessionClosed").details(json!({
             "device": loop_.device, "code": code,
         })));
+    }
+
+    /// Count a session in, unless it isn't a member's and its address has as
+    /// many such sessions open as it may (§10.5). Members aren't limited by
+    /// address: people share one behind a router or an SSH tunnel.
+    fn count_in(&self, id: u64, live: Live) -> bool {
+        let mut sessions = self.sessions.lock().expect("sessions lock");
+        let not_let_in = |s: &&Live| s.member.is_none() && s.ip.is_some() && s.ip == live.ip;
+        if live.member.is_none() && sessions.values().filter(not_let_in).count() >= MAX_NOT_LET_IN {
+            return false;
+        }
+        sessions.insert(id, live);
+        true
+    }
+
+    /// When a device that isn't a member must be let in by, or its session
+    /// closes (§2.4): a stranger has a minute to redeem an invite or ask to
+    /// join, or on a host that takes company sign-in, long enough to sign
+    /// in; a waiting device has until its wait runs out.
+    fn let_in_by(&self, device: &DeviceId, standing: &Standing) -> Option<tokio::time::Instant> {
+        let within = match standing {
+            Standing::Member(_) => return None,
+            Standing::Waiting => self
+                .members
+                .waiting(None)
+                .into_iter()
+                .find(|w| &w.device == device)
+                .map_or(REDEEM_WITHIN, |entry| until(entry.expires)),
+            Standing::Stranger if self.sso_welcome().is_some() => SIGN_IN_WITHIN,
+            Standing::Stranger => REDEEM_WITHIN,
+        };
+        Some(tokio::time::Instant::now() + within)
     }
 
     /// Sessions `member` has open.
@@ -1016,6 +1066,8 @@ struct SessionLoop {
     device: DeviceId,
     ip: Option<IpAddr>,
     standing: Standing,
+    /// Until it's a member's, when the session closes (§2.4).
+    let_in_by: Option<tokio::time::Instant>,
     out: mpsc::UnboundedSender<Out>,
     feed: Option<Feed>,
     commands: Bucket,
@@ -1031,6 +1083,8 @@ enum Woke {
     Out(Option<Out>),
     /// Boxed: a frame is much larger than the rest.
     Frame(Option<Box<Frame>>),
+    /// The device wasn't let in in time.
+    Late,
 }
 
 impl SessionLoop {
@@ -1041,10 +1095,12 @@ impl SessionLoop {
             return close::NORMAL;
         }
         loop {
+            let let_in_by = self.let_in_by;
             let woke = tokio::select! {
                 incoming = self.session.recv() => Woke::Incoming(incoming),
                 out = outbox.recv() => Woke::Out(out),
                 frame = next_live(&mut self.feed), if self.feed.is_some() => Woke::Frame(frame.map(Box::new)),
+                () = deadline(let_in_by) => Woke::Late,
             };
             let step = match woke {
                 Woke::Incoming(Ok(Incoming::Message(message))) => self.received(message).await,
@@ -1058,6 +1114,11 @@ impl SessionLoop {
                 Woke::Out(Some(out)) => self.handle(out).await,
                 Woke::Frame(Some(frame)) => self.send_frame(&frame).await.map(|()| None),
                 Woke::Frame(None) => self.resubscribe().map(|()| None),
+                Woke::Late => {
+                    let late = notice("notLetIn", "This device wasn't let in in time.");
+                    let _ = self.session.send(&late).await;
+                    return close::NOT_LET_IN;
+                }
             };
             match step {
                 Ok(None) => {}
@@ -1249,6 +1310,7 @@ impl SessionLoop {
             Out::Admitted(member) => {
                 let card = self.host.member_card(&member);
                 self.standing = Standing::Member(member.clone());
+                self.let_in_by = None;
                 if let Some(live) = self
                     .host
                     .sessions
@@ -1397,6 +1459,7 @@ impl SessionLoop {
                 .turn_device_connected(&member.id, &self.device);
             let card = self.host.member_card(&member);
             self.standing = Standing::Member(member);
+            self.let_in_by = None;
             json!({ "status": "member", "member": card, "email": signed_in.email }).into()
         });
         self.reply(id, answer).await
@@ -1412,6 +1475,9 @@ impl SessionLoop {
         let answer = entry.map(|entry| {
             if matches!(self.standing, Standing::Stranger) {
                 self.standing = Standing::Waiting;
+            }
+            if !matches!(self.standing, Standing::Member(_)) {
+                self.let_in_by = Some(tokio::time::Instant::now() + until(entry.expires));
             }
             json!({ "status": "waiting", "code": entry.code, "expires": entry.expires }).into()
         });
@@ -1547,6 +1613,19 @@ async fn close_now(session: &mut Box<dyn Session>, code: u16, why: &str) {
         .send(&notice(why, "This device can't connect."))
         .await;
     let _ = session.close(code).await;
+}
+
+/// Wait until `at`, or forever without one.
+async fn deadline(at: Option<tokio::time::Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
+    }
+}
+
+/// How long until `at`, a time in milliseconds since the epoch.
+fn until(at: crate::protocol::Millis) -> Duration {
+    Duration::from_millis(at.saturating_sub(crate::protocol::now_ms()))
 }
 
 /// A `notice` (§12.7): a code, and a line for the person.
