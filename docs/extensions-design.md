@@ -1126,7 +1126,7 @@ Start after these in-flight changes land:
 ### Phase 0: contract (one agent, done before the fan-out)
 
 - **Owns**:
-  - `crates/muon-core/src/protocol.rs`: the extension types above;
+  - `crates/muon-protocol/src/protocol.rs`: the extension types above;
   - `src/lib/protocol.generated.ts`: regenerated with `pnpm gen:protocol`;
   - `src/lib/api.ts`: wrappers and `onAppEvent`;
   - `src-tauri/src/commands.rs`: every command stubbed to call an `Engine` method that returns `Err("not implemented")`;
@@ -1157,7 +1157,7 @@ Tests:
 - an e2e test in the style of `engine/e2e.rs`: dev-install `tools/mock-marketplace/extensions/muon-samples.plain-writing@1.0.0` and `review-skills`, start a thread with the scripted provider, and assert the system prompt contains the instructions block and the skill lines, sorted.
 
 **WP-B: MCP, shell commands and presets.** Owns:
-- `crates/muon-core/src/mcp/**`
+- `crates/muon-harness/src/mcp/**`
 - `src/engine/commands.rs`
 - edits to `tools/mod.rs` (the `Tool` name change and `ToolSet::standard(skills, extra)`), `permissions.rs` (tool rules), `engine/runner.rs` (only if dispatch needs it), and `engine/mod.rs` (only the `ToolSet::standard` call sites)
 - `extension_apply_preset` and `extension_run_command`
@@ -1305,15 +1305,15 @@ Read this first. It records exactly what Phase 0 added, folding in §17 (multipl
 
 | Path | What | Builds it |
 |---|---|---|
-| `crates/muon-core/src/protocol.rs` | Every wire type below (sections "Extensions", "Marketplaces", "Hooks"), new `EngineEvent` variants, `AgentEvent::HookRan`, `ProviderSummary.extension_id`, `SettingSpec.extension_id` | shared; additive edits only |
+| `crates/muon-protocol/src/protocol.rs` | Every wire type below (sections "Extensions", "Marketplaces", "Hooks"), new `EngineEvent` variants, `AgentEvent::HookRan`, `ProviderSummary.extension_id`, `SettingSpec.extension_id` | shared; additive edits only |
 | `src/lib/protocol.generated.ts` | Generated from the above (`pnpm gen:protocol`) | shared |
 | `src/lib/api.ts` | One wrapper per command (names below) | shared |
 | `src/lib/extension-host-api.ts` | The frame postMessage contract: messages, methods, permissions, limits | WP-E (bridge and SDK) |
 | `src-tauri/src/commands.rs` | Every command, registered, in the "Extensions" section at the end | shared |
-| `crates/muon-core/src/extensions/mod.rs` | `Registry`, `EffectiveSet`, permission constants, `asset_url`, `ExtensionAsset`, `not_implemented` | WP-A |
-| `crates/muon-core/src/extensions/install.rs` | `install_archive`, `install_folder` | WP-A |
-| `crates/muon-core/src/mcp/mod.rs` | `McpManager`, `ServerSpec` | WP-B |
-| `crates/muon-core/src/hooks/mod.rs` | `Hooks`, `HookSpec`, `HookVerdict` | WP-H |
+| `crates/muon-extensions/src/lib.rs` | `EffectiveSet`, permission constants, `asset_url`, `ExtensionAsset`, `not_implemented`; the `Registry` is in `crates/muon-core/src/extensions/registry.rs` | WP-A |
+| `crates/muon-extensions/src/install.rs` | `install_archive`, `install_folder` | WP-A |
+| `crates/muon-harness/src/mcp/mod.rs` | `McpManager`, `ServerSpec` | WP-B |
+| `crates/muon-harness/src/hooks/mod.rs` | `Hooks`, `HookSpec`, `HookVerdict` | WP-H |
 | `crates/muon-core/src/engine/extensions.rs` | Engine methods: list, detail, contributions, enablement, dev, safe mode, assets | WP-A |
 | `crates/muon-core/src/engine/marketplace.rs` | Engine methods: sources, search, detail, plan, install, updates | WP-C |
 | `crates/muon-core/src/engine/commands/` | Engine methods: shell and prompt commands, presets | WP-B |
@@ -1761,7 +1761,7 @@ This amends WP-C. `docs/marketplace-protocol.md` is now `muon-marketplace/1.1`: 
 ### Layout profiles as built (2026-12-05)
 
 `contributes.layoutProfiles` (§6) and the `suggest_layout` tool let extensions and agents suggest a dock layout. Nothing is applied without the user.
-- **Spec:** `LayoutSpec { sidebar: PanelRef[], main: LayoutNode }` (`protocol.rs`, generated into `protocol.generated.ts`; schema `docs/schemas/layout-spec.schema.json`). A node is `{ panels, size? }` or `{ split: "row" | "column", children, size? }`. A `PanelRef` is a panel kind, or `{browser: url}`, `{thread: id}` or `{extension: "<extId>/<panelId>"}`. `thread` is the thread in focus; each further `thread` is the next most recent thread, or a new one. `crates/muon-core/src/layout.rs` checks the shape for both the manifest and the tool.
+- **Spec:** `LayoutSpec { sidebar: PanelRef[], main: LayoutNode }` (`protocol.rs`, generated into `protocol.generated.ts`; schema `docs/schemas/layout-spec.schema.json`). A node is `{ panels, size? }` or `{ split: "row" | "column", children, size? }`. A `PanelRef` is a panel kind, or `{browser: url}`, `{thread: id}` or `{extension: "<extId>/<panelId>"}`. `thread` is the thread in focus; each further `thread` is the next most recent thread, or a new one. `crates/muon-extensions/src/layout.rs` checks the shape for both the manifest and the tool.
 - **Engine:** `manifest::LayoutProfileDecl`; `validate.rs` checks ids, text, the spec and `detect.files`; `contributions::layout_profiles` qualifies ids. `UiContributions.layoutProfiles` lists them, and `UiContributions.layoutSuggestions` lists, for the asked-about project, the profiles whose `detect` files exist. The capability id is `layoutProfiles` (low).
 - **Tool:** `engine/suggest_layout.rs`. `suggest_layout { profile? | spec?, title?, reason }` is offered to threads, and to a context agent while it builds a project's document, while the setting `workspace.layoutSuggestions` (default on) is on. It emits the persisted `AgentEvent::LayoutSuggested { suggestion }` and returns at once. A profile or spec already suggested anywhere in the project is refused. The reducer keeps the last one as `AgentState.layoutSuggestion`.
 - **UI:** `src/features/layouts/`. `offer.ts` picks one offer per project tab: the focused thread's suggestion, then the context agent's, then (only while the tab keeps its starting layout) the first profile its files point at. Applied and passed-on offers are remembered per project (`handled-store.ts`). `resolve.ts` turns a spec into panel specs: Threads first in the sidebar, unknown kinds and the groups they empty skipped, splits deeper than 3 flattened, the focused thread always shown, a plain `browser` on the focused thread's running dev server. `apply.ts` builds the result with dockview operations (`placePanel`, `createSidebar`) and keeps panels the spec doesn't mention where they'd open by default; the replaced layout is kept with `saveLayoutBefore` for **Undo layout**. The group panels menu shows the offer (`LayoutGlyph`, title, what changes, **Apply**, **Not now**), **Layout profiles…** and **Undo layout**; ⌘K has "Apply suggested layout", a "Layout profiles" page and "Undo layout".

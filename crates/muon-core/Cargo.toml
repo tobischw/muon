@@ -10,11 +10,6 @@ base64.workspace = true
 bytes.workspace = true
 async-trait.workspace = true
 aws-lc-rs.workspace = true
-aws-config.workspace = true
-aws-credential-types.workspace = true
-aws-sigv4.workspace = true
-aws-smithy-eventstream.workspace = true
-aws-smithy-types.workspace = true
 dirs.workspace = true
 flate2.workspace = true
 futures.workspace = true
@@ -24,32 +19,24 @@ hyper.workspace = true
 hyper-util.workspace = true
 ignore.workspace = true
 image.workspace = true
-jsonwebtoken.workspace = true
 libc.workspace = true
 muon-chamber = { path = "../muon-chamber" }
 muon-extensions = { path = "../muon-extensions" }
 muon-harness = { path = "../muon-harness" }
 muon-io = { path = "../muon-io" }
 muon-protocol = { path = "../muon-protocol" }
-notify.workspace = true
 regex.workspace = true
-rustls.workspace = true
-rustls-platform-verifier.workspace = true
 reqwest.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error.workspace = true
 sha2.workspace = true
-snow.workspace = true
 tar.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
-tokio-rustls.workspace = true
-tokio-tungstenite.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
-unicode-normalization.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]

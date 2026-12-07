@@ -22,7 +22,7 @@ New code:
 
 | Path | What |
 |---|---|
-| `crates/muon-core/src/chamber/` | The protocol: keys, invites, members, audit log, the Noise session, framing, the WebSocket server and client, rate limits, redaction |
+| `crates/muon-chamber/src/` | The protocol: keys, invites, members, audit log, the Noise session, framing, the WebSocket server and client, rate limits. Redaction and the host side are in `crates/muon-core/src/chamber/` |
 | `crates/muon-core/src/engine/turns/` | The seam between the agent loop and the project it works on: the local `TurnHost`; serving remote turns on the host (leases, offers, pause and takeover); the remote `TurnHost` a client's loop uses |
 | `crates/muon-core/src/engine/multiplayer/` | What the engine does differently in shared projects: fenced authorship, roster notes, the permission floor, `host`-mode budgets |
 | `crates/muon-core/src/engine/e2e/` | New end-to-end tests: `multiplayer.rs`, `remote_turns.rs`, `chamber.rs`, `chamber_security.rs`, `hostile_host.rs` |

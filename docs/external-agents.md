@@ -263,7 +263,7 @@ The note goes at the end of the history when the agent is idle. While it's worki
 
 | Piece | Where |
 |---|---|
-| **Declarations:** `ExternalAgentDecl`, `ExternalAuth`, `ExternalAgentSpec` and the `~/.muon/agents` loader | `crates/muon-core/src/extensions/external_agents.rs` |
+| **Declarations:** `ExternalAgentDecl`, `ExternalAuth`, `ExternalAgentSpec` and the `~/.muon/agents` loader | `crates/muon-extensions/src/external_agents.rs` |
 | **The contribution point:** `contributes.externalAgents`, `EffectiveSet::external_agents()` and the capability line | `extensions/manifest.rs`, `effective.rs`, `capabilities.rs` |
 | **Mentions, consent, routing,** history notes, `Engine::external_agents`, `remove_participant` and `set_external_agent_token` | `crates/muon-core/src/engine/external/mod.rs` |
 | **The A2A client** (1.0 and 0.3) | `engine/external/a2a.rs` |

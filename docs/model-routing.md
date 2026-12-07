@@ -47,7 +47,7 @@ Routing never goes past these:
 ## Who gets which model
 
 - **Threads and forks** stay on the user's model. Orchestration happens there.
-- **Subagents** get a tier. `task` takes an optional `tier`: `fast`, `standard`, `frontier` or `auto`, the default. With `auto`, [`engine/routing/heuristics.rs`](../crates/muon-core/src/engine/routing/heuristics.rs) guesses from words in the description, then in the start of the prompt:
+- **Subagents** get a tier. `task` takes an optional `tier`: `fast`, `standard`, `frontier` or `auto`, the default. With `auto`, [`routing/heuristics.rs`](../crates/muon-harness/src/routing/heuristics.rs) guesses from words in the description, then in the start of the prompt:
   - `fast`: search, find, read, list, summarize, rename, format, boilerplate, explore.
   - `standard`: implement, fix, debug, refactor, review, migrate, investigate.
   - `frontier`: design, architecture, root cause, race, deadlock, security, subtle.

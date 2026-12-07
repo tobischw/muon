@@ -721,3 +721,21 @@ For a single agent, follow the table order. If you want the riskiest behavior wo
 - `/Users/tobischw/muon/crates/muon-core/src/engine/compaction/mod.rs`
 - `/Users/tobischw/muon/crates/muon-core/src/engine/turns/mod.rs`
 - `/Users/tobischw/muon/crates/muon-core/Cargo.toml`
+
+---
+
+## As built
+
+The crate graph is as planned; muon-extensions needs no muon-io. Where the build differed:
+
+- **1a.** Core had an inherent `impl` on a protocol type that Risk 6 missed: `MarketplaceRating::score` and `is_valid` (`extensions/marketplace/index.rs`). They became the free functions `rating_score` and `is_valid_rating`. Core's `build.rs` prints `rerun-if-changed=build.rs`, so a build without `.git` doesn't rerun it on every change.
+- **2d, 5a, 6a.** Three tests were split where their subjects moved apart (the Claude matcher, `for_model` and `relay::configured`), so the count grew from 1256 to 1261, with the embed test and the harness's own MCP fixture test.
+- **3.** `RetryPolicy::STANDARD` had a `cfg(test)` variant with millisecond waits, and `cfg(test)` never reaches a dependency. muon-io has a `testing` feature for it, turned on by the dev-dependencies of core and the harness. `cargo test -p muon-harness` alone found the harness's missing one (it waited real seconds), which a workspace run hid.
+- **4b–4d.** `tools::protected` and `resolve_symlinks` were hidden-public for two steps, until permissions joined the harness. The harness's test helpers that core uses (`fake_api`, `registry::testing`, `for_anthropic`, `assemble`, `repo_builtins_dir`) are `pub` behind `testing`.
+- **5a.** `turns` also exports `is_marker` (`LocalTurnHost` records steps with it), and `task_list` also exports `progress` and `wire_name` (core's task renderer uses them). `compaction::SYSTEM` stayed test-only until 5b, since a `pub use` nothing reads is a warning inside core.
+- **5b.** The embed test needed no new constructor: `ToolContext`'s fields are public. Eight doc links to private items were fixed now that the harness's docs are public.
+- **6a.** muon-runner also called `KeyPair::load_or_create` twice (`main.rs`); both use `stored_keys::load_or_create`. Chamber's own client tests call their devices `Muon test`, since the build version is core's.
+- **7a.** muon-extensions' tests pass their own `is_core_setting`: validate's knows `agent.defaultMode`, and the install, sharing and contributions tests' knows none.
+- **7b.** Core's registry, marketplace and summary reach into `contributions`, `effective`, `validate`, `state`, `sharing` and `runner_profiles`, so those modules are public; so is `external_agents::host`.
+- **8.** Core dropped 13 dependencies (the AWS crates, `jsonwebtoken`, `notify`, `rustls*`, `snow`, `tokio-rustls`, `tokio-tungstenite`, `unicode-normalization`). CI also checks that muon-chamber's and muon-io's `testing` features never reach the app.
+- **Flaky tests.** Several e2e tests (`team_directory`, `terminals`, `context_refresh`, the Chamber rate limit, the task reminders) time out under machine load in some runs. Each passed in the other run of the same gate or when rerun. `team_directory` also fails 2 times in 10 at the baseline commit.

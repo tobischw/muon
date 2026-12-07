@@ -30,7 +30,7 @@ export interface ContextProgress {
 }
 
 const SEARCH_TOOLS: ReadonlySet<string> = new Set(["glob", "grep"]);
-/** How each read-only tool titles its calls (see crates/muon-core/src/tools). */
+/** How each read-only tool titles its calls (see crates/muon-harness/src/tools). */
 const TITLE_VERBS: Readonly<Record<string, string>> = { read_file: "Read ", glob: "Find ", grep: "Search " };
 const GLOB_CHARS = /[*?[\]{}]/;
 /** Long enough that it isn't a "let me look around" preamble before more tool calls. */

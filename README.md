@@ -169,7 +169,7 @@ pnpm tauri dev
 | `pnpm dev:steady` | Run the app without hot reload or Rust rebuilds. |
 | `pnpm exec tsc --noEmit && pnpm test` | Type-check the UI and run its tests. |
 | `pnpm build` | Build the UI for production. |
-| `cargo test -p muon-core` | Run the engine tests, including scripted end-to-end runs. |
+| `cargo test --workspace` | Run every crate's tests: `-p muon-core` for the engine and its scripted end-to-end runs, `-p muon-harness` for the loop, tools and providers. |
 | `cargo clippy --workspace --all-targets` | Lint the Rust workspace. |
 | `pnpm gen:protocol` | Regenerate the UI's wire types from `protocol.rs`. |
 | `pnpm marketplace` | Serve a local extension marketplace on port `7338`. |
@@ -182,19 +182,23 @@ pnpm tauri dev
 Muon is a Tauri 2 shell around a Rust engine and a React 19 UI. The engine writes events to `~/.muon/threads/<id>/events.jsonl`, and the UI folds that stream in a pure reducer.
 
 ```text
-crates/muon-core/   Agent engine, without Tauri or UI code.
-  protocol.rs       Wire types, generated into src/lib/protocol.generated.ts.
-  engine/           Agent loop, tools, subagents, tasks, scheduling, and compaction.
-  provider/         Model providers and translators.
-  runners/          One hub for local and remote runners.
-  extensions/       Extension registry, manifests, and marketplace client.
-  mcp/, hooks/      MCP client and lifecycle hooks.
-  git.rs, store.rs  Worktrees, checkpoints, diffs, and ~/.muon storage.
-crates/muon-runner/ Headless binary for remote runners.
-src-tauri/          Thin Tauri shell and the bundled extensions.
-src/                React UI: reducer, dock panels, and one folder per feature.
-site/               Landing page.
-tools/              Brand generators, UI harness, and marketplace servers.
+crates/muon-protocol/   Wire types, generated into src/lib/protocol.generated.ts.
+crates/muon-io/         Retries, guarded HTTP clients, and atomic writes.
+crates/muon-harness/    Agent loop as a library: model providers, tools, permissions,
+                        MCP, hooks, compaction, and routing. No UI, store, or git.
+crates/muon-chamber/    Chamber, the protocol for shared projects, and its client.
+crates/muon-extensions/ Extension manifests, validation, and installing.
+crates/muon-core/       The engine that composes them, without Tauri or UI code.
+  engine/               Thread turns, subagents, tasks, scheduling.
+  runners/              One hub for local and remote runners.
+  extensions/           Extension registry and marketplace client.
+  chamber/              The host side of shared projects.
+  git.rs, store.rs      Worktrees, checkpoints, diffs, and ~/.muon storage.
+crates/muon-runner/     Headless binary for remote runners.
+src-tauri/              Thin Tauri shell and the bundled extensions.
+src/                    React UI: reducer, dock panels, and one folder per feature.
+site/                   Landing page.
+tools/                  Brand generators, UI harness, and marketplace servers.
 ```
 
 ## Docs

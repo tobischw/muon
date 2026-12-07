@@ -60,6 +60,13 @@ jobs:
       # Engine tests make real commits in temporary repos; not every helper sets an identity.
       - run: git config --global user.email ci@example.com && git config --global user.name CI
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      # The harness and Chamber stay libraries: neither may come to depend on the engine.
+      - run: "! cargo tree -p muon-harness -e normal --prefix none | grep -E '^muon-(core|chamber|extensions) '"
+      - run: "! cargo tree -p muon-chamber -e normal --prefix none | grep -E '^muon-(core|harness|extensions) '"
+      # Test helpers never reach the app.
+      - run: "! cargo tree -p muon -e normal,build,features -i muon-harness | grep testing"
+      - run: "! cargo tree -p muon -e normal,build,features -i muon-chamber | grep testing"
+      - run: "! cargo tree -p muon -e normal,build,features -i muon-io | grep testing"
       - run: cargo test --workspace --no-fail-fast
       # The TypeScript wire types and protocol fixtures are generated from protocol.rs and committed;
       # a regeneration must reproduce them exactly.

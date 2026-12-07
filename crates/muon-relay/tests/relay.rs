@@ -59,7 +59,7 @@ fn refused_with(result: Result<Ws, WsError>) -> u16 {
     }
 }
 
-/// A host key, signing the way muon-core does.
+/// A host key, signing the way muon-chamber does.
 struct HostKey(Ed25519KeyPair);
 
 impl HostKey {

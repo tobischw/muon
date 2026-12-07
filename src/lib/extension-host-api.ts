@@ -41,7 +41,7 @@ export const HOST_LIMITS = {
 } as const;
 
 // ---- Permissions --------------------------------------------------------------
-// Mirrors CODE_PERMISSIONS and the prefixes in crates/muon-core/src/extensions/mod.rs.
+// Mirrors CODE_PERMISSIONS and the prefixes in crates/muon-extensions/src/lib.rs.
 
 export type CodePermission =
   | "agents:read"

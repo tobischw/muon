@@ -100,7 +100,7 @@ pub(crate) mod tests {
 
     use super::*;
 
-    /// A host's proof over `origin || signed`, as `muon-core` makes it.
+    /// A host's proof over `origin || signed`, as `muon-chamber` makes it.
     pub(crate) fn prove(pair: &Ed25519KeyPair, origin: &str, signed: &[u8]) -> Proof {
         let mut message = SIGNED_AS.to_vec();
         message.extend_from_slice(origin.as_bytes());

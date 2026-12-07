@@ -262,7 +262,7 @@ Built (see plan.md, "Company sign-in"):
 
 | Path | What |
 |---|---|
-| `crates/muon-core/src/chamber/sso/` | The server config (`config.rs`), discovery and the JWKS cache (`provider.rs`), ID token verification (`verify.rs`), the token endpoint (`tokens.rs`), rules and reconciling (`rules.rs`), the client's PKCE browser flow (`browser.rs`), and a fake issuer for tests (`fake_issuer.rs`) |
+| `crates/muon-chamber/src/sso/` | The server config (`config.rs`), discovery and the JWKS cache (`provider.rs`), ID token verification (`verify.rs`), the token endpoint (`tokens.rs`), rules and reconciling (`rules.rs`), the client's PKCE browser flow (`browser.rs`), and a fake issuer for tests (`fake_issuer.rs`) |
 | `crates/muon-core/src/chamber/host/sso.rs` | `signIn`, `signOut`, instant joins, checks and deprovisioning on the host |
 | `crates/muon-core/src/engine/e2e/sso.rs` | End to end against the fake issuer |
 | `crates/muon-runner` | `muon-runner sso test` and `sso set-secret` |
