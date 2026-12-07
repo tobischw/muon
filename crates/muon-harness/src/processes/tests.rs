@@ -77,6 +77,12 @@ async fn wait_until(what: &str, check: impl Fn() -> bool) {
     panic!("timed out waiting for {what}");
 }
 
+/// Wait until a signalled group is gone: its processes end, and are reaped,
+/// a moment after the signal, which a busy machine stretches.
+async fn ended(pid: Option<u32>) {
+    wait_until("the group to end", || !group_alive(pid)).await;
+}
+
 #[tokio::test]
 async fn output_streams_in_order_and_is_logged() {
     let s = setup();
@@ -105,7 +111,7 @@ async fn background_processes_keep_running_until_stopped() {
 
     s.processes.stop(process.id()).await.unwrap();
     assert_eq!(process.info().status, ProcessStatus::Killed);
-    assert!(!group_alive(process.info().pid));
+    ended(process.info().pid).await;
     assert!(s.processes.running("t").is_empty());
     assert!(s.processes.stop(process.id()).await.is_err());
 }
@@ -119,7 +125,7 @@ async fn whatever_a_background_shell_left_running_stays_tracked() {
     assert_eq!(process.info().status, ProcessStatus::Running);
     s.processes.stop(process.id()).await.unwrap();
     assert_eq!(process.info().status, ProcessStatus::Killed);
-    assert!(!group_alive(process.info().pid));
+    ended(process.info().pid).await;
 }
 
 #[tokio::test]
@@ -134,7 +140,7 @@ async fn stopping_a_thread_stops_only_its_processes() {
     assert_eq!(other.info().status, ProcessStatus::Running);
     s.processes.shutdown();
     assert_eq!(other.info().status, ProcessStatus::Killed);
-    assert!(!group_alive(other.info().pid));
+    ended(other.info().pid).await;
 }
 
 #[tokio::test]
