@@ -12,6 +12,7 @@ mod join_links;
 mod opened_folders;
 mod menu;
 mod navigation;
+mod popout;
 mod preview_scheme;
 mod shell_env;
 
@@ -111,7 +112,12 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // On macOS, closing the window only hides it: agents keep working
+            // Pop-outs close for real; the main window keeps what they showed.
+            if popout::is_popout(window.label()) {
+                popout::on_window_event(window, event);
+                return;
+            }
+            // On macOS, closing the main window only hides it: agents keep working
             // and notifications still arrive. ⌘Q quits; the Dock icon reopens.
             #[cfg(target_os = "macos")]
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {

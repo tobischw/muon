@@ -1,11 +1,16 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the app's own webview. It names the webview, not the window: browser panel pages are child webviews of the same window and must get nothing.",
-  "webviews": ["main"],
+  "description": "Capability for the app's own webviews: the main window's, and pop-out windows' (src-tauri/src/popout.rs). It names webviews, not windows: browser panel pages are child webviews of the main window and must get nothing.",
+  "webviews": ["main", "popout-*"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",
+    "core:window:allow-close",
+    "core:window:allow-set-focus",
+    "core:window:allow-set-title",
+    "core:window:allow-show",
+    "core:window:allow-unminimize",
     "dialog:allow-ask",
     "dialog:allow-open",
     "notification:default",

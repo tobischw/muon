@@ -52,6 +52,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         crate::browser::browser_navigate,
         crate::browser::browser_command,
         crate::browser::browser_close,
+        crate::popout::popout_open,
+        crate::popout::popout_focus,
         list_projects,
         add_project,
         set_project_model,
