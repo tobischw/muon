@@ -1,6 +1,6 @@
 // Generated from crates/muon-protocol/src/protocol.rs by crates/muon-protocol/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: 79ca8e9bc30c
+// Source hash: fab2e9487ad3
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -57,6 +57,11 @@ export type AgentEvent =
        * Members the message mentions, in a shared project.
        */
       mentions?: Array<string>;
+      /**
+       * Skills the message starts with `/name`, whose instructions the
+       * agent got with it (docs/skills.md).
+       */
+      skills?: Array<string>;
     }
   | { type: "thinkingDelta"; text: string }
   | { type: "textDelta"; text: string }
@@ -627,6 +632,7 @@ export type EngineEvent =
   | { type: "extensionProblem"; id: string; message: string }
   | { type: "mcpServersChanged"; projectId: string }
   | { type: "memoryChanged"; projectId: string }
+  | { type: "skillsChanged"; projectId?: string }
   | { type: "contextChanged"; projectId: string }
   | { type: "marketplacesChanged"; sources: Array<MarketplaceSourceSummary> }
   | {
@@ -871,6 +877,89 @@ export type ArtifactFile = {
 export type SearchHit = { path: string; line: number; text: string };
 
 export type SearchOptions = { regex: boolean; caseSensitive: boolean };
+
+/**
+ * Where a skill comes from. Earlier wins a name clash, except that an
+ * installed extension's skill that loses one stays as `<extension>:<name>`.
+ */
+export type SkillOrigin = "project" | "personal" | "extension";
+
+/**
+ * Where a skill is turned off (`skills.disabled`, `skills.disabledInProjects`).
+ */
+export type SkillDisabled = "project" | "everywhere";
+
+/**
+ * One skill, as the Skills panel and the composer's `/` menu show it.
+ */
+export type SkillInfo = {
+  /**
+   * What agents and `/` call it: `<extension>:<name>` for an extension's
+   * skill that lost a name clash.
+   */
+  name: string;
+  description: string;
+  origin: SkillOrigin;
+  /**
+   * The folder it's in, for people: `.muon/skills`, `~/.claude/skills`,
+   * or for an extension's skill the extension's name.
+   */
+  folder: string;
+  /**
+   * The extension it comes with.
+   */
+  extensionId?: string;
+  /**
+   * Its `SKILL.md`, absolute.
+   */
+  path: string;
+  /**
+   * The `SKILL.md` of the skill of the same name that agents get instead.
+   */
+  shadowedBy?: string;
+  /**
+   * Turned off, and where.
+   */
+  disabled?: SkillDisabled;
+  /**
+   * Its folder holds scripts an agent can run.
+   */
+  hasScripts: boolean;
+  /**
+   * Only people start it, with `/name` (`disable-model-invocation`).
+   */
+  userOnly: boolean;
+  /**
+   * Offered after `/` (`user-invocable`, on unless the skill says otherwise).
+   */
+  slash: boolean;
+  /**
+   * What to type after `/name`, e.g. `[issue-number]` (`argument-hint`).
+   */
+  argumentHint?: string;
+};
+
+/**
+ * The skills of a project: its own, the user's and its extensions', in
+ * that order, with the ones that lose a name clash included and marked.
+ */
+export type SkillList = {
+  skills: Array<SkillInfo>;
+  /**
+   * A shared project: its turns use the host's project and extension
+   * skills, never anyone's personal ones (multiplayer protocol §9.5).
+   */
+  shared: boolean;
+  /**
+   * Where new project skills go (`.muon/skills` in the checkout); absent
+   * for a project someone else shares.
+   */
+  projectFolder?: string;
+  /**
+   * Where new personal skills go (`~/.muon/skills`).
+   */
+  personalFolder: string;
+};
 
 export type Settings = {
   hasApiKey: boolean;
@@ -2052,6 +2141,11 @@ export type MarketplaceEntry = {
    */
   contributes: { [key in string]: number };
   /**
+   * `latest`'s skills, when the source lists them (marketplace protocol
+   * §3.3 `skills`).
+   */
+  skills?: Array<SkillContribution>;
+  /**
    * The source's star rating; `None` when it has none or doesn't rate.
    */
   rating: MarketplaceRating | null;
@@ -2142,6 +2236,11 @@ export type MarketplaceDetail = {
    * `latest`'s contribution counts, e.g. `{"themes": 1}`.
    */
   contributes: { [key in string]: number };
+  /**
+   * `latest`'s skills, when the source lists them (marketplace protocol
+   * §3.3 `skills`).
+   */
+  skills?: Array<SkillContribution>;
   /**
    * The source's star rating; `None` when it has none or doesn't rate.
    */

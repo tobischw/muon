@@ -101,6 +101,10 @@ export const engineEvents = [
     "projectId": "project-1"
   },
   {
+    "type": "skillsChanged",
+    "projectId": "project-1"
+  },
+  {
     "type": "contextChanged",
     "projectId": "project-1"
   },

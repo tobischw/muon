@@ -195,6 +195,7 @@ pub(crate) async fn run_subagent(
             text: prompt.to_owned(),
             attachments: vec![],
             mentions: Vec::new(),
+            skills: Vec::new(),
         },
     );
     // Its loop runs against a host of its own, as its parent's does. Boxed:

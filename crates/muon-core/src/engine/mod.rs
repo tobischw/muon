@@ -47,6 +47,7 @@ mod scout;
 mod settings;
 mod share_layout;
 mod short_answer;
+mod skills;
 mod suggest_layout;
 mod tasks;
 mod teams;
@@ -85,10 +86,10 @@ use crate::protocol::{
     ProjectPolicy, QuestionAnswer, Snapshot, now_ms,
 };
 use crate::provider::Registry;
-use crate::skills::Skill;
+use crate::skills::SkillBook;
 use crate::store::{Store, SubagentRecord};
 use crate::tools::{Roots, ToolSet};
-use crate::{attachments, git, skills};
+use crate::{attachments, git};
 
 /// Number of colors in the UI's agent palette.
 const PALETTE_SIZE: u8 = 8;
@@ -142,6 +143,8 @@ pub(crate) struct Inner {
     mcp_proposals: mcp_add::Proposals,
     /// The project memory Muon last saw, to tell threads what changed.
     memory: memory::MemoryState,
+    /// How often skills changed, so running agents get theirs again.
+    skills: skills::SkillState,
     /// Shared projects' turns that people's Muons run (`turns::serve`, `turns::remote`).
     turns: turns::Turns,
     /// Each thread's branch against the project's, as last told, and where checkouts were.
@@ -425,7 +428,7 @@ impl Inner {
         agent
     }
 
-    /// The system prompt (and the skills it lists) for an agent of `role`.
+    /// The system prompt for an agent of `role`, and the skills it lists.
     fn prompt_for(
         &self,
         role: Role,
@@ -433,14 +436,14 @@ impl Inner {
         branch: Option<&str>,
         project: &ProjectId,
         own_thread: &AgentId,
-    ) -> (String, Vec<Skill>) {
+    ) -> (String, SkillBook) {
         let prefs = self.prefs();
         let builds_context = role == Role::Context;
         let extensions = self.extensions().effective(Some(project));
         let skills = if builds_context {
-            Vec::new()
+            SkillBook::default()
         } else {
-            skills::discover(cwd, &self.store.skills_dir(), extensions.skills_roots())
+            self.skill_book(project, cwd)
         };
         let extension_instructions: Vec<(String, String)> = extensions
             .instructions(role.instruction_role())
@@ -463,7 +466,7 @@ impl Inner {
             role,
             cwd,
             branch,
-            skills: &skills,
+            skills: &skills.skills(),
             custom_instructions: prefs.str(keys::CUSTOM_INSTRUCTIONS),
             project_context: project_context.as_deref(),
             memory: memory.as_ref(),
@@ -823,6 +826,7 @@ impl Engine {
             schedules,
             mcp_proposals: mcp_add::Proposals::default(),
             memory: memory::MemoryState::default(),
+            skills: Default::default(),
             turns: turns::Turns::open(&store),
             merges,
             store,
@@ -841,6 +845,10 @@ impl Engine {
         context_refresh::start_drift_watch(Arc::downgrade(&inner));
         merging::start_watch(Arc::downgrade(&inner));
         inner.watch_dev_folders();
+        if let Err(e) = std::fs::create_dir_all(inner.store.skills_dir()) {
+            tracing::warn!("can't make the personal skills folder: {e}");
+        }
+        inner.watch_skills();
         runtimes::prepare_guards(&inner);
         // Tests never reach the network.
         #[cfg(not(test))]

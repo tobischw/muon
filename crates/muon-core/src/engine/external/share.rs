@@ -221,6 +221,7 @@ mod tests {
                     text: "Fix the cart test".into(),
                     attachments: vec![],
                     mentions: Vec::new(),
+                    skills: Vec::new(),
                 },
             ),
             env(2, "t", AgentEvent::ThinkingDelta { text: "hmm".into() }),

@@ -392,6 +392,11 @@ pub enum Command {
     ProjectMemory {
         project: ProjectId,
     },
+    /// The skills the project's turns use: its own and its extensions'.
+    /// Personal skills aren't used in a shared project's turns (§9.5).
+    ProjectSkills {
+        project: ProjectId,
+    },
     /// Add an entry to the project's shared memory, or put it in place of
     /// the entry `replaces`.
     SaveMemory {
@@ -560,6 +565,7 @@ impl Command {
             | ProjectContext { project }
             | SetProjectContext { project, .. }
             | ProjectMemory { project }
+            | ProjectSkills { project }
             | SaveMemory { project, .. }
             | RemoveMemory { project, .. }
             | CreateFolder { project, .. }
@@ -616,6 +622,7 @@ impl Command {
             | ListMembers { .. }
             | ProjectContext { .. }
             | ProjectMemory { .. }
+            | ProjectSkills { .. }
             // Any member of the host; it lists no project's contents.
             | ListJoinable
             | FetchBranch { .. }

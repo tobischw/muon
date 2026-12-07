@@ -19,6 +19,7 @@ import {
   SlidersHorizontal,
   Store,
   Users,
+  WandSparkles,
   Wrench,
   type LucideIcon,
 } from "lucide-react";
@@ -27,6 +28,7 @@ const ICONS: Readonly<Record<string, LucideIcon>> = {
   "Agents + Models": Bot,
   Providers: Plug,
   "External agents": Users,
+  Skills: WandSparkles,
   Instructions: ScrollText,
   Context: BookOpen,
   Writing: PenLine,

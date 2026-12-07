@@ -12,8 +12,8 @@ use muon_core::protocol::{
     MarketplaceSourceSummary, McpServerStatus, MemoryScope, MessageMode, ModelInfo,
     ModelProfileSummary, NewProject, PermissionDecision, Preferences, Project, ProjectContext,
     ProjectHookFileStatus, ProjectMemory, ProviderLimits, ProviderSummary, QuestionAnswer,
-    RunnerSummary, SearchOptions, Settings, Snapshot, StorageOp, TaskOp, ThreadFolder,
-    UiContributions,
+    RunnerSummary, SearchOptions, Settings, SkillDisabled, SkillInfo, SkillList, SkillOrigin,
+    Snapshot, StorageOp, TaskOp, ThreadFolder, UiContributions,
 };
 use muon_core::protocol::{
     AwayRuns, CreatedInvite, InvitePreview, InviteSummary, JoinStatus, MemberEntry, PermissionMode,
@@ -65,6 +65,12 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         project_memory,
         save_memory,
         remove_memory,
+        list_skills,
+        create_skill,
+        delete_skill,
+        set_skill_disabled,
+        read_skill_file,
+        open_skill_file,
         snapshot,
         list_runners,
         add_runner,
@@ -397,6 +403,120 @@ async fn remove_memory(
     }
     off_main(&engine, move |engine| {
         engine.remove_memory(&project_id, scope, &text)
+    })
+    .await
+}
+
+// ---- Skills (docs/skills.md) ----------------------------------------------
+
+/// A project someone else shares lists the skills its host's turns use,
+/// with this user's own after them, which those turns don't use.
+#[tauri::command]
+async fn list_skills(
+    hub: State<'_, Hub>,
+    engine: State<'_, Engine>,
+    project_id: String,
+) -> Result<SkillList> {
+    let command = Command::ProjectSkills {
+        project: project_id.clone(),
+    };
+    if let Some(answer) = on_joined::<SkillList>(&hub, command).await {
+        let mut list = answer?;
+        let own = off_main(&engine, |engine| Ok(engine.personal_skills())).await?;
+        list.skills.extend(own.skills);
+        list.personal_folder = own.personal_folder;
+        return Ok(list);
+    }
+    off_main(&engine, move |engine| engine.list_skills(&project_id)).await
+}
+
+/// The project of a skill command, unless someone else shares it: then only
+/// this user's own skills are on this computer.
+fn local_project(hub: &Hub, project_id: String) -> Option<String> {
+    let command = Command::ProjectSkills {
+        project: project_id.clone(),
+    };
+    (!hub.is_for_shared_host(&command)).then_some(project_id)
+}
+
+#[tauri::command]
+async fn create_skill(
+    hub: State<'_, Hub>,
+    engine: State<'_, Engine>,
+    project_id: String,
+    origin: SkillOrigin,
+    name: String,
+    description: String,
+) -> Result<SkillInfo> {
+    let project = local_project(&hub, project_id);
+    off_main(&engine, move |engine| {
+        engine.create_skill(project.as_deref(), origin, &name, &description)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn delete_skill(
+    hub: State<'_, Hub>,
+    engine: State<'_, Engine>,
+    project_id: String,
+    path: String,
+) -> Result<()> {
+    let project = local_project(&hub, project_id);
+    off_main(&engine, move |engine| {
+        engine.delete_skill(project.as_deref(), &path)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_skill_disabled(
+    engine: State<'_, Engine>,
+    project_id: String,
+    name: String,
+    disabled: Option<SkillDisabled>,
+) -> Result<SkillList> {
+    off_main(&engine, move |engine| {
+        engine.set_skill_disabled(&project_id, &name, disabled)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn read_skill_file(
+    hub: State<'_, Hub>,
+    engine: State<'_, Engine>,
+    project_id: String,
+    path: String,
+) -> Result<String> {
+    let project = local_project(&hub, project_id);
+    off_main(&engine, move |engine| {
+        engine.read_skill_file(project.as_deref(), &path)
+    })
+    .await
+}
+
+/// Opens a skill's file in the app the system opens its kind with, to edit
+/// it by hand. Only files inside the project's skills or the user's own.
+#[tauri::command]
+async fn open_skill_file(
+    hub: State<'_, Hub>,
+    engine: State<'_, Engine>,
+    project_id: String,
+    path: String,
+) -> Result<()> {
+    let project = local_project(&hub, project_id);
+    off_main(&engine, move |engine| {
+        let file = engine.skill_file(project.as_deref(), &path)?;
+        let opened = std::process::Command::new("open").arg(&file).status()?;
+        if !opened.success() {
+            // No app for Markdown: the default text editor.
+            std::process::Command::new("open")
+                .arg("-t")
+                .arg(&file)
+                .status()?;
+        }
+        Ok(())
     })
     .await
 }

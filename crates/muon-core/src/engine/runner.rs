@@ -45,15 +45,16 @@ pub(crate) async fn run_thread_turn(inner: &Arc<Inner>, agent: &Arc<Agent>, mess
     let asked = (!ask_first.is_empty())
         .then(|| (message.text.clone(), message.attached.attachments.clone()));
     inner.begin_turn(&agent.info.id, message.by.clone());
-    let turn = {
+    let (turn, skills) = {
         let mut conversation = agent.conversation.lock().await;
-        super::turns::local::push_message(inner, agent, &mut conversation, &mut message);
+        let skills =
+            super::turns::local::push_message(inner, agent, &mut conversation, &mut message);
         for note in &notes {
             conversation.push_user_text(note);
         }
-        conversation.next_turn()
+        (conversation.next_turn(), skills)
     };
-    emit_user_message(inner, agent, turn, message);
+    emit_user_message(inner, agent, turn, message, skills);
     if let Some((text, attachments)) = asked {
         inner
             .answer_mentions_first(agent, turn, &text, &attachments, ask_first, &cancel)

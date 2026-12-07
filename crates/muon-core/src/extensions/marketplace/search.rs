@@ -68,6 +68,7 @@ pub fn to_entry(listing: &Listing, entry: &IndexEntry, ctx: &SearchContext) -> M
         featured: listing.featured.contains(&entry.id),
         permissions: latest.permissions.clone(),
         contributes: latest.contributes.clone(),
+        skills: latest.skills.clone(),
         rating: entry.rating,
     }
 }

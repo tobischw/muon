@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::fetch::check_url;
 pub use crate::protocol::MarketplaceRating as Rating;
+use crate::protocol::SkillContribution;
 
 /// The only `schemaVersion` this client reads.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -127,6 +128,31 @@ pub struct IndexVersion {
     /// Withdrawn by the publisher (§3.6): never chosen for an install.
     #[serde(default)]
     pub yanked: bool,
+    /// The skills it adds, as their `SKILL.md`s name and describe them
+    /// (1.2). Informational: a list that breaks the rules reads as none.
+    #[serde(default, deserialize_with = "listed_skills")]
+    pub skills: Vec<SkillContribution>,
+}
+
+/// Skills listed per version, at most.
+const MAX_LISTED_SKILLS: usize = 100;
+/// Characters of a listed skill's description kept.
+const MAX_SKILL_DESCRIPTION: usize = 300;
+
+fn listed_skills<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<SkillContribution>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    let skills: Vec<SkillContribution> = serde_json::from_value(value).unwrap_or_default();
+    Ok(skills
+        .into_iter()
+        .filter(|s| !s.name.is_empty() && s.name.chars().count() <= 64)
+        .take(MAX_LISTED_SKILLS)
+        .map(|s| SkillContribution {
+            description: s.description.chars().take(MAX_SKILL_DESCRIPTION).collect(),
+            name: s.name,
+        })
+        .collect())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

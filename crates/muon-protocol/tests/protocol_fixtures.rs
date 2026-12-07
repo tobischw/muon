@@ -280,6 +280,7 @@ fn agent_event_samples() -> Vec<AgentEvent> {
             text: "Fix the failing test".into(),
             attachments: vec![attachment()],
             mentions: vec![MEMBER.into()],
+            skills: vec!["release-notes".into()],
         },
         AgentEvent::ThinkingDelta {
             text: "Looking at".into(),
@@ -793,6 +794,7 @@ fn engine_event_tag(event: &EngineEvent) -> &'static str {
         EngineEvent::ExtensionProblem { .. } => "extensionProblem",
         EngineEvent::McpServersChanged { .. } => "mcpServersChanged",
         EngineEvent::MemoryChanged { .. } => "memoryChanged",
+        EngineEvent::SkillsChanged { .. } => "skillsChanged",
         EngineEvent::ContextChanged { .. } => "contextChanged",
         EngineEvent::MarketplacesChanged { .. } => "marketplacesChanged",
         EngineEvent::ProcessOutput { .. } => "processOutput",
@@ -852,6 +854,9 @@ fn engine_event_samples() -> Vec<EngineEvent> {
         },
         EngineEvent::MemoryChanged {
             project_id: "project-1".into(),
+        },
+        EngineEvent::SkillsChanged {
+            project_id: Some("project-1".into()),
         },
         EngineEvent::ContextChanged {
             project_id: "project-1".into(),
@@ -1224,7 +1229,11 @@ fn summary_samples() -> Vec<(&'static str, &'static str, Value)> {
                     installed: Some("1.1.0".into()),
                     featured: true,
                     permissions: vec!["mcp:fetch".into()],
-                    contributes: BTreeMap::from([("themes".into(), 1)]),
+                    contributes: BTreeMap::from([("themes".into(), 1), ("skills".into(), 1)]),
+                    skills: vec![SkillContribution {
+                        name: "code-review".into(),
+                        description: "Review a diff for bugs and missing tests".into(),
+                    }],
                     rating: Some(MarketplaceRating {
                         average: 4.6,
                         count: 128,
@@ -1348,6 +1357,29 @@ fn summary_samples() -> Vec<(&'static str, &'static str, Value)> {
             to_value(&ProjectMemory {
                 shared: vec!["We deploy with fly".into()],
                 private: vec!["Prefers short replies".into()],
+            }),
+        ),
+        (
+            "skillList",
+            "SkillList",
+            to_value(&SkillList {
+                skills: vec![SkillInfo {
+                    name: "release-notes".into(),
+                    description: "Write release notes from merged pull requests".into(),
+                    origin: SkillOrigin::Project,
+                    folder: ".muon/skills".into(),
+                    extension_id: None,
+                    path: "/work/app/.muon/skills/release-notes/SKILL.md".into(),
+                    shadowed_by: None,
+                    disabled: Some(SkillDisabled::Everywhere),
+                    has_scripts: true,
+                    user_only: false,
+                    slash: true,
+                    argument_hint: Some("[version]".into()),
+                }],
+                shared: false,
+                project_folder: Some("/work/app/.muon/skills".into()),
+                personal_folder: "/Users/me/.muon/skills".into(),
             }),
         ),
         (

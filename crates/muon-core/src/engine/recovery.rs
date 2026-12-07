@@ -250,6 +250,7 @@ mod tests {
                     text: "Build a storefront".into(),
                     attachments: vec![],
                     mentions: Vec::new(),
+                    skills: Vec::new(),
                 },
             ),
             env(2, "t", AgentEvent::ToolStarted { call }),

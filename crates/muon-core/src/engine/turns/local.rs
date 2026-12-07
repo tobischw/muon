@@ -38,6 +38,7 @@ use crate::image_fit;
 use crate::preferences::keys;
 use crate::protocol::{AgentEvent, AgentKind, MemberId, StreamedKind, Usage};
 use crate::provider::RejectedBlock;
+use crate::skills;
 use crate::tools::ToolOutput;
 
 /// One run of an agent's loop (a thread's turn or a subagent's run) on
@@ -186,31 +187,33 @@ impl LocalTurnHost {
                     continue;
                 }
             };
-            let turn = {
+            let (turn, skills) = {
                 let mut conversation = agent.conversation.lock().await;
-                push_message(inner, agent, &mut conversation, &mut message);
+                let skills = push_message(inner, agent, &mut conversation, &mut message);
                 for note in &notes {
                     conversation.push_user_text(note);
                 }
-                conversation.next_turn()
+                (conversation.next_turn(), skills)
             };
             let delivered = AgentEvent::MessageDelivered { message_id };
             as_author(message.by.as_ref(), || {
                 agent.emit(&inner.emitter, delivered)
             });
-            emit_user_message(inner, agent, turn, message);
+            emit_user_message(inner, agent, turn, message, skills);
         }
     }
 }
 
 /// Add a person's message to the history as the model sees it: fenced
-/// with its author in a project with people, else plain.
+/// with its author in a project with people, else plain. Each skill it
+/// starts with `/name` follows with its instructions, as in Claude Code;
+/// returns their names.
 pub(crate) fn push_message(
     inner: &Inner,
     agent: &Agent,
     conversation: &mut Conversation,
     message: &mut UserMessage,
-) {
+) -> Vec<String> {
     let project = &agent.info.project_id;
     match inner.fenced(project, message.by.as_ref(), &message.text) {
         Some(fenced) => {
@@ -220,11 +223,25 @@ pub(crate) fn push_message(
         }
         None => conversation.push_user_message(message),
     }
+    // A skill made a moment ago may not be in the agent's book yet.
+    inner.refresh_skills(agent);
+    let skills = agent.tools.skills().map(|book| book.skills());
+    let started = skills::invocations(&message.text, skills.as_deref().unwrap_or_default());
+    for invocation in &started {
+        conversation.push_user_text(&invocation.note());
+    }
+    started.iter().map(|i| i.skill.name.clone()).collect()
 }
 
-/// The UI's copy of a user message: its text and where its files were
-/// saved, not their bytes, by whoever sent it.
-pub(crate) fn emit_user_message(inner: &Inner, agent: &Agent, turn: u32, message: UserMessage) {
+/// The UI's copy of a user message: its text, where its files were saved
+/// (not their bytes) and the skills it started, by whoever sent it.
+pub(crate) fn emit_user_message(
+    inner: &Inner,
+    agent: &Agent,
+    turn: u32,
+    message: UserMessage,
+    skills: Vec<String>,
+) {
     let UserMessage {
         text, attached, by, ..
     } = message;
@@ -233,6 +250,7 @@ pub(crate) fn emit_user_message(inner: &Inner, agent: &Agent, turn: u32, message
         mentions: inner.mentions(&agent.info.project_id, &text),
         text,
         attachments: attached.attachments,
+        skills,
     };
     as_author(by.as_ref(), || agent.emit(&inner.emitter, event));
 }
@@ -248,6 +266,10 @@ impl TurnHost for LocalTurnHost {
             // Hand edits to the memory files reach running threads as notes.
             inner.notice_memory_edits(&agent.info.project_id);
         }
+        if turn_start {
+            // Skill folders made since Muon last looked are watched from now on.
+            inner.watch_skills();
+        }
         self.flush_results().await;
         {
             let mut conversation = agent.conversation.lock().await;
@@ -255,6 +277,8 @@ impl TurnHost for LocalTurnHost {
                 conversation.push_user_text(&intro);
             }
         }
+        // Skills added, changed or turned off since its last step.
+        inner.refresh_skills(agent);
         // Notes left for this agent (e.g. the user talked to one of its subagents)
         // join the latest user message, after any tool results.
         for note in inner.take_notes(agent) {

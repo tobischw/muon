@@ -48,8 +48,11 @@ import { type Citation, withCitation } from "./citations";
 import { applyProjectEvents, NO_SHARED_PROJECTS, type SharedProjects } from "./shared-projects";
 
 type ItemBody =
-  /** `by`: who wrote it, in a shared project; absent for the host's own user. */
-  | { kind: "user"; turn: number; text: string; attachments: Attachment[]; by?: MemberId }
+  /**
+   * `by`: who wrote it, in a shared project; absent for the host's own user. `skills`: the skills
+   * it started with `/name`.
+   */
+  | { kind: "user"; turn: number; text: string; attachments: Attachment[]; by?: MemberId; skills?: string[] }
   /** A user message that went only to external participants (`to`), not to the agent. */
   | { kind: "mention"; text: string; to: string[]; attachments: Attachment[] }
   /** An external participant's reply; `replying` while it streams (the live text is in the external live store). */
@@ -376,7 +379,8 @@ function reduceAgent(agent: AgentState, { event, seq, at, by }: Envelope): Agent
     case "userMessage": {
       // A new message after an outcome means the agent was resumed: it's running again.
       const started = { ...agent, turn: event.turn, outcome: null, waitingFor: null };
-      return push(started, { kind: "user", turn: event.turn, text: event.text, attachments: event.attachments ?? [], ...(by ? { by } : {}), ...meta });
+      const skills = event.skills?.length ? { skills: event.skills } : {};
+      return push(started, { kind: "user", turn: event.turn, text: event.text, attachments: event.attachments ?? [], ...(by ? { by } : {}), ...skills, ...meta });
     }
     case "textDelta":
       return appendDelta(agent, "text", meta, event.text);

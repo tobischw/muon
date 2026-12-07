@@ -97,14 +97,16 @@ fn written_as(seen: &mut Vec<String>, text: &str) -> String {
 /// is read from the real home), so the snapshot is the same on every machine.
 fn without_own_skills(text: &str) -> String {
     let empty = tempfile::tempdir().unwrap();
-    let own = crate::skills::discover(empty.path(), empty.path(), &[]);
+    let places = crate::skills::Places {
+        personal: crate::skills::personal_folders(empty.path()),
+        ..Default::default()
+    };
+    let own = crate::skills::discover(&places, &Default::default());
     text.lines()
         .filter(|line| {
             let trimmed = line.trim();
-            !own.iter().any(|skill| {
-                trimmed.starts_with(&format!("- {}: ", skill.name))
-                    || trimmed.trim_end_matches(',') == format!("\"{}\"", skill.name)
-            })
+            !own.iter()
+                .any(|skill| trimmed.starts_with(&format!("- {}: ", skill.name)))
         })
         .map(|line| format!("{line}\n"))
         .collect()

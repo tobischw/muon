@@ -103,6 +103,10 @@ pub enum AgentEvent {
         /// Members the message mentions, in a shared project.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         mentions: Vec<MemberId>,
+        /// Skills the message starts with `/name`, whose instructions the
+        /// agent got with it (docs/skills.md).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        skills: Vec<String>,
     },
     /// Streamed reasoning summary. Deltas; concatenate per turn.
     ThinkingDelta {
@@ -1049,6 +1053,14 @@ pub enum EngineEvent {
     /// A project's memory changed: saved by an agent or the user, or its
     /// files edited by hand. The UI refetches `project_memory`.
     MemoryChanged { project_id: ProjectId },
+    /// Skills were added, changed, removed or turned on or off: in
+    /// `project_id`'s folders, or with `None` in the personal folders or
+    /// extensions every project has. The UI refetches `list_skills`.
+    SkillsChanged {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        project_id: Option<ProjectId>,
+    },
     /// A project's context document was saved: built by an agent or written
     /// by someone. The UI refetches `project_context`.
     ContextChanged { project_id: ProjectId },
@@ -1384,6 +1396,83 @@ pub struct SearchHit {
 pub struct SearchOptions {
     pub regex: bool,
     pub case_sensitive: bool,
+}
+
+/// Where a skill comes from. Earlier wins a name clash, except that an
+/// installed extension's skill that loses one stays as `<extension>:<name>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SkillOrigin {
+    /// The project's `.muon/skills` or `.claude/skills`.
+    Project,
+    /// The user's `~/.muon/skills` or `~/.claude/skills`.
+    Personal,
+    /// An extension's `contributes.skills`.
+    Extension,
+}
+
+/// Where a skill is turned off (`skills.disabled`, `skills.disabledInProjects`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SkillDisabled {
+    Project,
+    Everywhere,
+}
+
+/// One skill, as the Skills panel and the composer's `/` menu show it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillInfo {
+    /// What agents and `/` call it: `<extension>:<name>` for an extension's
+    /// skill that lost a name clash.
+    pub name: String,
+    pub description: String,
+    pub origin: SkillOrigin,
+    /// The folder it's in, for people: `.muon/skills`, `~/.claude/skills`,
+    /// or for an extension's skill the extension's name.
+    pub folder: String,
+    /// The extension it comes with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub extension_id: Option<String>,
+    /// Its `SKILL.md`, absolute.
+    pub path: String,
+    /// The `SKILL.md` of the skill of the same name that agents get instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub shadowed_by: Option<String>,
+    /// Turned off, and where.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub disabled: Option<SkillDisabled>,
+    /// Its folder holds scripts an agent can run.
+    pub has_scripts: bool,
+    /// Only people start it, with `/name` (`disable-model-invocation`).
+    pub user_only: bool,
+    /// Offered after `/` (`user-invocable`, on unless the skill says otherwise).
+    pub slash: bool,
+    /// What to type after `/name`, e.g. `[issue-number]` (`argument-hint`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub argument_hint: Option<String>,
+}
+
+/// The skills of a project: its own, the user's and its extensions', in
+/// that order, with the ones that lose a name clash included and marked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillList {
+    pub skills: Vec<SkillInfo>,
+    /// A shared project: its turns use the host's project and extension
+    /// skills, never anyone's personal ones (multiplayer protocol §9.5).
+    pub shared: bool,
+    /// Where new project skills go (`.muon/skills` in the checkout); absent
+    /// for a project someone else shares.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project_folder: Option<String>,
+    /// Where new personal skills go (`~/.muon/skills`).
+    pub personal_folder: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -2861,6 +2950,10 @@ pub struct MarketplaceEntry {
     pub permissions: Vec<String>,
     /// `latest`'s contribution counts, e.g. `{"themes": 1}`.
     pub contributes: BTreeMap<String, u32>,
+    /// `latest`'s skills, when the source lists them (marketplace protocol
+    /// §3.3 `skills`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<SkillContribution>,
     /// The source's star rating; `None` when it has none or doesn't rate.
     pub rating: Option<MarketplaceRating>,
 }

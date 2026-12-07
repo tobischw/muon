@@ -51,6 +51,10 @@ import type {
   ProjectContext,
   ProjectMemory,
   ProjectHookFileStatus,
+  SkillDisabled,
+  SkillInfo,
+  SkillList,
+  SkillOrigin,
   QuestionAnswer,
   PermissionDecision,
   Preferences,
@@ -238,6 +242,22 @@ export const api = {
     invoke<ProjectMemory>("save_memory", { projectId, scope, text, replaces }),
   removeMemory: (projectId: ProjectId, scope: MemoryScope, text: string) =>
     invoke<ProjectMemory>("remove_memory", { projectId, scope, text }),
+
+  // Skills (docs/skills.md)
+  /** The project's skills, its own, the user's and its extensions', the ones that lose a name clash marked. */
+  listSkills: (projectId: ProjectId) => invoke<SkillList>("list_skills", { projectId }),
+  /** Writes a new skill's SKILL.md into the project's `.muon/skills` or `~/.muon/skills`. */
+  createSkill: (projectId: ProjectId, origin: SkillOrigin, name: string, description: string) =>
+    invoke<SkillInfo>("create_skill", { projectId, origin, name, description }),
+  /** Deletes a project or personal skill's folder; `path` is its SKILL.md. */
+  deleteSkill: (projectId: ProjectId, path: string) => invoke<void>("delete_skill", { projectId, path }),
+  /** Turns the skill called `name` on (`null`), or off in the project or everywhere. */
+  setSkillDisabled: (projectId: ProjectId, name: string, disabled: SkillDisabled | null) =>
+    invoke<SkillList>("set_skill_disabled", { projectId, name, disabled }),
+  /** A file inside one of the project's skills, or the user's own. */
+  readSkillFile: (projectId: ProjectId, path: string) => invoke<string>("read_skill_file", { projectId, path }),
+  /** Opens a skill's file in the app the system edits it with. */
+  openSkillFile: (projectId: ProjectId, path: string) => invoke<void>("open_skill_file", { projectId, path }),
 
   // Agents
   /** Every event recorded so far, in order. Fold these before subscribing to live events. */

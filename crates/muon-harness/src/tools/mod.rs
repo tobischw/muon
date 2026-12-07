@@ -41,7 +41,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::processes::Scope;
 use crate::protocol::{ARTIFACT_PREFIX, Patch};
-use crate::skills::Skill;
+use crate::skills::SkillBook;
 
 /// What a call can do, which decides whether it needs permission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -292,6 +292,8 @@ pub struct ToolSet {
     mcp_offered: bool,
     /// A server was added since the MCP tools were loaded.
     mcp_stale: AtomicBool,
+    /// The skills its `skill` tool loads, kept current by the engine.
+    skills: Option<SkillBook>,
 }
 
 impl Clone for ToolSet {
@@ -301,13 +303,16 @@ impl Clone for ToolSet {
             mcp: RwLock::new(self.mcp_tools()),
             mcp_offered: self.mcp_offered,
             mcp_stale: AtomicBool::new(self.mcp_stale.load(Ordering::SeqCst)),
+            skills: self.skills.clone(),
         }
     }
 }
 
 impl ToolSet {
-    pub fn standard(skills: Vec<Skill>) -> Self {
-        let mut tools: Vec<Arc<dyn Tool>> = vec![
+    /// Always with the `skill` tool, so skills added while the agent runs
+    /// can be loaded without changing its tool definitions.
+    pub fn standard(skills: SkillBook) -> Self {
+        let tools: Vec<Arc<dyn Tool>> = vec![
             Arc::new(fs::ReadFile),
             Arc::new(fs::WriteFile),
             Arc::new(fs::EditFile),
@@ -318,15 +323,14 @@ impl ToolSet {
             Arc::new(process::StopProcess),
             Arc::new(terminal::TerminalInput),
             Arc::new(screenshot::Screenshot),
+            Arc::new(skill::SkillTool::new(skills.clone())),
         ];
-        if !skills.is_empty() {
-            tools.push(Arc::new(skill::SkillTool::new(skills)));
-        }
         Self {
             tools,
             mcp: RwLock::new(None),
             mcp_offered: true,
             mcp_stale: AtomicBool::new(false),
+            skills: Some(skills),
         }
     }
 
@@ -342,7 +346,13 @@ impl ToolSet {
             mcp: RwLock::new(None),
             mcp_offered: false,
             mcp_stale: AtomicBool::new(false),
+            skills: None,
         }
+    }
+
+    /// The skills of an agent that has the `skill` tool.
+    pub fn skills(&self) -> Option<&SkillBook> {
+        self.skills.as_ref()
     }
 
     /// Whether the MCP tools should be (re)loaded now: before the first

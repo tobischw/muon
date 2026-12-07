@@ -207,9 +207,11 @@ pub fn system_prompt(inputs: &PromptInputs) -> String {
         }
     }
 
-    if !inputs.skills.is_empty() {
+    // Skills only people start (`disable-model-invocation`) aren't offered.
+    let offered: Vec<&Skill> = inputs.skills.iter().filter(|s| s.offered()).collect();
+    if !offered.is_empty() {
         prompt.push_str("\n\nSkills (load one with the `skill` tool when a task matches):");
-        for skill in inputs.skills {
+        for skill in offered {
             prompt.push_str(&format!("\n- {}: {}", skill.name, skill.description));
         }
     }

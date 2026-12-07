@@ -275,7 +275,9 @@ fn skills_roots(by_id: &[(&Extension, &Package)]) -> Vec<SkillRoot> {
         .chain(bundled)
         .flat_map(|(ext, package)| {
             package.skills.iter().map(|skill| SkillRoot {
+                extension_id: ext.id.clone(),
                 extension_name: package.manifest.name().to_owned(),
+                display_name: package.manifest.display_name.clone(),
                 bundled: ext.is_bundled(),
                 dir: skill.dir.clone(),
             })

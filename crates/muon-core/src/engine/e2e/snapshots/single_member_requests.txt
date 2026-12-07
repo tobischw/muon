@@ -359,17 +359,13 @@ tools: #0
   },
   {
     "name": "skill",
-    "description": "Load a skill listed in the system prompt. Call this as soon as a task matches a skill's description, before starting the work. Pass `file` to read a supporting file the skill mentions.",
+    "description": "Load a skill listed in your instructions or in a note: its instructions, and the files in its folder. Call this as soon as a task matches a skill's description, before starting the work. Pass `file` to read a supporting file the skill mentions; run its scripts with `bash` from the folder it gives.",
     "input_schema": {
       "type": "object",
       "properties": {
         "name": {
           "type": "string",
-          "enum": [
-            "web-ui",
-            "mcp-setup",
-            "web-research"
-          ]
+          "description": "The skill's name, as listed"
         },
         "file": {
           "type": "string",
@@ -1807,17 +1803,13 @@ tools: #1
   },
   {
     "name": "skill",
-    "description": "Load a skill listed in the system prompt. Call this as soon as a task matches a skill's description, before starting the work. Pass `file` to read a supporting file the skill mentions.",
+    "description": "Load a skill listed in your instructions or in a note: its instructions, and the files in its folder. Call this as soon as a task matches a skill's description, before starting the work. Pass `file` to read a supporting file the skill mentions; run its scripts with `bash` from the folder it gives.",
     "input_schema": {
       "type": "object",
       "properties": {
         "name": {
           "type": "string",
-          "enum": [
-            "web-ui",
-            "mcp-setup",
-            "web-research"
-          ]
+          "description": "The skill's name, as listed"
         },
         "file": {
           "type": "string",
@@ -3432,17 +3424,13 @@ tools: #0
   },
   {
     "name": "skill",
-    "description": "Load a skill listed in the system prompt. Call this as soon as a task matches a skill's description, before starting the work. Pass `file` to read a supporting file the skill mentions.",
+    "description": "Load a skill listed in your instructions or in a note: its instructions, and the files in its folder. Call this as soon as a task matches a skill's description, before starting the work. Pass `file` to read a supporting file the skill mentions; run its scripts with `bash` from the folder it gives.",
     "input_schema": {
       "type": "object",
       "properties": {
         "name": {
           "type": "string",
-          "enum": [
-            "web-ui",
-            "mcp-setup",
-            "web-research"
-          ]
+          "description": "The skill's name, as listed"
         },
         "file": {
           "type": "string",

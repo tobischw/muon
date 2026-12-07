@@ -375,6 +375,7 @@ async fn run(engine: &Engine, command: Command) -> Result<Value> {
         ProjectContext { project } => json(engine.project_context(&project)),
         SetProjectContext { project, text } => json(engine.set_project_context(&project, &text)?),
         ProjectMemory { project } => json(shared_only(engine.project_memory(&project)?)),
+        ProjectSkills { project } => json(engine.shared_skills(&project)?),
         SaveMemory {
             project,
             text,

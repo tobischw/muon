@@ -57,6 +57,9 @@ export const agentEvents = [
     ],
     "mentions": [
       "m_4kqzv7hx2w6pe3na"
+    ],
+    "skills": [
+      "release-notes"
     ]
   },
   {

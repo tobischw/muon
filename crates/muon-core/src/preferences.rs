@@ -105,6 +105,8 @@ pub mod keys {
     pub const AUTO_INSTALL_RUNTIMES: &str = "runtimes.autoInstall";
     pub const PREVIEW_ASSOCIATIONS: &str = "preview.associations";
     pub const DISABLED_EXTERNAL_AGENTS: &str = "externalAgents.disabled";
+    pub const DISABLED_SKILLS: &str = "skills.disabled";
+    pub const DISABLED_SKILLS_IN_PROJECTS: &str = "skills.disabledInProjects";
     pub const MAX_AGENT_CALLS_PER_TURN: &str = "externalAgents.maxAgentCallsPerTurn";
     pub const DOCK_BADGE: &str = "notifications.dockBadge";
     pub const LAYOUT_SUGGESTIONS: &str = "workspace.layoutSuggestions";
@@ -861,6 +863,24 @@ fn declarations() -> Vec<Spec> {
             applies_to: Engine,
         },
         Spec {
+            key: keys::DISABLED_SKILLS,
+            category: "Skills",
+            title: "Turned off everywhere",
+            description: "Skills agents don't get in any project, by name. Turn skills on and off from the Skills panel.",
+            kind: SettingKind::StringList,
+            default: json!([]),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::DISABLED_SKILLS_IN_PROJECTS,
+            category: "Skills",
+            title: "Turned off in projects",
+            description: "Skills agents don't get in one project: project ids to lists of skill names, e.g. { \"p_123\": [\"deploy\"] }.",
+            kind: SettingKind::Json,
+            default: json!({}),
+            applies_to: Engine,
+        },
+        Spec {
             key: "updates.checkAutomatically",
             category: "Updates",
             title: "Check for updates automatically",
@@ -948,6 +968,13 @@ fn check_setting(spec: &SettingSpec, value: &Value) -> Result<(), String> {
     }
     if spec.key == keys::MODEL_PROFILES {
         return check_user_profiles(value);
+    }
+    if spec.key == keys::DISABLED_SKILLS_IN_PROJECTS {
+        return serde_json::from_value::<std::collections::BTreeMap<String, Vec<String>>>(
+            value.clone(),
+        )
+        .map(drop)
+        .map_err(|_| "expected an object of project ids and lists of skill names".into());
     }
     if spec.key == keys::PREVIEW_ASSOCIATIONS {
         let viewers = value
@@ -1319,6 +1346,16 @@ mod tests {
         let bad = json!({ "csv": 1 });
         assert!(with_setting("{}", keys::PREVIEW_ASSOCIATIONS, Some(bad), &none).is_err());
         assert!(with_setting("{}", keys::PREVIEW_ASSOCIATIONS, Some(json!([])), &none).is_err());
+    }
+
+    #[test]
+    fn skills_off_in_projects_must_map_projects_to_names() {
+        let none = Additions::default();
+        let key = keys::DISABLED_SKILLS_IN_PROJECTS;
+        let good = json!({ "p_1": ["deploy", "review"] });
+        assert!(with_setting("{}", key, Some(good), &none).is_ok());
+        assert!(with_setting("{}", key, Some(json!({ "p_1": "deploy" })), &none).is_err());
+        assert!(with_setting("{}", key, Some(json!(["deploy"])), &none).is_err());
     }
 
     #[test]
