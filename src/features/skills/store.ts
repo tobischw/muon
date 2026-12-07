@@ -1,74 +1,80 @@
 // Each project's skills, as the Skills panel and the composer's `/` menu show them: fetched when a
 // view first asks, and again whenever the engine says skills changed (a folder edited on disk, a
-// skill turned off, an extension installed) or Muon regains focus.
+// skill turned off, an extension installed) or Muon regains focus. Without a project (a new
+// project's composer), the user's own skills and the extensions'.
 import { useEffect } from "react";
 import { create } from "zustand";
 import { api, onEngineEvent } from "@/lib/api";
 import type { ProjectId, SkillList } from "@/lib/protocol";
 
+/** Where the lists are kept: by project, and `""` for none. */
+type ListKey = ProjectId | "";
+
 interface SkillsStore {
-  lists: Record<ProjectId, SkillList>;
-  /** Why the last fetch for a project failed. */
-  errors: Record<ProjectId, string>;
+  lists: Record<ListKey, SkillList>;
+  /** Why the last fetch failed. */
+  errors: Record<ListKey, string>;
 }
 
 export const useSkillsStore = create<SkillsStore>(() => ({ lists: {}, errors: {} }));
 
-/** Projects some view shows the skills of, with how many views do. */
-const watched = new Map<ProjectId, number>();
-// Responses can arrive out of order; only each project's latest fetch is applied.
-const latest = new Map<ProjectId, number>();
+/** Lists some view shows, with how many views do. */
+const watched = new Map<ListKey, number>();
+// Responses can arrive out of order; only each list's latest fetch is applied.
+const latest = new Map<ListKey, number>();
 let fetches = 0;
 
-/** Fetches `projectId`'s skills again; resolves once they're in the store. */
-export async function refreshSkills(projectId: ProjectId): Promise<void> {
+/** Fetches a project's skills again (`null`: a new project's); resolves once they're in the store. */
+export async function refreshSkills(projectId: ProjectId | null): Promise<void> {
+  const key: ListKey = projectId ?? "";
   const ticket = ++fetches;
-  latest.set(projectId, ticket);
+  latest.set(key, ticket);
   try {
     const list = await api.listSkills(projectId);
-    if (latest.get(projectId) !== ticket) return;
-    useSkillsStore.setState((s) => ({ lists: { ...s.lists, [projectId]: list }, errors: omit(s.errors, projectId) }));
+    if (latest.get(key) !== ticket) return;
+    useSkillsStore.setState((s) => ({ lists: { ...s.lists, [key]: list }, errors: without(s.errors, key) }));
   } catch (err) {
-    if (latest.get(projectId) !== ticket) return;
-    useSkillsStore.setState((s) => ({ errors: { ...s.errors, [projectId]: String(err) } }));
+    if (latest.get(key) !== ticket) return;
+    useSkillsStore.setState((s) => ({ errors: { ...s.errors, [key]: String(err) } }));
   }
 }
 
-function omit<T>(record: Record<string, T>, key: string): Record<string, T> {
-  const { [key]: _, ...rest } = record;
+function without<T>(record: Record<string, T>, key: string): Record<string, T> {
+  const rest = { ...record };
+  delete rest[key];
   return rest;
 }
 
 let listening = false;
 
-/** Refetches the watched projects on the engine's news and on focus; set up once. */
+/** Refetches the watched lists on the engine's news and on focus; set up once. */
 function listen() {
   if (listening) return;
   listening = true;
   void onEngineEvent((event) => {
     if (event.type !== "skillsChanged" && event.type !== "extensionsChanged") return;
     const only = event.type === "skillsChanged" ? event.projectId : undefined;
-    for (const projectId of watched.keys()) if (!only || only === projectId) void refreshSkills(projectId);
+    for (const key of watched.keys()) if (!only || only === key) void refreshSkills(key || null);
   });
   window.addEventListener("focus", () => {
-    for (const projectId of watched.keys()) void refreshSkills(projectId);
+    for (const key of watched.keys()) void refreshSkills(key || null);
   });
 }
 
-/** `projectId`'s skills, kept current while the calling view is mounted; null until fetched. */
+/** A project's skills (`null`: a new project's), kept current while the calling view is mounted. */
 export function useSkills(projectId: ProjectId | null): { list: SkillList | null; error: string | null } {
-  const list = useSkillsStore((s) => (projectId ? (s.lists[projectId] ?? null) : null));
-  const error = useSkillsStore((s) => (projectId ? (s.errors[projectId] ?? null) : null));
+  const key: ListKey = projectId ?? "";
+  const list = useSkillsStore((s) => s.lists[key] ?? null);
+  const error = useSkillsStore((s) => s.errors[key] ?? null);
   useEffect(() => {
-    if (!projectId) return;
     listen();
-    watched.set(projectId, (watched.get(projectId) ?? 0) + 1);
-    void refreshSkills(projectId);
+    watched.set(key, (watched.get(key) ?? 0) + 1);
+    void refreshSkills(key || null);
     return () => {
-      const count = (watched.get(projectId) ?? 1) - 1;
-      if (count > 0) watched.set(projectId, count);
-      else watched.delete(projectId);
+      const count = (watched.get(key) ?? 1) - 1;
+      if (count > 0) watched.set(key, count);
+      else watched.delete(key);
     };
-  }, [projectId]);
+  }, [key]);
   return { list, error };
 }

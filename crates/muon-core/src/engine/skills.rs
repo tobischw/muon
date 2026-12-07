@@ -46,6 +46,26 @@ impl Engine {
         Ok(self.inner.skill_list(&project))
     }
 
+    /// The skills a project made from a prompt starts with: the user's own
+    /// and those of the extensions on everywhere.
+    pub fn skills_for_new_project(&self) -> SkillList {
+        let roots = self.inner.extensions().effective(None).skills_roots().to_vec();
+        let places = Places {
+            extensions: roots,
+            ..self.inner.every_skill_place(None)
+        };
+        let disabled = Disabled {
+            everywhere: self.inner.prefs().strings(keys::DISABLED_SKILLS),
+            project: Vec::new(),
+        };
+        SkillList {
+            skills: infos(skills::list(&places), &disabled),
+            shared: false,
+            project_folder: None,
+            personal_folder: self.inner.store.skills_dir().display().to_string(),
+        }
+    }
+
     /// The skills a shared project's turns use, for its members: the
     /// project's and its extensions', never this user's own (protocol §9.5).
     pub fn shared_skills(&self, project_id: &str) -> Result<SkillList> {

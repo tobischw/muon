@@ -244,8 +244,11 @@ export const api = {
     invoke<ProjectMemory>("remove_memory", { projectId, scope, text }),
 
   // Skills (docs/skills.md)
-  /** The project's skills, its own, the user's and its extensions', the ones that lose a name clash marked. */
-  listSkills: (projectId: ProjectId) => invoke<SkillList>("list_skills", { projectId }),
+  /**
+   * The project's skills, its own, the user's and its extensions', the ones that lose a name clash
+   * marked. Without a project: the skills a project made from a prompt starts with.
+   */
+  listSkills: (projectId: ProjectId | null) => invoke<SkillList>("list_skills", { projectId }),
   /** Writes a new skill's SKILL.md into the project's `.muon/skills` or `~/.muon/skills`. */
   createSkill: (projectId: ProjectId, origin: SkillOrigin, name: string, description: string) =>
     invoke<SkillInfo>("create_skill", { projectId, origin, name, description }),

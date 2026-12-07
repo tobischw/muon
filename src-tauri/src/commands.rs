@@ -410,13 +410,17 @@ async fn remove_memory(
 // ---- Skills (docs/skills.md) ----------------------------------------------
 
 /// A project someone else shares lists the skills its host's turns use,
-/// with this user's own after them, which those turns don't use.
+/// with this user's own after them, which those turns don't use. Without a
+/// project: the skills a project made from a prompt starts with.
 #[tauri::command]
 async fn list_skills(
     hub: State<'_, Hub>,
     engine: State<'_, Engine>,
-    project_id: String,
+    project_id: Option<String>,
 ) -> Result<SkillList> {
+    let Some(project_id) = project_id else {
+        return off_main(&engine, |engine| Ok(engine.skills_for_new_project())).await;
+    };
     let command = Command::ProjectSkills {
         project: project_id.clone(),
     };
