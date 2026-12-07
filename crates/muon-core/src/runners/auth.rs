@@ -17,37 +17,9 @@ use sha2::{Digest, Sha256};
 use super::wire::Action;
 use crate::chamber::{ChamberError, Directory, ErrorCode};
 pub use crate::protocol::Role;
+pub use crate::protocol::runner::Identity;
 use crate::protocol::{MemberId, Millis, PermissionMode, ProjectPolicy, now_ms};
 use crate::store::{OWNER_ONLY, write_atomic};
-
-/// Who a token connection is.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Identity {
-    pub id: String,
-    pub name: String,
-    pub role: Role,
-    /// On a shared host: the hash of this member's picture there.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub avatar: Option<String>,
-}
-
-impl Identity {
-    /// The user of the desktop the runner runs inside.
-    pub fn local_user() -> Self {
-        Self {
-            id: "local".into(),
-            name: "This computer".into(),
-            role: Role::Owner,
-            avatar: None,
-        }
-    }
-
-    /// The id that events this identity causes carry as `by`; none for the local user.
-    pub fn actor(&self) -> Option<String> {
-        (self.id != "local").then(|| self.id.clone())
-    }
-}
 
 /// Who is running a command.
 #[derive(Clone, Copy)]

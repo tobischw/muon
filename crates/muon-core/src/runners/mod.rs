@@ -22,12 +22,12 @@ pub mod shared;
 mod sharing;
 pub mod transport;
 mod turn_link;
-pub mod wire;
 
 pub use desktop_host::DesktopHost;
 pub use host::Host;
 pub use http::Http;
 pub use hub::Hub;
 pub use registry::RunnerEntry;
+pub use muon_protocol::runner as wire;
 pub use sharing::preview_invite;
 pub use wire::Command;

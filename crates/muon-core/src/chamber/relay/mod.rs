@@ -6,14 +6,11 @@
 
 pub mod host;
 
-use std::path::Path;
-
 use anyhow::{Context, Result, bail};
 use reqwest::Url;
 use serde_json::Value;
 
 use super::HostId;
-use crate::preferences::{self, Additions, keys};
 
 /// Where clients reach `host` through `relay` (`wss://relay.example.org`):
 /// `wss://relay.example.org/c/<host id>`.
@@ -53,14 +50,6 @@ pub fn usable(listed: Option<&Value>) -> Vec<String> {
         .collect()
 }
 
-/// `multiplayer.relays` from the `settings.json` in `data`, for
-/// `muon-runner`'s commands that don't open an engine.
-pub fn configured(data: &Path) -> Vec<String> {
-    let text = std::fs::read_to_string(data.join("settings.json")).unwrap_or_default();
-    let loaded = preferences::load(&text, &Additions::default());
-    usable(loaded.prefs.values().get(keys::MULTIPLAYER_RELAYS))
-}
-
 /// One of the relay's endpoints, `/h` or `/a/<connection>`, under its address.
 fn endpoint(relay: &Url, path: &str) -> Result<Url> {
     let base = relay.as_str().trim_end_matches('/');
@@ -91,10 +80,5 @@ mod tests {
     fn only_relay_addresses_are_used() {
         let listed = serde_json::json!(["wss://relay.example.org", "relay.example.org", 7]);
         assert_eq!(usable(Some(&listed)), ["wss://relay.example.org"]);
-        let dir = tempfile::tempdir().unwrap();
-        assert!(configured(dir.path()).is_empty());
-        let settings = r#"{ "multiplayer.relays": ["wss://relay.example.org"] }"#;
-        std::fs::write(dir.path().join("settings.json"), settings).unwrap();
-        assert_eq!(configured(dir.path()), ["wss://relay.example.org"]);
     }
 }

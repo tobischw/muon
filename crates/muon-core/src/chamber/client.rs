@@ -27,6 +27,7 @@ use super::invites::{self, Presented};
 use super::keys::KeyPair;
 use super::members::verification_code;
 use super::noise::{Expect, LocalIdentity, initiate};
+use super::picture;
 use super::presence::{Heard, Report};
 use super::server::SUBPROTOCOL;
 use super::session::{NoiseSession, Pipe, SessionClosed, close, websocket_config};
@@ -34,15 +35,15 @@ use super::sso::browser::{self, Authorize};
 use super::sso::provider::Provider;
 use super::wire::{self, BlobRef, ClientMessage, HostAbout, HostMessage, WelcomeMember, You};
 use super::{BlobPurpose, ChamberError, Incoming, PublicKey, Role, Session};
-use crate::avatar;
-use crate::engine::turns::{StreamDelta, TurnCommand};
+use crate::chamber::link::{
+    Admission, Connector, LinkError, OpenUrl, PinnedHost, SharedTransport, Subscription, Transport,
+    Waiting,
+};
+use crate::protocol::runner::{Command, Frame, Hello, Identity, PROTOCOL};
+use crate::protocol::turn::{StreamDelta, TurnCommand};
 use crate::protocol::{
     EngineEvent, HostNoticeKind, MemberInfo, ProjectEnvelope, ProjectId, TeamDirectory, TeamSso,
 };
-use crate::runners::auth::Identity;
-use crate::runners::shared::{Admission, Connector, OpenUrl, PinnedHost, SharedTransport, Waiting};
-use crate::runners::transport::{LinkError, Subscription, Transport};
-use crate::runners::wire::{Command, Frame, Hello, PROTOCOL};
 
 pub use super::wire::Welcome;
 
@@ -52,11 +53,6 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const BLOB_TIMEOUT: Duration = Duration::from_secs(120);
 /// Finished blobs kept until someone takes them.
 const KEPT_BLOBS: usize = 8;
-
-/// What this Muon calls itself in handshakes.
-pub fn software() -> String {
-    format!("Muon {}", crate::build_info::VERSION)
-}
 
 /// Plain `http://` and `ws://` carry everything in the clear (Chamber's
 /// inner session still protects its content, but not who connects where),
@@ -126,6 +122,8 @@ pub struct Target {
     pub url: String,
     pub expect: Expect,
     pub device: Arc<KeyPair>,
+    /// What this Muon calls itself in the handshake, such as `Muon 0.4.0`.
+    pub software: String,
 }
 
 /// Open a session with a host: the WebSocket (no redirects followed), then
@@ -143,7 +141,7 @@ pub async fn connect(target: &Target) -> Result<NoiseSession> {
         HeaderValue::from_static(SUBPROTOCOL),
     );
     let mut pipe = upgrade(request, stream).await?;
-    let identity = LocalIdentity::device(target.device.clone(), &software());
+    let identity = LocalIdentity::device(target.device.clone(), &target.software);
     let handshake = initiate(&mut pipe, &identity, target.expect).await?;
     Ok(NoiseSession::new(pipe, handshake))
 }
@@ -738,7 +736,7 @@ fn identity_of(member: &WelcomeMember) -> Identity {
             .map(|p| p.role)
             .max()
             .unwrap_or(Role::Viewer),
-        avatar: member.avatar.clone().filter(|hash| avatar::is_hash(hash)),
+        avatar: member.avatar.clone().filter(|hash| picture::is_hash(hash)),
     }
 }
 
@@ -860,7 +858,7 @@ impl SharedTransport for Chamber {
         Ok(answer
             .get("avatar")
             .and_then(Value::as_str)
-            .filter(|hash| avatar::is_hash(hash))
+            .filter(|hash| picture::is_hash(hash))
             .map(str::to_owned))
     }
 
@@ -889,11 +887,13 @@ impl SharedTransport for Chamber {
 /// How the hub opens Chamber sessions, with this device's key.
 pub struct ChamberConnector {
     device: Arc<KeyPair>,
+    /// What this Muon calls itself in handshakes.
+    software: String,
 }
 
 impl ChamberConnector {
-    pub fn new(device: Arc<KeyPair>) -> Self {
-        Self { device }
+    pub fn new(device: Arc<KeyPair>, software: String) -> Self {
+        Self { device, software }
     }
 
     /// A session with `host`, which must present its pinned key.
@@ -902,6 +902,7 @@ impl ChamberConnector {
             url: host.url.clone(),
             expect: Expect::Pinned(host.key),
             device: self.device.clone(),
+            software: self.software.clone(),
         })
         .await
     }
@@ -914,6 +915,7 @@ impl Connector for ChamberConnector {
             url: host.url.clone(),
             expect: Expect::Pinned(host.key),
             device: self.device.clone(),
+            software: self.software.clone(),
         })))
     }
 
@@ -960,6 +962,7 @@ impl Connector for ChamberConnector {
                 url: url.clone(),
                 expect,
                 device: self.device.clone(),
+                software: self.software.clone(),
             };
             match Connection::open(&target).await {
                 Ok(connection) => {
@@ -1156,7 +1159,7 @@ fn admission(member: WelcomeMember, project: Option<&ProjectId>) -> Admission {
             name: member.name,
             color: member.color,
             role,
-            avatar: member.avatar.filter(|hash| avatar::is_hash(hash)),
+            avatar: member.avatar.filter(|hash| picture::is_hash(hash)),
         },
     }
 }
@@ -1172,6 +1175,9 @@ mod tests {
     use crate::chamber::members::Members;
     use crate::chamber::server::{Upgrader, listen};
     use crate::protocol::{ProjectEnvelope, ProjectEvent, TurnOfferReason};
+
+    /// What the test devices call themselves.
+    const SOFTWARE: &str = "Muon test";
 
     /// A host on localhost whose sessions `serve` handles; its URL and key.
     async fn host<F, Fut>(serve: F) -> (String, Arc<KeyPair>)
@@ -1203,6 +1209,7 @@ mod tests {
             url: url.to_owned(),
             expect: Expect::Pinned(*key.public()),
             device: Arc::new(KeyPair::generate().unwrap()),
+            software: SOFTWARE.into(),
         }
     }
 
@@ -1259,6 +1266,7 @@ mod tests {
             url: "ws://8.8.8.8:7391/chamber".into(),
             expect: Expect::FirstUse,
             device,
+            software: SOFTWARE.into(),
         };
         let refused = failed(connect(&public).await);
         assert!(refused.to_string().contains("wss://"), "{refused}");
@@ -1284,6 +1292,7 @@ mod tests {
                 url,
                 expect: Expect::FirstUse,
                 device: Arc::new(KeyPair::generate().unwrap()),
+                software: SOFTWARE.into(),
             })
             .await,
         );
@@ -1540,7 +1549,7 @@ mod tests {
             .unwrap();
 
         let device = Arc::new(KeyPair::generate().unwrap());
-        let connector = ChamberConnector::new(device.clone());
+        let connector = ChamberConnector::new(device.clone(), SOFTWARE.into());
         let waiting = connector
             .join(&invite.link, None, None, "Gisela")
             .await
@@ -1569,7 +1578,8 @@ mod tests {
                 invite_terms("Eve"),
             )
             .unwrap();
-        let stranger = ChamberConnector::new(Arc::new(KeyPair::generate().unwrap()));
+        let stranger =
+            ChamberConnector::new(Arc::new(KeyPair::generate().unwrap()), SOFTWARE.into());
         let waiting = stranger
             .join(&invite.link, None, None, "Eve")
             .await
@@ -1596,7 +1606,8 @@ mod tests {
                 invite_terms("Mom"),
             )
             .unwrap();
-        let connector = ChamberConnector::new(Arc::new(KeyPair::generate().unwrap()));
+        let connector =
+            ChamberConnector::new(Arc::new(KeyPair::generate().unwrap()), SOFTWARE.into());
         let refused = failed(connector.join(&invite.link, None, None, "Gisela").await);
         assert!(matches!(
             refused.downcast_ref(),

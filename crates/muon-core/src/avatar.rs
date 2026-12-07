@@ -20,10 +20,10 @@ use sha2::{Digest, Sha256};
 use crate::image_fit;
 use crate::store::{OWNER_ONLY, write_atomic};
 
+pub use crate::chamber::picture::{MAX_BYTES, is_hash};
+
 /// The longest side of a picture.
 pub const EDGE: u32 = 256;
-/// The largest picture, after encoding.
-pub const MAX_BYTES: usize = 256 * 1024;
 /// The largest file a picture is made from: a photo straight off a camera.
 pub const MAX_SOURCE_BYTES: usize = 20 * 1024 * 1024;
 /// Smaller sides tried, in turn, for a picture that's over [`MAX_BYTES`] at
@@ -116,12 +116,6 @@ pub fn hash_of(bytes: &[u8]) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
-}
-
-/// Whether `text` is a picture's hash. Checked before one is used as a
-/// file name or sent anywhere.
-pub fn is_hash(text: &str) -> bool {
-    text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// A picture's media type, by its bytes: only the two a picture is sent as.

@@ -10,8 +10,6 @@
 //!   the host checks them again.
 //! - [`browser`]: the client's side, PKCE in the system browser with a
 //!   loopback redirect.
-//! - [`picture`]: the person's picture from their account, when the host
-//!   takes it.
 //!
 //! The host is the relying party: it redeems the code the client brings and
 //! decides who someone is. The client never does.
@@ -21,7 +19,6 @@ pub mod check;
 pub mod config;
 #[cfg(test)]
 pub(crate) mod fake_issuer;
-pub mod picture;
 pub mod provider;
 pub mod rules;
 pub mod tokens;

@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use muon_core::chamber::audit::{AuditEntry, AuditLog};
+use muon_core::chamber::configured;
 use muon_core::chamber::host::ChamberHost;
 use muon_core::chamber::invites::Terms;
 use muon_core::chamber::members::{CreatedInvite, WaitingEntry};
@@ -262,7 +263,7 @@ fn addresses(
     host: &HostId,
     listener: &TcpListener,
 ) -> Result<Vec<String>> {
-    let mut relays = relay::configured(data);
+    let mut relays = configured::relays(data);
     for address in &setup.relays {
         if !relays.contains(address) {
             relays.push(address.clone());
@@ -400,7 +401,7 @@ pub async fn serve(running: Running) -> Result<()> {
         ..
     } = running;
     let data = host.engine().data_dir().to_path_buf();
-    let mut relays = relay::configured(&data);
+    let mut relays = configured::relays(&data);
     relays.extend(
         setup
             .relays

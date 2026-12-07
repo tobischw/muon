@@ -363,6 +363,7 @@ async fn stopping_a_share_on_a_desktop_closes_everyone_out_and_stops_listening_w
         url: url.clone(),
         expect: Expect::Pinned(*chamber.key().public()),
         device: Arc::new(KeyPair::generate().unwrap()),
+        software: crate::build_info::software(),
     };
     let mut session = connect(&target).await.unwrap();
     next(&mut session).await.unwrap();

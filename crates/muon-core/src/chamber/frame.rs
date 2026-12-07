@@ -31,7 +31,7 @@ pub fn blob_limit(purpose: BlobPurpose) -> u64 {
     match purpose {
         BlobPurpose::Bundle => 1 << 30,
         BlobPurpose::Attachment | BlobPurpose::Asset | BlobPurpose::Context => 64 << 20,
-        BlobPurpose::Avatar => crate::avatar::MAX_BYTES as u64,
+        BlobPurpose::Avatar => super::picture::MAX_BYTES as u64,
     }
 }
 

@@ -28,6 +28,7 @@ use crate::chamber::keys::KeyRole;
 use crate::chamber::members::{Members, verification_code};
 use crate::chamber::noise::Expect;
 use crate::chamber::session::{NoiseSession, SessionClosed, close};
+use crate::chamber::stored_keys;
 use crate::chamber::{BlobPurpose, Directory, Incoming, Message, PublicKey, Session};
 use crate::protocol::{AgentStatus, PermissionMode, Project, ProjectPolicy, Role, TurnMode};
 use crate::provider::{
@@ -783,6 +784,7 @@ async fn a_member_joins_and_follows_a_thread_over_a_real_localhost_session() {
         url,
         expect: Expect::Pinned(*setup.chamber.key().public()),
         device: Arc::new(KeyPair::generate().unwrap()),
+        software: crate::build_info::software(),
     };
     let mut session = connect(&target).await.unwrap();
     let welcome = next_message(&mut session).await;
@@ -908,6 +910,7 @@ async fn a_desktop_serves_what_it_shares_and_stops_listening_when_nothing_is() {
         url,
         expect: Expect::Pinned(*chamber.key().public()),
         device: Arc::new(KeyPair::generate().unwrap()),
+        software: crate::build_info::software(),
     };
     let mut session = connect(&target).await.unwrap();
     next_message(&mut session).await;
@@ -961,7 +964,7 @@ async fn a_runner_host_follows_invites_admissions_and_revocations_from_the_comma
     let data = setup.home.path().to_path_buf();
     let book = Members::open(data.join("members.json")).unwrap();
     let owner = book.owner().unwrap();
-    let key = KeyPair::load_or_create(&Store::open(data).unwrap(), KeyRole::Host).unwrap();
+    let key = stored_keys::load_or_create(&Store::open(data).unwrap(), KeyRole::Host).unwrap();
     let terms = Terms {
         project: Some(InviteProject {
             id: setup.shop.id.clone(),
@@ -981,6 +984,7 @@ async fn a_runner_host_follows_invites_admissions_and_revocations_from_the_comma
         url,
         expect: Expect::Pinned(*key.public()),
         device: Arc::new(KeyPair::generate().unwrap()),
+        software: crate::build_info::software(),
     };
     let device = target.device.public().device_id();
     let mut session = connect(&target).await.unwrap();

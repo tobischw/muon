@@ -15,6 +15,7 @@ use aws_lc_rs::constant_time::verify_slices_are_equal;
 use aws_lc_rs::hkdf;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use muon_io::fs::{OWNER_ONLY, write_atomic};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
@@ -28,7 +29,6 @@ use super::{
     ProjectId, PublicKey, Role,
 };
 use crate::protocol::{AdmitMode, InviteSummary, Millis, now_ms};
-use crate::store::{OWNER_ONLY, write_atomic};
 
 /// How long someone waits to be admitted before the entry lapses (§2.5).
 pub const WAITING_LIFETIME: Duration = Duration::from_secs(15 * 60);

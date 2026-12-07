@@ -9,19 +9,23 @@
 
 pub mod audit;
 pub mod client;
+pub mod configured;
 pub mod frame;
 pub mod host;
 pub mod invites;
 pub mod keys;
 pub mod limits;
+pub mod link;
 pub mod members;
 pub mod noise;
+pub mod picture;
 pub mod presence;
 pub mod redact;
 pub mod relay;
 pub mod server;
 pub mod session;
 pub mod sso;
+pub mod stored_keys;
 pub mod wire;
 
 use std::collections::BTreeMap;
@@ -75,7 +79,7 @@ pub struct Member {
     pub name: String,
     /// Index into the UI's person palette, derived from `id`.
     pub color: u8,
-    /// Their picture's hash, when they set one (`crate::avatar`).
+    /// Their picture's hash, when they set one (core's `avatar`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
 }

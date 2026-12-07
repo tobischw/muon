@@ -40,12 +40,14 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use muon_core::Store;
 use muon_core::chamber::audit::{AuditEntry, AuditLog};
+use muon_core::chamber::configured;
 use muon_core::chamber::host::SharedProjects;
 use muon_core::chamber::invites::{InviteProject, Terms};
 use muon_core::chamber::keys::{KeyPair, KeyRole};
 use muon_core::chamber::members::{CreatedInvite, Members, WaitingEntry};
 use muon_core::chamber::relay;
 use muon_core::chamber::server;
+use muon_core::chamber::stored_keys;
 use muon_core::chamber::{HostId, Member, Role};
 use muon_core::protocol::{ProjectPolicy, TurnMode, now_ms};
 use muon_core::runners::Host;
@@ -279,7 +281,7 @@ fn addresses(args: &Args, host: &HostId) -> Vec<String> {
 
 /// `--relay`, and the relays in the runner's `multiplayer.relays` setting.
 fn relays(args: &Args) -> Vec<String> {
-    let mut relays = relay::configured(&args.data);
+    let mut relays = configured::relays(&args.data);
     for flag in &args.relays {
         match relay::parse(flag) {
             Ok(_) if !relays.contains(flag) => relays.push(flag.clone()),
@@ -368,7 +370,7 @@ fn print_service(args: &Args) -> Result<()> {
 /// This runner's public host key, base64url, as a team extension's
 /// `hostKey` lists it (docs/multiplayer/teams.md), and its fingerprint.
 fn print_host_key(args: &Args) -> Result<()> {
-    let key = KeyPair::load_or_create(&Store::open(args.data.clone())?, KeyRole::Host)?;
+    let key = stored_keys::load_or_create(&Store::open(args.data.clone())?, KeyRole::Host)?;
     let public = serde_json::to_value(key.public())?;
     println!("{}", public.as_str().unwrap_or_default());
     eprintln!("Fingerprint: {}", key.public().fingerprint());
@@ -400,7 +402,7 @@ fn open_book(args: &Args) -> Result<Book> {
 
 impl Book {
     fn host_key(&self) -> Result<KeyPair> {
-        KeyPair::load_or_create(&Store::open(self.data.clone())?, KeyRole::Host)
+        stored_keys::load_or_create(&Store::open(self.data.clone())?, KeyRole::Host)
     }
 
     fn record(&self, entry: AuditEntry) {

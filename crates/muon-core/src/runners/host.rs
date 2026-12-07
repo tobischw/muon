@@ -385,7 +385,7 @@ fn event(frame: &Frame) -> Bytes {
 /// What answers `/chamber`: the WebSocket upgrade and the host's side of
 /// the handshake, as `chamber`'s host key.
 fn upgrader(chamber: &ChamberHost) -> Arc<Upgrader> {
-    let software = format!("Muon {}", crate::build_info::VERSION);
+    let software = crate::build_info::software();
     let identity = LocalIdentity::host(chamber.key().clone(), chamber.name(), &software);
     Arc::new(Upgrader::new(identity))
 }

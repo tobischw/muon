@@ -13,7 +13,6 @@ use sha2::{Digest, Sha256};
 
 use super::{DeviceId, HostId, PublicKey};
 use crate::protocol::Millis;
-use crate::store::Store;
 
 /// What a signature is for. Each signs `chamber-sig:<purpose>:` followed
 /// by the bytes, so a signature made for one can't pass as another (§2.1).
@@ -78,7 +77,7 @@ impl<'de> Deserialize<'de> for Signature {
 }
 
 /// An Ed25519 keypair: a device's or a host's identity. The private half
-/// lives only in `config.json` (see [`KeyPair::load_or_create`]).
+/// lives only in `config.json` (core's `chamber::stored_keys`).
 pub struct KeyPair {
     seed: [u8; 32],
     pair: Ed25519KeyPair,
@@ -101,7 +100,8 @@ pub enum KeyRole {
 }
 
 impl KeyRole {
-    fn name(self) -> &'static str {
+    /// Its key in `config.json`'s `chamberKeys`.
+    pub fn name(self) -> &'static str {
         match self {
             Self::Host => "host",
             Self::Device => "device",
@@ -126,24 +126,6 @@ impl KeyPair {
                 .context("an Ed25519 public key is 32 bytes")?,
         );
         Ok(Self { seed, pair, public })
-    }
-
-    /// This install's `role` key from `config.json`, made and saved on first use.
-    pub fn load_or_create(store: &Store, role: KeyRole) -> Result<Self> {
-        if let Some(saved) = store.config().chamber_keys.get(role.name()) {
-            return Self::from_secret(saved);
-        }
-        store.update_config(|config| {
-            // Another caller may have made it meanwhile; the first one wins.
-            if let Some(saved) = config.chamber_keys.get(role.name()) {
-                return Self::from_secret(saved);
-            }
-            let fresh = Self::generate()?;
-            config
-                .chamber_keys
-                .insert(role.name().into(), fresh.to_secret());
-            Ok(fresh)
-        })?
     }
 
     /// The seed, base64url, for `config.json`.
@@ -404,17 +386,6 @@ mod tests {
         let again = KeyPair::from_secret(&key.to_secret()).unwrap();
         assert_eq!(key.public(), again.public());
         assert!(!format!("{key:?}").contains(&key.to_secret()));
-    }
-
-    #[test]
-    fn keys_are_made_once_and_kept_in_config() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path().to_path_buf()).unwrap();
-        let host = KeyPair::load_or_create(&store, KeyRole::Host).unwrap();
-        let device = KeyPair::load_or_create(&store, KeyRole::Device).unwrap();
-        assert_ne!(host.public(), device.public());
-        let again = KeyPair::load_or_create(&store, KeyRole::Host).unwrap();
-        assert_eq!(host.public(), again.public());
     }
 
     #[test]

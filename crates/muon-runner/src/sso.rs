@@ -8,9 +8,9 @@ use std::io::Read;
 
 use anyhow::{Context, Result, bail};
 use muon_core::Store;
+use muon_core::chamber::configured;
 use muon_core::chamber::host::SharedProjects;
 use muon_core::chamber::sso::check::{self, Mark, Shared};
-use muon_core::chamber::sso::config::SsoConfig;
 
 use crate::Args;
 
@@ -24,7 +24,7 @@ pub fn run(args: &Args) -> Result<()> {
 
 fn test(args: &Args) -> Result<()> {
     let settings = args.data.join("settings.json");
-    let Some(config) = SsoConfig::configured(&args.data)? else {
+    let Some(config) = configured::sso(&args.data)? else {
         bail!(
             "No company sign-in is set up: add multiplayer.sso to {} (docs/multiplayer/sso.md)",
             settings.display()

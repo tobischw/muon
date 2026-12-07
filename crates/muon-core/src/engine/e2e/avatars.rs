@@ -245,6 +245,7 @@ async fn a_member_cant_make_the_host_keep_anything_but_a_picture() {
         url,
         expect: Expect::Pinned(*setup.chamber.key().public()),
         device: Arc::new(KeyPair::generate().unwrap()),
+        software: crate::build_info::software(),
     };
     let mut session = connect(&target).await.unwrap();
     next_matching(&mut session, |m| m["t"] == "welcome").await;

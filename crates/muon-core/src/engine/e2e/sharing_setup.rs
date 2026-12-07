@@ -182,6 +182,7 @@ async fn the_setup_check_tries_each_relay_and_leaves_the_hosts_own_registration_
         url: client_address(&working, &host.host_id()),
         expect: Expect::Pinned(host),
         device: Arc::new(KeyPair::generate().unwrap()),
+        software: crate::build_info::software(),
     };
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     while connect(&target).await.is_err() {

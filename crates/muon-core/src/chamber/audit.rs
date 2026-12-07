@@ -10,12 +10,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use anyhow::{Context, Result, bail};
+use muon_io::fs::OWNER_ONLY;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::protocol::{Millis, ProjectId, now_ms};
-use crate::store::OWNER_ONLY;
 
 /// What the first line chains to.
 const GENESIS: &str = "0000000000000000000000000000000000000000000000000000000000000000";

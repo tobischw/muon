@@ -7,3 +7,8 @@ pub const PROTOCOL: &str = muon_protocol::FINGERPRINT;
 
 /// The package version, plus `+<short commit>` when built from a git checkout.
 pub const VERSION: &str = env!("MUON_BUILD_VERSION");
+
+/// What this Muon calls itself in Chamber handshakes.
+pub fn software() -> String {
+    format!("Muon {VERSION}")
+}

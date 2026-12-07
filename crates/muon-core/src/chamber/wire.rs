@@ -9,12 +9,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{ChamberError, DeviceId, ErrorCode, HostId, MemberId, Message, ProjectId, Role};
-use crate::engine::turns::LeaseId;
+use crate::protocol::runner::Command;
+use crate::protocol::turn::LeaseId;
 use crate::protocol::{
     AgentId, EngineEvent, Envelope, Millis, PresenceEntry, PresencePlace, ProjectEvent,
     StreamedKind, TurnOfferReason,
 };
-use crate::runners::wire::Command;
 
 /// What a client sends.
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -5,6 +5,7 @@
 
 mod protocol;
 pub use protocol::*;
+pub mod runner;
 pub mod turn;
 
 /// The protocol fingerprint (`build/protocol_fingerprint.rs`).

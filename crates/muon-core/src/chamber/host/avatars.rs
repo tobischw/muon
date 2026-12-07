@@ -19,7 +19,6 @@ use super::{Answer, ChamberHost, SessionLoop};
 use crate::avatar::{self, Picture, PictureDir, Refused};
 use crate::chamber::audit::AuditEntry;
 use crate::chamber::limits::{Limiter, defaults};
-use crate::chamber::sso;
 use crate::chamber::{BlobPurpose, ChamberError, Directory, ErrorCode, MemberId, Message};
 use crate::profile::ProfileDir;
 use crate::protocol::ProjectEvent;
@@ -130,7 +129,7 @@ impl ChamberHost {
             tracing::warn!("couldn't note the account picture was fetched: {e:#}");
             return;
         }
-        let fetched = sso::picture::fetch(address).await;
+        let fetched = super::sso_picture::fetch(address).await;
         let kept = fetched.and_then(|picture| match has_one(self) {
             // They set their own meanwhile: theirs stays.
             true => Ok(None),

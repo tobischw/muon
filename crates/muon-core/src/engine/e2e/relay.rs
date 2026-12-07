@@ -203,6 +203,7 @@ async fn reachable(url: &str, key: crate::chamber::PublicKey) {
         url: url.to_owned(),
         expect: Expect::Pinned(key),
         device: Arc::new(KeyPair::generate().unwrap()),
+        software: crate::build_info::software(),
     };
     while connect(&target).await.is_err() {
         assert!(
@@ -253,7 +254,7 @@ async fn a_member_joins_and_follows_a_thread_through_a_relay_that_sees_no_plaint
     );
 
     let device = Arc::new(KeyPair::generate().unwrap());
-    let connector = ChamberConnector::new(device.clone());
+    let connector = ChamberConnector::new(device.clone(), crate::build_info::software());
     let name = format!("Ana {CANARY}");
     let waiting = connector
         .join(&link, Some(&through_relay), None, &name)
@@ -273,6 +274,7 @@ async fn a_member_joins_and_follows_a_thread_through_a_relay_that_sees_no_plaint
         url: through_relay.clone(),
         expect: Expect::Pinned(key),
         device: device.clone(),
+        software: crate::build_info::software(),
     });
     chamber.hello().await.unwrap();
     let mut frames = chamber.subscribe(0).await.unwrap();
@@ -350,7 +352,10 @@ async fn a_relay_that_routes_to_another_host_is_caught_by_the_key_check() {
     reachable(&swapped, *impostor.public()).await;
 
     let link = sharing.invite().await;
-    let connector = ChamberConnector::new(Arc::new(KeyPair::generate().unwrap()));
+    let connector = ChamberConnector::new(
+        Arc::new(KeyPair::generate().unwrap()),
+        crate::build_info::software(),
+    );
     let Err(refused) = connector.join(&link, Some(&swapped), None, "Ana").await else {
         panic!("joining another host should fail");
     };

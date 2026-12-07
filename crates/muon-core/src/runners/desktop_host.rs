@@ -28,8 +28,9 @@ use super::registry;
 use super::wire::Frame;
 use crate::chamber::HostId;
 use crate::chamber::host::{ChamberHost, SharedProjects};
-use crate::chamber::keys::{KeyPair, KeyRole};
+use crate::chamber::keys::KeyRole;
 use crate::chamber::relay;
+use crate::chamber::stored_keys;
 use crate::engine::{Engine, EventSink};
 use crate::preferences::keys;
 use crate::protocol::{LOCAL_RUNNER, ProjectPolicy, Reachability, RelayCheck};
@@ -163,7 +164,7 @@ impl DesktopHost {
         if let Some(tailscale) = tailscale_address() {
             direct.insert(0, SocketAddr::new(tailscale, listen.port()));
         }
-        let key = KeyPair::load_or_create(engine.store(), KeyRole::Host)?;
+        let key = stored_keys::load_or_create(engine.store(), KeyRole::Host)?;
         Ok(invite_addresses(
             &direct,
             &relays(engine),

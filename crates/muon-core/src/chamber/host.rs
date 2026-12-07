@@ -19,6 +19,7 @@ mod membership;
 mod presence;
 mod shared;
 mod sso;
+mod sso_picture;
 mod visibility;
 
 use std::collections::HashMap;
@@ -45,6 +46,7 @@ use super::members::{DeviceStatus, Members};
 use super::presence::{PresenceBook, Report};
 use super::redact::{Redactor, refuse_secret_file, skip_secret_files};
 use super::session::{NoiseSession, close};
+use super::stored_keys;
 use super::wire::HostAbout;
 use super::{
     BlobPurpose, ChamberError, DeviceId, Directory, ErrorCode, Incoming, Member, MemberId, Message,
@@ -178,7 +180,7 @@ impl ChamberHost {
         window: bool,
     ) -> Result<Arc<Self>> {
         std::fs::create_dir_all(dir)?;
-        let key = Arc::new(KeyPair::load_or_create(engine.store(), KeyRole::Host)?);
+        let key = Arc::new(stored_keys::load_or_create(engine.store(), KeyRole::Host)?);
         let members = Arc::new(Members::open(dir.join("members.json"))?);
         members.ensure_owner(owner)?;
         let shared = Arc::new(SharedProjects::open(dir.join("shared.json"))?);

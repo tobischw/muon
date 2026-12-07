@@ -6,8 +6,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::Recorder;
-use crate::chamber::keys::{KeyPair, KeyRole};
+use crate::chamber::keys::KeyRole;
 use crate::chamber::relay::client_address;
+use crate::chamber::stored_keys;
 use crate::protocol::{PermissionMode, TeamPolicy, TurnMode};
 use crate::runners::{DesktopHost, Hub};
 
@@ -44,7 +45,7 @@ async fn a_team_adds_its_relay_presets_and_defaults() {
     assert_eq!(teams[0].presets, ["acme.team/acme-default"]);
 
     // Invites name the user's relay, then the team's.
-    let host = KeyPair::load_or_create(engine.store(), KeyRole::Host)
+    let host = stored_keys::load_or_create(engine.store(), KeyRole::Host)
         .unwrap()
         .public()
         .host_id();

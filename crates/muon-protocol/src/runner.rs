@@ -1,17 +1,17 @@
 //! What the hub and a runner say to each other (docs/remote-runners.md §5).
 //! The in-process transport passes these values as they are; the HTTP one
-//! sends them as JSON.
+//! sends them as JSON. A Chamber host speaks it to its members' devices too.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::engine::turns::TurnCommand;
 use crate::protocol::{
     AdmitMode, AgentId, AgentOptions, AttachmentUpload, CommentTarget, DeviceId, EngineEvent,
     Envelope, InviteId, LayoutSpec, McpServerAdd, MemberId, MessageMode, Millis,
     PermissionDecision, ProjectEnvelope, ProjectId, ProjectPolicy, QuestionAnswer, Role,
     ScheduleEdit, ScheduleRequest, SearchOptions, TaskOp,
 };
+use crate::turn::TurnCommand;
 
 /// The version of this protocol; a runner refuses clients of another.
 pub const PROTOCOL: u32 = 1;
@@ -38,7 +38,7 @@ pub enum Frame {
 pub struct Hello {
     pub protocol: u32,
     pub version: String,
-    pub identity: super::auth::Identity,
+    pub identity: Identity,
     /// The last `n` in the runner's stream, so a client whose cursor is
     /// beyond it (the runner's data was reset) starts over.
     pub stream_end: u64,
@@ -616,6 +616,35 @@ impl Command {
             | ShareTerminal { .. } => Action::Shell,
             _ => Action::Send,
         }
+    }
+}
+
+/// Who a token connection is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Identity {
+    pub id: String,
+    pub name: String,
+    pub role: Role,
+    /// On a shared host: the hash of this member's picture there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+}
+
+impl Identity {
+    /// The user of the desktop the runner runs inside.
+    pub fn local_user() -> Self {
+        Self {
+            id: "local".into(),
+            name: "This computer".into(),
+            role: Role::Owner,
+            avatar: None,
+        }
+    }
+
+    /// The id that events this identity causes carry as `by`; none for the local user.
+    pub fn actor(&self) -> Option<String> {
+        (self.id != "local").then(|| self.id.clone())
     }
 }
 

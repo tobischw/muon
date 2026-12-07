@@ -12,133 +12,25 @@ use std::sync::{Arc, OnceLock};
 use anyhow::Result;
 use async_trait::async_trait;
 use bytes::Bytes;
-use futures::future::BoxFuture;
 
 use serde_json::Value;
 
 use super::transport::{Subscription, Transport};
 use super::wire::{Command, Hello};
 use crate::chamber::client::ChamberConnector;
-use crate::chamber::keys::{KeyPair, KeyRole};
+use crate::chamber::keys::KeyRole;
+pub use crate::chamber::link::{
+    Admission, Connector, OpenUrl, PinnedHost, SharedTransport, Waiting,
+};
 use crate::chamber::presence::Report;
-use crate::chamber::wire::HostAbout;
+use crate::chamber::stored_keys;
 use crate::chamber::{ChamberError, PublicKey};
 use crate::engine::turns::StreamDelta;
 use crate::protocol::{
-    MemberId, MemberInfo, Millis, ProjectEnvelope, ProjectEvent, ProjectId, ProjectPolicy, Role,
+    MemberId, MemberInfo, ProjectEnvelope, ProjectEvent, ProjectId, ProjectPolicy, Role,
     TeamDirectory, TeamSso,
 };
 use crate::store::Store;
-
-/// A session with a shared host, beyond what a runner's transport does.
-#[async_trait]
-pub trait SharedTransport: Transport {
-    /// Leave `project`: the host stops sending its items (`leave`, §12.6).
-    async fn leave(&self, project: &ProjectId) -> Result<()>;
-    /// A blob the host announced in an answer, such as a turn's context.
-    async fn blob(&self, id: u32) -> Result<Bytes>;
-    /// One-way: where this device is looking (`presence`, §7).
-    fn presence(&self, report: &Report);
-    /// One-way: a live delta for the turn `lease` holds (`stream`, §9.6).
-    fn stream(&self, lease: &str, delta: StreamDelta);
-    /// What the host said about itself when this session opened.
-    fn about(&self) -> HostAbout {
-        HostAbout::default()
-    }
-    /// Sign this device out of a host it signed in to with the company's
-    /// provider (`signOut`, docs/multiplayer/sso.md).
-    async fn sign_out(&self) -> Result<()> {
-        Err(ChamberError::unsupported("Signing out").into())
-    }
-    /// Make this member's picture `picture` (made by `crate::avatar`), or
-    /// none, on the live session; answers the hash the host keeps it by
-    /// (`setAvatar`).
-    async fn set_avatar(&self, _picture: Option<Bytes>) -> Result<Option<String>> {
-        Err(ChamberError::unsupported("Pictures").into())
-    }
-    /// The picture named `hash`, as the host sends it, on the live session
-    /// (`readAvatar`). Nothing about it is checked yet.
-    async fn avatar(&self, _hash: &str) -> Result<Bytes> {
-        Err(ChamberError::unsupported("Pictures").into())
-    }
-}
-
-/// Shows a URL in the system browser: the provider's sign-in page.
-pub type OpenUrl = Box<dyn FnOnce(&str) -> Result<()> + Send>;
-
-/// The host a device joined, as the desktop keeps it: where it is, the key
-/// it must present every time, and the name the person accepted (§2.6).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PinnedHost {
-    pub url: String,
-    pub key: PublicKey,
-    pub name: String,
-}
-
-/// An invite redeemed, waiting in the host's waiting room (§2.5).
-pub struct Waiting {
-    pub host: PinnedHost,
-    /// The six-digit code, as `482 913`.
-    pub code: String,
-    pub expires: Millis,
-    /// Resolves once an admin admits or denies this device, or the entry lapses.
-    pub admission: BoxFuture<'static, Result<Admission>>,
-}
-
-/// Let in: who this device is on the host now.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Admission {
-    pub you: MemberInfo,
-}
-
-/// How the hub opens sessions with shared hosts. WP1's Chamber client
-/// implements it; the device key is the connector's, never the hub's.
-#[async_trait]
-pub trait Connector: Send + Sync {
-    /// A transport to a host this device joined. It refuses a host that
-    /// presents any key but `host.key` (§2.6).
-    fn open(&self, host: &PinnedHost) -> Result<Arc<dyn SharedTransport>>;
-    /// Redeem `invite` (a `muon://join` link, or a code with the host's
-    /// `address`) as `name`, and wait to be let in. A code trusts the key
-    /// the host presents on first use, unless `pinned` says which it must.
-    async fn join(
-        &self,
-        invite: &str,
-        address: Option<&str>,
-        pinned: Option<PublicKey>,
-        name: &str,
-    ) -> Result<Waiting>;
-    /// What `host`, a team server, lists for this device (`listJoinable`).
-    async fn directory(&self, _host: &PinnedHost) -> Result<TeamDirectory> {
-        Err(ChamberError::unsupported("Team servers").into())
-    }
-    /// Ask `host` to let this device into `project`, or with `None` into
-    /// the host itself, as `name`; then wait like an invite (`requestJoin`).
-    async fn request_join(
-        &self,
-        _host: &PinnedHost,
-        _project: Option<&ProjectId>,
-        _name: &str,
-    ) -> Result<Waiting> {
-        Err(ChamberError::unsupported("Team servers").into())
-    }
-    /// Sign in to `host`, a team server, with the team's provider `sso`:
-    /// `open` shows the provider's page in the browser. Answers who this
-    /// device is on the host once it has checked (docs/multiplayer/sso.md).
-    async fn sign_in(
-        &self,
-        _host: &PinnedHost,
-        _sso: &TeamSso,
-        _open: OpenUrl,
-    ) -> Result<Admission> {
-        Err(ChamberError::unsupported("Company sign-in").into())
-    }
-    /// Open `project` on `host`, which a sign-in rule lets this device into
-    /// at once (`requestJoin` answered `member`).
-    async fn open_project(&self, _host: &PinnedHost, _project: &ProjectId) -> Result<Admission> {
-        Err(ChamberError::unsupported("Company sign-in").into())
-    }
-}
 
 /// The Chamber client with this install's device key, made on first use:
 /// an install that never joins a shared project has none.
@@ -159,10 +51,10 @@ impl DeviceConnector {
         if let Some(chamber) = self.chamber.get() {
             return Ok(chamber);
         }
-        let device = KeyPair::load_or_create(&self.store, KeyRole::Device)?;
+        let device = stored_keys::load_or_create(&self.store, KeyRole::Device)?;
         Ok(self
             .chamber
-            .get_or_init(|| ChamberConnector::new(Arc::new(device))))
+            .get_or_init(|| ChamberConnector::new(Arc::new(device), crate::build_info::software())))
     }
 }
 
