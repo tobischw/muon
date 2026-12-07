@@ -1,50 +1,26 @@
-//! The agent loop: call the model, run the tools it asks for, repeat.
-//!
-//! The loop calls the model, routes, decides on compaction and keeps its own
-//! copy of the history. Everything that touches the project (the context,
-//! tool calls with their permission checks, recording steps) goes through
-//! the turn's [`TurnHost`]: [`LocalTurnHost`] for this engine's own threads
-//! and subagents, or a Chamber host for a shared project's remote turn
-//! (docs/multiplayer/plan.md, R6).
+//! A thread's turn around the agent loop ([`agent_loop`]): hooks before it,
+//! and after it the turn boundary, the checkpoint, auto-commit and the title.
+//! The loop runs against the turn's [`TurnHost`]: [`LocalTurnHost`] for this
+//! engine's own threads and subagents, or a Chamber host for a shared
+//! project's remote turn (docs/multiplayer/plan.md, R6).
 
 use std::sync::Arc;
 
-use futures::future::join_all;
-use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::Inner;
 use super::agent::{Agent, UserMessage};
-use super::compaction;
-use super::step_stream::StepStream;
-use super::turns::local::{append_step, emit_user_message};
-use super::turns::{self, LocalTurnHost, Step, ToolCallRequest, TurnEnd, TurnHost};
+use super::agent_loop;
+use super::loop_agent::EngineLoopAgent;
+use super::turns::local::emit_user_message;
+use super::turns::{self, LocalTurnHost, TurnHost};
 use crate::git;
-use crate::image_fit;
 use crate::preferences::keys;
-use crate::protocol::{
-    AgentEvent, AgentKind, AgentStatus, MemberId, NotificationKind, StreamedKind, Usage,
-};
-use crate::provider::{ModelRequest, ProviderError, StopReason, StreamEvent};
+use crate::protocol::{AgentEvent, AgentKind, AgentStatus, MemberId, NotificationKind};
 
+pub(crate) use super::agent_loop::LoopError;
 // The tool modules reach the helpers for running a call here.
 pub(crate) use super::turns::local::{PendingCall, decide, finish_call};
-
-pub(crate) enum LoopError {
-    Cancelled,
-    Failed(String),
-    /// The turn's host failed, or stopped the turn (a remote turn paused).
-    Host(anyhow::Error),
-}
-
-impl From<ProviderError> for LoopError {
-    fn from(error: ProviderError) -> Self {
-        match error {
-            ProviderError::Cancelled => Self::Cancelled,
-            other => Self::Failed(other.to_string()),
-        }
-    }
-}
 
 /// One user message on a thread, through to the model's final answer.
 pub(crate) async fn run_thread_turn(inner: &Arc<Inner>, agent: &Arc<Agent>, message: UserMessage) {
@@ -220,48 +196,6 @@ async fn commit_leftovers(inner: &Inner, agent: &Agent, turn: u32) {
     }
 }
 
-impl LoopError {
-    /// Why the turn ended early, for the transcript.
-    pub(crate) fn reason(self) -> String {
-        match self {
-            Self::Cancelled => "Stopped".into(),
-            Self::Failed(reason) => reason,
-            Self::Host(error) => format!("{error:#}"),
-        }
-    }
-}
-
-/// The loop's copy of the history, kept in step with its host's: the host
-/// appends what it adds (results, notes, steering), and the loop appends
-/// its own steps the way the host records them.
-pub(crate) struct TurnHistory {
-    pub messages: Vec<Value>,
-    /// The next step's index in the turn.
-    next_step: u32,
-}
-
-impl TurnHistory {
-    /// Record a step with the host, then keep it here too.
-    pub(crate) async fn record(
-        &mut self,
-        host: &dyn TurnHost,
-        content: Vec<Value>,
-        model: &str,
-        usage: Usage,
-    ) -> Result<(), LoopError> {
-        let step = Step {
-            index: self.next_step,
-            content: content.clone(),
-            model: model.to_owned(),
-            usage,
-        };
-        self.next_step += 1;
-        host.step(step).await.map_err(LoopError::Host)?;
-        append_step(&mut self.messages, content);
-        Ok(())
-    }
-}
-
 /// Run `agent`'s loop against `host` until the model is done, then tell the
 /// host how the turn ended.
 pub(crate) async fn run_loop(
@@ -270,218 +204,7 @@ pub(crate) async fn run_loop(
     host: &dyn TurnHost,
     cancel: &CancellationToken,
 ) -> Result<(), LoopError> {
-    let result = drive(inner, agent, host, cancel).await;
-    let end = match &result {
-        Ok(()) => TurnEnd::Done,
-        Err(LoopError::Cancelled) => TurnEnd::Cancelled,
-        Err(LoopError::Failed(error)) => TurnEnd::Failed {
-            error: error.clone(),
-        },
-        Err(LoopError::Host(error)) => TurnEnd::Failed {
-            error: format!("{error:#}"),
-        },
-    };
-    let ended = host.end(end).await.map_err(LoopError::Host);
-    result.and(ended)
-}
-
-async fn drive(
-    inner: &Arc<Inner>,
-    agent: &Arc<Agent>,
-    host: &dyn TurnHost,
-    cancel: &CancellationToken,
-) -> Result<(), LoopError> {
-    let mut history = TurnHistory {
-        messages: Vec::new(),
-        next_step: 0,
-    };
-    // The whole context at first and after the host changed what was sent;
-    // after that, only what's new.
-    let mut whole = true;
-    let (mut system, mut tools) = (String::new(), Vec::new());
-    // The first request answers the user's message; later ones follow tool rounds.
-    let mut turn_start = true;
-    // A paused server-side turn (a long web search) is resumed by sending the
-    // paused reply back last, so nothing may join the conversation after it.
-    let mut resuming = false;
-    // A request whose image or document the API refused runs again once
-    // without it; a second refusal in the same step fails the turn.
-    let mut fed_back = false;
-    loop {
-        if cancel.is_cancelled() {
-            return Err(LoopError::Cancelled);
-        }
-        if !std::mem::take(&mut resuming) {
-            let after = (!whole).then_some(history.messages.len() as u64);
-            let context = host.context(after).await.map_err(LoopError::Host)?;
-            match std::mem::take(&mut whole) {
-                true => history.messages = context.history,
-                false => history.messages.extend(context.history),
-            }
-            (system, tools) = (context.system, context.tools);
-        }
-        agent.set_status(
-            &inner.emitter,
-            AgentStatus::Thinking,
-            Some("Thinking".into()),
-        );
-
-        let plan = compaction::before_request(
-            inner,
-            agent,
-            host,
-            &mut history,
-            &system,
-            &tools,
-            turn_start,
-            cancel,
-        )
-        .await?;
-        turn_start = false;
-        let options = agent.options();
-        let registry = inner.providers();
-        let (provider, model) = registry.route(&options.model)?;
-        let provider_id = registry.provider_id(&options.model);
-        let request = ModelRequest {
-            model,
-            system: system.clone(),
-            messages: image_fit::sendable_history(history.messages.clone()).await,
-            tools: tools.clone(),
-            effort: options.effort,
-            compact_at_tokens: plan.compact_at_tokens,
-            clear_tool_outputs: plan.clear_tool_outputs.clone(),
-            long_cache: inner.prefs().str(keys::CACHE_DURATION) == "1h",
-            cache_key: Some(agent.info.id.clone()),
-            max_tokens: None,
-            server_tools: inner.provider_tool_requests(agent),
-        };
-        let mut server_cleared = None;
-        let mut step = StepStream::new(inner, agent, host);
-        let mut on_event = |event: StreamEvent| match event {
-            StreamEvent::ThinkingDelta(text) => step.text(StreamedKind::Thinking, text),
-            StreamEvent::TextDelta(text) => step.text(StreamedKind::Text, text),
-            StreamEvent::ToolInputStarted { name } => step.tool_input(&name),
-            StreamEvent::Retrying {
-                message,
-                retry_at,
-                offline,
-            } => step.retrying(message, retry_at, offline),
-            StreamEvent::Restarted { reason } => {
-                server_cleared = None;
-                step.restarted(reason)
-            }
-            StreamEvent::ToolOutputsCleared { outputs, tokens } => {
-                server_cleared = Some((outputs, tokens))
-            }
-            StreamEvent::ServerTool(event) => inner.show_server_tool(agent, event),
-        };
-        let response = match provider.stream(&request, &mut on_event, cancel).await {
-            Ok(response) => response,
-            Err(ProviderError::Api(error)) => {
-                let rejected = (!fed_back)
-                    .then(|| provider.rejected_block(&request, &error))
-                    .flatten();
-                let sent = request.messages.len();
-                if host
-                    .refused(&error, rejected, sent)
-                    .await
-                    .map_err(LoopError::Host)?
-                {
-                    fed_back = true;
-                    whole = true;
-                    continue;
-                }
-                return Err(LoopError::Failed(error));
-            }
-            Err(other) => return Err(other.into()),
-        };
-        fed_back = false;
-        // A refused reply counts its usage but never joins the history.
-        let refused = response.stop_reason == StopReason::Refusal;
-        let content = match refused {
-            true => Vec::new(),
-            false => response.content.clone(),
-        };
-        history
-            .record(host, content, &options.model, response.usage)
-            .await?;
-        if let Some(provider_id) = &provider_id {
-            inner.record_rate_limits(provider_id, &response.rate_limits);
-            inner.refresh_balances(Some(provider_id));
-        }
-        if refused {
-            return Err(LoopError::Failed(
-                "The model declined to continue this request.".into(),
-            ));
-        }
-
-        let sent = request.messages.len();
-        compaction::after_response(
-            inner,
-            agent,
-            &plan,
-            sent,
-            &response,
-            server_cleared,
-            &history.messages,
-        );
-        let calls: Vec<&Value> = response
-            .content
-            .iter()
-            .filter(|block| block["type"] == "tool_use")
-            .collect();
-
-        if calls.is_empty() {
-            if response.stop_reason == StopReason::PauseTurn {
-                resuming = true;
-                continue;
-            }
-            let cut_off = response.stop_reason == StopReason::MaxTokens;
-            if host.goes_on(cut_off).await.map_err(LoopError::Host)? {
-                continue;
-            }
-            if cut_off {
-                let message = "The reply hit the output limit and was cut off.".to_owned();
-                agent.emit(&inner.emitter, AgentEvent::Notice { message });
-            }
-            return Ok(());
-        }
-
-        // A reply cut off at max_tokens may hold a truncated call; never run it.
-        let truncated = response.stop_reason == StopReason::MaxTokens;
-        let calls = calls.into_iter().map(|block| {
-            let id = block["id"].as_str().unwrap_or_default().to_owned();
-            let invalid = response.invalid_tool_inputs.get(&id).cloned();
-            let request = ToolCallRequest {
-                call_id: id,
-                name: block["name"].as_str().unwrap_or_default().to_owned(),
-                input: block["input"].clone(),
-            };
-            send_call(host, request, invalid, truncated)
-        });
-        // Every call runs to its end, even when another one's host call failed.
-        let sent: anyhow::Result<Vec<()>> = join_all(calls).await.into_iter().collect();
-        sent.map_err(LoopError::Host)?;
-    }
-}
-
-/// Send one call to the host, or tell it why the call won't run.
-async fn send_call(
-    host: &dyn TurnHost,
-    call: ToolCallRequest,
-    invalid_json: Option<String>,
-    truncated: bool,
-) -> anyhow::Result<()> {
-    if let Some(raw) = invalid_json {
-        let error = json!({ "INVALID_JSON": raw }).to_string();
-        return host.refuse_call(&call.call_id, &error).await;
-    }
-    if truncated {
-        let error =
-            "Your reply was cut off before this call was complete. Retry with a smaller input.";
-        return host.refuse_call(&call.call_id, error).await;
-    }
-    host.tool_call(call).await.map(drop)
+    agent_loop::run_loop(&EngineLoopAgent::new(inner, agent), host, cancel).await
 }
 
 /// [`Engine::run_turn_with`](super::Engine::run_turn_with): `agent`'s loop

@@ -133,7 +133,7 @@ pub(crate) fn keep_from(messages: &[Value], start: usize, budget: u64) -> Option
 /// then copies of the kept messages (the first one joins the marker's
 /// message when it is the assistant's, as after a server-side compaction),
 /// so roles keep alternating.
-pub(crate) fn compacted(marker: Value, kept: &[Value]) -> Vec<Value> {
+pub fn compacted(marker: Value, kept: &[Value]) -> Vec<Value> {
     let mut blocks = vec![marker];
     let rest = match kept.split_first() {
         Some((first, rest)) if first["role"] == "assistant" => {

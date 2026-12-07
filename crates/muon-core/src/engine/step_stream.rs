@@ -1,14 +1,12 @@
 //! A model step's streamed output on its way to the UI, kept track of so a
 //! reply that breaks off and is requested again can be taken back.
 
-use super::Inner;
-use super::agent::Agent;
+use super::agent_loop::LoopAgent;
 use super::turns::{StreamDelta, TurnHost};
 use crate::protocol::{AgentEvent, AgentStatus, StreamedKind, StreamedPart};
 
 pub(super) struct StepStream<'a> {
-    inner: &'a Inner,
-    agent: &'a Agent,
+    agent: &'a dyn LoopAgent,
     /// Where the live text goes: the turn's host shows it to whoever watches.
     host: &'a dyn TurnHost,
     /// What this try streamed so far, in order, runs of one kind merged.
@@ -18,9 +16,8 @@ pub(super) struct StepStream<'a> {
 }
 
 impl<'a> StepStream<'a> {
-    pub fn new(inner: &'a Inner, agent: &'a Agent, host: &'a dyn TurnHost) -> Self {
+    pub fn new(agent: &'a dyn LoopAgent, host: &'a dyn TurnHost) -> Self {
         Self {
-            inner,
             agent,
             host,
             parts: Vec::new(),
@@ -58,14 +55,14 @@ impl<'a> StepStream<'a> {
             retry_at,
             offline,
         };
-        self.agent.emit(&self.inner.emitter, event);
+        self.agent.emit(event);
     }
 
     /// The reply broke off: the UI drops what this try streamed.
     pub fn restarted(&mut self, reason: String) {
         let discarded = std::mem::take(&mut self.parts);
         let event = AgentEvent::StepRestarted { reason, discarded };
-        self.agent.emit(&self.inner.emitter, event);
+        self.agent.emit(event);
     }
 
     /// Output arrived after a retry: back to thinking.
@@ -77,7 +74,6 @@ impl<'a> StepStream<'a> {
 
     fn set_activity(&self, activity: String) {
         let status = AgentStatus::Thinking;
-        self.agent
-            .set_status(&self.inner.emitter, status, Some(activity));
+        self.agent.set_status(status, Some(activity));
     }
 }

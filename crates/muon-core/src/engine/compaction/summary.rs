@@ -3,12 +3,9 @@
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use super::super::Inner;
-use super::super::agent::Agent;
+use super::super::agent_loop::{LoopAgent, LoopError};
 use super::super::routing::Router;
-use super::super::runner::LoopError;
 use super::history;
-use crate::preferences::keys;
 use crate::protocol::{AgentOptions, Effort, ModelPricing, Usage};
 use crate::provider::{ModelRequest, ProviderError, SUMMARY_TEMPLATE, Tier};
 
@@ -19,7 +16,7 @@ const TRANSCRIPT_WINDOW_SHARE: (u64, u64) = (7, 10);
 const DEFAULT_TRANSCRIPT_TOKENS: u64 = 100_000;
 const MAX_SUMMARY_TOKENS: u32 = 8_000;
 
-pub(crate) const SYSTEM: &str = "You summarize a coding agent's conversation so that the agent \
+pub const SYSTEM: &str = "You summarize a coding agent's conversation so that the agent \
 can continue the work from your summary alone.";
 
 /// The request to the summarizer: the template, then the transcript.
@@ -36,26 +33,25 @@ pub(crate) fn prompt(transcript: &str) -> String {
 /// `None` when both attempts failed or came back empty. With the usage of
 /// every attempt, priced as the agent's own model.
 pub(crate) async fn write(
-    inner: &Inner,
-    agent: &Agent,
+    agent: &dyn LoopAgent,
     options: &AgentOptions,
     messages: &[Value],
     cancel: &CancellationToken,
 ) -> Result<(Option<String>, Usage), LoopError> {
-    let first = model(inner, options);
+    let first = model(agent, options);
     let retry = options.model.clone();
     let mut usage = Usage::default();
     for model in [first, retry] {
-        match ask(inner, agent, &model, messages, cancel).await {
+        match ask(agent, &model, messages, cancel).await {
             Ok((summary, used)) => {
                 usage.add(&used);
                 if summary.is_some() {
                     return Ok((summary, usage));
                 }
-                tracing::info!("empty summary from {model} for {}", agent.info.id)
+                tracing::info!("empty summary from {model} for {}", agent.id())
             }
             Err(ProviderError::Cancelled) => return Err(LoopError::Cancelled),
-            Err(e) => tracing::info!("summary by {model} for {} failed: {e}", agent.info.id),
+            Err(e) => tracing::info!("summary by {model} for {} failed: {e}", agent.id()),
         }
         if cancel.is_cancelled() {
             return Err(LoopError::Cancelled);
@@ -68,11 +64,11 @@ pub(crate) async fn write(
 /// smart models are on; otherwise, or without a fast model, the agent's own.
 /// Never the model profile's: the summary reads the agent's history, which
 /// stays with its own provider.
-fn model(inner: &Inner, options: &AgentOptions) -> String {
-    if !inner.prefs().bool(keys::SMART_MODELS) {
+fn model(agent: &dyn LoopAgent, options: &AgentOptions) -> String {
+    if !agent.settings().smart_models {
         return options.model.clone();
     }
-    match Router::same_provider(inner.providers()).route(options, Tier::Fast) {
+    match Router::same_provider(agent.providers()).route(options, Tier::Fast) {
         Some((Tier::Fast, routed)) => routed.model,
         _ => options.model.clone(),
     }
@@ -80,13 +76,12 @@ fn model(inner: &Inner, options: &AgentOptions) -> String {
 
 /// One summary call to `model`, with its tokens priced as the agent's model.
 async fn ask(
-    inner: &Inner,
-    agent: &Agent,
+    agent: &dyn LoopAgent,
     model: &str,
     messages: &[Value],
     cancel: &CancellationToken,
 ) -> Result<(Option<String>, Usage), ProviderError> {
-    let registry = inner.providers();
+    let registry = agent.providers();
     let (provider, local) = registry.route(model)?;
     let window = registry.model_def(model).and_then(|m| m.context_window);
     let (share, of) = TRANSCRIPT_WINDOW_SHARE;

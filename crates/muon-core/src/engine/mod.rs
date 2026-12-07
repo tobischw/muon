@@ -1,6 +1,7 @@
 //! The engine: owns every agent and is the only API the UI layer talks to.
 
 mod agent;
+mod agent_loop;
 mod api_errors;
 mod archive;
 mod ask;
@@ -21,6 +22,7 @@ mod git_panel;
 mod folders;
 mod hook_points;
 mod hosting;
+mod loop_agent;
 mod extension_host;
 mod extensions;
 mod external;
@@ -49,6 +51,7 @@ mod share_layout;
 mod short_answer;
 mod step_stream;
 mod suggest_layout;
+mod task_list;
 mod tasks;
 mod teams;
 mod titles;

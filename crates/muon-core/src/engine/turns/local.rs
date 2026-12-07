@@ -20,7 +20,8 @@ use tokio_util::sync::CancellationToken;
 
 pub(crate) use self::calls::{PendingCall, decide, finish_call, tool_result};
 use super::{
-    PauseReason, Step, StreamDelta, ToolCallRequest, ToolCallResult, TurnContext, TurnEnd, TurnHost,
+    PauseReason, Step, StreamDelta, ToolCallRequest, ToolCallResult, TurnContext, TurnEnd,
+    TurnHost, append_step, is_marker,
 };
 use crate::engine::Inner;
 use crate::engine::agent::{Agent, Conversation, UserMessage};
@@ -36,12 +37,8 @@ use crate::hooks::Hooks;
 use crate::image_fit;
 use crate::preferences::keys;
 use crate::protocol::{AgentEvent, AgentKind, MemberId, StreamedKind, Usage};
-use crate::provider::{CLEARED_BLOCK, RejectedBlock};
+use crate::provider::RejectedBlock;
 use crate::tools::ToolOutput;
-
-/// The field of a compaction marker step that says where the turns it keeps
-/// start. Only the step carries it; the history's marker doesn't.
-pub(crate) const KEEP_FROM: &str = "keep_from";
 
 /// One run of an agent's loop (a thread's turn or a subagent's run) on
 /// this engine.
@@ -360,47 +357,6 @@ impl TurnHost for LocalTurnHost {
         // Results of calls that finished as the turn stopped are kept.
         self.flush_results().await;
         Ok(())
-    }
-}
-
-/// Whether a step is a marker rather than a reply: a compaction (with the
-/// turns it keeps) or old tool outputs cleared from the unanswered message.
-fn is_marker(content: &[Value]) -> bool {
-    matches!(content, [block] if (block["type"] == "compaction" && block.get(KEEP_FROM).is_some())
-        || block["type"] == CLEARED_BLOCK)
-}
-
-/// Add one recorded step to `messages`, as the host keeps it: a reply as an
-/// assistant message; a compaction marker as the marker and copies of the
-/// turns it keeps (`keep_from` on); cleared outputs added to the unanswered
-/// last message. The loop applies the same to its copy of the history.
-pub(crate) fn append_step(messages: &mut Vec<Value>, mut content: Vec<Value>) {
-    if !is_marker(&content) {
-        messages.push(json!({ "role": "assistant", "content": content }));
-        return;
-    }
-    let mut marker = content.remove(0);
-    if marker["type"] == CLEARED_BLOCK {
-        if let Some(last) = messages.last_mut().filter(|m| m["role"] == "user") {
-            append_block(last, marker);
-        }
-        return;
-    }
-    let keep = marker
-        .as_object_mut()
-        .and_then(|block| block.remove(KEEP_FROM))
-        .and_then(|keep| keep.as_u64())
-        .map_or(messages.len(), |keep| (keep as usize).min(messages.len()));
-    let appended = crate::engine::compaction::compacted(marker, &messages[keep..]);
-    messages.extend(appended);
-}
-
-fn append_block(message: &mut Value, block: Value) {
-    if let Some(text) = message["content"].as_str().map(str::to_owned) {
-        message["content"] = json!([{ "type": "text", "text": text }]);
-    }
-    if let Some(blocks) = message["content"].as_array_mut() {
-        blocks.push(block);
     }
 }
 

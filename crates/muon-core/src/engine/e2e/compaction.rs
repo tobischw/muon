@@ -518,7 +518,11 @@ async fn second_message_after(
     let thread = run.thread("Start").await;
     if let Some(idle) = idle {
         let agent = run.engine.inner.agent(&thread).unwrap();
-        compaction::pretend_idle(&agent, idle);
+        agent
+            .context
+            .lock()
+            .expect("context lock")
+            .pretend_idle(idle);
     }
     run.engine
         .send_message(&thread, NewMessage::new("Continue", MessageMode::Queue))

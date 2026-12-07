@@ -23,23 +23,19 @@ mod history;
 mod policy;
 mod summary;
 
-pub(crate) use history::compacted;
+pub use history::compacted;
+// Public in the harness; until then only the tests read it.
 #[cfg(test)]
-pub(crate) use summary::SYSTEM;
+pub use summary::SYSTEM;
 
-use std::sync::Arc;
 use std::time::Instant;
 
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use super::Inner;
-use super::agent::Agent;
-use super::runner::{LoopError, TurnHistory};
-use super::tasks::render;
-use super::turns::TurnHost;
-use super::turns::local::KEEP_FROM;
-use crate::preferences::keys;
+use super::agent_loop::{LoopAgent, LoopError, TurnHistory};
+use super::task_list;
+use super::turns::{KEEP_FROM, TurnHost};
 use crate::protocol::{AgentEvent, AgentStatus, CompactionReason, ContextUsage, TaskStatus, Usage};
 use crate::provider::{
     ClearToolOutputs, ModelResponse, cleared_ids, cleared_outputs, client_compaction, visible_start,
@@ -52,7 +48,7 @@ const SERVER_MIN_TRIGGER: u64 = 50_000;
 
 /// An agent's context across its turns.
 #[derive(Default)]
-pub(crate) struct ContextState {
+pub struct ContextState {
     /// The number of messages last sent, and the prompt tokens the reply reported.
     reported: Option<(usize, u64)>,
     /// Of the last reply's prompt, read from the cache.
@@ -80,6 +76,12 @@ impl ContextState {
             _ => fixed + history::messages_tokens(&messages[start..]),
         }
     }
+
+    /// Look idle since the last reply for `idle`.
+    #[cfg(test)]
+    pub fn pretend_idle(&mut self, idle: std::time::Duration) {
+        self.last_reply_at = Some(Instant::now() - idle);
+    }
 }
 
 /// What the next request carries for its context, decided before it.
@@ -101,8 +103,7 @@ pub(crate) struct RequestPlan {
 /// error: a failed summary falls back to dropping the oldest turns.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn before_request(
-    inner: &Arc<Inner>,
-    agent: &Agent,
+    agent: &dyn LoopAgent,
     host: &dyn TurnHost,
     history: &mut TurnHistory,
     system: &str,
@@ -110,22 +111,22 @@ pub(crate) async fn before_request(
     turn_start: bool,
     cancel: &CancellationToken,
 ) -> Result<RequestPlan, LoopError> {
-    let prefs = inner.prefs();
-    let smart = prefs.bool(keys::SMART_COMPACTION);
+    let settings = agent.settings();
+    let smart = settings.smart_compaction;
     let options = agent.options();
-    let model = inner.providers().model_def(&options.model);
+    let model = agent.providers().model_def(&options.model);
     let window = model.as_ref().and_then(|m| m.context_window);
-    let limit = history::threshold(prefs.u64(keys::COMPACT_AT_TOKENS), window);
-    let tasks_done = tasks_done(inner, agent);
+    let limit = history::threshold(settings.compact_at_tokens, window);
+    let tasks_done = tasks_done(agent);
     let moment = {
-        let mut state = agent.context.lock().expect("context lock");
+        let mut state = agent.context().lock().expect("context lock");
         if turn_start {
             state.turn_output = 0;
         }
         policy::Moment {
             turn_start,
             idle: state.last_reply_at.map(|at| at.elapsed()),
-            cache_ttl: policy::cache_ttl(prefs.str(keys::CACHE_DURATION)),
+            cache_ttl: policy::cache_ttl(&settings.cache_duration),
             tasks_done: tasks_done.saturating_sub(state.tasks_done_at_compaction),
         }
     };
@@ -149,14 +150,13 @@ pub(crate) async fn before_request(
         smart,
         tasks_done,
     };
-    compact_locally(inner, agent, host, history, local, cancel).await?;
+    compact_locally(agent, host, history, local, cancel).await?;
     Ok(plan)
 }
 
-fn tasks_done(inner: &Inner, agent: &Agent) -> usize {
-    inner
-        .tasks
-        .get(&inner.emitter, &agent.info.id)
+fn tasks_done(agent: &dyn LoopAgent) -> usize {
+    agent
+        .tasks()
         .iter()
         .filter(|t| t.status == TaskStatus::Done)
         .count()
@@ -173,8 +173,7 @@ struct Local<'a> {
 
 /// Muon's own clearing and compaction, past `at` tokens.
 async fn compact_locally(
-    inner: &Arc<Inner>,
-    agent: &Agent,
+    agent: &dyn LoopAgent,
     host: &dyn TurnHost,
     history: &mut TurnHistory,
     Local {
@@ -190,7 +189,7 @@ async fn compact_locally(
         return Ok(());
     }
     let before = agent
-        .context
+        .context()
         .lock()
         .expect("context lock")
         .estimate(messages, plan.fixed);
@@ -209,8 +208,8 @@ async fn compact_locally(
             history
                 .record(host, vec![marker], &model, Usage::default())
                 .await?;
-            agent.context.lock().expect("context lock").reported = None;
-            agent.reads.reset();
+            agent.context().lock().expect("context lock").reported = None;
+            agent.forget_reads();
             (batch.ids.len() as u32, batch.tokens)
         }
         None => (0, 0),
@@ -220,66 +219,52 @@ async fn compact_locally(
     let needs_summary = before.saturating_sub(cleared.1) >= at;
     let Some(keep) = keep.filter(|_| needs_summary) else {
         if cleared.0 > 0 {
-            report(inner, agent, None, plan, cleared, before, messages);
+            report(agent, None, plan, cleared, before, messages);
         }
         return Ok(());
     };
     let summarized = messages[start..keep].to_vec();
 
-    agent.set_status(
-        &inner.emitter,
-        AgentStatus::Thinking,
-        Some("Compacting context".into()),
-    );
+    agent.set_status(AgentStatus::Thinking, Some("Compacting context".into()));
     let options = agent.options();
-    let (summary, usage) = summary::write(inner, agent, &options, &summarized, cancel).await?;
+    let (summary, usage) = summary::write(agent, &options, &summarized, cancel).await?;
     let mut text = match summary {
         Some(summary) => summary,
         None => {
             let message = "Couldn't summarize the earlier context, so the oldest turns were \
                            dropped to stay within the context window."
                 .to_owned();
-            agent.emit(&inner.emitter, AgentEvent::Notice { message });
+            agent.emit(AgentEvent::Notice { message });
             history::trimmed_notice(&summarized)
         }
     };
     // The task list goes in as it is, so no summary can lose it.
-    let tasks = inner.tasks.get(&inner.emitter, &agent.info.id);
+    let tasks = agent.tasks();
     if !tasks.is_empty() {
-        text.push_str(&format!("\n\n## Task list\n{}", render::for_model(&tasks)));
+        text.push_str(&format!(
+            "\n\n## Task list\n{}",
+            task_list::for_model(&tasks)
+        ));
     }
     // The host copies the kept turns after the marker.
     let mut marker = client_compaction(&text);
     marker[KEEP_FROM] = json!(keep);
     history.record(host, vec![marker], &model, usage).await?;
     {
-        let mut state = agent.context.lock().expect("context lock");
+        let mut state = agent.context().lock().expect("context lock");
         state.reported = None;
         state.tasks_done_at_compaction = tasks_done;
     }
-    agent.reads.reset();
-    report(
-        inner,
-        agent,
-        Some(text),
-        plan,
-        cleared,
-        before,
-        &history.messages,
-    );
-    agent.set_status(
-        &inner.emitter,
-        AgentStatus::Thinking,
-        Some("Thinking".into()),
-    );
+    agent.forget_reads();
+    report(agent, Some(text), plan, cleared, before, &history.messages);
+    agent.set_status(AgentStatus::Thinking, Some("Thinking".into()));
     Ok(())
 }
 
 /// Announce a compaction or a clearing (`cleared`: outputs and their
 /// tokens), with what it saved, and the new size of `messages`.
 fn report(
-    inner: &Inner,
-    agent: &Agent,
+    agent: &dyn LoopAgent,
     summary: Option<String>,
     plan: &RequestPlan,
     (cleared_outputs, cleared_tokens): (u32, u64),
@@ -287,7 +272,7 @@ fn report(
     messages: &[Value],
 ) {
     let after = agent
-        .context
+        .context()
         .lock()
         .expect("context lock")
         .estimate(messages, plan.fixed);
@@ -297,16 +282,13 @@ fn report(
         Some(_) => before.saturating_sub(after),
         None => cleared_tokens,
     };
-    agent.emit(
-        &inner.emitter,
-        AgentEvent::Compacted {
-            summary,
-            reason: Some(plan.reason),
-            cleared_outputs,
-            saved_tokens: Some(saved),
-        },
-    );
-    emit_context(inner, agent, plan, after);
+    agent.emit(AgentEvent::Compacted {
+        summary,
+        reason: Some(plan.reason),
+        cleared_outputs,
+        saved_tokens: Some(saved),
+    });
+    emit_context(agent, plan, after);
 }
 
 /// After a reply (already appended to `messages`, the history): remember
@@ -314,8 +296,7 @@ fn report(
 /// the context is now. `server_cleared` is what the server's context
 /// editing reported clearing for this request.
 pub(crate) fn after_response(
-    inner: &Inner,
-    agent: &Agent,
+    agent: &dyn LoopAgent,
     plan: &RequestPlan,
     messages_sent: usize,
     response: &ModelResponse,
@@ -330,7 +311,7 @@ pub(crate) fn after_response(
         .map(|b| b["content"].as_str().map(str::to_owned))
         .collect();
     let newly_cleared = {
-        let mut state = agent.context.lock().expect("context lock");
+        let mut state = agent.context().lock().expect("context lock");
         let prompt = usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens;
         // A compacting reply bills the summary pass too; its size says
         // nothing about the prompt from here on.
@@ -344,50 +325,44 @@ pub(crate) fn after_response(
         news.then_some((outputs, tokens))
     };
     for summary in summaries.iter().cloned() {
-        agent.emit(
-            &inner.emitter,
-            AgentEvent::Compacted {
-                summary,
-                reason: Some(plan.reason),
-                cleared_outputs: 0,
-                saved_tokens: None,
-            },
-        );
+        agent.emit(AgentEvent::Compacted {
+            summary,
+            reason: Some(plan.reason),
+            cleared_outputs: 0,
+            saved_tokens: None,
+        });
     }
     if !summaries.is_empty() {
-        let tasks_done = tasks_done(inner, agent);
-        let mut state = agent.context.lock().expect("context lock");
+        let tasks_done = tasks_done(agent);
+        let mut state = agent.context().lock().expect("context lock");
         state.tasks_done_at_compaction = tasks_done;
         state.server_cleared = 0;
     }
     if let Some((outputs, tokens)) = newly_cleared {
-        agent.emit(
-            &inner.emitter,
-            AgentEvent::Compacted {
-                summary: None,
-                reason: None,
-                cleared_outputs: outputs,
-                saved_tokens: Some(tokens),
-            },
-        );
+        agent.emit(AgentEvent::Compacted {
+            summary: None,
+            reason: None,
+            cleared_outputs: outputs,
+            saved_tokens: Some(tokens),
+        });
     }
     // The model no longer sees what was compacted or cleared.
     if !summaries.is_empty() || newly_cleared.is_some() {
-        agent.reads.reset();
+        agent.forget_reads();
     }
     let prompt = agent
-        .context
+        .context()
         .lock()
         .expect("context lock")
         .estimate(messages, plan.fixed);
-    emit_context(inner, agent, plan, prompt);
+    emit_context(agent, plan, prompt);
 }
 
-fn emit_context(inner: &Inner, agent: &Agent, plan: &RequestPlan, prompt_tokens: u64) {
+fn emit_context(agent: &dyn LoopAgent, plan: &RequestPlan, prompt_tokens: u64) {
     let model = agent.options().model;
-    let def = inner.providers().model_def(&model);
+    let def = agent.providers().model_def(&model);
     let (cached, turn_output) = {
-        let state = agent.context.lock().expect("context lock");
+        let state = agent.context().lock().expect("context lock");
         (state.cached, state.turn_output)
     };
     let context = ContextUsage {
@@ -399,14 +374,7 @@ fn emit_context(inner: &Inner, agent: &Agent, plan: &RequestPlan, prompt_tokens:
         max_output_tokens: def.as_ref().and_then(|m| m.max_output_tokens),
         compact_at: plan.compact_at,
     };
-    agent.emit(&inner.emitter, AgentEvent::ContextUsed { context });
-}
-
-/// Make `agent` look idle since its last reply for `idle`.
-#[cfg(test)]
-pub(crate) fn pretend_idle(agent: &Agent, idle: std::time::Duration) {
-    let mut state = agent.context.lock().expect("context lock");
-    state.last_reply_at = Some(Instant::now() - idle);
+    agent.emit(AgentEvent::ContextUsed { context });
 }
 
 #[cfg(test)]
