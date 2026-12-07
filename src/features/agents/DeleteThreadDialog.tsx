@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { api } from "@/lib/api";
+import { isUnmerged, lostCommitsLine } from "@/features/merging/merge-state";
 import { useAgents } from "@/store/agents-store";
 import { dismissDelete, useDeleteRequest } from "./delete-thread";
 
@@ -40,6 +41,7 @@ export function DeleteThreadDialog() {
             ) : null}
             . Your project folder and other branches aren’t touched. This can’t be undone.
           </DialogDescription>
+          {agent.merge && isUnmerged(agent) && <p className="text-sm text-foreground">{lostCommitsLine(agent.merge)}</p>}
         </DialogHeader>
         <DialogFooter>
           <Button variant="ghost" onClick={dismissDelete} disabled={deleting}>

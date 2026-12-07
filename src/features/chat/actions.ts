@@ -2,6 +2,7 @@
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import type { AgentId, AttachmentUpload } from "@/lib/protocol";
+import { askMergeFirst, shouldAskMergeFirst } from "@/features/merging/merge-first";
 import { openAgent } from "@/features/workspace/open";
 import { useAgents } from "@/store/agents-store";
 import type { SendAction } from "./send-mode";
@@ -83,8 +84,17 @@ export async function interruptWith(agentId: AgentId, messageId: string): Promis
   }
 }
 
-/** Moves a thread to Done or reopens it. The engine stops it first if it's running. */
+/**
+ * Moves a thread to Done or reopens it. The engine stops it first if it's running. A thread with
+ * commits that aren't merged asks "Merge first?" instead, once for those commits.
+ */
 export async function archiveThread(agentId: AgentId, archived: boolean): Promise<void> {
+  if (archived && shouldAskMergeFirst(agentId)) return askMergeFirst(agentId);
+  await setThreadArchived(agentId, archived);
+}
+
+/** Moves a thread to Done or back without asking anything first. */
+export async function setThreadArchived(agentId: AgentId, archived: boolean): Promise<void> {
   try {
     await api.archiveThread(agentId, archived);
   } catch (err) {

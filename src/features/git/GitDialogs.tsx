@@ -4,6 +4,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { MergeFirstDialog } from "@/features/merging/MergeFirstDialog";
+import { MergeReminders } from "@/features/merging/MergeReminders";
 import { newThreadOptions } from "@/features/project/default-model";
 import { openAgent } from "@/features/workspace/open";
 import { useLoad } from "@/hooks/use-load";
@@ -15,7 +17,7 @@ import { branchNameProblem, suggestBranchName, takenNames } from "./branch-name"
 import { createdMessage, existsMessage } from "./create-branch";
 import { closeCreateBranch, closeNewThread, useGitDialogs } from "./dialogs";
 
-/** The Git dialogs, mounted once for the whole app. */
+/** The Git dialogs, mounted once for the whole app, with merging's "Merge first?" and its reminders. */
 export function GitDialogs() {
   const createBranch = useGitDialogs((s) => s.createBranch);
   const newThread = useGitDialogs((s) => s.newThread);
@@ -23,6 +25,8 @@ export function GitDialogs() {
     <>
       {createBranch && <CreateBranchDialog key={createBranch.threadId} threadId={createBranch.threadId} name={createBranch.name} />}
       {newThread && <NewThreadDialog key={`${newThread.projectId}:${newThread.base}`} projectId={newThread.projectId} base={newThread.base} />}
+      <MergeFirstDialog />
+      <MergeReminders />
     </>
   );
 }

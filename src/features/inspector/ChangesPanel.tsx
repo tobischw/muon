@@ -1,11 +1,13 @@
 import { GitMerge } from "lucide-react";
 import { useState } from "react";
-import { toast } from "sonner";
 import { ContextMenuFor } from "@/components/ContextMenuFor";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import type { AgentId } from "@/lib/protocol";
 import { useLoad } from "@/hooks/use-load";
+import { mergeThread } from "@/features/merging/actions";
+import { promptKey } from "@/features/merging/merge-state";
+import { useAgents } from "@/store/agents-store";
 import { cn } from "@/lib/utils";
 import { CommitPopover } from "./CommitPopover";
 import { startPanelDrag } from "@/features/workspace/drag";
@@ -28,7 +30,10 @@ interface ChangesPanelProps {
 }
 
 export function ChangesPanel({ agentId, title, version, turn }: ChangesPanelProps) {
-  const changes = useLoad(turn ? `${agentId}:turn${turn}` : `${agentId}:${version}`, () =>
+  const merge = useAgents((s) => s.agents[agentId]?.merge ?? null);
+  // What's unmerged also changes when the thread is merged or brought up to date.
+  const mergeKey = merge ? promptKey(merge) : "";
+  const changes = useLoad(turn ? `${agentId}:turn${turn}` : `${agentId}:${version}:${mergeKey}`, () =>
     turn ? api.turnChanges(agentId, turn) : api.listChanges(agentId),
   );
   const [selected, setSelected] = useState<string | null>(null);
@@ -37,7 +42,10 @@ export function ChangesPanel({ agentId, title, version, turn }: ChangesPanelProp
   if (changes.status === "loading") return <PanelMessage>Loading…</PanelMessage>;
   if (changes.status === "error") return <PanelMessage>{changes.error}</PanelMessage>;
   const files = changes.data;
-  if (files.length === 0) return <PanelMessage>{turn ? "This turn changed no files." : "No changes yet."}</PanelMessage>;
+  if (files.length === 0) {
+    const none = turn ? "This turn changed no files." : merge ? "Nothing left to merge." : "No changes yet.";
+    return <PanelMessage>{none}</PanelMessage>;
+  }
   const source: DiffSource | undefined = turn ? { turn } : undefined;
 
   const path = selected && files.some((f) => f.path === selected) ? selected : files[0].path;
@@ -59,7 +67,7 @@ export function ChangesPanel({ agentId, title, version, turn }: ChangesPanelProp
           {!turn && (
             <>
               <CommitPopover agentId={agentId} defaultMessage={title} />
-              <Button size="sm" onClick={() => void merge(agentId)}>
+              <Button size="sm" onClick={() => void mergeThread(agentId)}>
                 <GitMerge className="size-3.5" />
                 Merge
               </Button>
@@ -122,12 +130,4 @@ interface FileDiffProps {
 
 function FileDiff({ agentId, path, source, sideBySide }: FileDiffProps) {
   return <DiffPane load={useDiffVersions(agentId, path, source)} sideBySide={sideBySide} />;
-}
-
-async function merge(agentId: AgentId) {
-  try {
-    toast.success("Merged", { description: await api.mergeThread(agentId) });
-  } catch (err) {
-    toast.error("Couldn't merge", { description: String(err) });
-  }
 }

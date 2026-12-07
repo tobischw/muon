@@ -10,10 +10,10 @@ import { RunnerNotice } from "@/features/runners/RunnerNotice";
 import { SharedTurnBar } from "@/features/multiplayer/SharedTurnBar";
 import { DoneBanner } from "./DoneBanner";
 import { FileDropZone } from "./attachments/FileDropZone";
-import { DonePrompt } from "./DonePrompt";
 import { WorktreeFiles } from "./items/media/WorktreeFiles";
 import { SubagentComposer } from "./SubagentComposer";
 import { ThreadComposer } from "./ThreadComposer";
+import { ThreadPrompt } from "./ThreadPrompt";
 import { TranscriptAgentContext } from "./transcript-agent";
 import { Transcript } from "./Transcript";
 import { useShownAgent } from "./use-shown-agent";
@@ -53,7 +53,7 @@ const AgentViewOf = memo(function AgentViewOf({ agent, onSent }: { agent: AgentS
           <SubagentComposer agent={agent} />
         ) : (
           <>
-            <DonePrompt agent={agent} />
+            <ThreadPrompt agent={agent} />
             <ThreadComposer agent={agent} onSent={onSent} />
           </>
         )}

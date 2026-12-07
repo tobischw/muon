@@ -9,6 +9,7 @@ import { useLoad } from "@/hooks/use-load";
 import { api } from "@/lib/api";
 import type { GitCheckout, ProjectId } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
+import { ThreadsMergeLine } from "@/features/merging/ThreadsMergeLine";
 import { useAgents } from "@/store/agents-store";
 import { BranchList } from "./BranchList";
 import { BranchView } from "./BranchView";
@@ -34,10 +35,13 @@ export function Git({ projectId }: { projectId: ProjectId }) {
   const branch = selected ? branches.find((b) => b.name === selected) : undefined;
 
   const header = (
-    <div className="flex h-10 shrink-0 items-center gap-2 border-b px-3">
-      <CheckoutState checkout={checkout} />
-      <FetchButton projectId={projectId} onFetched={reload} />
-    </div>
+    <>
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b px-3">
+        <CheckoutState checkout={checkout} />
+        <FetchButton projectId={projectId} onFetched={reload} />
+      </div>
+      <ThreadsMergeLine projectId={projectId} onUpdated={reload} />
+    </>
   );
 
   if (branch) {
