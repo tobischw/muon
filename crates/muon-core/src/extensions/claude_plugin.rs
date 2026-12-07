@@ -15,6 +15,7 @@ use super::manifest::{
     CommandDecl, Contributes, Engines, FILE_NAME, HookCommandDecl, HookGroupDecl, Manifest,
     McpServerDecl, Publisher,
 };
+use crate::hooks;
 use crate::protocol::HookEvent;
 use crate::skills;
 
@@ -251,7 +252,7 @@ fn hooks(root: &Path) -> Result<BTreeMap<HookEvent, Vec<HookGroupDecl>>> {
                     })
                     .collect();
                 (!commands.is_empty()).then(|| HookGroupDecl {
-                    matcher: group.matcher.as_deref().and_then(muon_matcher),
+                    matcher: group.matcher.as_deref().and_then(hooks::claude_matcher),
                     hooks: commands,
                 })
             })
@@ -261,30 +262,6 @@ fn hooks(root: &Path) -> Result<BTreeMap<HookEvent, Vec<HookGroupDecl>>> {
         }
     }
     Ok(hooks)
-}
-
-/// A Claude Code matcher (`Edit|Write`, `Bash`, `*`) over Muon's tool names.
-pub fn muon_matcher(matcher: &str) -> Option<String> {
-    let matcher = matcher.trim();
-    if matcher.is_empty() || matcher == "*" {
-        return None;
-    }
-    let mut names: Vec<&str> = Vec::new();
-    for name in matcher.split('|') {
-        let mapped = match name.trim() {
-            "Bash" => "bash",
-            "Read" => "read_file",
-            "Write" => "write_file",
-            "Edit" | "MultiEdit" => "edit_file",
-            "Glob" => "glob",
-            "Grep" => "grep",
-            other => other,
-        };
-        if !names.contains(&mapped) {
-            names.push(mapped);
-        }
-    }
-    Some(names.join("|"))
 }
 
 #[derive(Deserialize)]
@@ -424,17 +401,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn maps_claude_code_tool_names() {
-        assert_eq!(
-            muon_matcher("Edit|Write|MultiEdit").as_deref(),
-            Some("edit_file|write_file")
-        );
-        assert_eq!(muon_matcher("Bash").as_deref(), Some("bash"));
-        assert_eq!(muon_matcher("*"), None);
-        assert_eq!(
-            muon_matcher("mcp__github__.*").as_deref(),
-            Some("mcp__github__.*")
-        );
+    fn makes_ids_and_slugs() {
         assert_eq!(camel_id("review-pr"), "reviewPr");
         assert_eq!(slug("Jane Doe & Co.", 39), "jane-doe-co");
     }

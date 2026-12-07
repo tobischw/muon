@@ -14,8 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::scripts::{self, Scripts};
-use super::{DEFAULT_TIMEOUT, HookAction, HookOrigin, HookSpec, MAX_TIMEOUT};
-use crate::extensions::claude_matcher;
+use super::{DEFAULT_TIMEOUT, HookAction, HookOrigin, HookSpec, MAX_TIMEOUT, claude_matcher};
 use crate::mcp::project_file::Approval;
 use crate::protocol::{HookContribution, HookEvent};
 

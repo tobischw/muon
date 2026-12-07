@@ -28,7 +28,6 @@ pub mod user_mcp;
 mod validate;
 mod watch;
 
-pub use claude_plugin::muon_matcher as claude_matcher;
 pub use effective::EffectiveSet;
 pub use registry::{Extension, Registry};
 pub use sharing::MAX_DAILY_BUDGET;

@@ -10,6 +10,20 @@ use super::output;
 use super::*;
 use crate::protocol::{HookEventInput, HookInput, HookOutput};
 
+#[test]
+fn maps_claude_code_tool_names() {
+    assert_eq!(
+        claude_matcher("Edit|Write|MultiEdit").as_deref(),
+        Some("edit_file|write_file")
+    );
+    assert_eq!(claude_matcher("Bash").as_deref(), Some("bash"));
+    assert_eq!(claude_matcher("*"), None);
+    assert_eq!(
+        claude_matcher("mcp__github__.*").as_deref(),
+        Some("mcp__github__.*")
+    );
+}
+
 /// Claude Code hook scripts read these names from stdin; keep them.
 #[test]
 fn hook_input_uses_claude_code_field_names() {

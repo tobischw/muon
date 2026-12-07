@@ -635,6 +635,30 @@ pub fn matches(matcher: Option<&str>, subject: Option<&str>) -> bool {
     compiled(matcher).is_some_and(|regex| regex.is_match(subject))
 }
 
+/// A Claude Code matcher (`Edit|Write`, `Bash`, `*`) over Muon's tool names.
+pub fn claude_matcher(matcher: &str) -> Option<String> {
+    let matcher = matcher.trim();
+    if matcher.is_empty() || matcher == "*" {
+        return None;
+    }
+    let mut names: Vec<&str> = Vec::new();
+    for name in matcher.split('|') {
+        let mapped = match name.trim() {
+            "Bash" => "bash",
+            "Read" => "read_file",
+            "Write" => "write_file",
+            "Edit" | "MultiEdit" => "edit_file",
+            "Glob" => "glob",
+            "Grep" => "grep",
+            other => other,
+        };
+        if !names.contains(&mapped) {
+            names.push(mapped);
+        }
+    }
+    Some(names.join("|"))
+}
+
 /// Matchers and [`FailClosed`] patterns seen so far, compiled once: hooks
 /// are matched on every tool call. `None` for one that isn't a valid regex
 /// (warned about once).
