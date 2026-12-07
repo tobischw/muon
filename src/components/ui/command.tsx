@@ -10,7 +10,6 @@ import {
   DialogContent,
   DialogDescription,
   DialogHeader,
-  DialogPortal,
   DialogTitle,
 } from "@/components/ui/dialog"
 
@@ -30,10 +29,6 @@ function Command({
   )
 }
 
-// Not modal by default, like DropdownMenu: a modal dialog turns pointer events off on the body as
-// it opens and back on as it closes, and WebKit then restyles every element on the page, which
-// took 0.2–0.6 s each way with long transcripts loaded. The backdrop blocks the page instead, and
-// a click on it closes the dialog, as Esc does. Pass `modal` where one is needed.
 function CommandDialog({
   title = "Command Palette",
   description = "Search for a command to run...",
@@ -41,7 +36,6 @@ function CommandDialog({
   className,
   showCloseButton = true,
   commandProps,
-  modal = false,
   ...props
 }: React.ComponentProps<typeof Dialog> & {
   title?: string
@@ -51,24 +45,13 @@ function CommandDialog({
   /** Passed to the Command root, e.g. to control which item is highlighted. */
   commandProps?: React.ComponentProps<typeof CommandPrimitive>
 }) {
-  const content = React.useRef<HTMLDivElement>(null)
   return (
-    <Dialog modal={modal} {...props}>
+    <Dialog {...props}>
       <DialogHeader className="sr-only">
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription>{description}</DialogDescription>
       </DialogHeader>
-      {!modal && <CommandBackdrop />}
       <DialogContent
-        ref={content}
-        // Tells assistive tech the page behind is out of reach, as the modal dialog's hiding of it did.
-        aria-modal={!modal || undefined}
-        // Focus stays in, as a modal dialog keeps it: WebKit's Tab skips buttons, so from the input
-        // it goes to a field in the page, which would otherwise close the dialog.
-        onFocusOutside={(event) => {
-          event.preventDefault()
-          content.current?.querySelector<HTMLElement>("[cmdk-input]")?.focus()
-        }}
         className={cn("overflow-hidden p-0", className)}
         showCloseButton={showCloseButton}
       >
@@ -77,15 +60,6 @@ function CommandDialog({
         </Command>
       </DialogContent>
     </Dialog>
-  )
-}
-
-/** DialogOverlay's look for a non-modal dialog, which Radix draws no overlay for. */
-function CommandBackdrop() {
-  return (
-    <DialogPortal>
-      <div data-slot="dialog-overlay" className="fixed inset-0 z-50 animate-in bg-black/50 fade-in-0" />
-    </DialogPortal>
   )
 }
 

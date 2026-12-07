@@ -113,7 +113,11 @@ export declare const Input: Component<React.ComponentProps<"input">>;
 export declare const Textarea: Component<React.ComponentProps<"textarea">>;
 
 // Dialog
-type DialogRootProps = OpenState & { modal?: boolean };
+type DialogRootProps = OpenState & {
+  /** Radix's modal mode, which also locks the page's scrolling. Off by default: a backdrop covers
+      the page, focus stays in the dialog, and Esc or a click on the backdrop closes it. */
+  modal?: boolean;
+};
 type DialogContentProps = Div &
   AsChild &
   Dismissable & {

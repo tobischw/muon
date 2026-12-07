@@ -4,11 +4,22 @@ import { XIcon } from "lucide-react"
 import { Dialog as DialogPrimitive } from "radix-ui"
 
 import { Button } from "@/components/ui/button"
+import { useModalBehavior } from "@/components/ui/dialog-behavior"
 
+const DialogModal = React.createContext(false)
+
+// Not modal by default, like DropdownMenu: Radix's modal dialog makes WebKit restyle the whole page
+// as it opens and closes. A backdrop blocks the page instead, and DialogContent keeps focus inside
+// (dialog-behavior.ts says how). Pass `modal` where Radix's is needed.
 function Dialog({
+  modal = false,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Root>) {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />
+  return (
+    <DialogModal.Provider value={modal}>
+      <DialogPrimitive.Root data-slot="dialog" modal={modal} {...props} />
+    </DialogModal.Provider>
+  )
 }
 
 function DialogTrigger({
@@ -45,6 +56,17 @@ function DialogOverlay({
   )
 }
 
+/** DialogOverlay's look for a non-modal dialog, which Radix draws no overlay for. A click on it is
+    one outside the dialog, so it closes it unless the dialog prevents that. */
+function DialogBackdrop() {
+  return (
+    <div
+      data-slot="dialog-overlay"
+      className="fixed inset-0 z-50 animate-in bg-black/50 fade-in-0"
+    />
+  )
+}
+
 function DialogContent({
   className,
   children,
@@ -53,16 +75,21 @@ function DialogContent({
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
 }) {
+  const modal = React.useContext(DialogModal)
+  const behavior = useModalBehavior(props)
   return (
     <DialogPortal data-slot="dialog-portal">
-      <DialogOverlay />
+      {modal ? <DialogOverlay /> : <DialogBackdrop />}
       <DialogPrimitive.Content
         data-slot="dialog-content"
+        // Tells assistive tech the page behind is out of reach; Radix's modal dialog hid it instead.
+        aria-modal
         className={cn(
           "fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border bg-background p-6 shadow-lg outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-98 sm:max-w-lg",
           className
         )}
         {...props}
+        {...behavior}
       >
         {children}
         {showCloseButton && (

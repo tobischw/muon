@@ -31,6 +31,12 @@
   --dv-border-radius: 8px;
 }
 
+/* Dockview's sashes and overlays have z-indexes up to 9999. Kept inside the dock, they stay under a
+   dialog's backdrop (z-50, on body), which is what keeps the page out of reach while one is open. */
+.muon-dock {
+  isolation: isolate;
+}
+
 .muon-dock .dv-tabs-and-actions-container {
   border-bottom: 1px solid var(--border);
 }
