@@ -1,4 +1,6 @@
 // Opening links: in a browser tab in the dock, or in the system's browser, per `links.openIn`.
+import { askMainWindow } from "@/features/popout/requests";
+import { isMainWindow } from "@/features/popout/window-mode";
 import { settingValue, UI_SETTINGS } from "@/features/preferences/store";
 import { openPanel } from "@/features/workspace/open";
 import { projectOf, useTabs } from "@/features/workspace/tabs-store";
@@ -18,9 +20,14 @@ export function openLink(url: string, options: { metaKey?: boolean } = {}): void
 /**
  * Opens a browser tab in the dock on screen, on `url` or blank. A page already open on `url` is
  * focused instead. Settings and the start screen have no dock, so it goes to a project's tab;
- * with none open, a link goes to the system browser.
+ * with none open, a link goes to the system browser. Pages are webviews of the main window, so
+ * from a pop-out they open there.
  */
 export function openBrowser(url?: string): void {
+  if (!isMainWindow()) {
+    askMainWindow({ type: "openBrowser", url });
+    return;
+  }
   const tabs = useTabs.getState();
   if (!projectOf(tabs.tabs.find((t) => t.id === tabs.activeTabId))) {
     const project = tabs.tabs.find((t) => t.kind === "project");

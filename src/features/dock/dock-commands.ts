@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { listen } from "@tauri-apps/api/event";
 import type { AgentId, ProjectId } from "@/lib/protocol";
+import { isMainWindow } from "@/features/popout/window-mode";
 import { openPreferences } from "@/features/preferences";
 import { openAgent, openNewThread } from "@/features/workspace/open";
 import { useTabs } from "@/features/workspace/tabs-store";
@@ -40,9 +41,10 @@ export function runDockCommand(command: DockCommand): void {
   }
 }
 
-/** Runs the Dock menu's commands while the app is mounted. */
+/** Runs the Dock menu's commands while the app is mounted, in the main window, which they show. */
 export function useDockCommands(): void {
   useEffect(() => {
+    if (!isMainWindow()) return;
     const unlisten = listen<DockCommand>(DOCK_COMMAND, (e) => runDockCommand(e.payload));
     return () => void unlisten.then((stop) => stop());
   }, []);

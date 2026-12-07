@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { toast } from "sonner";
 import type { FrameContext } from "@/lib/extension-host-api";
+import { isMainWindow } from "@/features/popout/window-mode";
 import { usePreferences } from "@/features/preferences/store";
 import { useExtensions } from "../store";
 import { ExtensionFrame } from "./ExtensionFrame";
@@ -11,7 +12,8 @@ const MAIN_CONTEXT: FrameContext = { surface: "main" };
 
 /**
  * The extension host's root: forwards app events to frames, and runs each active extension's
- * hidden background page (`main`): at startup, or once a command needs a lazy one. Mount once.
+ * hidden background page (`main`): at startup, or once a command needs a lazy one. Mount once per
+ * window; background pages run in the main window only.
  */
 export function ExtensionHost() {
   const mains = useExtensions((s) => s.contributions?.mains);
@@ -31,7 +33,8 @@ export function ExtensionHost() {
     };
   }, []);
 
-  const running = (mains ?? []).filter((m) => m.activation === "startup" || started[m.extensionId]);
+  // Once per app: a second `main` page would clear the hooks the first registered.
+  const running = isMainWindow() ? (mains ?? []).filter((m) => m.activation === "startup" || started[m.extensionId]) : [];
   return (
     // Off screen rather than display:none, so the pages run like visible ones.
     <div aria-hidden className="pointer-events-none fixed -top-px -left-px size-px overflow-hidden opacity-0">

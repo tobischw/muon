@@ -1,10 +1,12 @@
 // Right-click menu of a top-level tab.
-import { FolderOpen, Pin, PinOff } from "lucide-react";
+import { FolderOpen, Pin, PinOff, SquareArrowOutUpRight } from "lucide-react";
 import type { MenuGroup } from "@/lib/menu";
 import { copyText, revealInFinder } from "@/lib/os";
 import { useWorkspace } from "@/store/workspace";
 import { openProjectOverview } from "@/features/project/actions";
 import { projectSharingItems } from "@/features/multiplayer/menu";
+import { popOutTab } from "@/features/popout/main-window";
+import { canPopOut } from "@/features/popout/popouts";
 import { resetLayout } from "./open";
 import { isPinnedTab, useTabs, type TopTab } from "./tabs-store";
 
@@ -31,6 +33,7 @@ export function topTabMenu(tab: TopTab): MenuGroup[] {
     [
       { label: "Move left", disabled: section[0]?.id === tab.id, onSelect: () => move(tab.id, index - 1) },
       { label: "Move right", disabled: section.at(-1)?.id === tab.id, onSelect: () => move(tab.id, index + 1) },
+      tab.kind === "detached" && canPopOut(tab.panel) && { label: "Open in new window", icon: SquareArrowOutUpRight, onSelect: () => popOutTab(tab.id) },
     ],
     [
       project && { label: "Project overview", onSelect: () => openProjectOverview(project.id) },

@@ -2,6 +2,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { notePanel } from "@/features/multiplayer/presence-store";
+import { mainWindowStorage } from "@/features/popout/window-mode";
 import type { AgentId, ProjectId } from "@/lib/protocol";
 import { removeLayout } from "./layout-storage";
 import type { PanelParams, PanelSpec } from "./panels";
@@ -110,7 +111,8 @@ export const useTabs = create<TabsStore>()(
       clearActiveAgent: (tabId) => set((s) => ({ activeAgent: without(s.activeAgent, tabId) })),
       setActivePath: (tabId, path) => set((s) => ({ activePath: { ...s.activePath, [tabId]: path } })),
     }),
-    { name: "muon.tabs", storage: createJSONStorage(() => localStorage) },
+    // A pop-out window holds one tab of its own (features/popout); it never saves over these.
+    { name: "muon.tabs", storage: createJSONStorage(() => mainWindowStorage()) },
   ),
 );
 

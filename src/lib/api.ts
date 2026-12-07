@@ -161,6 +161,27 @@ export function onBrowserPage(handler: (event: BrowserPageEvent) => void): Promi
   return listen<BrowserPageEvent>(BROWSER_PAGE_EVENT, (e) => handler(e.payload));
 }
 
+/** A pop-out window was closed (features/popout); the payload is its id. Must match src-tauri/src/popout.rs. */
+export const POPOUT_CLOSED_CHANNEL = "muon://popout-closed";
+/** A pop-out window moved or was resized. Must match src-tauri/src/popout.rs. */
+export const POPOUT_BOUNDS_CHANNEL = "muon://popout-bounds";
+
+/** Where a pop-out window is, in logical pixels. */
+export interface PopoutBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export function onPopoutClosed(handler: (id: string) => void): Promise<UnlistenFn> {
+  return listen<string>(POPOUT_CLOSED_CHANNEL, (e) => handler(e.payload));
+}
+
+export function onPopoutBounds(handler: (id: string, bounds: PopoutBounds) => void): Promise<UnlistenFn> {
+  return listen<{ id: string; bounds: PopoutBounds }>(POPOUT_BOUNDS_CHANNEL, (e) => handler(e.payload.id, e.payload.bounds));
+}
+
 // Results whose fields grew since the engine may have been built are filled in (normalize.ts).
 export const api = {
   // Protocol handshake (features/handshake)
@@ -177,6 +198,12 @@ export const api = {
   browserNavigate: (id: string, url: string) => invoke<void>("browser_navigate", { id, url }),
   browserCommand: (id: string, command: BrowserCommand) => invoke<void>("browser_command", { id, command }),
   browserClose: (id: string) => invoke<void>("browser_close", { id }),
+
+  // Pop-out windows (features/popout)
+  /** Opens pop-out `id` in a window of its own, at `bounds` when they're still on a screen. */
+  popoutOpen: (id: string, title: string, bounds: PopoutBounds | null) => invoke<void>("popout_open", { id, title, bounds }),
+  /** Brings pop-out `id` forward; false when it isn't open. */
+  popoutFocus: (id: string) => invoke<boolean>("popout_focus", { id }),
 
   // Projects
   listProjects: () => invoke<Project[]>("list_projects"),

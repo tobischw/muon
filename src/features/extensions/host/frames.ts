@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { api, onAgentEvent, onEngineEvent } from "@/lib/api";
 import type { CodeHookRegistration, EngineEvent, Envelope, HookEvent, HookOutput, JsonValue } from "@/lib/protocol";
 import { HOST_LIMITS } from "@/lib/extension-host-api";
+import { isMainWindow } from "@/features/popout/window-mode";
 import { usePreferences } from "@/features/preferences/store";
 import { useAgents } from "@/store/agents-store";
 import { useWorkspace } from "@/store/workspace";
@@ -104,6 +105,8 @@ async function runHook(event: Extract<EngineEvent, { type: "extensionHookCall" }
 function mainReady(extensionId: string): Promise<FrameBridge> {
   const ready = mains.get(extensionId);
   if (ready) return Promise.resolve(ready);
+  // Background pages run once per app, in the main window (see ExtensionHost).
+  if (!isMainWindow()) return Promise.reject(new Error("Run it from the main window"));
   startMain(extensionId);
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -174,7 +177,8 @@ export async function followHostEvents(): Promise<() => void> {
   const stopSettings = forwardSettingChanges();
   const stopAgents = await onAgentEvent(forwardAgentEvent);
   const stopEngine = await onEngineEvent((event) => {
-    if (event.type === "extensionHookCall") void runHook(event);
+    // Answered where the `main` pages run; a pop-out would answer first, with no handler.
+    if (event.type === "extensionHookCall" && isMainWindow()) void runHook(event);
     if (event.type === "extensionsChanged") forgetProjectScopes();
   });
   // A project opened or closed changes which agents each extension may see.

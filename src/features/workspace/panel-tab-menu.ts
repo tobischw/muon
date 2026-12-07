@@ -1,9 +1,13 @@
 // Right-click menu of a dock tab.
 import type { IDockviewPanelHeaderProps } from "dockview-react";
-import { AppWindow, Columns2, Pin, PinOff, Rows2, Trash2 } from "lucide-react";
+import { AppWindow, Columns2, Pin, PinOff, Rows2, SquareArrowDownLeft, SquareArrowOutUpRight, Trash2 } from "lucide-react";
 import { requestDeleteArtifact } from "@/features/artifacts/delete";
 import { pinThread } from "@/features/chat/actions";
 import { discardItem, fileChatItems } from "@/features/file-chat/menu";
+import { popOutDockPanel } from "@/features/popout/main-window";
+import { moveToMain } from "@/features/popout/popout-window";
+import { canPopOut } from "@/features/popout/popouts";
+import { isMainWindow } from "@/features/popout/window-mode";
 import type { MenuGroup } from "@/lib/menu";
 import { useAgents } from "@/store/agents-store";
 import { detachDockPanel } from "./open";
@@ -41,6 +45,9 @@ export function panelTabMenu(panel: IDockviewPanelHeaderProps["api"], params: Pa
       { label: "Split right", icon: Columns2, disabled: alone, onSelect: () => panel.moveTo({ group: panel.group, position: "right" }) },
       { label: "Split down", icon: Rows2, disabled: alone, onSelect: () => panel.moveTo({ group: panel.group, position: "bottom" }) },
       { label: "Move to new tab", icon: AppWindow, onSelect: () => detachDockPanel(panel.id) },
+      isMainWindow()
+        ? canPopOut(params) && { label: "Open in new window", icon: SquareArrowOutUpRight, onSelect: () => popOutDockPanel(panel.id) }
+        : { label: "Move to main window", icon: SquareArrowDownLeft, onSelect: () => moveToMain(panel.id) },
     ],
     params.kind === "file" ? fileChatItems(params.agentId, params.path) : [],
     params.kind === "file" ? discardItem(params.agentId, params.path, false) : [],

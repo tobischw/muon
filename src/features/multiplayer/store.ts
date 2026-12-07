@@ -7,6 +7,7 @@ import { api, onEngineEvent } from "@/lib/api";
 import type { AgentId, DeviceId, EngineEvent, ProjectId } from "@/lib/protocol";
 import { useAgents } from "@/store/agents-store";
 import { useWorkspace } from "@/store/workspace";
+import { inMainWindow, isMainWindow } from "@/features/popout/window-mode";
 import { openView } from "@/features/workspace/open";
 import { useTabs } from "@/features/workspace/tabs-store";
 import { hostNoticeLine } from "./host-controls";
@@ -25,7 +26,8 @@ function dispatch(action: RequestsAction): void {
 
 /** Follows project items, waiting people, turn offers, presence and opened join links. Resolves to the unlisten function. */
 export async function followMultiplayer(): Promise<UnlistenFn> {
-  const unlistenLinks = await followJoinLinks();
+  // Links are taken once, by the main window; so are host notices' toasts.
+  const unlistenLinks = await inMainWindow(followJoinLinks);
   const unlistenEvents = await onEngineEvent((event) => {
     if (event.type === "projectEvent") {
       useAgents.getState().applyProjectItem(event.envelope);
@@ -37,7 +39,7 @@ export async function followMultiplayer(): Promise<UnlistenFn> {
       dispatch({ type: "event", event, at: Date.now() });
     } else if (event.type === "presence") {
       applyPresence(event.runner, event.entries);
-    } else if (event.type === "hostNotice") {
+    } else if (event.type === "hostNotice" && isMainWindow()) {
       heardFromHost(event);
     }
   });

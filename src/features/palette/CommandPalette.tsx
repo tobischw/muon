@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Archive, ArchiveRestore, FileSearch, FolderOpen, FolderPlus, FolderSync, LayoutPanelLeft, MessageSquarePlus, MessagesSquare, Palette, Pin, PinOff, Plus, RotateCw, Search, Server, Settings, UserPlus } from "lucide-react";
+import { Archive, ArchiveRestore, FileSearch, FolderOpen, FolderPlus, FolderSync, LayoutPanelLeft, MessageSquarePlus, MessagesSquare, Palette, Pin, PinOff, Plus, RotateCw, Search, Server, Settings, SquareArrowDownLeft, SquareArrowOutUpRight, UserPlus } from "lucide-react";
 import { NO_MATCHES } from "@/components/search/search";
 import {
   CommandDialog,
@@ -20,6 +20,9 @@ import { LayoutCommandItems, LayoutProfilesPage } from "@/features/layouts/Layou
 import { openMultiplayerDialog } from "@/features/multiplayer/dialogs";
 import { useOffersSharing } from "@/features/multiplayer/use-people";
 import { browseContributions } from "@/features/extensions/view";
+import { canPopOutActivePanel, popOutActivePanel } from "@/features/popout/main-window";
+import { MOVE_BACK, moveBackToMain } from "@/features/popout/popout-window";
+import { isMainWindow } from "@/features/popout/window-mode";
 import { openPreferences } from "@/features/preferences";
 import { openAddRunner } from "@/features/runners/add-runner-store";
 import { openFolder } from "@/features/projects/open-folder";
@@ -122,6 +125,7 @@ function Commands({ close, openPage }: { close: () => void; openPage: (page: Pal
 
   // Read once per opening: the palette covers the dock, so the front tab can't change meanwhile.
   const file = frontFile();
+  const popOut = isMainWindow() && canPopOutActivePanel();
 
   const run = (action: () => void) => () => {
     close();
@@ -231,6 +235,18 @@ function Commands({ close, openPage }: { close: () => void; openPage: (page: Pal
             <LayoutPanelLeft />
             Reset layout
           </CommandItem>
+          {popOut && (
+            <CommandItem onSelect={run(popOutActivePanel)}>
+              <SquareArrowOutUpRight />
+              Move panel to new window
+            </CommandItem>
+          )}
+          {!isMainWindow() && (
+            <CommandItem onSelect={run(moveBackToMain)}>
+              <SquareArrowDownLeft />
+              {MOVE_BACK}
+            </CommandItem>
+          )}
           <LayoutCommandItems run={run} openLayouts={() => openPage("layouts")} />
         </CommandGroup>
         {/* Reloads only the UI: the engine keeps running, and the reloaded window catches up from it. */}

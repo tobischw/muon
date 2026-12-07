@@ -23,6 +23,9 @@ import { ExtensionDialogs, ExtensionsPage, GuardOffBanner, useExtensionsRuntime 
 import { ExtensionHost } from "@/features/extensions/host";
 import { CommandPalette } from "@/features/palette/CommandPalette";
 import { followOpenedFolders } from "@/features/projects/opened-folders";
+import { followPopouts, restorePopouts } from "@/features/popout/main-window";
+import { PopoutTitleBar } from "@/features/popout/PopoutTitleBar";
+import { inMainWindow, isMainWindow } from "@/features/popout/window-mode";
 import { StartScreen } from "@/features/projects/StartScreen";
 import { PreferencesPage, useApplyPreferences } from "@/features/preferences";
 import { useKeptDockTabs } from "@/features/workspace/kept-tabs";
@@ -53,13 +56,15 @@ export function App() {
     let cancelled = false;
     const stopClosingDeleted = followDeletedAgents();
     const stopClosingExtensionPanels = followTurnedOffExtensions();
-    const stopCheckingForUpdates = followUpdates();
-    const stopFollowingPins = followThreadPins();
-    const stopAnnouncingJoinRequests = followJoinRequests();
+    // Once per app, so the main window's; pop-out windows follow the engine for themselves.
+    const stopCheckingForUpdates = inMainWindow(followUpdates);
+    const stopFollowingPins = inMainWindow(followThreadPins);
+    const stopAnnouncingJoinRequests = inMainWindow(followJoinRequests);
     const loaded = useWorkspace.getState().load();
     Promise.all([
       loaded,
       startSync((env, before) => {
+        if (!isMainWindow()) return;
         notifyOnEvent(env, before);
         announceLayoutSuggestion(env);
       }),
@@ -69,10 +74,12 @@ export function App() {
       followRunners(),
       followMultiplayer(),
       // After the projects load, so a folder that's already a project is recognised.
-      loaded.then(followOpenedFolders),
+      inMainWindow(() => loaded.then(followOpenedFolders)),
+      inMainWindow(followPopouts),
     ])
-      .then(([, unlistenAgents, unlistenModels, unlistenOutput, unlistenExternal, unlistenRunners, unlistenMultiplayer, unlistenFolders]) => {
+      .then(([, unlistenAgents, unlistenModels, unlistenOutput, unlistenExternal, unlistenRunners, unlistenMultiplayer, unlistenFolders, unlistenPopouts]) => {
         const unlisten = () => {
+          unlistenPopouts();
           unlistenFolders();
           unlistenAgents();
           unlistenModels();
@@ -83,7 +90,10 @@ export function App() {
         };
         if (cancelled) unlisten();
         else stop = unlisten;
+        if (!isMainWindow()) return;
         announceMissedReminders();
+        // Projects and threads are known by now, so pop-outs of removed ones are dropped.
+        if (!cancelled) restorePopouts();
       })
       .catch((err) => toast.error("Couldn't connect to the engine", { description: String(err) }));
     return () => {
@@ -101,9 +111,15 @@ export function App() {
     <TooltipProvider>
       <OnboardingGate>
         <div className="flex h-full flex-col">
-          <TitleBar />
-          <StaleEngineBanner />
-          <GuardOffBanner />
+          {isMainWindow() ? (
+            <>
+              <TitleBar />
+              <StaleEngineBanner />
+              <GuardOffBanner />
+            </>
+          ) : (
+            <PopoutTitleBar />
+          )}
           <div className="min-h-0 flex-1">
             <ActiveWorkspace />
           </div>

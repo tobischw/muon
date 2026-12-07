@@ -1,8 +1,10 @@
 // Tells hosts where this person is looking (docs/multiplayer/protocol.md §7): sent when it changes,
 // at most ten times a second, and again every 20 seconds, so hosts keep this person as here. Away
-// from the window, it's idle. Quiet unless a project is shared.
+// from the window, it's idle. Quiet unless a project is shared. The main window reports for the
+// app; pop-out windows don't.
 import { useEffect, useRef } from "react";
 import { useRunners } from "@/features/runners/store";
+import { isMainWindow } from "@/features/popout/window-mode";
 import { useActiveProject, useSelectedAgentId, useTabs } from "@/features/workspace/tabs-store";
 import { api } from "@/lib/api";
 import type { AgentId } from "@/lib/protocol";
@@ -30,7 +32,7 @@ export function usePresenceReport(): void {
   const typing = useActivity((s) => s.typing);
   const spot = useActivity((s) => s.spot);
   const focused = useWindowFocused();
-  const on = enabled && anyShared;
+  const on = enabled && anyShared && isMainWindow();
 
   const looking = { project: shared ? activeProject : null, thread: selected ? rootOf(selected) : null, panel: panel ?? null, rootOf, spot };
   const key = JSON.stringify(presenceReport(looking, focused, typing));

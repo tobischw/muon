@@ -1,5 +1,8 @@
 // Opening things anywhere in the app: routes to the right top-level tab, then places the panel.
 import { toast } from "sonner";
+import { focusPopoutShowing } from "@/features/popout/popouts-store";
+import { askMainWindow } from "@/features/popout/requests";
+import { isMainWindow } from "@/features/popout/window-mode";
 import type { AgentId, ProjectId } from "@/lib/protocol";
 import { useAgents } from "@/store/agents-store";
 import { useFocus } from "@/store/focus";
@@ -24,13 +27,21 @@ export function openPanel(spec: PanelSpec, options?: OpenOptions): void {
 
 /**
  * Opens or focuses an agent: in the tab already showing it, else in its project's tab.
- * With `itemKey`, its transcript scrolls to that item.
+ * With `itemKey`, its transcript scrolls to that item. A pop-out window focuses it if it shows
+ * it; otherwise the main window opens it. The main window brings forward a pop-out showing it,
+ * unless the dock on screen shows it too.
  */
 export function openAgent(agentId: AgentId, options: { keep?: boolean; beside?: boolean; itemKey?: string } = {}): void {
   const agent = useAgents.getState().agents[agentId];
   if (!agent) return;
   const tabs = useTabs.getState();
-  const tabId = tabShowing(agentId) ?? tabs.openProject(agent.info.projectId);
+  const shown = tabShowing(agentId);
+  if (!shown && !isMainWindow()) {
+    askMainWindow({ type: "openAgent", agentId, ...options });
+    return;
+  }
+  if (isMainWindow() && !onScreen(agentId) && focusPopoutShowing(agentId, () => openAgent(agentId, options))) return;
+  const tabId = shown ?? tabs.openProject(agent.info.projectId);
   tabs.activate(tabId);
   withDock(tabId, (api) => {
     const spec: PanelSpec = { kind: "agent", agentId };
@@ -73,6 +84,10 @@ export function openNewProject(): void {
 
 /** Opens a project's tab on one of its threads, kept open. Works before the thread's events arrive. */
 export function openProjectThread(projectId: ProjectId, threadId: AgentId): void {
+  if (!isMainWindow()) {
+    askMainWindow({ type: "openProjectThread", projectId, threadId });
+    return;
+  }
   const tabs = useTabs.getState();
   const tabId = projectTabId(projectId);
   // A tab without a saved layout starts on its active agent.
@@ -127,14 +142,27 @@ export function resetLayout(): void {
 
 /** Moves a panel of the dock on screen into a top-level tab of its own. */
 export function detachDockPanel(panelId: string): void {
+  const taken = takeDockPanel(panelId);
+  if (taken) useTabs.getState().detach(taken.projectId, taken.panel, taken.title);
+}
+
+/** A panel moving out of its dock: what it shows, kept open, its tab's title and its project. */
+export interface TakenPanel {
+  projectId: ProjectId;
+  panel: PanelParams;
+  title: string;
+}
+
+/** Closes a panel of the dock on screen, for it to open elsewhere, if `accepts` its params. */
+export function takeDockPanel(panelId: string, accepts: (params: PanelParams) => boolean = () => true): TakenPanel | null {
   const dock = activeDock();
   const panel = dock?.api.getPanel(panelId);
   const params = panel ? paramsOf(panel) : null;
   const projectId = dock ? tabProject(dock.tabId) : null;
-  if (!panel || !params || !projectId) return;
+  if (!panel || !params || !projectId || !accepts(params)) return null;
   const title = panel.api.title ?? panelTitle(params);
   panel.api.close();
-  useTabs.getState().detach(projectId, { ...params, preview: false }, title);
+  return { projectId, panel: { ...params, preview: false }, title };
 }
 
 /** Opens a dragged tree item as a top-level tab of its own. */
@@ -161,6 +189,12 @@ function activeProject(): ProjectId | null {
 
 function tabProject(tabId: string): ProjectId | null {
   return projectOf(useTabs.getState().tabs.find((t) => t.id === tabId));
+}
+
+/** Whether the dock on screen shows the agent. */
+function onScreen(agentId: AgentId): boolean {
+  const dock = activeDock();
+  return dock !== null && tabHasPanel(dock.tabId, (p) => p.kind === "agent" && p.agentId === agentId);
 }
 
 /** The current tab if it shows the agent or is the agent's project tab; else any other tab that shows it. */

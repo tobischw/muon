@@ -15,6 +15,7 @@ import { openTerminal } from "@/features/processes/actions";
 import { inTerminal, isNewTerminalKey } from "@/features/processes/terminal/keys";
 import { browserMenuCommand } from "@/features/browser/shortcuts";
 import { stopFollowing } from "@/features/multiplayer/follow-store";
+import { windowLabel } from "@/features/popout/window-mode";
 
 /** Must match MENU_COMMAND in src-tauri/src/menu.rs. */
 const MENU_COMMAND = "muon://menu-command";
@@ -58,7 +59,8 @@ export function useShortcuts() {
       }
     };
     window.addEventListener("keydown", onKeyDown, { capture: true });
-    const unlisten = listen<string>(MENU_COMMAND, (e) => menuCommand(e.payload)?.());
+    // Menu commands go to the window in front (src-tauri/src/menu.rs): this one, or a pop-out.
+    const unlisten = listen<string>(MENU_COMMAND, (e) => menuCommand(e.payload)?.(), { target: windowLabel() });
     return () => {
       window.removeEventListener("keydown", onKeyDown, { capture: true });
       void unlisten.then((stop) => stop());
