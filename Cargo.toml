@@ -2,6 +2,7 @@
 members = [
     "src-tauri",
     "crates/muon-protocol",
+    "crates/muon-io",
     "crates/muon-core",
     "crates/muon-relay",
     "crates/muon-runner",

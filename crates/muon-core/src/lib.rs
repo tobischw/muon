@@ -15,13 +15,11 @@ mod extensions;
 mod git;
 mod history;
 mod hooks;
-mod http_guard;
 mod image_fit;
 mod layout;
 mod managed;
 mod mcp;
 mod memory;
-mod net;
 mod pending;
 mod permissions;
 mod preferences;
@@ -35,6 +33,7 @@ mod skills;
 mod store;
 mod tools;
 
+use muon_io::{http_guard, net};
 pub use muon_protocol as protocol;
 
 /// The seam between the agent loop and the project a turn works on (docs/multiplayer/plan.md).

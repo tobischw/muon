@@ -3212,6 +3212,7 @@ dependencies = [
  "image",
  "jsonwebtoken",
  "libc",
+ "muon-io",
  "muon-protocol",
  "muon-relay",
  "notify",
@@ -3235,6 +3236,18 @@ dependencies = [
  "tokio-util",
  "tracing",
  "unicode-normalization",
+ "uuid",
+]
+
+[[package]]
+name = "muon-io"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "futures",
+ "reqwest",
+ "tokio",
+ "tokio-util",
  "uuid",
 ]
 

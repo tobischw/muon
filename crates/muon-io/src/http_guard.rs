@@ -15,7 +15,7 @@ const MAX_REDIRECTS: usize = 5;
 
 /// Follows redirects within the first request's origin only. Another origin
 /// (or scheme) ends the chain, and the caller sees the 3xx response.
-pub(crate) fn same_origin_redirects() -> redirect::Policy {
+pub fn same_origin_redirects() -> redirect::Policy {
     redirect::Policy::custom(|attempt| {
         let first = attempt.previous().first().map(Url::origin);
         if attempt.previous().len() > MAX_REDIRECTS || first != Some(attempt.url().origin()) {
@@ -28,7 +28,7 @@ pub(crate) fn same_origin_redirects() -> redirect::Policy {
 
 /// A client builder with the settings every keyed client shares: same-origin
 /// redirects and no `Referer`.
-pub(crate) fn builder() -> reqwest::ClientBuilder {
+pub fn builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .redirect(same_origin_redirects())
         .referer(false)
@@ -38,7 +38,7 @@ pub(crate) fn builder() -> reqwest::ClientBuilder {
 /// resolve to loopback, private, link-local or other special addresses fail.
 /// Checking at connect time leaves no window for DNS to change in between.
 /// URLs with a literal address are checked with [`check_public_url`].
-pub(crate) fn public_builder() -> reqwest::ClientBuilder {
+pub fn public_builder() -> reqwest::ClientBuilder {
     builder().dns_resolver(PublicOnly)
 }
 
@@ -62,7 +62,7 @@ impl Resolve for PublicOnly {
 
 /// Fails for a URL that isn't http(s), or whose host is a literal address
 /// that isn't public (names are checked when they resolve).
-pub(crate) fn check_public_url(url: &str) -> Result<Url, String> {
+pub fn check_public_url(url: &str) -> Result<Url, String> {
     let parsed = Url::parse(url).map_err(|_| "it isn't a valid URL".to_owned())?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err("it isn't http(s)".into());
@@ -94,13 +94,13 @@ fn host_of(url: &Url) -> Host<'_> {
 
 /// Whether `url` is plain http to anything but this computer: keys must not
 /// travel that way.
-pub(crate) fn is_plain_http_off_loopback(url: &str) -> bool {
+pub fn is_plain_http_off_loopback(url: &str) -> bool {
     Url::parse(url).is_ok_and(|u| u.scheme() == "http" && !is_loopback_url(&u))
 }
 
 /// Whether `url`'s host is this computer, parsed, so `localhost.evil.com`
 /// isn't.
-pub(crate) fn is_loopback_url(url: &Url) -> bool {
+pub fn is_loopback_url(url: &Url) -> bool {
     match host_of(url) {
         Host::Ip(ip) => ip.is_loopback(),
         Host::Name(name) => is_localhost_name(name),
@@ -116,7 +116,7 @@ fn is_localhost_name(domain: &str) -> bool {
 /// An address on the public internet: not loopback, private, link-local
 /// (cloud metadata lives there), shared (CGNAT), documentation, multicast,
 /// unspecified or reserved, nor an IPv6 form of one of those.
-pub(crate) fn is_public(ip: IpAddr) -> bool {
+pub fn is_public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => is_public_v4(ip),
         IpAddr::V6(ip) => is_public_v6(ip),
@@ -161,10 +161,7 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
 
 /// The body of `response`, failing as soon as it passes `max` bytes rather
 /// than after it's all in memory.
-pub(crate) async fn read_capped(
-    response: reqwest::Response,
-    max: usize,
-) -> Result<Vec<u8>, String> {
+pub async fn read_capped(response: reqwest::Response, max: usize) -> Result<Vec<u8>, String> {
     if response.content_length().is_some_and(|n| n > max as u64) {
         return Err(too_large(max));
     }
@@ -179,7 +176,7 @@ pub(crate) async fn read_capped(
     Ok(body)
 }
 
-pub(crate) fn too_large(max: usize) -> String {
+pub fn too_large(max: usize) -> String {
     match max >= 1024 * 1024 {
         true => format!("it's larger than {} MB", max / (1024 * 1024)),
         false => format!("it's larger than {} KB", max / 1024),
@@ -187,7 +184,7 @@ pub(crate) fn too_large(max: usize) -> String {
 }
 
 /// `url` for logs: without its query and fragment, where keys may be.
-pub(crate) fn loggable(url: &str) -> String {
+pub fn loggable(url: &str) -> String {
     match Url::parse(url) {
         Ok(mut parsed) => {
             parsed.set_query(None);

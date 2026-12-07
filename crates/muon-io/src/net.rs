@@ -15,7 +15,7 @@ const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
 /// broken stream gets `max_retries` more tries; a network that can't be
 /// reached is waited out for up to `outage_limit`, since it usually comes back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct RetryPolicy {
+pub struct RetryPolicy {
     pub max_retries: u32,
     /// The first wait; it doubles with every try, up to `max_delay`.
     pub base_delay: Duration,
@@ -25,15 +25,16 @@ pub(crate) struct RetryPolicy {
 
 impl RetryPolicy {
     /// For model calls and other work someone is waiting on.
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "testing")))]
     pub const STANDARD: Self = Self {
         max_retries: 4,
         base_delay: Duration::from_secs(1),
         max_delay: Duration::from_secs(30),
         outage_limit: Duration::from_secs(300),
     };
-    /// Tests wait milliseconds, not minutes.
-    #[cfg(test)]
+    /// Tests wait milliseconds, not minutes: this crate's own, and those of the crates that
+    /// enable its `testing` feature (`cfg(test)` holds only in this crate's).
+    #[cfg(any(test, feature = "testing"))]
     pub const STANDARD: Self = Self {
         max_retries: 4,
         base_delay: Duration::from_millis(2),
@@ -59,7 +60,7 @@ impl RetryPolicy {
 
 /// What kind of failure a try ended with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Failure {
+pub enum Failure {
     /// The request never reached the server: DNS, refused, reset, no route,
     /// a TLS handshake that timed out.
     Offline,
@@ -70,14 +71,14 @@ pub(crate) enum Failure {
 
 /// The next wait in a run of retries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Wait {
+pub struct Wait {
     pub delay: Duration,
     /// Retrying because the network is down, not because the server failed.
     pub offline: bool,
 }
 
 /// One run of retries against `policy`.
-pub(crate) struct Retries {
+pub struct Retries {
     policy: RetryPolicy,
     transient: u32,
     offline: u32,
@@ -141,12 +142,12 @@ impl Retries {
 
 /// Whether an HTTP status is worth retrying: a timeout, a conflict, rate
 /// limiting or a server error.
-pub(crate) fn is_retryable_status(status: u16) -> bool {
+pub fn is_retryable_status(status: u16) -> bool {
     matches!(status, 408 | 409 | 429 | 500..=599)
 }
 
 /// Whether a request failed before reaching the server.
-pub(crate) fn is_offline(error: &reqwest::Error) -> bool {
+pub fn is_offline(error: &reqwest::Error) -> bool {
     if error.is_connect() {
         return true;
     }
@@ -174,7 +175,7 @@ pub(crate) fn is_offline(error: &reqwest::Error) -> bool {
 
 /// What went wrong, in the words of the innermost cause: reqwest's own
 /// message ("error sending request") hides "Connection refused".
-pub(crate) fn describe(error: &reqwest::Error) -> String {
+pub fn describe(error: &reqwest::Error) -> String {
     let mut deepest = error.to_string();
     let mut source = error.source();
     while let Some(cause) = source {
@@ -185,7 +186,7 @@ pub(crate) fn describe(error: &reqwest::Error) -> String {
 }
 
 /// Sleep `delay` unless `cancel` fires first; false when it did.
-pub(crate) async fn wait(delay: Duration, cancel: &CancellationToken) -> bool {
+pub async fn wait(delay: Duration, cancel: &CancellationToken) -> bool {
     tokio::select! {
         _ = cancel.cancelled() => false,
         _ = tokio::time::sleep(delay) => true,

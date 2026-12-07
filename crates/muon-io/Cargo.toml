@@ -1,0 +1,17 @@
+[package]
+name = "muon-io"
+description = "The network and file helpers Muon's crates share: retries, guarded HTTP clients and atomic writes."
+version.workspace = true
+edition.workspace = true
+
+[features]
+# Retries that wait milliseconds, for the tests of the crates that depend on this one.
+testing = []
+
+[dependencies]
+anyhow.workspace = true
+futures.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+uuid.workspace = true
