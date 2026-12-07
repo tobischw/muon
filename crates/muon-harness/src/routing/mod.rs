@@ -8,7 +8,7 @@
 //! ceiling: never a larger tier, never a model that costs more. Threads
 //! always stay on the model the user chose. Decided without a model call.
 
-pub(crate) mod heuristics;
+pub mod heuristics;
 
 use std::sync::Arc;
 
@@ -20,7 +20,7 @@ use crate::provider::{ModelProfile, ProfilePick, Registry, Tier, profile_names_e
 /// What a parent asks for in `task`'s `tier`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum TierRequest {
+pub enum TierRequest {
     /// Guess from the description and prompt.
     #[default]
     Auto,
@@ -31,12 +31,7 @@ pub(crate) enum TierRequest {
 
 /// The tier a new subagent should get. `depth` is how many subagent levels
 /// below its thread it will sit (1 for a thread's own subagents).
-pub(crate) fn wanted_tier(
-    request: TierRequest,
-    description: &str,
-    prompt: &str,
-    depth: usize,
-) -> Tier {
+pub fn wanted_tier(request: TierRequest, description: &str, prompt: &str, depth: usize) -> Tier {
     match request {
         TierRequest::Fast => Tier::Fast,
         TierRequest::Standard => Tier::Standard,
@@ -47,14 +42,14 @@ pub(crate) fn wanted_tier(
 
 /// Where tier models come from: the providers, and the active model
 /// profile, if any.
-pub(crate) struct Router {
+pub struct Router {
     pub registry: Arc<Registry>,
     pub profile: Option<ModelProfile>,
 }
 
 impl Router {
     /// Routing from the parent's own provider only.
-    pub(crate) fn same_provider(registry: Arc<Registry>) -> Self {
+    pub fn same_provider(registry: Arc<Registry>) -> Self {
         Self {
             registry,
             profile: None,
@@ -63,7 +58,7 @@ impl Router {
 
     /// The options an agent started by one running with `parent` gets for
     /// work of tier `wanted`; `None` (smart models off) keeps the parent's.
-    pub(crate) fn options(&self, parent: &AgentOptions, wanted: Option<Tier>) -> AgentOptions {
+    pub fn options(&self, parent: &AgentOptions, wanted: Option<Tier>) -> AgentOptions {
         wanted
             .and_then(|wanted| self.route(parent, wanted))
             .map_or_else(|| parent.clone(), |(_, options)| options)
@@ -80,11 +75,7 @@ impl Router {
     /// without a profile, work at the parent's tier stays on its model;
     /// with one, the profile picks for the parent's tier too. Fast work
     /// also drops to low effort.
-    pub(crate) fn route(
-        &self,
-        parent: &AgentOptions,
-        wanted: Tier,
-    ) -> Option<(Tier, AgentOptions)> {
+    pub fn route(&self, parent: &AgentOptions, wanted: Tier) -> Option<(Tier, AgentOptions)> {
         let ceiling = self.registry.model_tier(&parent.model)?;
         let (tier, model) = [Tier::Fast, Tier::Standard, Tier::Frontier]
             .into_iter()

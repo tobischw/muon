@@ -72,7 +72,7 @@ pub enum Rule {
 }
 
 impl Rule {
-    /// How the permission prompt shows it: "Always allow <label>".
+    /// How the permission prompt shows it: "Always allow `<label>`".
     pub fn label(&self) -> &str {
         match self {
             Rule::Edits => EDIT_RULE_LABEL,

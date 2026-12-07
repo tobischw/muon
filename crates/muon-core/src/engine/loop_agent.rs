@@ -4,11 +4,11 @@ use std::sync::{Arc, Mutex};
 
 use super::Inner;
 use super::agent::Agent;
-use super::agent_loop::{LoopAgent, LoopSettings};
 use super::compaction::ContextState;
 use crate::preferences::keys;
 use crate::protocol::{AgentEvent, AgentOptions, AgentStatus, RateLimit, Task};
 use crate::provider::{Registry, ServerToolEvent, ServerToolRequest};
+use muon_harness::{LoopAgent, LoopSettings};
 
 /// One of this engine's agents, for one run of the loop.
 pub(super) struct EngineLoopAgent<'a> {

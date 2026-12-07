@@ -1,7 +1,6 @@
 //! The engine: owns every agent and is the only API the UI layer talks to.
 
 mod agent;
-mod agent_loop;
 mod api_errors;
 mod archive;
 mod ask;
@@ -10,7 +9,6 @@ mod code;
 mod code_hooks;
 mod collapse;
 mod commands;
-mod compaction;
 mod context_refresh;
 mod delegate;
 mod direct_chat;
@@ -41,7 +39,6 @@ mod provider_limits;
 mod provider_tools;
 mod providers;
 mod recovery;
-mod routing;
 mod runner;
 mod runtimes;
 mod schedule;
@@ -49,9 +46,7 @@ mod scout;
 mod settings;
 mod share_layout;
 mod short_answer;
-mod step_stream;
 mod suggest_layout;
-mod task_list;
 mod tasks;
 mod teams;
 mod titles;
@@ -68,6 +63,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use anyhow::{Context, Result, anyhow, bail};
+use muon_harness::{compaction, routing, task_list};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 

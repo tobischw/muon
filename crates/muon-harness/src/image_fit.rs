@@ -45,7 +45,7 @@ const HEADER_CHARS: usize = 64 * 1024;
 /// every step.
 const CACHED: usize = 32;
 
-/// `bytes` downscaled so neither side is longer than [`MAX_EDGE`], in the
+/// `bytes` downscaled so neither side is longer than `MAX_EDGE`, in the
 /// same format. `None` when it already fits or isn't a PNG, JPEG, GIF or
 /// WebP image that can be decoded.
 pub fn fit(bytes: &[u8]) -> Option<Vec<u8>> {
@@ -66,7 +66,7 @@ pub async fn fit_new_blocks(mut blocks: Vec<Value>) -> Vec<Value> {
 }
 
 /// The history as it can be sent: images over the API's limit (threads from
-/// before images were fitted on the way in) downscaled to [`MAX_EDGE`]. The
+/// before images were fitted on the way in) downscaled to `MAX_EDGE`. The
 /// same image always becomes the same bytes, so the prompt cache holds.
 pub async fn sendable_history(mut messages: Vec<Value>) -> Vec<Value> {
     blocking(move || {

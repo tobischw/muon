@@ -101,7 +101,7 @@ const SIGNALS: [(Tier, &[&str]); 3] = [
 
 /// The tier for a subagent `depth` levels below its thread whose parent
 /// described its job as `description` and `prompt`.
-pub(crate) fn auto_tier(description: &str, prompt: &str, depth: usize) -> Tier {
+pub fn auto_tier(description: &str, prompt: &str, depth: usize) -> Tier {
     let head: String = prompt.chars().take(PROMPT_HEAD_CHARS).collect();
     let tier = signal(description)
         .or_else(|| signal(&head))

@@ -10,7 +10,6 @@ use tokio_util::sync::CancellationToken;
 
 use super::Inner;
 use super::agent::{Agent, UserMessage};
-use super::agent_loop;
 use super::loop_agent::EngineLoopAgent;
 use super::turns::local::emit_user_message;
 use super::turns::{self, LocalTurnHost, TurnHost};
@@ -18,7 +17,7 @@ use crate::git;
 use crate::preferences::keys;
 use crate::protocol::{AgentEvent, AgentKind, AgentStatus, MemberId, NotificationKind};
 
-pub(crate) use super::agent_loop::LoopError;
+pub(crate) use muon_harness::LoopError;
 // The tool modules reach the helpers for running a call here.
 pub(crate) use super::turns::local::{PendingCall, decide, finish_call};
 
@@ -204,7 +203,7 @@ pub(crate) async fn run_loop(
     host: &dyn TurnHost,
     cancel: &CancellationToken,
 ) -> Result<(), LoopError> {
-    agent_loop::run_loop(&EngineLoopAgent::new(inner, agent), host, cancel).await
+    muon_harness::run_loop(&EngineLoopAgent::new(inner, agent), host, cancel).await
 }
 
 /// [`Engine::run_turn_with`](super::Engine::run_turn_with): `agent`'s loop

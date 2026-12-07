@@ -6,9 +6,9 @@
 //! request, from an estimate of the prompt's size: what the last reply
 //! reported, plus a character-based estimate of what was added since.
 //!
-//! Past the trigger ([`policy`]), old tool outputs are cleared first
-//! ([`clearing`]); if that isn't enough, everything before the last few
-//! turns is summarized ([`summary`]), by the provider's fast model when
+//! Past the trigger (`policy`), old tool outputs are cleared first
+//! (`clearing`); if that isn't enough, everything before the last few
+//! turns is summarized (`summary`), by the provider's fast model when
 //! smart models are on. History stays append-only: a `compaction` marker
 //! holding the summary is appended, then copies of the kept turns, so every
 //! translator sends "summary + what follows", as after a server-side
@@ -24,8 +24,6 @@ mod policy;
 mod summary;
 
 pub use history::compacted;
-// Public in the harness; until then only the tests read it.
-#[cfg(test)]
 pub use summary::SYSTEM;
 
 use std::time::Instant;
@@ -78,7 +76,7 @@ impl ContextState {
     }
 
     /// Look idle since the last reply for `idle`.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pub fn pretend_idle(&mut self, idle: std::time::Duration) {
         self.last_reply_at = Some(Instant::now() - idle);
     }

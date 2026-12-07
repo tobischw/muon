@@ -133,7 +133,7 @@ pub struct HookContext {
 /// Every hook's output for one event, merged. The default is "proceed".
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct HookVerdict {
-    /// Already spelled for the event (see [`output::for_event`]).
+    /// Already spelled for the event (see `output::for_event`).
     pub decision: Option<HookDecision>,
     pub reason: Option<String>,
     /// Who decided: the extension id, or `None` for a project hook.

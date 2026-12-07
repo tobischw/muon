@@ -9,7 +9,6 @@
 //! a remote turn's commands to its host.
 
 mod engine;
-mod host;
 mod lease;
 #[cfg(test)]
 mod loopback;
@@ -30,7 +29,7 @@ pub use crate::protocol::turn::{
 };
 pub use crate::protocol::{PauseReason, TurnOfferReason};
 pub(crate) use engine::{Gate, Turns, remote_author, run_remote, wait_for_author};
-pub use host::{KEEP_FROM, TurnHost, append_step, is_marker};
+pub use muon_harness::turns::{KEEP_FROM, TurnHost, append_step, is_marker};
 pub use offer::TurnNews;
 #[cfg(test)]
 pub(crate) use remote::Retry;

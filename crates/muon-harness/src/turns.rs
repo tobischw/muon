@@ -6,13 +6,11 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use crate::protocol::PauseReason;
-use crate::protocol::turn::{
-    Step, StreamDelta, ToolCallRequest, ToolCallResult, TurnContext, TurnEnd,
-};
+pub use crate::protocol::turn::*;
 use crate::provider::{CLEARED_BLOCK, RejectedBlock};
 
 /// What the agent loop needs from the project a turn works on.
-/// Local (WP3): this engine. Remote (WP4): a Chamber host.
+/// Local (WP3): muon-core's engine. Remote (WP4): a Chamber host.
 #[async_trait]
 pub trait TurnHost: Send + Sync {
     /// System prompt, tool definitions and model history; with `after`,
@@ -92,7 +90,7 @@ pub fn append_step(messages: &mut Vec<Value>, mut content: Vec<Value>) {
         .and_then(|block| block.remove(KEEP_FROM))
         .and_then(|keep| keep.as_u64())
         .map_or(messages.len(), |keep| (keep as usize).min(messages.len()));
-    let appended = super::super::compaction::compacted(marker, &messages[keep..]);
+    let appended = crate::compaction::compacted(marker, &messages[keep..]);
     messages.extend(appended);
 }
 

@@ -3,10 +3,10 @@
 //! The loop calls the model, routes, decides on compaction and keeps its own
 //! copy of the history. Everything that touches the project (the context,
 //! tool calls with their permission checks, recording steps) goes through
-//! the turn's [`TurnHost`]: this engine's own threads and subagents, or a
-//! Chamber host for a shared project's remote turn (docs/multiplayer/plan.md,
-//! R6). What it needs from the agent it runs (options, settings, where its
-//! news goes) comes through a [`LoopAgent`].
+//! the turn's [`TurnHost`]: muon-core's for its own threads and subagents,
+//! or a Chamber host for a shared project's remote turn
+//! (docs/multiplayer/plan.md, R6). What it needs from the agent it runs
+//! (options, settings, where its news goes) comes through a [`LoopAgent`].
 
 use std::sync::{Arc, Mutex};
 

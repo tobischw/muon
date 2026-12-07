@@ -208,7 +208,7 @@ impl McpManager {
         }
     }
 
-    /// Stop clients nobody used for [`IDLE_TIMEOUT`]. They start again on
+    /// Stop clients nobody used for `IDLE_TIMEOUT`. They start again on
     /// the next call. The engine calls this now and then.
     pub fn stop_idle(&self) {
         let servers = self.servers.lock().expect("servers lock");
