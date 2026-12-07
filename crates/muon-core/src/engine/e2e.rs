@@ -127,6 +127,12 @@ impl Provider for SkipsTitles {
     }
 }
 
+/// How long a test waits for something before it fails. Runs do real work in
+/// a debug build (git, child processes, image codecs), which a busy machine
+/// (a workspace run beside other builds) slows down tenfold; a wait returns as
+/// soon as what it waits for is there, so this only bounds a hang.
+const PATIENCE: Duration = Duration::from_secs(20);
+
 #[derive(Default)]
 struct Recorder(Mutex<Vec<Envelope>>);
 
@@ -141,14 +147,26 @@ impl Recorder {
         self.0.lock().unwrap().clone()
     }
 
+    /// The first event that matches `predicate`, once there is one.
     async fn wait_for(&self, what: &str, predicate: impl Fn(&Envelope) -> bool) -> Envelope {
-        for _ in 0..500 {
-            if let Some(found) = self.events().into_iter().find(|e| predicate(e)) {
+        self.wait_until(what, |events| events.iter().find(|e| predicate(e)).cloned())
+            .await
+    }
+
+    /// What `found` makes of the events so far, once it makes something.
+    async fn wait_until<T>(&self, what: &str, found: impl Fn(&[Envelope]) -> Option<T>) -> T {
+        let deadline = tokio::time::Instant::now() + PATIENCE;
+        loop {
+            let events = self.events();
+            if let Some(found) = found(&events) {
                 return found;
             }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "timed out waiting for {what}: {events:#?}"
+            );
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        panic!("timed out waiting for {what}: {:#?}", self.events());
     }
 }
 
@@ -2921,18 +2939,13 @@ async fn start_titled_thread(engine: &Engine, project: &str) -> String {
 
 /// Wait until `thread` has gone idle `turns` times.
 async fn wait_for_turns(recorder: &Recorder, thread: &str, turns: usize) {
-    for _ in 0..500 {
-        let idle = recorder
-            .events()
-            .iter()
-            .filter(|e| is_idle(e, thread))
-            .count();
-        if idle >= turns {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("thread never finished turn {turns}");
+    let what = format!("{thread} to finish turn {turns}");
+    recorder
+        .wait_until(&what, |events| {
+            let idle = events.iter().filter(|e| is_idle(e, thread)).count();
+            (idle >= turns).then_some(())
+        })
+        .await;
 }
 
 fn titles_of(events: &[Envelope], thread: &str) -> Vec<(String, bool)> {
