@@ -154,6 +154,12 @@ async fn shared_terminals_reach_the_agent_and_others_never_do() {
 
     // Shared: a quiet event, the record says so, and the agent hears at its next step.
     engine.share_terminal(&id, true).unwrap();
+    // Events reach the recorder from the emitter's own thread, a moment later.
+    recorder
+        .wait_for("the sharing event", |e| {
+            matches!(e.event, AgentEvent::TerminalShared { .. })
+        })
+        .await;
     assert_eq!(sharing_events(&recorder), [true]);
     let listed = engine.list_processes(Some(&thread));
     assert!(listed.iter().any(|p| p.id == id && p.shared));
