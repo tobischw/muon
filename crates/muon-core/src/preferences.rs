@@ -78,6 +78,7 @@ pub mod keys {
     pub const AUTO_ARCHIVE_HOURS: &str = "threads.autoArchiveAfterHours";
     pub const REMOVE_WORKTREE_ON_ARCHIVE: &str = "threads.removeWorktreeOnArchive";
     pub const WHEN_FINISHED: &str = "threads.whenFinished";
+    pub const FIX_CONFLICTS: &str = "threads.fixConflicts";
     pub const UPDATE_WITH: &str = "threads.updateWith";
     pub const MERGE_REMINDER_HOURS: &str = "threads.mergeReminderHours";
     pub const AUTO_TITLE: &str = "threads.autoTitle";
@@ -316,20 +317,24 @@ fn declarations() -> Vec<Spec> {
             key: keys::WHEN_FINISHED,
             category: "Threads",
             title: "When a thread finishes",
-            description: "What happens to a finished thread's commits that aren't on your checkout's branch yet. Merging on its own runs your git hooks, and never happens with conflicts, uncommitted changes, or in a shared project, where an approver merges.",
+            description: "Whether a finished thread with commits that aren't on your checkout's branch offers to merge them. Muon never merges on its own: a merge is always your click.",
             kind: SettingKind::Enum {
                 options: vec![
                     option("ask", "Ask to merge", "Offer Merge above the composer"),
-                    option(
-                        "merge",
-                        "Merge automatically",
-                        "When there are no conflicts",
-                    ),
                     option("never", "Don't ask", "Merge from the Changes panel"),
                 ],
                 open: false,
             },
             default: json!("ask"),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::FIX_CONFLICTS,
+            category: "Threads",
+            title: "Ask the agent to fix merge conflicts",
+            description: "When a thread's work would conflict with your checkout's branch, at the end of a turn or when Merge or Update runs into it, ask its agent to merge your branch in and resolve the conflicts in its own worktree. It's asked once for each state of your branch, and merging stays your click. Off, the bar offers Ask the agent to fix.",
+            kind: SettingKind::Boolean,
+            default: json!(true),
             applies_to: Engine,
         },
         Spec {
@@ -1197,6 +1202,17 @@ mod tests {
         );
         assert_eq!(loaded.explicit, vec![keys::CHECKPOINTS]);
         assert_eq!(loaded.problems.len(), 2);
+    }
+
+    #[test]
+    fn a_saved_automatic_merge_reads_as_ask() {
+        // "Merge automatically" was an option once; Muon no longer merges on its own.
+        let loaded = load(
+            r#"{ "threads.whenFinished": "merge" }"#,
+            &Additions::default(),
+        );
+        assert_eq!(loaded.prefs.str(keys::WHEN_FINISHED), "ask");
+        assert!(loaded.explicit.is_empty());
     }
 
     #[test]

@@ -802,7 +802,13 @@ export const agentEvents = [
       "ahead": 3,
       "behind": 2,
       "uncommitted": false,
-      "conflicts": 1
+      "conflicts": 1,
+      "unresolved": true
     }
+  },
+  {
+    "type": "conflictsSentToAgent",
+    "targetHead": "89abcdef0123456789abcdef0123456789abcdef",
+    "message": "Conflicts with main in 1 file: asked the agent to resolve them"
   }
 ] satisfies AgentEvent[];

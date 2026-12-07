@@ -7,7 +7,7 @@ import type { AgentId } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
 import { finishedTurn, type AgentState } from "@/store/agents";
 import { askAgentToFix, commitAndMerge, mergeThread, updateThread } from "./actions";
-import { promptKey, type MergePrompt } from "./merge-state";
+import { BAR_LABELS, barActions, promptKey, type BarAction, type MergePrompt } from "./merge-state";
 import { remember } from "./merge-store";
 
 /**
@@ -31,35 +31,28 @@ export function MergeBar({ agent, prompt }: { agent: AgentState; prompt: MergePr
     const turn = finishedTurn(agent);
     if (turn !== null) useDone.getState().dismiss(id, turn);
   };
+  const onClick: Record<BarAction, () => void> = {
+    merge: run(mergeThread),
+    commitAndMerge: run(commitAndMerge),
+    askAgent: run(askAgentToFix),
+    update: run(updateThread),
+    review: () => openPanel({ kind: "changes", rootId: id }),
+    notYet,
+  };
 
   return (
     <div className={cn(COLUMN, "pt-2")}>
       <div className={cn(COLUMN_INSET, "flex items-center gap-2 text-sm text-muted-foreground")}>
         <span className="mr-auto min-w-0 truncate">{prompt.line}</span>
-        {prompt.kind === "merge" && (
-          <Button size="xs" variant="outline" disabled={busy} onClick={run(prompt.commitFirst ? commitAndMerge : mergeThread)}>
-            {prompt.commitFirst ? "Commit and merge" : "Merge"}
-          </Button>
-        )}
-        {prompt.kind === "conflicts" && (
-          <Button size="xs" variant="outline" disabled={busy} onClick={run(askAgentToFix)}>
-            Ask the agent to fix
-          </Button>
-        )}
-        {prompt.kind === "update" && (
-          <Button size="xs" variant="outline" disabled={busy} onClick={run(updateThread)}>
-            Update
-          </Button>
-        )}
         {prompt.kind === "waiting" && <span className="shrink-0">Waiting for someone to merge</span>}
-        {prompt.kind !== "update" && (
-          <Button size="xs" variant="ghost" onClick={() => openPanel({ kind: "changes", rootId: id })}>
-            Review changes
-          </Button>
-        )}
-        <Button size="xs" variant="ghost" onClick={notYet}>
-          Not yet
-        </Button>
+        {barActions(prompt).map((action) => {
+          const quiet = action === "review" || action === "notYet";
+          return (
+            <Button key={action} size="xs" variant={quiet ? "ghost" : "outline"} disabled={!quiet && busy} onClick={onClick[action]}>
+              {BAR_LABELS[action]}
+            </Button>
+          );
+        })}
       </div>
     </div>
   );

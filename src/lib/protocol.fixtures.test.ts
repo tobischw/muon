@@ -106,6 +106,7 @@ const AGENT_EVENT_TAGS: Record<AgentEvent["type"], true> = {
   scheduleRunMissed: true,
   finished: true,
   mergeChecked: true,
+  conflictsSentToAgent: true,
 };
 
 const ENGINE_EVENT_TAGS: Record<EngineEvent["type"], true> = {

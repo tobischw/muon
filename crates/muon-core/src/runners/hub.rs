@@ -25,8 +25,8 @@ use super::wire::{Command, Frame, Subject};
 use crate::chamber::PublicKey;
 use crate::engine::{Emitter, Engine, EventSink};
 use crate::protocol::{
-    AgentEvent, AgentInfo, Envelope, LOCAL_RUNNER, Project, RunnerId, RunnerKind, RunnerState,
-    RunnerSummary, ScheduleCondition, Snapshot,
+    AgentEvent, AgentInfo, Envelope, LOCAL_RUNNER, MergeOutcome, Project, RunnerId, RunnerKind,
+    RunnerState, RunnerSummary, ScheduleCondition, Snapshot,
 };
 use crate::store::is_plain_id;
 
@@ -331,8 +331,8 @@ impl HubInner {
                 *base = Some(self.send_project(link, project_id).await?);
             }
             Command::Merge { agent_id } => {
-                let merged = self.merge_remote(link, agent_id).await?;
-                return Ok(Value::from(merged));
+                let head = self.merge_remote(link, agent_id).await?;
+                return Ok(serde_json::to_value(MergeOutcome::Done { head })?);
             }
             _ => {}
         }

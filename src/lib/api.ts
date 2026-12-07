@@ -43,6 +43,7 @@ import type {
   McpServerAdd,
   McpServerStatus,
   MemoryScope,
+  MergeOutcome,
   MessageMode,
   ModelInfo,
   ModelProfileSummary,
@@ -375,12 +376,15 @@ export const api = {
     invoke<SearchHit[]>("search_code", { agentId, query, options }),
   commitThread: (agentId: AgentId, message: string) =>
     invoke<string>("commit_thread", { agentId, message }),
-  mergeThread: (agentId: AgentId) => invoke<string>("merge_thread", { agentId }),
+  /** Merges into the project's checkout, or hands the conflicts it would have to the agent. */
+  mergeThread: (agentId: AgentId) => invoke<MergeOutcome>("merge_thread", { agentId }),
   /**
    * Brings the project branch's new commits into the thread's branch, in its own worktree (merging
-   * or rebasing per `threads.updateWith`). Resolves to the branch's new commit.
+   * or rebasing per `threads.updateWith`), or hands the conflicts that brings to the agent.
    */
-  updateThread: (agentId: AgentId) => invoke<string>("update_thread", { agentId }),
+  updateThread: (agentId: AgentId) => invoke<MergeOutcome>("update_thread", { agentId }),
+  /** "Ask the agent to fix": it merges the project's branch into its own and resolves the conflicts. */
+  resolveConflicts: (agentId: AgentId) => invoke<void>("resolve_conflicts", { agentId }),
 
   // Git panel: the project's repository on this machine. Everything but `gitFetch` and
   // `createBranch` only reads what's already fetched.

@@ -7,7 +7,9 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
-use super::{conflicted_files, current_branch, git, git_output, has_uncommitted_changes, head};
+use super::{
+    Conflicts, conflicted_files, current_branch, git, git_output, has_uncommitted_changes, head,
+};
 
 /// The branch a project's checkout is on, which merges go into, and its commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,7 +82,7 @@ pub enum UpdateWith {
 /// for a thread's own worktree, and without hooks: it's Muon's bookkeeping on
 /// a `muon/` branch, like its automatic commits. Refuses uncommitted changes,
 /// and a merge or rebase that stops on a conflict is undone, leaving the
-/// worktree as it was. Returns the branch's new commit.
+/// worktree as it was ([`Conflicts`]). Returns the branch's new commit.
 pub async fn update(worktree: &Path, target: &str, how: UpdateWith) -> Result<String> {
     if has_uncommitted_changes(worktree).await? {
         bail!("The thread has uncommitted changes. Commit them, then update again.");
@@ -103,10 +105,11 @@ pub async fn update(worktree: &Path, target: &str, how: UpdateWith) -> Result<St
         if conflicts.is_empty() {
             return Err(error);
         }
-        bail!(
-            "Bringing in {target} conflicts in {}. It was undone; ask the agent to merge it.",
+        let message = format!(
+            "Bringing in {target} conflicts in {}. It was undone, leaving the thread's branch as it was.",
             conflicts.join(", ")
         );
+        return Err(Conflicts::new(conflicts, message).into());
     }
     head(worktree).await
 }
@@ -212,8 +215,10 @@ mod tests {
         commit(&repo, "a.txt", "main once more\n").await;
         let before = head(&tree).await.unwrap();
         for how in [UpdateWith::Merge, UpdateWith::Rebase] {
-            let error = update(&tree, "main", how).await.unwrap_err().to_string();
-            assert!(error.contains("conflicts in a.txt"), "{error}");
+            let error = update(&tree, "main", how).await.unwrap_err();
+            assert!(error.to_string().contains("conflicts in a.txt"), "{error}");
+            let conflicts = error.downcast_ref::<Conflicts>().expect("typed conflicts");
+            assert_eq!(conflicts.files, ["a.txt"]);
             assert_eq!(head(&tree).await.unwrap(), before);
             assert!(super::super::is_clean(&tree).await.unwrap());
         }

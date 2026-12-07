@@ -57,6 +57,7 @@ fn visit_roots(v: &mut impl TypeVisitor) {
     v.visit::<MarketplaceSource>();
     v.visit::<McpServerAdd>();
     v.visit::<McpServerStatus>();
+    v.visit::<MergeOutcome>();
     v.visit::<ModelProfileSummary>();
     v.visit::<NewProject>();
     v.visit::<InvitePreview>();

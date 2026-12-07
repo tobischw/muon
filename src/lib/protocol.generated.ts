@@ -1,6 +1,6 @@
 // Generated from crates/muon-protocol/src/protocol.rs by crates/muon-protocol/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: f4a91b1e5745
+// Source hash: 79ca8e9bc30c
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -226,7 +226,8 @@ export type AgentEvent =
   | { type: "turnWaiting"; turn: number; for: string }
   | { type: "scheduleRunMissed"; due: number }
   | { type: "finished"; outcome: Outcome }
-  | { type: "mergeChecked"; state: MergeState | null };
+  | { type: "mergeChecked"; state: MergeState | null }
+  | { type: "conflictsSentToAgent"; targetHead: string; message: string };
 
 export type AgentInfo = {
   id: string;
@@ -3708,7 +3709,19 @@ export type MergeState = {
    * too old to tell without merging (before 2.38).
    */
   conflicts?: number;
+  /**
+   * Its agent was asked to resolve these conflicts and finished with them
+   * still there. It's asked again only by the user, or once `target` moves.
+   */
+  unresolved?: boolean;
 };
+
+/**
+ * What Merge or Update did (`mergeThread`, `updateThread`).
+ */
+export type MergeOutcome =
+  | { kind: "done"; head: string }
+  | { kind: "conflicts"; target: string; conflicts: number; asked: boolean };
 
 /**
  * One page of a branch's history, newest first (`git_log`).

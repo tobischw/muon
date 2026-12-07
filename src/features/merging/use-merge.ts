@@ -28,9 +28,9 @@ export function whenFinishedNow(): WhenFinished {
 
 /** The thread's merge prompt, unless the user said "Not yet" to this very situation. */
 export function useMergePrompt(agent: AgentState): MergePrompt | null {
-  const canMerge = useCanMerge(agent.info.projectId);
+  const role = useRole(agent.info.projectId);
   const whenFinished = useWhenFinished();
   const notYet = useMergeStore((s) => s.notYet[agent.info.id]);
-  const prompt = mergePrompt(agent, canMerge, whenFinished);
+  const prompt = mergePrompt(agent, role, whenFinished);
   return prompt && agent.merge && notYet === promptKey(agent.merge) ? null : prompt;
 }

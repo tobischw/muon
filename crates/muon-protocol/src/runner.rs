@@ -262,6 +262,11 @@ pub enum Command {
     UpdateThread {
         agent_id: AgentId,
     },
+    /// "Ask the agent to fix": ask the thread's agent to merge the project's
+    /// branch into its own, in its worktree, and resolve the conflicts.
+    ResolveConflicts {
+        agent_id: AgentId,
+    },
     ListProcesses {
         thread_id: Option<AgentId>,
     },
@@ -521,7 +526,8 @@ impl Command {
             | DeleteArtifact { agent_id, .. }
             | Commit { agent_id, .. }
             | Merge { agent_id }
-            | UpdateThread { agent_id } => Subject::Agent(agent_id),
+            | UpdateThread { agent_id }
+            | ResolveConflicts { agent_id } => Subject::Agent(agent_id),
             UpdateSchedule { thread_id, .. }
             | CancelSchedule { thread_id }
             | CancelReminder { thread_id, .. }

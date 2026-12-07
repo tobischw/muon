@@ -259,6 +259,7 @@ fn agent_event_tag(event: &AgentEvent) -> &'static str {
         AgentEvent::ScheduleRunMissed { .. } => "scheduleRunMissed",
         AgentEvent::Finished { .. } => "finished",
         AgentEvent::MergeChecked { .. } => "mergeChecked",
+        AgentEvent::ConflictsSentToAgent { .. } => "conflictsSentToAgent",
     }
 }
 
@@ -770,7 +771,12 @@ fn agent_event_samples() -> Vec<AgentEvent> {
                 behind: 2,
                 uncommitted: false,
                 conflicts: Some(1),
+                unresolved: true,
             }),
+        },
+        AgentEvent::ConflictsSentToAgent {
+            target_head: "89abcdef0123456789abcdef0123456789abcdef".into(),
+            message: "Conflicts with main in 1 file: asked the agent to resolve them".into(),
         },
     ]
 }

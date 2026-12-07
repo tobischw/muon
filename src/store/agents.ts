@@ -611,6 +611,8 @@ function reduceAgent(agent: AgentState, { event, seq, at, by }: Envelope): Agent
       );
     case "mergeChecked":
       return { ...agent, merge: event.state };
+    case "conflictsSentToAgent":
+      return push(agent, { kind: "notice", message: event.message, ...meta });
   }
 }
 

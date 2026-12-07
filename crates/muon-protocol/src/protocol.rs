@@ -540,6 +540,15 @@ pub enum AgentEvent {
     MergeChecked {
         state: Option<MergeState>,
     },
+    /// Muon asked the thread's agent to resolve the conflicts merging its
+    /// branch would have: at the end of a turn, when Merge or Update ran
+    /// into them, or because the user asked. `target_head` is the commit of
+    /// the project's branch they're with; Muon doesn't ask again on its own
+    /// until that branch moves. `message` is the line the thread shows.
+    ConflictsSentToAgent {
+        target_head: String,
+        message: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -4547,6 +4556,30 @@ pub struct MergeState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub conflicts: Option<u32>,
+    /// Its agent was asked to resolve these conflicts and finished with them
+    /// still there. It's asked again only by the user, or once `target` moves.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unresolved: bool,
+}
+
+/// What Merge or Update did (`mergeThread`, `updateThread`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum MergeOutcome {
+    /// Merged, or brought in; `head` is the new commit.
+    Done { head: String },
+    /// It would conflict with `target` in `conflicts` files, so nothing
+    /// changed. `asked`: the thread's agent was asked to resolve them now;
+    /// otherwise it was asked already, or the user turned that off.
+    Conflicts {
+        target: String,
+        conflicts: u32,
+        asked: bool,
+    },
 }
 
 /// One page of a branch's history, newest first (`git_log`).
