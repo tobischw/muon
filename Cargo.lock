@@ -3188,6 +3188,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "muon-chamber"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "bytes",
+ "futures",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "jsonwebtoken",
+ "libc",
+ "muon-io",
+ "muon-protocol",
+ "reqwest",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "snow",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "tokio-util",
+ "tracing",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "muon-core"
 version = "0.1.0"
 dependencies = [
@@ -3212,6 +3246,7 @@ dependencies = [
  "image",
  "jsonwebtoken",
  "libc",
+ "muon-chamber",
  "muon-harness",
  "muon-io",
  "muon-protocol",

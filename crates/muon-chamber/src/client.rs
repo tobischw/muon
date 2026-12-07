@@ -35,7 +35,7 @@ use super::sso::browser::{self, Authorize};
 use super::sso::provider::Provider;
 use super::wire::{self, BlobRef, ClientMessage, HostAbout, HostMessage, WelcomeMember, You};
 use super::{BlobPurpose, ChamberError, Incoming, PublicKey, Role, Session};
-use crate::chamber::link::{
+use crate::link::{
     Admission, Connector, LinkError, OpenUrl, PinnedHost, SharedTransport, Subscription, Transport,
     Waiting,
 };
@@ -1171,10 +1171,10 @@ mod tests {
     use tokio::net::TcpListener;
 
     use super::*;
-    use crate::chamber::invites::{InviteProject, Terms};
-    use crate::chamber::members::Members;
-    use crate::chamber::server::{Upgrader, listen};
+    use crate::invites::{InviteProject, Terms};
+    use crate::members::Members;
     use crate::protocol::{ProjectEnvelope, ProjectEvent, TurnOfferReason};
+    use crate::server::{Upgrader, listen};
 
     /// What the test devices call themselves.
     const SOFTWARE: &str = "Muon test";
@@ -1432,10 +1432,8 @@ mod tests {
             })
             .await
             .unwrap_err();
-        let refused = refused
-            .downcast_ref::<crate::chamber::ChamberError>()
-            .unwrap();
-        assert_eq!(refused.code, crate::chamber::ErrorCode::Forbidden);
+        let refused = refused.downcast_ref::<crate::ChamberError>().unwrap();
+        assert_eq!(refused.code, crate::ErrorCode::Forbidden);
 
         let bundle = chamber.pull_bundle(&"t_1".into(), vec![]).await.unwrap();
         assert_eq!(bundle.as_deref(), Some(&b"bundle"[..]));
@@ -1492,7 +1490,7 @@ mod tests {
                 let waiting = match waiting {
                     Ok(waiting) => waiting,
                     Err(e) => {
-                        let error = crate::chamber::wire::ErrorMessage::answering(1, &e);
+                        let error = crate::wire::ErrorMessage::answering(1, &e);
                         let _ = session.send(&wire::encode(&HostMessage::Error(error))).await;
                         return;
                     }

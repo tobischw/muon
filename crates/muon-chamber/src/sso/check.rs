@@ -198,7 +198,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::chamber::sso::fake_issuer::FakeIssuer;
+    use crate::sso::fake_issuer::FakeIssuer;
 
     #[tokio::test]
     async fn a_good_config_checks_out_line_by_line() {

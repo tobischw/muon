@@ -22,11 +22,11 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_util::sync::CancellationToken;
 
 use super::{endpoint, parse};
-use crate::chamber::client::{Stream, dial};
-use crate::chamber::keys::{KeyPair, Purpose, check_id};
-use crate::chamber::noise::respond;
-use crate::chamber::server::Upgrader;
-use crate::chamber::session::{NoiseSession, Pipe, websocket_config};
+use crate::client::{Stream, dial};
+use crate::keys::{KeyPair, Purpose, check_id};
+use crate::noise::respond;
+use crate::server::Upgrader;
+use crate::session::{NoiseSession, Pipe, websocket_config};
 
 /// Reconnect after 0.5 s, doubling to 30 s (§12.10).
 const BACKOFF_FIRST: Duration = Duration::from_millis(500);

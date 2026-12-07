@@ -17,8 +17,8 @@
 pub mod browser;
 pub mod check;
 pub mod config;
-#[cfg(test)]
-pub(crate) mod fake_issuer;
+#[cfg(any(test, feature = "testing"))]
+pub mod fake_issuer;
 pub mod provider;
 pub mod rules;
 pub mod tokens;

@@ -225,7 +225,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::chamber::sso::fake_issuer::{FakeIssuer, Person};
+    use crate::sso::fake_issuer::{FakeIssuer, Person};
 
     const CLIENT: &str = "muon-client";
 

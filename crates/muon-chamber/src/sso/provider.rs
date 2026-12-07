@@ -263,7 +263,7 @@ fn find(keys: &[Key], id: Option<&str>, algorithm: Algorithm) -> Option<Decoding
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chamber::sso::fake_issuer::FakeIssuer;
+    use crate::sso::fake_issuer::FakeIssuer;
 
     #[tokio::test]
     async fn discovery_must_name_the_configured_issuer() {

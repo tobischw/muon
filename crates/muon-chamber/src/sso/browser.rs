@@ -266,7 +266,7 @@ fn random(bytes: usize) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chamber::sso::fake_issuer::{FakeIssuer, Person};
+    use crate::sso::fake_issuer::{FakeIssuer, Person};
 
     #[test]
     fn pkce_follows_rfc_7636() {

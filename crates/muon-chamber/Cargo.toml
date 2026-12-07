@@ -1,0 +1,43 @@
+[package]
+name = "muon-chamber"
+description = "Chamber, the protocol for shared projects: keys, invites, members, encrypted sessions, and the client that joins a shared host."
+version.workspace = true
+edition.workspace = true
+
+[features]
+# Helpers muon-core's tests share: a fake company sign-in provider.
+testing = []
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+aws-lc-rs.workspace = true
+base64.workspace = true
+bytes.workspace = true
+futures.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+jsonwebtoken.workspace = true
+libc.workspace = true
+muon-io = { path = "../muon-io" }
+muon-protocol = { path = "../muon-protocol" }
+reqwest.workspace = true
+rustls.workspace = true
+rustls-platform-verifier.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+snow.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-tungstenite.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+unicode-normalization.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+# Paused clocks for rate limits, presence and pings.
+tokio = { workspace = true, features = ["test-util"] }

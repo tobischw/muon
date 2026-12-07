@@ -1399,7 +1399,7 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use super::*;
-    use crate::chamber::invites::InviteProject;
+    use crate::invites::InviteProject;
 
     struct Fixture {
         _dir: tempfile::TempDir,

@@ -12,12 +12,12 @@ use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use serde_json::Value;
 
-use crate::chamber::presence::Report;
-use crate::chamber::wire::HostAbout;
-use crate::chamber::{ChamberError, PublicKey};
+use crate::presence::Report;
 use crate::protocol::runner::{Command, Frame, Hello};
 use crate::protocol::turn::StreamDelta;
 use crate::protocol::{AgentId, MemberInfo, Millis, ProjectId, TeamDirectory, TeamSso};
+use crate::wire::HostAbout;
+use crate::{ChamberError, PublicKey};
 
 /// A runner's stream from a cursor on: first what it recorded after the
 /// cursor, then live frames. It ends (or errs) when the connection drops.

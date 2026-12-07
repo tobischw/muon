@@ -472,8 +472,8 @@ pub(super) mod tests {
     use bytes::Bytes;
 
     use super::*;
-    use crate::chamber::keys::KeyPair;
-    use crate::chamber::noise::{Expect, LocalIdentity, initiate, respond};
+    use crate::keys::KeyPair;
+    use crate::noise::{Expect, LocalIdentity, initiate, respond};
 
     /// A client and a host session over an in-memory pipe. Without
     /// `forward`, what the client sends after the handshake doesn't reach

@@ -149,7 +149,7 @@ fn form_body(pairs: &[(&str, &str)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chamber::sso::fake_issuer::{FakeIssuer, Person};
+    use crate::sso::fake_issuer::{FakeIssuer, Person};
 
     #[test]
     fn basic_credentials_are_form_encoded() {

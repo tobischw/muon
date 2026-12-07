@@ -205,8 +205,8 @@ impl Heard {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chamber::{Member, Role};
     use crate::protocol::PresenceKind;
+    use crate::{Member, Role};
 
     /// Ana is in shop and blog, Kim in shop, Sam in blog, Lee in neither.
     struct Book;
