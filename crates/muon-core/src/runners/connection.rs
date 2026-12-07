@@ -121,14 +121,19 @@ fn set_state(hub: &Weak<HubInner>, link: &Link, state: RunnerState, error: Optio
 enum Followed {
     /// The stream ended.
     Ended,
-    /// `retry` woke it while connected: start over at once from the cursor.
-    /// This device was let in to another project of a shared host, whose
-    /// past the stream so far left out.
+    /// `retry` woke it while connected: connect again at once, from the
+    /// start when this device was let in to another project of a shared host.
     Again,
 }
 
 /// One connection: resume the stream at the cursor and apply it until it ends.
 async fn follow(hub: &Weak<HubInner>, link: &Arc<Link>, wait: &mut Duration) -> Result<Followed> {
+    if link.start_over.swap(false, Ordering::SeqCst) {
+        let Some(hub) = hub.upgrade() else {
+            return Ok(Followed::Ended);
+        };
+        hub.start_over(link);
+    }
     let hello = link.transport.hello().await?;
     if hello.protocol != PROTOCOL {
         bail!(

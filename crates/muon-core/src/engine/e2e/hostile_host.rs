@@ -2,7 +2,8 @@
 //! protocol.md §10.7): ids that are paths, this desktop's own projects and
 //! threads, a different key, a new name, and turn offers nobody asked for.
 //! The desktop shows none of it, changes nothing on disk because of it,
-//! and runs nothing on this person's account without asking.
+//! and runs nothing on this person's account without asking. Its scripted
+//! host also times an honest host's news against the desktop's own work.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -87,6 +88,8 @@ struct Script {
     pulls: Mutex<u32>,
     /// The key it presents; the pinned one unless set.
     presents: Mutex<Option<PublicKey>>,
+    /// Sent live just as the host lets this device in.
+    admitting: Mutex<Option<Frame>>,
 }
 
 struct FakeHost {
@@ -210,8 +213,13 @@ impl Connector for FakeConnector {
         _: &str,
     ) -> Result<Waiting> {
         let you = member(YOU, "Gisela", Role::Collaborator);
-        let admission: BoxFuture<'static, Result<Admission>> =
-            Box::pin(async move { Ok(Admission { you }) });
+        let script = self.0.clone();
+        let admission: BoxFuture<'static, Result<Admission>> = Box::pin(async move {
+            if let Some(frame) = script.admitting.lock().unwrap().take() {
+                script.push(frame);
+            }
+            Ok(Admission { you })
+        });
         Ok(Waiting {
             host: PinnedHost {
                 url: "wss://tobis-mac.example.ts.net:7391/chamber".into(),
@@ -513,6 +521,46 @@ async fn a_shared_hosts_threads_show_whatever_their_branch() {
             spawned("t_first") && spawned("t_other")
         })
         .await;
+}
+
+/// Let in to another of the host's projects, the desktop reads the host's
+/// stream again from its start, which so far left that project out. The
+/// project's news comes live just as the admission does, and applying it
+/// first mustn't move the restart past the project's past. On one thread,
+/// so the two are ready together; which goes first is a coin toss, hence
+/// the rounds.
+#[tokio::test]
+async fn let_in_to_another_project_the_desktop_reads_its_past() {
+    let desktop = desktop().await;
+    let mut frames = vec![project_frame(1, "p_shop", shared("shop-app"))];
+    desktop.join(frames.clone()).await;
+    let deadline = tokio::time::Instant::now() + super::PATIENCE;
+    let shows = |project: &str| desktop.hub.projects().iter().any(|p| p.id == project);
+    while !shows("p_shop") {
+        assert!(tokio::time::Instant::now() < deadline, "shop never showed");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    for round in 1..=10 {
+        let project = format!("p_more{round}");
+        let n = 2 * round;
+        frames.push(project_frame(n, &project, shared("more")));
+        let joined = ProjectEvent::MemberJoined {
+            member: member(YOU, "Gisela", Role::Viewer),
+            invite: None,
+        };
+        let live = project_frame(n + 1, &project, joined);
+        frames.push(live.clone());
+        *desktop.script.admitting.lock().unwrap() = Some(live);
+        desktop.join(frames.clone()).await;
+        let deadline = tokio::time::Instant::now() + super::PATIENCE;
+        while !shows(&project) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "{project} never showed (round {round})"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

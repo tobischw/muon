@@ -441,11 +441,9 @@ impl HubInner {
         admission: Admission,
     ) -> Result<()> {
         if let Ok(link) = self.link(runner) {
-            for thread in link.threads.lock().expect("threads lock").drain() {
-                self.drop_thread(&thread);
-            }
-            link.cursor.store(0, std::sync::atomic::Ordering::SeqCst);
             link.people.lock().expect("people lock").you = Some(admission.you);
+            link.start_over
+                .store(true, std::sync::atomic::Ordering::SeqCst);
             link.retry.notify_one();
             self.announce(&link);
             return Ok(());
@@ -475,6 +473,15 @@ impl HubInner {
         link.people.lock().expect("people lock").you = Some(admission.you);
         self.announce(&link);
         Ok(())
+    }
+
+    /// Read `link`'s stream again from its start: the threads mirrored so far
+    /// come again with it.
+    pub(super) fn start_over(&self, link: &Link) {
+        for thread in link.threads.lock().expect("threads lock").drain() {
+            self.drop_thread(&thread);
+        }
+        link.cursor.store(0, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Show what a shared host's projects were, then connect to it. Its

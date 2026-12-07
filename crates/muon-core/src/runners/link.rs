@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
@@ -60,6 +60,11 @@ pub(super) struct Link {
     /// Connects again now: wakes a connection waiting to retry, or starts a
     /// live one over from the cursor.
     pub retry: Notify,
+    /// This device was let in to another of a shared host's projects: the
+    /// next connection replays the stream from its start, which so far left
+    /// that project out. Only the connection resets the cursor, so a frame it
+    /// applies meanwhile can't move it past the project's past again.
+    pub start_over: AtomicBool,
     pub people: Mutex<People>,
     /// Set for a host someone shared projects from.
     pub shared: Option<Shared>,
@@ -102,6 +107,7 @@ impl Link {
             pulling: Mutex::default(),
             stop: CancellationToken::new(),
             retry: Notify::new(),
+            start_over: AtomicBool::new(false),
             people: Mutex::default(),
             shared: None,
             sent: Mutex::default(),
