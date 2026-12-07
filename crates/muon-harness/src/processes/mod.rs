@@ -336,10 +336,14 @@ impl Processes {
             return Err(format!("Process {id} has already ended."));
         }
         entry.stop(ProcessStatus::Killed, libc::SIGTERM);
-        if tokio::time::timeout(STOP_GRACE, entry.done.cancelled())
-            .await
-            .is_err()
-        {
+        let deadline = tokio::time::Instant::now() + STOP_GRACE;
+        let _ = tokio::time::timeout_at(deadline, entry.done.cancelled()).await;
+        // The shell may have gone while a job it started ignores SIGTERM: the
+        // rest of its group gets what's left of the grace, then SIGKILL too.
+        while group_alive(entry.pid) && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        if group_alive(entry.pid) || !entry.done.is_cancelled() {
             signal_group(entry.pid, libc::SIGKILL);
             let _ = tokio::time::timeout(PIPE_GRACE * 2, entry.done.cancelled()).await;
         }

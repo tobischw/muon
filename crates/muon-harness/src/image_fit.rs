@@ -80,10 +80,17 @@ pub async fn sendable_history(mut messages: Vec<Value>) -> Vec<Value> {
     .await
 }
 
+/// Runs `work` on the blocking pool. A panic in it panics here too. If the
+/// runtime is shutting down, the work is cancelled and never returns, so
+/// neither does this: the caller is about to be dropped with the runtime.
+/// (Asking a cancelled task for its panic would itself panic, and release
+/// builds abort on panic, so that would crash Muon as it quits.)
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
-    tokio::task::spawn_blocking(work)
-        .await
-        .unwrap_or_else(|e| std::panic::resume_unwind(e.into_panic()))
+    match tokio::task::spawn_blocking(work).await {
+        Ok(value) => value,
+        Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
+        Err(_) => std::future::pending().await,
+    }
 }
 
 /// Replace the base64 data of every inline image in `blocks`, also inside

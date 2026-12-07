@@ -129,6 +129,17 @@ async fn whatever_a_background_shell_left_running_stays_tracked() {
 }
 
 #[tokio::test]
+async fn a_job_that_ignores_sigterm_and_hangups_is_still_killed() {
+    let s = setup();
+    // The shell itself ends on SIGTERM; the job it left behind shrugs that off, and the hangup.
+    let process = s.start("(trap '' TERM HUP; sleep 30) & echo started", true, "t");
+    wait_until("output", || s.recorder.output() == "started\r\n").await;
+    s.processes.stop(process.id()).await.unwrap();
+    assert_eq!(process.info().status, ProcessStatus::Killed);
+    ended(process.info().pid).await;
+}
+
+#[tokio::test]
 async fn stopping_a_thread_stops_only_its_processes() {
     let s = setup();
     let first = s.start("sleep 30", true, "t1");
