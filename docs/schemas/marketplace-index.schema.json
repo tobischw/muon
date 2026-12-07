@@ -247,6 +247,28 @@
           "description": "1.1: the publisher withdrew this version (§3.6). Clients never pick it for an install or update. Sources leave yanked versions out of index.json and search, and list them only in the extension document.",
           "type": "boolean",
           "default": false
+        },
+        "skills": {
+          "description": "1.2: the skills this version adds, in manifest order, with the name and description each SKILL.md's frontmatter gives (docs/marketplace-protocol.md §3.4). Informational: clients show them before an install and ignore a list that breaks these rules.",
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "description"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "description": {
+                "type": "string"
+              }
+            }
+          }
         }
       }
     },

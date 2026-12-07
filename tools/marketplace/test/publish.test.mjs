@@ -2,13 +2,15 @@
 // §3.6 and §6.7), each test on its own temp data dir.
 
 import assert from "node:assert/strict";
-import { readFileSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { LIMITS } from "../../mock-marketplace/lib/protocol.mjs";
 import { writeTarGz } from "../../mock-marketplace/lib/tar.mjs";
+import { packSkills } from "../../mock-marketplace/pack.mjs";
 import { getJson, paperThemePackage, post, startTestServer, tempDataDir } from "./helpers.mjs";
 
 const ID = "acme.paper";
@@ -44,6 +46,33 @@ test("publishing stores the package and lists it with computed fields", async (t
   assert.equal(listed.icon, `extensions/${ID}/1.0.0/icon.svg`);
   const archive = Buffer.from(await (await fetch(`${marketplace.url}/${entry.download}`)).arrayBuffer());
   assert.equal(archive.length, entry.size);
+});
+
+test("a published skill pack lists its skills, from a plain folder of skills", async (t) => {
+  const marketplace = await withServer(t);
+  const folder = mkdtempSync(join(tmpdir(), "muon-marketplace-skills-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  for (const [name, description] of [
+    ["triage", "Sort new issues by area."],
+    ["standup", "Summarize yesterday's commits."],
+  ]) {
+    mkdirSync(join(folder, name));
+    writeFileSync(join(folder, name, "SKILL.md"), `---\nname: ${name}\ndescription: ${description}\n---\nSteps.\n`);
+  }
+  const archive = packSkills(folder, { id: "acme.team-skills" }).archive;
+  const response = await post(marketplace, "publish", archive);
+  assert.equal(response.status, 201);
+  const entry = await response.json();
+  assert.deepEqual(entry.skills, [
+    { name: "standup", description: "Summarize yesterday's commits." },
+    { name: "triage", description: "Sort new issues by area." },
+  ]);
+  const index = (await getJson(`${marketplace.url}/index.json`)).body;
+  const listed = index.extensions.find((e) => e.id === "acme.team-skills");
+  assert.deepEqual(listed.categories, ["skills"]);
+  assert.deepEqual(listed.versions[0].skills, entry.skills);
+  const theme = await (await publishPaper(marketplace, "1.0.0")).json();
+  assert.equal(theme.skills, undefined, "only versions with skills list them");
 });
 
 test("the token is required, compared exactly, and stored with mode 0600", async (t) => {

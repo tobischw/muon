@@ -1,7 +1,7 @@
 // pack, build, validate and the server: run with `pnpm test:marketplace`.
 
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -11,8 +11,9 @@ import { buildMarketplace } from "../build.mjs";
 import { loadSchema, validate } from "../lib/schema.mjs";
 import { satisfies } from "../lib/semver.mjs";
 import { computePermissions, loadExtension } from "../lib/manifest.mjs";
+import { parseSkillMd } from "../lib/skills.mjs";
 import { readTarGz, writeTarGz } from "../lib/tar.mjs";
-import { packExtension } from "../pack.mjs";
+import { packExtension, packSkills, versionEntry } from "../pack.mjs";
 import { startServer } from "../server.mjs";
 import { packageReport, validateMarketplace } from "../validate.mjs";
 
@@ -118,6 +119,100 @@ test("runner profiles pack as a permission, and their presets and budgets are ch
   assert.match(problems, /runnerProfiles\[1\]\.dailyBudget: only applies/);
   assert.match(problems, /runnerProfiles\[2\]\.sharingPreset: "missing"/);
   assert.match(problems, /runnerProfiles\[2\]\.id: used twice/);
+});
+
+/** A folder with `skills`, each `[name, SKILL.md text]`. */
+function skillsFolder(prefix, skills, under = "") {
+  const folder = mkdtempSync(join(scratch, prefix));
+  for (const [name, text] of skills) {
+    mkdirSync(join(folder, under, name), { recursive: true });
+    writeFileSync(join(folder, under, name, "SKILL.md"), text);
+  }
+  return folder;
+}
+
+const skillMd = (name, description) => `---\nname: ${name}\ndescription: ${description}\n---\n\nSteps.\n`;
+
+test("a folder of skills packs into a valid skill pack, listing its skills", () => {
+  const folder = skillsFolder("pack-", [
+    ["triage", skillMd("triage", "Sort new issues by area and urgency.")],
+    ["standup", "---\nname: standup\ndescription: >-\n  Summarize yesterday's commits\n  for a standup.\n---\nSteps."],
+  ]);
+  mkdirSync(join(folder, "triage", "scripts"));
+  writeFileSync(join(folder, "triage", "scripts", "labels.sh"), "gh label list\n");
+  const packed = packSkills(folder, { id: "acme.team-skills", version: "0.2.0" });
+  const manifest = JSON.parse(readFileSync(join(folder, "muon-extension.json"), "utf8"));
+  assert.deepEqual(Object.keys(manifest.contributes), ["skills"]);
+  assert.deepEqual(manifest.contributes.skills, ["standup", "triage"]);
+  assert.deepEqual(manifest.categories, ["skills"]);
+  assert.equal(manifest.displayName, "Team skills");
+  assert.equal(manifest.version, "0.2.0");
+  assert.equal(manifest.description, "Skills: standup and triage.");
+  assert.match(readFileSync(join(folder, "README.md"), "utf8"), /\| `\/triage` \| Sort new issues by area and urgency\. \|/);
+
+  const entry = versionEntry(packed, "2026-12-06T12:00:00Z");
+  assert.deepEqual(entry.skills, [
+    { name: "standup", description: "Summarize yesterday's commits for a standup." },
+    { name: "triage", description: "Sort new issues by area and urgency." },
+  ]);
+  assert.deepEqual(entry.permissions, ["skills", "skills:scripts"], "a skill bundles labels.sh");
+  assert.deepEqual(entry.contributes, { skills: 2 });
+  const report = packageReport(packed.archive);
+  assert.deepEqual(report.problems, []);
+  assert.deepEqual(report.skills, entry.skills);
+  assert.ok(readTarGz(packed.archive).entries.some((e) => e.path === "triage/scripts/labels.sh"));
+
+  // Packing again keeps what the author changed in the manifest, and the README they wrote.
+  manifest.displayName = "Acme team";
+  writeFileSync(join(folder, "muon-extension.json"), JSON.stringify(manifest));
+  writeFileSync(join(folder, "README.md"), "# Mine\n");
+  packSkills(folder, { version: "0.3.0" });
+  const again = JSON.parse(readFileSync(join(folder, "muon-extension.json"), "utf8"));
+  assert.equal(again.displayName, "Acme team");
+  assert.equal(again.version, "0.3.0");
+  assert.equal(readFileSync(join(folder, "README.md"), "utf8"), "# Mine\n");
+});
+
+test("a skill pack reads skills/ like a Claude Code plugin, and refuses skills Muon can't list", () => {
+  const nested = skillsFolder("nested-", [["lint", skillMd("lint", "Run the linters.")]], "skills");
+  const packed = packSkills(nested, { id: "acme.lint" });
+  assert.deepEqual(packed.manifest.contributes.skills, ["skills/lint"]);
+  assert.deepEqual(packed.permissions, ["skills"], "instructions alone");
+  assert.deepEqual(packed.skills, [{ name: "lint", description: "Run the linters." }]);
+
+  const nameless = skillsFolder("nameless-", [["x", "---\nname: x\n---\nNo description."]]);
+  assert.throws(() => packSkills(nameless, { id: "acme.x" }), /x\/SKILL\.md needs a name and a description/);
+  assert.throws(() => packSkills(skillsFolder("empty-", []), { id: "acme.x" }), /has no skill folders/);
+  assert.throws(() => packSkills(skillsFolder("noid-", [["a", skillMd("a", "A.")]]), {}), /--id/);
+
+  // Two folders can't give the same skill name, as Muon refuses on install.
+  const twice = skillsFolder("twice-", [
+    ["a", skillMd("same", "A.")],
+    ["b", skillMd("same", "B.")],
+  ]);
+  assert.throws(() => packSkills(twice, { id: "acme.twice" }), /another skill is also named "same"/);
+});
+
+test("SKILL.md frontmatter reads as Muon reads it", () => {
+  assert.deepEqual(parseSkillMd('---\nname: "fix-issue"\ndescription: |\n  Line one\n  line two\nallowed-tools:\n  - Read\n---\nBody'), {
+    name: "fix-issue",
+    description: "Line one\nline two",
+  });
+  assert.deepEqual(parseSkillMd("No frontmatter"), { name: null, description: null });
+});
+
+test("the sample skill pack lists its skills in the index", () => {
+  const kit = built.index.extensions.find((e) => e.id === "muon-samples.release-kit");
+  assert.deepEqual(
+    kit.versions[0].skills.map((s) => s.name),
+    ["bump-version", "changelog-entry", "pr-description"],
+  );
+  assert.deepEqual(kit.categories, ["skills"]);
+  assert.deepEqual(kit.versions[0].permissions, ["skills", "skills:scripts"]);
+  const review = built.index.extensions.find((e) => e.id === "muon-samples.review-skills");
+  assert.equal(review.versions[0].skills.length, 3);
+  const paper = built.index.extensions.find((e) => e.id === "muon-samples.paper-theme");
+  assert.equal(paper.versions[0].skills, undefined, "only versions with skills list them");
 });
 
 test("validate catches a tampered package and an unsafe archive", async () => {

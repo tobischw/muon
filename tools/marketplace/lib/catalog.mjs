@@ -2,7 +2,7 @@
 // static index, the root document, extension documents and category counts
 // (docs/marketplace-protocol.md §3 and §6).
 
-const PROTOCOL = "muon-marketplace/1.1";
+const PROTOCOL = "muon-marketplace/1.2";
 const SCHEMA_VERSION = 1;
 
 /** The API's paths, relative to the base URL (§6.1). */

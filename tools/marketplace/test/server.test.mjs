@@ -57,7 +57,7 @@ test("API responses match the API schema", async () => {
   const root = (await getJson(`${marketplace.url}`)).body;
   const index = (await getJson(`${marketplace.url}/index.json`)).body;
   assert.equal(root.extensionCount, index.extensions.length);
-  assert.equal(root.protocol, "muon-marketplace/1.1");
+  assert.equal(root.protocol, "muon-marketplace/1.2");
   const themes = (await getJson(`${marketplace.url}/categories`)).body.categories.find((c) => c.id === "themes");
   assert.equal(themes.count, index.extensions.filter((e) => e.categories.includes("themes")).length);
 });

@@ -1,4 +1,4 @@
-//! Marketplace sources speaking the open `muon-marketplace/1.1` protocol
+//! Marketplace sources speaking the open `muon-marketplace/1.2` protocol
 //! (docs/marketplace-protocol.md): discovering whether each source is a
 //! static index or has the server API, caching the index or root document
 //! with its ETag, the icons lists show, downloads checked against the

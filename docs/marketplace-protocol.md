@@ -1,6 +1,6 @@
-# The Muon marketplace protocol (`muon-marketplace/1.1`)
+# The Muon marketplace protocol (`muon-marketplace/1.2`)
 
-Status: version 1.1, 2026-12-05. This document is for anyone who wants to host extensions for Muon. Muon can use any number of marketplaces at once (called *sources*), and every source speaks this protocol.
+Status: version 1.2, 2026-12-07. This document is for anyone who wants to host extensions for Muon. Muon can use any number of marketplaces at once (called *sources*), and every source speaks this protocol.
 
 A conforming marketplace is **a folder of static files**: one `index.json` plus the files it points to. Any static host works, including GitHub Pages, an S3 bucket or a git repository's raw files. Muon downloads the index and searches it locally, so a source needs no server code.
 
@@ -104,6 +104,7 @@ A *resource* is a string in the index that names a file:
 | `permissions` | string[] | yes | Computed from the manifest (§3.4). |
 | `contributes` | object | yes | Computed from the manifest (§3.4). |
 | `yanked` | boolean | no | *1.1.* The publisher withdrew this version (§3.6). Default `false`. |
+| `skills` | `{name, description}[]` | no | *1.2.* The skills this version adds, computed from its package (§3.4). Left out when it adds none. |
 
 **Version ranges** use npm's syntax: comparators (`>=0.2.0`, `<0.4.0`, `=1.0.0`) separated by spaces, caret (`^0.3.0`) and tilde (`~0.3.1`) ranges, `*` and x-ranges (`0.3.x`), and alternatives joined with `||`. Clients also accept commas between comparators. A range a client can't read matches no version.
 
@@ -124,10 +125,13 @@ A *resource* is a string in the index that names a file:
 | `skills`, `instructions`, `writingStyles`, `settings`, `previews`, `panels` | when that contribution list is non-empty |
 | `theme` | when `contributes.themes` is non-empty |
 | `presets` | when `contributes.permissionPresets` is non-empty |
+| `skills:scripts` | *1.2.* when a `contributes.skills` folder holds a script: an executable file, or one whose extension is `sh`, `bash`, `zsh`, `fish`, `py`, `js`, `mjs`, `cjs`, `ts`, `rb`, `pl`, `php`, `ps1`, `lua` or `swift`. The only id computed from the package's files rather than its manifest. |
 
 **`contributes`** maps each key of the manifest's `contributes` to a count: the length of a list, the number of keys of `mcpServers`, and for `hooks` the number of hook commands across all events. Zero counts are left out.
 
 Its keys are the **contribution kinds**, named exactly as in the manifest: `externalAgents`, `themes`, `editorThemes`, `mcpServers`, `providers`, `skills`, `commands`, `hooks`, `panels`, `previews`, `settings`, `instructions`, `writingStyles`, `permissionPresets`, `composerActions` and `statusItems`. Later manifest versions may add kinds; they appear here under their manifest key with no change to the protocol. Search filters on them (`contributes`, §6.2).
+
+**`skills`** (1.2) lists, in the manifest's `contributes.skills` order, the `name` and `description` from each skill folder's `SKILL.md` frontmatter, as written (a `>` or `|` block joined as YAML joins it). Every skill has both, or Muon refuses the package (docs/extensions-design.md §9). A source SHOULD list it for every version with skills, so people see what a skill pack does before installing it; a 1.1 source leaves it out and still conforms. Clients show at most 100 skills and the first 300 characters of each description, and treat a list that breaks the schema as none, never as a reason to drop the version.
 
 These fields are informational. Before asking for consent, Muon downloads the package, checks its `sha256`, computes the real list from the package itself (provider files included), and records what was granted. Muon's own ids also carry a hash of each contribution's details, so an update that changes a command, matcher or host asks again even when the ids above stay the same. A source that gets these fields wrong only produces a misleading list.
 
@@ -215,7 +219,7 @@ A source advertises the API with a **root document** at `GET <base>/` (the base 
 ```json
 {
   "schemaVersion": 1,
-  "protocol": "muon-marketplace/1.1",
+  "protocol": "muon-marketplace/1.2",
   "name": "muon-local",
   "displayName": "Muon Marketplace (local)",
   "extensionCount": 21,
@@ -233,7 +237,7 @@ A source advertises the API with a **root document** at `GET <base>/` (the base 
 | Field | Type | Required | Rules |
 |---|---|---|---|
 | `schemaVersion` | integer | yes | `1`, as in the index. |
-| `protocol` | string | no | `muon-marketplace/1.1`. Informative. |
+| `protocol` | string | no | `muon-marketplace/1.2`. Informative. |
 | `name`, `displayName` | string | yes | As in the index (§3.1). |
 | `extensionCount` | integer | no | Extensions listed in `index.json`. |
 | `categories`, `featured` | | no | As in the index (§3.1). |
@@ -380,6 +384,7 @@ This is how Muon uses sources. It isn't required for conformance, but it explain
 - **Identity.** An extension is identified by its `id` and its source. The same id in two sources is two entries. An installed extension records its source and is updated **only from that source**; Muon never switches sources silently.
 - **Version choice.** The newest version that isn't yanked and whose `engines.muon` range includes the running Muon.
 - **Search** runs locally over the cached index of a static source. For each search term, an entry scores 100 for an exact id (or name) match, 50 for a display-name prefix, 30 for a word in the display name, 20 for a keyword and 10 for a match in the description; every term must match. Browsing without a query lists `featured` first. This works up to a few thousand entries per source.
+- **Skills.** Entries whose offered version lists `skills` show each skill's name and description in the list and on the detail page. The Skills panel's "Browse skills" opens the marketplace filtered to extensions that contribute skills. Installing asks as usual; a skill is instructions, so its consent line is low risk, unless a skill folder holds scripts an agent could run, which the dialog says ("Includes scripts the agent can run"), computed from the package's files.
 - **Filtering by contribution.** The Extensions sidebar has a Contributes filter (External agents first, then themes, editor themes, MCP servers, providers, skills, commands, hooks, panels, previews and settings). Muon passes it to servers as `contributes`, checks every result against the version it would offer (so an older server that ignores the parameter shows fewer results, not wrong ones), and applies the same rule to static sources' indexes and to installed extensions' manifests.
 - **Sources with the server API** are searched on the server, 50 entries a page, with `muon` set to the running version when the list shows only compatible extensions. Details, install plans and update checks use the extension document. Muon never downloads their `index.json`.
 - **Paging across sources.** The list is one stream merged from every enabled source. Each source keeps its own order (the server's, or the local search's), and the merge is a k-way merge of the sources' heads: for each slot it takes the best head by the list's sort. For `relevance` with text, heads are compared by the local score above, so scores from different servers never need to agree; when browsing, by `featured` position and then downloads; for the other sorts, by their field. Ties go to the source listed first. The cursor for "load more" is how many entries have been taken from each source so far. Filling a page of 50 never needs more than the next 50 entries of any one source, which is at most two server pages, and the second one usually comes from the in-memory cache. Results are correct and in order whatever page size the servers use, and nothing is skipped or repeated as long as the sources don't change between requests. A source that fails is left out of that page and shows its error.
@@ -411,6 +416,13 @@ node tools/mock-marketplace/server.mjs --root site --port 7337
 
 `pack` prints a version entry. Add it to the extension's `versions` (newest first) in your `index.json`, or let `build.mjs` write the whole index for you.
 
+To publish skills, make a **skill pack**: an extension with only `contributes.skills`. `pack --skills` turns a folder of skill folders (each with a `SKILL.md`) into one, writing its `muon-extension.json` and a README, then packs it; `cli.mjs publish --skills` does the same and uploads it:
+
+```sh
+node tools/mock-marketplace/pack.mjs --skills path/to/my-skills --id acme.my-skills --out my-marketplace
+node tools/marketplace/cli.mjs publish --skills path/to/my-skills --id acme.my-skills
+```
+
 ## 9. Conformance checklist
 
 There are two levels. A **static source** conforms when every item under *Hosting*, *Index* and *Each version* holds; that is all `muon-marketplace/1` asks. A **server source** also meets every item under *Server API* (1.1). `validate.mjs` checks everything except the items marked *(manual)*; given a URL, it also checks the server level when the source advertises the API.
@@ -437,6 +449,7 @@ There are two levels. A **static source** conforms when every item under *Hostin
 - [ ] The manifest's `id`, `version` and `engines.muon` match the entry and the version.
 - [ ] The published `manifest` resource equals the manifest inside the package.
 - [ ] `permissions` and `contributes` equal what §3.4 computes from the manifest.
+- [ ] `skills`, when listed, equals what §3.4 computes from the package (1.2).
 
 **Server API (1.1)**
 - [ ] `GET <base>/` returns a root document (§6.1) with `schemaVersion: 1` and `capabilities.search` and `capabilities.extension`, and every capability resolves under the rules of §2.
@@ -462,5 +475,6 @@ There are two levels. A **static source** conforms when every item under *Hostin
 
 ## 10. Changes
 
+- **1.2** (2026-12-07): an optional `skills` list on versions (§3.3, §3.4), so clients can show a skill pack's skills before installing it. The reference tools compute it, and `pack --skills` makes a skill pack from a folder of skills. Backward compatible: `schemaVersion` stays `1`, and 1.1 sources conform without it.
 - **1.1** (2026-12-05): optional star ratings (§6.8): `rating` on entries, the `ratings` capability, `sort=rating` with a Bayesian average, and the install-id privacy rules. The optional server API (§6): discovery through a root document or `capabilities` in the index, server-side search with page numbers, extension documents, category counts, its caching, errors and rate limits. The `contributes` search filter, over the counts versions already carry (no new index field). Yanked versions (§3.6). A server conformance level. Backward compatible: `schemaVersion` stays `1`, and 1.0 clients keep using `index.json`.
 - **1** (2026-12-05): the first version.

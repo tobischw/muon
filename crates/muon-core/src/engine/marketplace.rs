@@ -503,7 +503,7 @@ impl Engine {
                     crate::preferences::is_core_key,
                 )?;
                 let (manifest, providers) = installed_manifest(&report.dir)?;
-                Ok(capabilities(&manifest, &providers))
+                Ok(capabilities::of_folder(&report.dir, &manifest, &providers))
             })
             .await??
         };
@@ -565,7 +565,7 @@ impl Engine {
                 path: path.to_string_lossy().into_owned(),
                 sha256: sha256.clone(),
             },
-            capabilities: capabilities(&manifest, &providers),
+            capabilities: capabilities::of_folder(&report.dir, &manifest, &providers),
             new_permissions: Vec::new(),
             replaces: None,
         };
@@ -597,7 +597,7 @@ impl Engine {
             source: ExtensionSource::Folder {
                 path: path.to_string_lossy().into_owned(),
             },
-            capabilities: capabilities(&manifest, &providers),
+            capabilities: capabilities::of_folder(path, &manifest, &providers),
             new_permissions: Vec::new(),
             replaces: None,
         };
@@ -631,7 +631,7 @@ impl Engine {
             source: ExtensionSource::Dev {
                 path: folder.to_string_lossy().into_owned(),
             },
-            capabilities: capabilities(&manifest, &providers),
+            capabilities: capabilities::of_folder(&folder, &manifest, &providers),
             new_permissions: Vec::new(),
             replaces: None,
         };
@@ -933,15 +933,23 @@ fn parse_published(
 fn marketplace_capabilities(manifest: &Manifest, version: &IndexVersion) -> Vec<Capability> {
     let mut list = capabilities(manifest, &[]);
     for id in &version.permissions {
-        if let Some(provider) = id.strip_prefix("provider:")
-            && !list.iter().any(|c| c.id == *id)
-        {
+        let text = if let Some(provider) = id.strip_prefix("provider:") {
+            format!("Adds the {provider} model provider, which sends your prompts to its server")
+        } else if id == capabilities::SKILL_SCRIPTS {
+            "Includes scripts the agent can run".to_owned()
+        } else {
+            continue;
+        };
+        if !list.iter().any(|c| c.id == *id) {
+            let group = if id == capabilities::SKILL_SCRIPTS {
+                CapabilityGroup::Code
+            } else {
+                CapabilityGroup::Data
+            };
             list.push(Capability {
                 id: id.clone(),
-                group: CapabilityGroup::Data,
-                text: format!(
-                    "Adds the {provider} model provider, which sends your prompts to its server"
-                ),
+                group,
+                text,
                 detail: None,
                 previous_detail: None,
             });

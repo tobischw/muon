@@ -387,6 +387,49 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn versions_list_their_skills_and_a_broken_list_reads_as_none() {
+        let entry = |skills: serde_json::Value| {
+            let mut v = version("1.0.0", "*", &["skills"]);
+            v["skills"] = skills;
+            parse_entry(serde_json::json!({
+                "id": "acme.pack", "displayName": "Pack", "description": "", "categories": ["skills"],
+                "publisher": { "id": "acme", "displayName": "Acme" }, "versions": [v]
+            }))
+            .unwrap()
+        };
+        let long = "x".repeat(400);
+        let listed = entry(serde_json::json!([
+            { "name": "release-notes", "description": "Draft release notes" },
+            { "name": "", "description": "No name" },
+            { "name": "long", "description": long }
+        ]));
+        let skills = &listed.versions[0].skills;
+        assert_eq!(skills.len(), 2, "a skill without a name is dropped");
+        assert_eq!(skills[0].name, "release-notes");
+        assert_eq!(skills[0].description, "Draft release notes");
+        assert_eq!(skills[1].description.chars().count(), 300);
+
+        for broken in [
+            serde_json::json!("release-notes"),
+            serde_json::json!([{ "name": 3 }]),
+            serde_json::json!({ "release-notes": "x" }),
+        ] {
+            let entry = entry(broken.clone());
+            assert!(entry.versions[0].skills.is_empty(), "{broken}");
+            assert_eq!(entry.versions.len(), 1, "the version stays: {broken}");
+        }
+        let without = parse_entry(serde_json::json!({
+            "id": "acme.pack", "displayName": "Pack", "description": "", "categories": [],
+            "publisher": { "id": "acme", "displayName": "Acme" }, "versions": [version("1.0.0", "*", &[])]
+        }))
+        .unwrap();
+        assert!(
+            without.versions[0].skills.is_empty(),
+            "1.1 sources list none"
+        );
+    }
+
+    #[test]
     fn refuses_other_schema_versions() {
         let error = parse(br#"{ "schemaVersion": 2 }"#).unwrap_err().to_string();
         assert!(error.contains("muon-marketplace/2"), "{error}");

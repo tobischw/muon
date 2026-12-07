@@ -9,6 +9,7 @@ import { join, relative, sep } from "node:path";
 import { loadSchema, validate } from "./schema.mjs";
 import { isValidRange } from "./semver.mjs";
 import { LIMITS } from "./protocol.mjs";
+import { skillProblems } from "./skills.mjs";
 
 export const MANIFEST_FILE = "muon-extension.json";
 const CLAUDE_PLUGIN_FILE = join(".claude-plugin", "plugin.json");
@@ -65,6 +66,7 @@ function semanticProblems(manifest, folder, files) {
   if (Object.keys(c).length === 0 && !manifest.main) problems.push("contributes: empty, and there's no main page");
 
   (c.skills ?? []).forEach((dir, i) => requireFile(`contributes.skills[${i}]`, `${dir}/SKILL.md`));
+  problems.push(...skillProblems(manifest, (path) => files.find((f) => f.path === path).data));
   (c.providers ?? []).forEach((path, i) => requireFile(`contributes.providers[${i}]`, path));
   (c.writingStyles ?? []).forEach((s, i) => requireFile(`contributes.writingStyles[${i}].file`, s.file));
   (c.panels ?? []).forEach((p, i) => requireFile(`contributes.panels[${i}].entry`, p.entry));
@@ -133,9 +135,11 @@ function semanticProblems(manifest, folder, files) {
  * Permission ids the extension declares or implies, sorted (§18 "Permission
  * ids and capability groups"). Muon computes the same ids from the manifest
  * and provider files, and adds a hash of each contribution's details (`mcp:fetch#…`);
- * the index lists them without it, so a list renders before download.
+ * the index lists them without it, so a list renders before download. With
+ * the package's `files`, also `skills:scripts` when a skill folder holds a
+ * script (docs/marketplace-protocol.md §3.4).
  */
-export function computePermissions(manifest, readFile) {
+export function computePermissions(manifest, readFile, files = []) {
   const c = manifest.contributes;
   const ids = new Set(manifest.permissions ?? []);
   for (const event of Object.keys(c.hooks ?? {})) {
@@ -166,7 +170,18 @@ export function computePermissions(manifest, readFile) {
     runnerProfiles: c.runnerProfiles,
   };
   for (const [id, list] of Object.entries(implied)) if (list?.length) ids.add(id);
+  if ((c.skills ?? []).some((dir) => files.some((f) => f.path.startsWith(`${dir}/`) && isScript(f)))) ids.add("skills:scripts");
   return [...ids].sort();
+}
+
+/** File extensions of scripts an agent could run, as Muon tells them (crates/muon-harness/src/skills.rs). */
+const SCRIPT_EXTENSIONS = new Set(["sh", "bash", "zsh", "fish", "py", "js", "mjs", "cjs", "ts", "rb", "pl", "php", "ps1", "lua", "swift"]);
+
+/** A script by its extension, or any executable file. */
+function isScript(file) {
+  const name = file.path.split("/").pop();
+  const dot = name.lastIndexOf(".");
+  return file.executable || (dot > 0 && SCRIPT_EXTENSIONS.has(name.slice(dot + 1).toLowerCase()));
 }
 
 /**

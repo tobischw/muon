@@ -21,6 +21,7 @@ import { parseArgs } from "node:util";
 
 import { contributesAny, offeredVersion, parseKinds } from "./lib/contributes.mjs";
 import { computePermissions, countContributions, loadExtension, MANIFEST_FILE } from "./lib/manifest.mjs";
+import { listedSkills } from "./lib/skills.mjs";
 import { LIMITS } from "./lib/protocol.mjs";
 import { deepEqual, loadSchema, validate, validateDef } from "./lib/schema.mjs";
 import { compareVersions, isValidRange, parseVersion, satisfies } from "./lib/semver.mjs";
@@ -133,6 +134,10 @@ async function versionProblems(source, entry, version) {
   if (pkg.contributes && !deepEqual(pkg.contributes, version.contributes)) {
     problems.push(`contributes should be ${JSON.stringify(pkg.contributes)}`);
   }
+  // Optional (1.2): a source either lists every skill as §3.4 says, or none.
+  if (pkg.skills && version.skills !== undefined && !deepEqual(pkg.skills, version.skills)) {
+    problems.push(`skills should be ${JSON.stringify(pkg.skills)}`);
+  }
   return problems;
 }
 
@@ -165,7 +170,14 @@ export function folderReport(folder) {
   const { manifest, files, problems } = loadExtension(folder);
   if (!manifest || problems.length > 0) return { manifest, problems };
   const readFile = (path) => files.find((f) => f.path === path).data;
-  return { manifest, files, problems, permissions: computePermissions(manifest, readFile), contributes: countContributions(manifest) };
+  return {
+    manifest,
+    files,
+    problems,
+    permissions: computePermissions(manifest, readFile, files),
+    contributes: countContributions(manifest),
+    skills: listedSkills(manifest, readFile),
+  };
 }
 
 /** The root document of a source with the server API (§6.1), or null for a static source. */

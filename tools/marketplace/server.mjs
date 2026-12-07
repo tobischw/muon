@@ -1,4 +1,4 @@
-// The local marketplace server: muon-marketplace/1.1 with the server API,
+// The local marketplace server: muon-marketplace/1.2 with the server API,
 // ratings, publishing and yanking, over a data dir (lib/store.mjs). Start it with
 // `node tools/marketplace/cli.mjs serve`; tests call startMarketplace.
 

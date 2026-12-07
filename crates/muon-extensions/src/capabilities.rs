@@ -9,6 +9,8 @@
 //! changes a hook's command or matcher, a server's command or host, or a
 //! provider's `baseUrl` has a new id, so it asks again like a new capability.
 
+use std::path::Path;
+
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -18,10 +20,14 @@ use super::validate::Package;
 use super::{ENV_PERMISSION_PREFIX, HOOKS_PERMISSION_PREFIX, NETWORK_PERMISSION_PREFIX};
 use crate::protocol::{Capability, CapabilityGroup, CommandCwd, FileAccess, HookEvent, ShareMode};
 use crate::provider::{WEB_FETCH, WEB_SEARCH};
+use crate::skills;
 
 /// Command hooks a manifest declares, by event: they run only where their
 /// matchers say, unlike code hooks, which need `hooks:<Event>`.
 pub const COMMAND_HOOKS_PREFIX: &str = "commandHooks:";
+
+/// Skills whose folders hold scripts; the detail names those skills.
+pub const SKILL_SCRIPTS: &str = "skills:scripts";
 
 /// Separates a contribution's id from the hash of its details.
 const DETAIL_HASH: char = '#';
@@ -37,7 +43,30 @@ pub fn base_id(id: &str) -> &str {
 /// The capabilities of a loaded package.
 pub fn of_package(package: &Package) -> Vec<Capability> {
     let providers: Vec<String> = package.providers.iter().map(|(_, t)| t.clone()).collect();
-    capabilities(&package.manifest, &providers)
+    of_folder(&package.dir, &package.manifest, &providers)
+}
+
+/// Every capability of the extension in `dir`: [`capabilities`], and what
+/// only its files show. A skill is instructions, but one whose folder holds
+/// scripts gives agents code to run.
+pub fn of_folder(dir: &Path, manifest: &Manifest, providers: &[String]) -> Vec<Capability> {
+    let mut list = capabilities(manifest, providers);
+    let with_scripts: Vec<&str> = manifest
+        .contributes
+        .skills
+        .iter()
+        .filter(|skill| skills::has_scripts(&dir.join(skill)))
+        .map(String::as_str)
+        .collect();
+    if !with_scripts.is_empty() {
+        list.push(contribution(
+            SKILL_SCRIPTS.into(),
+            CapabilityGroup::Code,
+            "Includes scripts the agent can run".into(),
+            with_scripts.join("\n"),
+        ));
+    }
+    list
 }
 
 /// Every capability of `manifest`, declared or implied. `providers` are the
@@ -533,5 +562,46 @@ mod tests {
             before.iter().map(|c| &c.id).collect::<Vec<_>>(),
             "stable"
         );
+    }
+
+    #[test]
+    fn consent_says_when_skills_bring_scripts() {
+        let dir = tempfile::tempdir().unwrap();
+        let skill = |name: &str| {
+            let folder = dir.path().join("skills").join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(
+                folder.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: {name}\n---\nSteps."),
+            )
+            .unwrap();
+            folder
+        };
+        let notes = skill("notes");
+        skill("release");
+        let manifest = parse(
+            r#"{ "manifestVersion": 1, "id": "acme.pack", "version": "1.0.0", "engines": { "muon": "*" },
+                 "displayName": "Pack", "description": "Skills.", "categories": ["skills"],
+                 "contributes": { "skills": ["skills/notes", "skills/release"] } }"#,
+        )
+        .unwrap();
+        let plain = of_folder(dir.path(), &manifest, &[]);
+        assert!(plain.iter().any(|c| c.id == "skills"));
+        assert!(
+            !plain.iter().any(|c| base_id(&c.id) == SKILL_SCRIPTS),
+            "instructions alone are low risk"
+        );
+
+        std::fs::create_dir_all(notes.join("scripts")).unwrap();
+        std::fs::write(notes.join("scripts/collect.sh"), "git log").unwrap();
+        let with_script = of_folder(dir.path(), &manifest, &[]);
+        let scripts = find(&with_script, SKILL_SCRIPTS);
+        assert_eq!(scripts.group, CapabilityGroup::Code);
+        assert_eq!(scripts.text, "Includes scripts the agent can run");
+        assert_eq!(scripts.detail.as_deref(), Some("skills/notes"));
+        // A script in another skill is new: an update with it asks again.
+        std::fs::write(dir.path().join("skills/release/tag.py"), "print()").unwrap();
+        let more = of_folder(dir.path(), &manifest, &[]);
+        assert_ne!(find(&more, SKILL_SCRIPTS).id, scripts.id);
     }
 }

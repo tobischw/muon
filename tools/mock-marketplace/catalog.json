@@ -102,6 +102,12 @@
         "1.0.0": "2026-11-28T12:00:00Z"
       }
     },
+    "muon-samples.release-kit": {
+      "downloads": 860,
+      "published": {
+        "1.0.0": "2026-12-06T12:00:00Z"
+      }
+    },
     "muon-samples.fetch": {
       "downloads": 1450,
       "published": {

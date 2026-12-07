@@ -1,6 +1,6 @@
 # Muon marketplace (local)
 
-A real marketplace server for [`muon-marketplace/1.1`](../../docs/marketplace-protocol.md): the static `index.json` plus the server API (§6) for search, pages, extension documents, category counts and star ratings, with publishing and yanking. Its data lives in a folder on disk. Plain Node 20+, no dependencies.
+A real marketplace server for [`muon-marketplace/1.2`](../../docs/marketplace-protocol.md): the static `index.json` plus the server API (§6) for search, pages, extension documents, category counts and star ratings, with publishing and yanking. Its data lives in a folder on disk. Plain Node 20+, no dependencies.
 
 ## Setup in 30 seconds
 
@@ -18,9 +18,12 @@ The first `serve` creates the data dir and a publisher token, and prints the tok
 ```sh
 pnpm marketplace:publish path/to/my-extension          # packs the folder, then uploads it
 pnpm marketplace:publish my-extension-1.0.0.tgz        # or upload a package you packed yourself
+pnpm marketplace:publish --skills path/to/my-skills --id acme.my-skills   # a folder of skills, as a skill pack
 ```
 
-The server checks the package with the same rules as `validate.mjs`: safe entries, `muon-extension.json` at the root, the manifest schema and the rules beyond it. It computes `sha256`, `size`, `permissions` and `contributes` itself. The entry's name, description, categories, keywords, icon and publisher name come from the newest version that isn't yanked.
+`--skills` makes a folder of skill folders a skill pack first: it writes the folder's `muon-extension.json` with only `contributes.skills`, and a README, as [`pack.mjs --skills`](../mock-marketplace/README.md#skill-packs) does.
+
+The server checks the package with the same rules as `validate.mjs`: safe entries, `muon-extension.json` at the root, the manifest schema and the rules beyond it. It computes `sha256`, `size`, `permissions`, `contributes` and, for versions with skills, `skills` itself. The entry's name, description, categories, keywords, icon and publisher name come from the newest version that isn't yanked.
 
 A published version never changes. To fix something, publish a new version; publishing the same version again is refused (`409 conflict`).
 
@@ -40,7 +43,7 @@ A yanked version leaves `index.json` and search, so no client installs it or upd
 | Command | What |
 |---|---|
 | `serve [--port 7338] [--host 127.0.0.1] [--data <dir>] [--rate-limit 600] [--rating-limit 30] [--quiet]` | Run the server. Prints the URL, the data dir and where the token is. `--rate-limit` is API requests per minute per client, `--rating-limit` ratings posted per minute per client; `0` turns either off. `--quiet` drops the request log. |
-| `publish <folder \| file.tgz> [--url <base>] [--data <dir>]` | Pack a folder (or read a `.tgz`) and upload it. |
+| `publish <folder \| file.tgz> [--url <base>] [--data <dir>]` | Pack a folder (or read a `.tgz`) and upload it. With `--skills <folder> --id <publisher.name>` (and optionally `--version`, `--name`, `--description`, `--publisher`), make a folder of skills a skill pack first. |
 | `unpublish <id>@<version> [--reason <text>] [--undo] [--url] [--data]` | Yank a version, or with `--undo` list it again. |
 | `list [--data <dir>]` | Every extension and version in the data dir, yanked ones marked. It reads the files, so it works with the server stopped. |
 | `seed [--url <base>] [--data <dir>]` | Publish the sample extensions and their sample ratings to a running server (below). |
