@@ -464,7 +464,7 @@ mod tests {
         change(&mut m);
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("muon-extension.json"), m.to_string()).unwrap();
-        match load(dir.path(), Author::Other) {
+        match load(dir.path(), Author::Other, |_| false) {
             Ok(_) => Vec::new(),
             Err(failure) => failure.problems,
         }

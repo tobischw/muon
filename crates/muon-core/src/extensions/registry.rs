@@ -12,11 +12,12 @@ use anyhow::{Result, anyhow, bail};
 use super::capabilities::{self, COMMAND_HOOKS_PREFIX, base_id};
 use super::contributions;
 use super::effective::{self, EffectiveSet};
+use super::extension::Extension;
 use super::state::{Overrides, State};
 use super::validate::{self, Author, Header, Package, camel_name};
-use super::{ExtensionAsset, HOOKS_PERMISSION_PREFIX, USER_MCP, install, subst};
-use crate::preferences::Additions;
-use crate::protocol::{EnumOption, ExtensionSource, Millis, ProjectId, ThemeAppearance, now_ms};
+use super::{ExtensionAsset, HOOKS_PERMISSION_PREFIX, USER_MCP, install};
+use crate::preferences::{Additions, keys};
+use crate::protocol::{EnumOption, ExtensionSource, ProjectId, ThemeAppearance, now_ms};
 use crate::store::Store;
 
 /// Launching with `MUON_SAFE_MODE=1` loads only bundled extensions.
@@ -30,69 +31,6 @@ pub struct Registry {
     extensions: Vec<Extension>,
     /// What the globally enabled extensions add to settings.
     global_additions: Additions,
-}
-
-/// One extension Muon knows about, valid or not.
-#[derive(Debug, Clone)]
-pub struct Extension {
-    pub id: String,
-    pub source: ExtensionSource,
-    pub dir: PathBuf,
-    /// The valid package, or what could be read of a broken one.
-    pub package: Result<Arc<Package>, Header>,
-    /// Load errors; any makes the whole extension inactive.
-    pub problems: Vec<String>,
-    /// A dev folder (or installed folder) that's gone.
-    pub missing: bool,
-    pub enabled_globally: bool,
-    /// Permission ids the user consented to. Bundled extensions are trusted
-    /// with everything they declare.
-    pub granted: Vec<String>,
-    /// A dev extension's capabilities the user hasn't approved yet (it
-    /// gained them on a reload, or was linked before links asked). It stays
-    /// off until they're approved.
-    pub pending_permissions: Vec<String>,
-    pub reloaded_at: Option<Millis>,
-}
-
-impl Extension {
-    /// The package, when it's valid and compatible with this Muon.
-    pub fn usable(&self) -> Option<&Package> {
-        let package = self.package.as_deref().ok()?;
-        (self.problems.is_empty() && package.incompatible.is_none() && !self.missing)
-            .then_some(package)
-    }
-
-    pub fn is_bundled(&self) -> bool {
-        self.source == ExtensionSource::Bundled
-    }
-
-    /// The environment its shell commands get: `MUON_EXTENSION_PATH` and a
-    /// `MUON_SETTING_*` variable per own setting, from `settings` or the
-    /// default. Shell text itself is never substituted (see `subst`).
-    pub fn shell_env(
-        &self,
-        settings: &serde_json::Map<String, serde_json::Value>,
-    ) -> Vec<(String, String)> {
-        let declared = self
-            .package
-            .as_deref()
-            .ok()
-            .map(|p| p.manifest.contributes.settings.as_slice())
-            .unwrap_or_default();
-        subst::shell_env(
-            declared.iter().map(|s| (s.key.as_str(), &s.default)),
-            settings,
-            &self.dir,
-        )
-    }
-
-    pub fn display_name(&self) -> String {
-        match &self.package {
-            Ok(p) => p.manifest.display_name.clone(),
-            Err(h) => h.display_name.clone().unwrap_or_else(|| self.id.clone()),
-        }
-    }
 }
 
 impl Registry {
@@ -190,7 +128,13 @@ impl Registry {
             true => self.store.config().mcp_secrets,
             false => Default::default(),
         };
-        Arc::new(effective::build(&active, &prefs, &secrets, self.generation))
+        Arc::new(effective::build(
+            &active,
+            prefs.values(),
+            prefs.str(keys::WRITING_STYLE),
+            &secrets,
+            self.generation,
+        ))
     }
 
     fn active(&self, overrides: &Overrides) -> Vec<&Extension> {
@@ -433,7 +377,7 @@ fn loaded(dir: PathBuf, source: ExtensionSource, bundled: bool, fallback_id: &st
             vec![format!("{} doesn't exist", dir.display())],
         )
     } else {
-        match validate::load(&dir, author) {
+        match validate::load(&dir, author, crate::preferences::is_core_key) {
             Ok(package) => (Ok(Arc::new(package)), Vec::new()),
             Err(failure) => (Err(failure.header), failure.problems),
         }
@@ -679,7 +623,7 @@ mod tests {
             let folder = install::package_dir(&dir, id, "1.0.0");
             write_extension(&folder, manifest(id, contributes), files);
             // Consent covered everything it can do, as an install records.
-            let granted = validate::load(&folder, Author::Other)
+            let granted = validate::load(&folder, Author::Other, crate::preferences::is_core_key)
                 .map(|package| package_capability_ids(&package))
                 .unwrap_or_default();
             let mut state = State::load(&dir);
@@ -1180,8 +1124,8 @@ mod tests {
             .unwrap();
 
         let set = f.registry().effective(None);
-        let texts = |role| {
-            set.instructions(role)
+        let texts = |role: Role| {
+            set.instructions(role.instruction_role())
                 .map(|i| i.text.as_str())
                 .collect::<Vec<_>>()
         };
@@ -1228,8 +1172,11 @@ mod tests {
             .save_settings_text(r#"{ "kit.notes": true }"#)
             .unwrap();
         let set = f.registry().effective(None);
-        assert_eq!(set.instructions(Role::Thread).count(), 3);
-        assert_eq!(set.instructions(Role::Subagent).count(), 2);
+        assert_eq!(set.instructions(Role::Thread.instruction_role()).count(), 3);
+        assert_eq!(
+            set.instructions(Role::Subagent.instruction_role()).count(),
+            2
+        );
     }
 
     #[test]
@@ -1316,7 +1263,7 @@ mod tests {
             2,
         );
         let set = f.registry().effective(None);
-        assert_eq!(set.instructions(Role::Thread).count(), 4);
+        assert_eq!(set.instructions(Role::Thread.instruction_role()).count(), 4);
         assert_eq!(set.problems().len(), 1);
         assert_eq!(set.problems()[0].0, "acme.small");
     }

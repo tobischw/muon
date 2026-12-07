@@ -13,6 +13,7 @@ use serde_json::Value;
 use super::editor_themes::{self, EditorTheme, MAX_EDITOR_THEME_BYTES};
 use super::external_agents::ExternalAuth;
 use super::manifest::{self, Manifest, SettingDecl, SettingType};
+use super::settings;
 use super::subst;
 use super::{
     CODE_PERMISSIONS, ENV_PERMISSION_PREFIX, HOOKS_PERMISSION_PREFIX, NETWORK_PERMISSION_PREFIX,
@@ -20,7 +21,7 @@ use super::{
 };
 use crate::mcp::project_file::{insecure_http, is_muon_key_name};
 use crate::protocol::{Activation, EnumOption, HookEvent, SettingKind};
-use crate::{permissions, preferences, skills};
+use crate::{permissions, skills};
 
 pub const MAX_INSTRUCTION_BYTES: u64 = 8 * 1024;
 pub const MAX_SKILL_BYTES: u64 = 64 * 1024;
@@ -188,8 +189,13 @@ pub struct Failure {
 }
 
 /// Load the extension in `dir`. Only bundled extensions may use the `muon.`
-/// publisher, and only Muon may write `user.mcp`.
-pub fn load(dir: &Path, author: Author) -> Result<Package, Failure> {
+/// publisher, and only Muon may write `user.mcp`. `is_core_setting` names
+/// Muon's own settings, which an extension may not declare.
+pub fn load(
+    dir: &Path,
+    author: Author,
+    is_core_setting: fn(&str) -> bool,
+) -> Result<Package, Failure> {
     let path = dir.join(manifest::FILE_NAME);
     let text = std::fs::read_to_string(&path).map_err(|e| Failure {
         header: Header::default(),
@@ -202,6 +208,7 @@ pub fn load(dir: &Path, author: Author) -> Result<Package, Failure> {
     let mut check = Checker {
         root: dir,
         author,
+        is_core_setting,
         problems: Vec::new(),
         env: manifest
             .permissions
@@ -241,6 +248,7 @@ fn header(text: &str) -> Header {
 struct Checker<'a> {
     root: &'a Path,
     author: Author,
+    is_core_setting: fn(&str) -> bool,
     problems: Vec<String>,
     /// The environment variables the manifest declares it reads (`env:NAME`).
     env: HashSet<String>,
@@ -807,7 +815,7 @@ impl Checker<'_> {
                     &format!("{field}.key"),
                     format!("must start with \"{prefix}\""),
                 );
-            } else if preferences::is_core_key(&decl.key) {
+            } else if (self.is_core_setting)(&decl.key) {
                 self.problem(&format!("{field}.key"), "is a core setting");
             } else if !seen.insert(decl.key.as_str()) {
                 self.problem(&format!("{field}.key"), "used twice");
@@ -815,7 +823,7 @@ impl Checker<'_> {
             self.non_empty(&format!("{field}.title"), &decl.title);
             match setting_kind(decl) {
                 Ok(kind) => {
-                    if let Err(why) = preferences::check(&kind, &decl.default) {
+                    if let Err(why) = settings::check(&kind, &decl.default) {
                         self.problem(&format!("{field}.default"), why);
                     }
                 }
@@ -1422,6 +1430,11 @@ pub fn setting_kind(decl: &SettingDecl) -> Result<SettingKind, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The one core setting these tests use.
+    fn core_setting(key: &str) -> bool {
+        key == "agent.defaultMode"
+    }
     use serde_json::json;
 
     /// A change to the base manifest or its folder.
@@ -1473,7 +1486,7 @@ mod tests {
         let mut manifest = base();
         change(&mut manifest, dir.path());
         std::fs::write(dir.path().join(manifest::FILE_NAME), manifest.to_string()).unwrap();
-        match load(dir.path(), Author::Other) {
+        match load(dir.path(), Author::Other, core_setting) {
             Ok(_) => Vec::new(),
             Err(failure) => failure.problems,
         }
@@ -1482,8 +1495,8 @@ mod tests {
     #[test]
     fn the_base_extension_is_valid() {
         let dir = folder(&base());
-        let package =
-            load(dir.path(), Author::Other).unwrap_or_else(|f| panic!("{:?}", f.problems));
+        let package = load(dir.path(), Author::Other, core_setting)
+            .unwrap_or_else(|f| panic!("{:?}", f.problems));
         assert_eq!(package.skills[0].name, "review");
         assert_eq!(package.instructions["a11y"], "Check focus and labels.");
         assert!(package.incompatible.is_none());
@@ -1499,14 +1512,15 @@ mod tests {
         manifest["contributes"]["mcpServers"]["open"] =
             json!({ "type": "http", "url": "http://mcp.acme.dev" });
         let dir = folder(&manifest);
-        load(dir.path(), Author::Other).unwrap_or_else(|f| panic!("{:?}", f.problems));
+        load(dir.path(), Author::Other, core_setting)
+            .unwrap_or_else(|f| panic!("{:?}", f.problems));
         // Muon checks the user's own servers when they're added.
         manifest["id"] = json!("user.mcp");
         manifest["permissions"] = json!([]);
         manifest["contributes"] =
             json!({ "mcpServers": { "gh": manifest["contributes"]["mcpServers"]["gh"] } });
         let dir = folder(&manifest);
-        load(dir.path(), Author::Muon).unwrap_or_else(|f| panic!("{:?}", f.problems));
+        load(dir.path(), Author::Muon, core_setting).unwrap_or_else(|f| panic!("{:?}", f.problems));
     }
 
     #[test]
@@ -1514,12 +1528,12 @@ mod tests {
         let mut manifest = base();
         manifest["engines"]["muon"] = json!(">=0.2.0 <0.4.0 || ^9");
         let dir = folder(&manifest);
-        let package = load(dir.path(), Author::Other).unwrap();
+        let package = load(dir.path(), Author::Other, core_setting).unwrap();
         assert!(package.incompatible.unwrap().contains(">=0.2.0"));
         manifest["engines"]["muon"] = json!(">=0.1.0 <0.4.0");
         std::fs::write(dir.path().join(manifest::FILE_NAME), manifest.to_string()).unwrap();
         assert!(
-            load(dir.path(), Author::Other)
+            load(dir.path(), Author::Other, core_setting)
                 .unwrap()
                 .incompatible
                 .is_none()
@@ -2107,8 +2121,8 @@ mod tests {
             }"##,
         )
         .unwrap();
-        let package =
-            load(dir.path(), Author::Other).unwrap_or_else(|f| panic!("{:?}", f.problems));
+        let package = load(dir.path(), Author::Other, core_setting)
+            .unwrap_or_else(|f| panic!("{:?}", f.problems));
         assert_eq!(
             package.editor_themes["dusk"].format,
             crate::protocol::EditorThemeFormat::Monaco
@@ -2128,7 +2142,7 @@ mod tests {
         std::fs::remove_file(dir.path().join("a11y.md")).unwrap();
         std::os::unix::fs::symlink(outside.path().join("secret.md"), dir.path().join("a11y.md"))
             .unwrap();
-        let failure = load(dir.path(), Author::Other).unwrap_err();
+        let failure = load(dir.path(), Author::Other, core_setting).unwrap_err();
         assert!(
             failure.problems.iter().any(|p| p.contains("symlink")),
             "{:?}",
@@ -2143,7 +2157,7 @@ mod tests {
         let mut ids = Vec::new();
         for entry in std::fs::read_dir(bundled).unwrap() {
             let dir = entry.unwrap().path();
-            let package = load(&dir, Author::Bundled)
+            let package = load(&dir, Author::Bundled, core_setting)
                 .unwrap_or_else(|f| panic!("{}: {:?}", dir.display(), f.problems));
             // The extension page shows the README as its overview.
             assert!(

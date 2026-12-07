@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use crate::memory::SHARED_FILE;
-use crate::protocol::ProjectMemory;
+use crate::protocol::{InstructionRole, ProjectMemory};
 use crate::skills::Skill;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,6 +14,17 @@ pub enum Role {
     Context,
     /// Finds where something is in the code for another agent, read-only.
     Scout,
+}
+
+impl Role {
+    /// Which extension instructions it gets: none for the read-only helpers.
+    pub fn instruction_role(self) -> Option<InstructionRole> {
+        match self {
+            Role::Thread => Some(InstructionRole::Thread),
+            Role::Subagent => Some(InstructionRole::Subagent),
+            Role::Context | Role::Scout => None,
+        }
+    }
 }
 
 pub struct PromptInputs<'a> {

@@ -168,6 +168,7 @@ async fn installed_extensions_reach_new_threads() {
         &engine.inner.store.extensions_dir(),
         kit.path(),
         &Expected::default(),
+        crate::preferences::is_core_key,
     )
     .unwrap();
     let summary = engine
@@ -312,6 +313,7 @@ async fn an_extension_off_in_a_project_leaves_its_agents_alone() {
         &engine.inner.store.extensions_dir(),
         folder.path(),
         &Expected::default(),
+        crate::preferences::is_core_key,
     )
     .unwrap();
     let granted = ["agents:read", "agents:control", "panels"]

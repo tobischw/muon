@@ -184,6 +184,7 @@ mod tests {
             &engine.inner.store.extensions_dir(),
             folder.path(),
             &Expected::default(),
+            crate::preferences::is_core_key,
         )
         .unwrap();
         let source = ExtensionSource::Folder {

@@ -440,7 +440,7 @@ impl Inner {
             skills::discover(cwd, &self.store.skills_dir(), extensions.skills_roots())
         };
         let extension_instructions: Vec<(String, String)> = extensions
-            .instructions(role)
+            .instructions(role.instruction_role())
             .map(|i| (i.extension_id.clone(), i.text.clone()))
             .collect();
         let project_context = (!builds_context && prefs.bool(keys::PROJECT_CONTEXT))

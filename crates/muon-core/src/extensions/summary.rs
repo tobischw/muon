@@ -3,8 +3,9 @@
 
 use super::capabilities::{self, mcp_target};
 use super::contributions;
+use super::extension::Extension;
 use super::manifest::Contributes;
-use super::registry::{Extension, Registry};
+use super::registry::Registry;
 use super::state::Overrides;
 use super::validate::Package;
 use crate::protocol::{

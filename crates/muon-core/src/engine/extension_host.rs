@@ -838,6 +838,7 @@ mod tests {
                 &engine.inner.store.extensions_dir(),
                 folder.path(),
                 &Expected::default(),
+                crate::preferences::is_core_key,
             )
             .unwrap();
             let source = ExtensionSource::Folder {
@@ -1006,8 +1007,13 @@ mod tests {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/mock-marketplace/extensions");
         let target = tempfile::tempdir().unwrap();
         let folder = demos.join("muon-samples.local-models@1.0.0");
-        let report = install::install_folder(target.path(), &folder, &Expected::default())
-            .unwrap_or_else(|e| panic!("local-models: {e:#}"));
+        let report = install::install_folder(
+            target.path(),
+            &folder,
+            &Expected::default(),
+            crate::preferences::is_core_key,
+        )
+        .unwrap_or_else(|e| panic!("local-models: {e:#}"));
         assert_eq!(report.id, "muon-samples.local-models");
     }
 

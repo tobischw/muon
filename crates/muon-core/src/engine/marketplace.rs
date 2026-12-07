@@ -496,7 +496,12 @@ impl Engine {
             let bytes = bytes.clone();
             tokio::task::spawn_blocking(move || -> Result<Vec<Capability>> {
                 let scratch = Scratch::new()?;
-                let report = install::install_archive(&scratch.0, &bytes, &expected)?;
+                let report = install::install_archive(
+                    &scratch.0,
+                    &bytes,
+                    &expected,
+                    crate::preferences::is_core_key,
+                )?;
                 let (manifest, providers) = installed_manifest(&report.dir)?;
                 Ok(capabilities(&manifest, &providers))
             })
@@ -539,7 +544,12 @@ impl Engine {
         let report = {
             let dir = scratch.0.clone();
             tokio::task::spawn_blocking(move || {
-                install::install_archive(&dir, &bytes, &Expected::default())
+                install::install_archive(
+                    &dir,
+                    &bytes,
+                    &Expected::default(),
+                    crate::preferences::is_core_key,
+                )
             })
             .await??
         };
@@ -661,7 +671,12 @@ impl Engine {
                 };
                 progress(InstallPhase::Installing, plan.size, plan.size, None);
                 tokio::task::spawn_blocking(move || {
-                    install::install_archive(&dir, &bytes, &expected)
+                    install::install_archive(
+                        &dir,
+                        &bytes,
+                        &expected,
+                        crate::preferences::is_core_key,
+                    )
                 })
                 .await??
             }
@@ -680,7 +695,12 @@ impl Engine {
                 };
                 progress(InstallPhase::Installing, plan.size, plan.size, None);
                 tokio::task::spawn_blocking(move || {
-                    install::install_archive(&dir, &bytes, &expected)
+                    install::install_archive(
+                        &dir,
+                        &bytes,
+                        &expected,
+                        crate::preferences::is_core_key,
+                    )
                 })
                 .await??
             }
@@ -691,8 +711,10 @@ impl Engine {
                     reviewed: Some(reviewed),
                     ..expected
                 };
-                tokio::task::spawn_blocking(move || install::install_folder(&dir, &path, &expected))
-                    .await??
+                tokio::task::spawn_blocking(move || {
+                    install::install_folder(&dir, &path, &expected, crate::preferences::is_core_key)
+                })
+                .await??
             }
         };
         let granted = plan.capabilities.iter().map(|c| c.id.clone()).collect();

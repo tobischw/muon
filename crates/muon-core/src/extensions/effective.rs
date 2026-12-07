@@ -4,11 +4,13 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 
+use serde_json::{Map, Value};
+
 use super::USER_MCP;
 use super::contributions;
+use super::extension::Extension;
 use super::external_agents::{self, ExternalAgentSpec};
 use super::manifest::{Manifest, McpServerDecl};
-use super::registry::Extension;
 use super::runner_profiles;
 use super::sharing;
 use super::subst::{self, Vars};
@@ -17,8 +19,6 @@ use crate::hooks::{self, FailClosed, HookAction, HookOrigin, HookSpec};
 use crate::mcp::project_file::is_muon_key_name;
 use crate::mcp::secrets::SecretStore;
 use crate::mcp::{self, ServerOrigin, ServerSpec, ServerTransport};
-use crate::preferences::{Prefs, keys};
-use crate::prompt::Role;
 use crate::protocol::{
     InstructionRole, PresetContribution, RunnerProfile, TeamInfo, UiContributions,
 };
@@ -60,12 +60,10 @@ impl EffectiveSet {
 
     /// Instruction blocks for an agent of `role`, sorted by extension id.
     /// The context agent gets none.
-    pub fn instructions(&self, role: Role) -> impl Iterator<Item = &ExtensionInstruction> {
-        let role = match role {
-            Role::Thread => Some(InstructionRole::Thread),
-            Role::Subagent => Some(InstructionRole::Subagent),
-            Role::Context | Role::Scout => None,
-        };
+    pub fn instructions(
+        &self,
+        role: Option<InstructionRole>,
+    ) -> impl Iterator<Item = &ExtensionInstruction> {
         self.instructions
             .iter()
             .filter(move |i| role.is_some_and(|role| i.roles.contains(&role)))
@@ -168,11 +166,13 @@ pub struct ExtensionModelProfile {
     pub profile: ModelProfile,
 }
 
-/// The effective set of `active` extensions (in install order) under
-/// `prefs`. `secrets` are the values `user.mcp`'s servers name.
+/// The effective set of `active` extensions (in install order) under the
+/// `settings` in effect, with `writing_style` chosen (`<extension>/<style>`).
+/// `secrets` are the values `user.mcp`'s servers name.
 pub fn build(
     active: &[&Extension],
-    prefs: &Prefs,
+    settings: &Map<String, Value>,
+    writing_style: &str,
     secrets: &SecretStore,
     generation: u64,
 ) -> EffectiveSet {
@@ -183,15 +183,15 @@ pub fn build(
     let in_install_order = by_id.clone();
     by_id.sort_by(|(a, _), (b, _)| a.id.cmp(&b.id));
     let mut set = EffectiveSet {
-        writing_style: chosen_style(&by_id, prefs),
+        writing_style: chosen_style(&by_id, writing_style),
         ..EffectiveSet::default()
     };
     set.ui.generation = generation;
     set.skills_roots = skills_roots(&by_id);
-    set.instructions = instructions(&by_id, prefs, &mut set.problems);
+    set.instructions = instructions(&by_id, settings, &mut set.problems);
     for (ext, package) in &by_id {
         let vars = Vars {
-            settings: prefs.values(),
+            settings,
             extension_path: &package.dir,
         };
         set.providers.extend(providers(ext, package, &vars));
@@ -202,7 +202,7 @@ pub fn build(
             }
             set.mcp_servers.push(server);
         }
-        for request in provider_tools(&package.manifest, prefs) {
+        for request in provider_tools(&package.manifest, settings) {
             if !set
                 .provider_tools
                 .iter()
@@ -251,7 +251,7 @@ pub fn build(
     }
     for (_, package) in &in_install_order {
         let vars = Vars {
-            settings: prefs.values(),
+            settings,
             extension_path: &package.dir,
         };
         set.hooks.extend(hook_specs(&package.manifest, &vars));
@@ -259,8 +259,8 @@ pub fn build(
     set
 }
 
-fn chosen_style(by_id: &[(&Extension, &Package)], prefs: &Prefs) -> Option<String> {
-    let (extension, style) = prefs.str(keys::WRITING_STYLE).split_once('/')?;
+fn chosen_style(by_id: &[(&Extension, &Package)], writing_style: &str) -> Option<String> {
+    let (extension, style) = writing_style.split_once('/')?;
     by_id
         .iter()
         .find(|(ext, _)| ext.id == extension)
@@ -285,7 +285,7 @@ fn skills_roots(by_id: &[(&Extension, &Package)]) -> Vec<SkillRoot> {
 
 fn instructions(
     by_id: &[(&Extension, &Package)],
-    prefs: &Prefs,
+    settings: &Map<String, Value>,
     problems: &mut Vec<(String, String)>,
 ) -> Vec<ExtensionInstruction> {
     let mut all = Vec::new();
@@ -299,7 +299,7 @@ fn instructions(
             .filter(|decl| {
                 decl.when
                     .as_ref()
-                    .is_none_or(|when| prefs.values().get(&when.setting) == Some(&when.expected()))
+                    .is_none_or(|when| settings.get(&when.setting) == Some(&when.expected()))
             })
             .filter_map(|decl| {
                 Some(ExtensionInstruction {
@@ -345,10 +345,10 @@ fn providers(ext: &Extension, package: &Package, vars: &Vars) -> Vec<Contributed
 
 /// The known provider tools `m` asks for, with options from its settings
 /// (the user's value, else the setting's default).
-fn provider_tools(m: &Manifest, prefs: &Prefs) -> Vec<ServerToolRequest> {
+fn provider_tools(m: &Manifest, settings: &Map<String, Value>) -> Vec<ServerToolRequest> {
     let setting = |key: Option<&String>| -> Option<&serde_json::Value> {
         let key = key?;
-        prefs.values().get(key).or_else(|| {
+        settings.get(key).or_else(|| {
             let decl = m.contributes.settings.iter().find(|s| &s.key == key)?;
             Some(&decl.default)
         })

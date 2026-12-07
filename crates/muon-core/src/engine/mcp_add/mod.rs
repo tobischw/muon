@@ -156,7 +156,11 @@ impl Inner {
         }
         let decl = project_file::to_decl(server).map_err(anyhow::Error::msg)?;
         let manifest = user_mcp::with_server(self.user_mcp_manifest().as_ref(), name, &decl)?;
-        let report = install::install_managed(&self.store.extensions_dir(), &manifest)?;
+        let report = install::install_managed(
+            &self.store.extensions_dir(),
+            &manifest,
+            crate::preferences::is_core_key,
+        )?;
         // Muon wrote every server in it, each one when the user added it.
         let granted = manifest::parse(&manifest.to_string()).map_err(anyhow::Error::msg)?;
         let granted = capabilities::capabilities(&granted, &[])

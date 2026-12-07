@@ -352,7 +352,7 @@ mod tests {
     fn muon_editor_themes_are_qualified_with_their_files() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../src-tauri/resources/extensions/muon.themes");
-        let package = validate::load(&dir, validate::Author::Bundled)
+        let package = validate::load(&dir, validate::Author::Bundled, |_| false)
             .unwrap_or_else(|f| panic!("{:?}", f.problems));
         let themes = editor_themes(&package);
         let ids: Vec<&str> = themes.iter().map(|t| t.id.as_str()).collect();
