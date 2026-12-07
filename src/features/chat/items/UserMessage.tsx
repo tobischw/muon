@@ -17,6 +17,8 @@ interface UserMessageProps {
   at?: number;
   /** External agents the message is sent to; their mentions are marked. */
   mentions?: readonly Pick<Participant, "id" | "name" | "color">[];
+  /** Skills it started with `/name`, shown as chips. */
+  skills?: readonly string[];
   /** Who wrote it, above the bubble, in a thread more than one person writes in. */
   author?: ReactNode;
   /** Another person wrote it: the same bubble, on the left, as in a chat with them. */
@@ -25,7 +27,7 @@ interface UserMessageProps {
   onBranch?: () => void;
 }
 
-export function UserMessage({ agentId, text, attachments, label, at, mentions, author, fromOthers = false, onBranch }: UserMessageProps) {
+export function UserMessage({ agentId, text, attachments, label, at, mentions, skills, author, fromOthers = false, onBranch }: UserMessageProps) {
   const menu = () => [
     [at !== undefined && { label: timeLabel("Sent", at), icon: Clock, disabled: true }],
     [
@@ -48,7 +50,7 @@ export function UserMessage({ agentId, text, attachments, label, at, mentions, a
             )}
           >
             {label && <div className="mb-0.5 text-xs font-medium text-muted-foreground">{label}</div>}
-            <MessageText text={text} mentions={mentions} />
+            <MessageText text={text} mentions={mentions} skills={skills} />
           </div>
         )}
         {onBranch && (

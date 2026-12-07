@@ -3,6 +3,7 @@ import { Composer } from "@/features/chat/Composer";
 import type { SendAction } from "@/features/chat/send-mode";
 import { newThreadMentions } from "@/features/external/composer-mentions";
 import { useMentionableAgents } from "@/features/external/store";
+import { useOfferedSkills } from "@/features/skills/use-slash-menu";
 import { openProjectThread } from "@/features/workspace/open";
 import type { AgentOptions, AttachmentUpload } from "@/lib/protocol";
 import { useWorkspace } from "@/store/workspace";
@@ -30,6 +31,8 @@ export function NewProjectComposer({ options, draft, onCreated, ...rest }: NewPr
   const createProject = useWorkspace((s) => s.createProject);
   const [name, setName] = useState("");
   const externalAgents = useMentionableAgents(null);
+  // A project that doesn't exist yet starts with the user's own skills and the extensions'.
+  const skills = useOfferedSkills(null);
 
   const create = async (prompt: string, _action: SendAction, attachments: AttachmentUpload[], shareWith: string[]) => {
     const { project, threadId } = await createProject(prompt, options, name.trim() || null, shareWith, attachments);
@@ -47,6 +50,7 @@ export function NewProjectComposer({ options, draft, onCreated, ...rest }: NewPr
       submitLabel="Create project"
       errorTitle="Couldn't create project"
       mentions={newThreadMentions(externalAgents)}
+      skills={skills}
       accessory={<FolderNameField value={name} onChange={setName} placeholder={folderNameFrom(draft) || "folder-name"} />}
     />
   );

@@ -1,7 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
-import type { ExternalAgentSummary } from "@/lib/protocol";
-import { mentionStyle, participantColor } from "./color";
-import { splitMentions } from "./mentions";
+import { useEffect, useLayoutEffect, useRef, type CSSProperties, type RefObject } from "react";
 
 // The textarea's styles that decide where each character lands.
 const MIRRORED = [
@@ -25,17 +22,24 @@ const MIRRORED = [
   "padding-left",
 ];
 
-interface MentionHighlightsProps {
+/** A run of the textarea's text, marked when it has a style or class. Marks must add no padding. */
+export interface HighlightRun {
   text: string;
-  agents: readonly ExternalAgentSummary[];
+  style?: CSSProperties;
+  className?: string;
+}
+
+interface TextareaHighlightsProps {
+  /** The textarea's whole text, in runs. */
+  runs: readonly HighlightRun[];
   textareaRef: RefObject<HTMLTextAreaElement | null>;
 }
 
 /**
- * Marks the mentions in a textarea, which can't style parts of its text: a layer just behind it
- * with the same text, laid out the same way, invisible except for the mentions' marks.
+ * Marks parts of a textarea's text, which it can't style itself: a layer just behind it with the
+ * same text, laid out the same way, invisible except for the marks (mentions, `/skill` tokens).
  */
-export function MentionHighlights({ text, agents, textareaRef }: MentionHighlightsProps) {
+export function TextareaHighlights({ runs, textareaRef }: TextareaHighlightsProps) {
   const layerRef = useRef<HTMLDivElement>(null);
 
   const sync = () => {
@@ -70,17 +74,17 @@ export function MentionHighlights({ text, agents, textareaRef }: MentionHighligh
 
   return (
     <div ref={layerRef} aria-hidden className="pointer-events-none absolute overflow-hidden text-transparent select-none">
-      {splitMentions(text, agents).map((part, i) =>
-        part.agent ? (
-          <span key={i} style={mentionStyle(participantColor(part.agent))}>
-            {part.text}
+      {runs.map((run, i) =>
+        run.style || run.className ? (
+          <span key={i} style={run.style} className={run.className}>
+            {run.text}
           </span>
         ) : (
-          part.text
+          run.text
         ),
       )}
       {/* A textarea shows a last empty line; a div doesn't without something on it. */}
-      {text.endsWith("\n") && " "}
+      {runs.at(-1)?.text.endsWith("\n") && " "}
     </div>
   );
 }

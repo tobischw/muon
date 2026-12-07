@@ -12,6 +12,7 @@ import { recordModelUse } from "@/features/providers";
 import { RunnerPicker } from "@/features/runners/RunnerPicker";
 import { defaultRunnerId } from "@/features/runners/runners";
 import { useRunners } from "@/features/runners/store";
+import { useOfferedSkills } from "@/features/skills/use-slash-menu";
 import { FileDropZone } from "./attachments/FileDropZone";
 import { newThreadKey } from "./attachments/store";
 import { Composer } from "./Composer";
@@ -44,6 +45,7 @@ export function NewThreadView({ projectId, newProject, onNewProjectChange, onCre
   const draft = useDrafts((s) => s.drafts[attachKey] ?? "");
   const setDraft = useDrafts((s) => s.setDraft);
   const externalAgents = useMentionableAgents(projectId);
+  const skills = useOfferedSkills(projectId);
   const [scheduling, setScheduling] = useState(false);
   // Null until picked: the engine then uses `runners.defaultTarget`, which the picker shows.
   const [target, setTarget] = useState<RunnerId | null>(null);
@@ -81,6 +83,7 @@ export function NewThreadView({ projectId, newProject, onNewProjectChange, onCre
           attachKey={attachKey}
           placeholder="Describe a task"
           mentions={newThreadMentions(externalAgents)}
+          skills={skills}
           onSchedule={() => setScheduling(true)}
           runner={<RunnerPicker value={target ?? defaultTarget} onChange={setTarget} />}
           accessory={<ScheduleButton onClick={() => setScheduling(true)} />}

@@ -226,6 +226,7 @@ const Item = memo(function Item({ item, info, everJoined, isFirst, ...facts }: I
             at={item.at}
             text={item.text}
             attachments={item.attachments}
+            skills={item.skills}
             label={info.kind === "subagent" ? (isFirst ? "Task" : "Resumed") : undefined}
             author={<MessageAuthor projectId={info.projectId} agentId={id} by={item.by} />}
             onBranch={canBranch ? () => void forkAt(id, item.turn - 1) : undefined}

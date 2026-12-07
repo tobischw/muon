@@ -11,6 +11,7 @@ import { useSharedComposer } from "@/features/multiplayer/use-shared-composer";
 import { RunnerLabel } from "@/features/runners/RunnerBadges";
 import { sendBlocked } from "@/features/runners/runners";
 import { useRunner } from "@/features/runners/store";
+import { useOfferedSkills } from "@/features/skills/use-slash-menu";
 import { api } from "@/lib/api";
 import type { AgentOptions } from "@/lib/protocol";
 import { finishedTurn, isActive, type AgentState } from "@/store/agents";
@@ -25,6 +26,7 @@ export function ThreadComposer({ agent, onSent }: { agent: AgentState; onSent?: 
   const restored = useDrafts((s) => s.restored[id] ?? 0);
   const setDraft = useDrafts((s) => s.setDraft);
   const externalAgents = useMentionableAgents(agent.info.projectId);
+  const skills = useOfferedSkills(agent.info.projectId);
   const joined = useMemo(() => agent.participants.map((p) => p.id), [agent.participants]);
   const runnerId = agent.info.runner;
   const shared = useSharedComposer(agent.info.projectId);
@@ -55,6 +57,7 @@ export function ThreadComposer({ agent, onSent }: { agent: AgentState; onSent?: 
         onSent?.();
       }}
       mentions={{ agents: externalAgents, joined }}
+      skills={skills}
       attachKey={id}
       placeholder={agent.archived ? "Reply to reopen this thread" : (shared.placeholder ?? "Reply")}
       draft={draft}

@@ -1,18 +1,20 @@
 import { ArrowUp, Loader2 } from "lucide-react";
-import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import { toast } from "sonner";
+import { TextareaHighlights } from "@/components/TextareaHighlights";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { REFERENCE_DROP_ATTR, hasPanelDrag, readPanelDrag } from "@/features/workspace/drag";
 import { ConsentNotice } from "@/features/external/ConsentNotice";
 import { FocusChip } from "@/features/file-chat/FocusChip";
 import { useFocusDrafts } from "@/features/file-chat/store";
-import { MentionHighlights } from "@/features/external/MentionHighlights";
 import { MentionMenu } from "@/features/external/MentionMenu";
 import { unacceptedNote } from "@/features/external/card";
 import { mentionedAgents, needingConsent } from "@/features/external/mentions";
 import { useComposerMentions, type MentionConfig } from "@/features/external/use-composer-mentions";
-import type { AgentOptions, AttachmentUpload, ContextUsage, ExternalAgentSummary, MessageMode } from "@/lib/protocol";
+import { SlashMenu } from "@/features/skills/SlashMenu";
+import { useSlashMenu } from "@/features/skills/use-slash-menu";
+import type { AgentOptions, AttachmentUpload, ContextUsage, ExternalAgentSummary, MessageMode, SkillInfo } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
 import { useFocus } from "@/store/focus";
 import { AttachButton } from "./attachments/AttachButton";
@@ -22,6 +24,7 @@ import { referencedPath } from "./attachments/drop";
 import { toUploads } from "./attachments/read";
 import { insertReference } from "./attachments/rules";
 import { useAttachments, useDraftAttachments } from "./attachments/store";
+import { composerMarks } from "./composer-marks";
 import { OptionsBar } from "./OptionsBar";
 import { MODE_PLACEHOLDER, sendActionFor, type SendAction } from "./send-mode";
 import { SteerControls } from "./SteerControls";
@@ -68,6 +71,8 @@ interface ComposerProps {
   focusKey?: number;
   /** External agents to offer after `@`, and asking before a thread is first shared with one. */
   mentions?: MentionConfig;
+  /** Skills to offer after `/` at the start of a line (`useOfferedSkills`); their tokens are marked. */
+  skills?: readonly SkillInfo[];
   /** Opens the schedule picker on ⌘⇧↵ (new threads only). */
   onSchedule?: () => void;
   /** Where the agent runs: a picker for a new thread, a label for a remote one. After the options. */
@@ -75,6 +80,9 @@ interface ComposerProps {
   /** Why sending is off for now, e.g. the thread's runner is unreachable. The draft stays editable. */
   blocked?: string | null;
 }
+
+const NO_SKILLS: readonly SkillInfo[] = [];
+const NO_AGENTS: readonly ExternalAgentSummary[] = [];
 
 export function Composer({
   options,
@@ -93,6 +101,7 @@ export function Composer({
   focusKey,
   attachKey,
   mentions,
+  skills = NO_SKILLS,
   onSchedule,
   runner,
   blocked = null,
@@ -118,6 +127,13 @@ export function Composer({
     setConsent(null);
   };
   const mentionMenu = useComposerMentions(mentions, draft, textareaRef, changeDraft);
+  // Only one menu opens at a time: `/` at a line start never reads as an `@` mention.
+  const slashMenu = useSlashMenu(skills, draft, textareaRef, changeDraft);
+  const skillNames = useMemo(() => new Set(skills.map((s) => s.name)), [skills]);
+  const trackCaret = () => {
+    mentionMenu.trackCaret();
+    slashMenu.trackCaret();
+  };
   // Attachments a mentioned agent's card says it doesn't take (docs/external-agents.md §10).
   const unaccepted =
     mentions && attachments.length > 0
@@ -145,7 +161,7 @@ export function Composer({
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (mentionMenu.onKeyDown(e)) return;
+    if (slashMenu.onKeyDown(e) || mentionMenu.onKeyDown(e)) return;
     if (onSchedule && !e.nativeEvent.isComposing && isScheduleShortcut(e)) {
       e.preventDefault();
       return onSchedule();
@@ -193,6 +209,14 @@ export function Composer({
         onDrop={onDrop}
         className="relative rounded-2xl border bg-background shadow-xs focus-within:border-ring"
       >
+        {slashMenu.menu && (
+          <SlashMenu
+            options={slashMenu.menu.options}
+            active={slashMenu.menu.active}
+            onPick={slashMenu.menu.pick}
+            onHover={slashMenu.menu.hover}
+          />
+        )}
         {mentionMenu.menu && (
           <MentionMenu
             options={mentionMenu.menu.options}
@@ -211,22 +235,24 @@ export function Composer({
         {attachKey && <FocusChip composerKey={attachKey} />}
         {attachKey && <AttachmentTray attachKey={attachKey} />}
         {unaccepted && <p className="px-4 pt-2 text-xs text-muted-foreground">{unaccepted}</p>}
-        {mentions && <MentionHighlights text={draft} agents={mentions.agents} textareaRef={textareaRef} />}
+        {(mentions || skills.length > 0) && (
+          <TextareaHighlights runs={composerMarks(draft, mentions?.agents ?? NO_AGENTS, skillNames)} textareaRef={textareaRef} />
+        )}
         <Textarea
           ref={textareaRef}
           value={draft}
           onChange={(e) => {
             changeDraft(e.target.value);
-            mentionMenu.trackCaret();
+            trackCaret();
           }}
-          onSelect={mentionMenu.trackCaret}
+          onSelect={trackCaret}
           onKeyDown={onKeyDown}
           onPaste={onPaste}
           placeholder={steering ? MODE_PLACEHOLDER[mode] : placeholder}
           disabled={disabled}
           rows={large ? 4 : 2}
           className={cn(
-            // Relative: above the mention highlights.
+            // Relative: above the highlights of mentions and skills.
             "relative resize-none border-0 bg-transparent shadow-none focus-visible:ring-0 dark:bg-transparent",
             large ? "max-h-80 min-h-28 px-5 pt-4 text-lg md:text-lg" : "max-h-60 min-h-14 px-4 pt-3 text-base",
           )}
