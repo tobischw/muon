@@ -9,7 +9,17 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::extensions::ExtensionSkillRoot;
+/// A skill folder from one extension.
+#[derive(Debug, Clone)]
+pub struct SkillRoot {
+    /// The part of the id after the dot; a skill that loses a name clash is
+    /// listed as `<extension_name>:<skill>`.
+    pub extension_name: String,
+    /// A bundled skill is a default: a user or project skill of the same
+    /// name replaces it instead of pushing it to `<extension_name>:<skill>`.
+    pub bundled: bool,
+    pub dir: PathBuf,
+}
 
 #[derive(Debug, Clone)]
 pub struct Skill {
@@ -21,7 +31,7 @@ pub struct Skill {
 
 /// The skills an agent in `project` can load. `personal` is Muon's own
 /// folder of the user's skills (`~/.muon/skills`).
-pub fn discover(project: &Path, personal: &Path, extensions: &[ExtensionSkillRoot]) -> Vec<Skill> {
+pub fn discover(project: &Path, personal: &Path, extensions: &[SkillRoot]) -> Vec<Skill> {
     let mut roots = vec![
         project.join(".muon/skills"),
         project.join(".claude/skills"),
@@ -155,7 +165,7 @@ mod tests {
         write_skill(&ext.path().join("review"), "review", "Kit review");
         write_skill(&ext.path().join("web-ui"), "web-ui", "Bundled web UI");
         write_skill(&ext.path().join("deploy"), "deploy", "Kit deploy");
-        let root = |extension_name: &str, skill: &str| ExtensionSkillRoot {
+        let root = |extension_name: &str, skill: &str| SkillRoot {
             extension_name: extension_name.into(),
             bundled: extension_name == "building",
             dir: ext.path().join(skill),

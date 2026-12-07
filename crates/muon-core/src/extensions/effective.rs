@@ -2,7 +2,6 @@
 //! merged by the precedence rules in §9 and with variables substituted.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
 use std::time::Duration;
 
 use super::USER_MCP;
@@ -24,6 +23,7 @@ use crate::protocol::{
     InstructionRole, PresetContribution, RunnerProfile, TeamInfo, UiContributions,
 };
 use crate::provider::{ContributedProvider, ModelProfile, ServerToolRequest};
+use crate::skills::SkillRoot;
 
 /// All enabled extensions' instructions together, at most (§5).
 pub const MAX_TOTAL_INSTRUCTION_BYTES: usize = 32 * 1024;
@@ -33,7 +33,7 @@ pub const MAX_TOTAL_INSTRUCTION_BYTES: usize = 32 * 1024;
 /// the text is data (never in hook command lines; see `subst`).
 #[derive(Debug, Default)]
 pub struct EffectiveSet {
-    skills_roots: Vec<ExtensionSkillRoot>,
+    skills_roots: Vec<SkillRoot>,
     instructions: Vec<ExtensionInstruction>,
     writing_style: Option<String>,
     providers: Vec<ContributedProvider>,
@@ -54,7 +54,7 @@ pub struct EffectiveSet {
 impl EffectiveSet {
     /// Skill folders, lowest precedence first among themselves: installed
     /// and dev extensions by id, then bundled ones by id.
-    pub fn skills_roots(&self) -> &[ExtensionSkillRoot] {
+    pub fn skills_roots(&self) -> &[SkillRoot] {
         &self.skills_roots
     }
 
@@ -136,18 +136,6 @@ impl EffectiveSet {
     pub fn problems(&self) -> &[(String, String)] {
         &self.problems
     }
-}
-
-/// A skill folder from one extension.
-#[derive(Debug, Clone)]
-pub struct ExtensionSkillRoot {
-    /// The part of the id after the dot; a skill that loses a name clash is
-    /// listed as `<extension_name>:<skill>`.
-    pub extension_name: String,
-    /// A bundled skill is a default: a user or project skill of the same
-    /// name replaces it instead of pushing it to `<extension_name>:<skill>`.
-    pub bundled: bool,
-    pub dir: PathBuf,
 }
 
 /// One `instructions` entry whose `when` condition holds.
@@ -280,13 +268,13 @@ fn chosen_style(by_id: &[(&Extension, &Package)], prefs: &Prefs) -> Option<Strin
         .map(|text| text.trim().to_owned())
 }
 
-fn skills_roots(by_id: &[(&Extension, &Package)]) -> Vec<ExtensionSkillRoot> {
+fn skills_roots(by_id: &[(&Extension, &Package)]) -> Vec<SkillRoot> {
     let (bundled, others): (Vec<_>, Vec<_>) = by_id.iter().partition(|(ext, _)| ext.is_bundled());
     others
         .into_iter()
         .chain(bundled)
         .flat_map(|(ext, package)| {
-            package.skills.iter().map(|skill| ExtensionSkillRoot {
+            package.skills.iter().map(|skill| SkillRoot {
                 extension_name: package.manifest.name().to_owned(),
                 bundled: ext.is_bundled(),
                 dir: skill.dir.clone(),
