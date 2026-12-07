@@ -15,6 +15,8 @@ use crate::protocol::{
 };
 use crate::provider::ModelProfile;
 
+pub use crate::mcp::McpServerDecl;
+
 pub const FILE_NAME: &str = "muon-extension.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -225,40 +227,6 @@ pub struct WritingStyleDecl {
     pub title: String,
     pub description: String,
     pub file: String,
-}
-
-/// Claude Code's `.mcp.json` shape: stdio unless `type` is `http`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct McpServerDecl {
-    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub command: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub args: Vec<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub env: BTreeMap<String, String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub requires: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub url: Option<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub headers: BTreeMap<String, String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub read_only_tools: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub timeout_seconds: Option<u64>,
-    /// Leave the server out of threads whose model has this provider tool
-    /// (e.g. `webFetch`), so its runtime isn't even set up for them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unless_provider_tool: Option<String>,
-}
-
-impl McpServerDecl {
-    pub fn is_http(&self) -> bool {
-        self.kind.as_deref() == Some("http")
-    }
 }
 
 /// A tool the model provider runs itself, by its generic name (`webSearch`,

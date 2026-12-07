@@ -21,7 +21,7 @@ mod server;
 mod tests;
 mod tool;
 
-pub use project_file::ServerDecision;
+pub use project_file::{McpServerDecl, ServerDecision};
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};

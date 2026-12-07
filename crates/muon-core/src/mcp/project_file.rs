@@ -20,7 +20,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{DEFAULT_TIMEOUT, MAX_TIMEOUT, ServerOrigin, ServerSpec, ServerTransport, secrets};
-use crate::extensions::manifest::McpServerDecl;
 use crate::hooks::scripts::{self, Scripts};
 use crate::protocol::{McpServerDetail, McpTransport};
 
@@ -465,6 +464,40 @@ pub fn check(name: &str, definition: &Value) -> Result<(), String> {
     secrets::check_placement(definition)?;
     let anything = |_: &str| Some(String::new());
     parse_with(name, definition, anything, anything).map(|_| ())
+}
+
+/// Claude Code's `.mcp.json` shape: stdio unless `type` is `http`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct McpServerDecl {
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub read_only_tools: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_seconds: Option<u64>,
+    /// Leave the server out of threads whose model has this provider tool
+    /// (e.g. `webFetch`), so its runtime isn't even set up for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unless_provider_tool: Option<String>,
+}
+
+impl McpServerDecl {
+    pub fn is_http(&self) -> bool {
+        self.kind.as_deref() == Some("http")
+    }
 }
 
 /// The definition as an extension's `mcpServers` entry, for `user.mcp`.
