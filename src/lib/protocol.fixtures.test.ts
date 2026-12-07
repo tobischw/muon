@@ -146,6 +146,7 @@ const PROJECT_EVENT_TAGS: Record<ProjectEvent["type"], true> = {
   policyChanged: true,
   hostRenamed: true,
   avatarChanged: true,
+  foldersChanged: true,
 };
 
 function tagsOf(events: readonly { type: string }[]): string[] {

@@ -436,7 +436,7 @@ Each command has one **action**, and each role allows a set of actions. The host
 |---|---|---|
 | `view` | viewer | `changes`, `fileVersions`, `turnChanges`, `turnFileVersions`, `listFiles`, `readFile`, `searchCode`, `readAsset`, `listArtifacts`, `listProcesses`, `processOutput`, `listThreads`, `listMembers`, `projectContext`, `projectMemory`, `fetchBranch` (needs `git`), `usage` (own) |
 | `comment` | commenter | `addComment`, `removeComment` (own), `shareLayout` |
-| `send` | collaborator | `createThread`, `sendMessage`, `cancelQueuedMessage`\*, `interruptWith`\*, `retryTurn`, `resumeTurn`, `takeOverTurn`, `claimTurn`°, `turnContext`°, `step`°, `toolCall`°, `pauseTurn`°, `endTurn`°, `configure`†, `cancel`, `rename`\*, `archive`\*, `fork`, `editTasks`, `submitWidget`, `dismissWidget`, `answerQuestion`‡, `scheduleThread`, `updateSchedule`\*, `cancelSchedule`\*, `cancelReminder`\*, `runNow`\*, `stopProcess`, `acquireLease`, `renewLease`, `releaseLease`, `saveFile` |
+| `send` | collaborator | `createThread`, `sendMessage`, `cancelQueuedMessage`\*, `interruptWith`\*, `retryTurn`, `resumeTurn`, `takeOverTurn`, `claimTurn`°, `turnContext`°, `step`°, `toolCall`°, `pauseTurn`°, `endTurn`°, `configure`†, `cancel`, `rename`\*, `archive`\*, `fork`, `editTasks`, `submitWidget`, `dismissWidget`, `answerQuestion`‡, `scheduleThread`, `updateSchedule`\*, `cancelSchedule`\*, `cancelReminder`\*, `runNow`\*, `stopProcess`, `acquireLease`, `renewLease`, `releaseLease`, `saveFile`, `createFolder`, `renameFolder`, `moveFolder`, `deleteFolder`, `moveToFolder` |
 | `approve` | approver | `resolvePermission`, `resolveScheduleProposal`, `runWidgetCommand`, `discardFileChanges`, `commit`, `merge`, `updateThread`, `deleteArtifact` |
 | (any member of the host) | | `listJoinable` (§2.9): the caller's own view, never another project's contents |
 | `admin` | admin | `delete`, `resolveMcpServerProposal`, `createInvite`, `listInvites`, `revokeInvite`, `admit`, `deny`, `setRole`, `removeMember`, `disconnectMember`, `revokeDevice` (others'), `setProjectPolicy`, `setBudget`, `auditLog`, `usage` (everyone's), `setProjectContext`, `saveMemory`, `removeMemory` |
@@ -452,7 +452,9 @@ Each command has one **action**, and each role allows a set of actions. The host
 
 **Why `shell` is owner-only:** a terminal, or typing into a running process, is exactly as much as the host account can do, with no agent and no permission check in between. On a hosted server where each project runs in its own sandbox (§11), project policy MAY allow admins to use it.
 
-**Not on the wire for members.** `pin` and `moveToFolder` describe one person's sidebar. In shared projects they're kept on each client (§5.1); the host answers `unsupported` when a member sends them.
+**Folders are the project's.** A shared project's sidebar folders, and which folder each thread is in, are the same for everyone. Collaborators and up change them through the host (`createFolder`, `renameFolder`, `moveFolder`, `deleteFolder`, `moveToFolder`), as they rename and archive threads, but with no ownership rule: filing someone's thread doesn't change the thread. Grouping threads into folders calls a model, so only the host does it, with its own keys and its `threads.autoGroup` setting, as threads start; members' clients don't run a copy, and on-demand grouping is the owner's.
+
+**Not on the wire for members.** `pin` describes one person's sidebar. In shared projects it's kept on each client (§5.1); the host answers `unsupported` when a member sends it.
 
 **Writing what every agent reads needs `admin`.** The context document and shared memory (§5.1) go into every agent's prompt, the owner's own threads' included, so they're project settings like the policy. Others suggest a memory entry by asking an agent to `remember` it, which asks an approver first (§8.5) unless the owner always allowed shared memory. A context agent runs on the host's keys, so only the owner starts one, from their own Muon; that isn't on the wire.
 
@@ -504,7 +506,7 @@ Each shared project has a policy, set by admins, stored on the host, recorded as
 |---|---|
 | Shared projects and their members, roles, invites, policy | Drafts in the composer |
 | Threads, subagents, transcripts | Dock layout, open tabs, panel sizes |
-| Task lists | Pins and folders in the sidebar |
+| Task lists, and the sidebar's folders | Pins in the sidebar |
 | Schedules and reminders | Collapsed sections and steps |
 | Pinned widgets and their submissions | Read and unread markers, notifications |
 | Artifacts | Model-usage counts in pickers, theme |
@@ -1206,6 +1208,7 @@ Project items share the stream:
 | `policyChanged` | `policy` (the whole policy) |
 | `hostRenamed` | `name` (a suggestion; §2.6) |
 | `avatarChanged` | `member`, `avatar?` (the picture's hash; absent once removed, §2.2) |
+| `foldersChanged` | `folders`: the project's sidebar folders, whole (`{ id, name, parentId, order }`). Recorded when the project is shared and after each change; which folder a thread is in is the thread's `movedToFolder` |
 
 Items marked "admins only" are filtered out of other members' streams. A member also gets two items about a project they're no longer in: their own `memberRemoved`, and `unshared` while they're kept for it. Neither tells them anything new.
 
@@ -1279,6 +1282,10 @@ Items marked "admins only" are filtered out of other members' streams. A member 
 | `projectMemory` | `project` | `{ shared, private: [] }`: `MEMORY.md`'s entries; never anyone's private memory | view |
 | `saveMemory` | `project`, `text`, `replaces?` | as `projectMemory`; adds an entry to `MEMORY.md`, or puts it in place of `replaces` | admin |
 | `removeMemory` | `project`, `text` | as `projectMemory` | admin |
+| `createFolder` | `project`, `name`, `parentId?` | the folder | send |
+| `renameFolder` | `project`, `folderId`, `name` | | send |
+| `moveFolder` | `project`, `folderId`, `parentId?`, `index` | | send; also how folders are reordered |
+| `deleteFolder` | `project`, `folderId` | | send; its threads and subfolders move up, no thread is deleted |
 | `addComment` | `agentId`, `target`, `text` | `{ commentId }` | comment |
 | `removeComment` | `agentId`, `commentId` | | comment (own) / admin |
 | `shareLayout` | `agentId`, `title`, `spec` | | comment; at most one per member and project every 10 seconds (`rate_limited`) |

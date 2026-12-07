@@ -6,12 +6,17 @@
 //!
 //! Each subscriber sees the stream through its own filter: a shared host's
 //! member gets only their projects' frames (protocol §3.6).
+//!
+//! A shared project's sidebar folders are project items too. The engine
+//! announces a change only as live news, which a member who's away would
+//! miss, so the journal records the whole list for the projects its host
+//! shares ([`Journal::keep_folders_of`]).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -21,7 +26,7 @@ use super::wire::Frame;
 use crate::engine::EventSink;
 use crate::protocol::{
     AgentEvent, AgentId, EngineEvent, Envelope, MemberId, ProjectEnvelope, ProjectEvent, ProjectId,
-    now_ms,
+    ThreadFolder, now_ms,
 };
 
 /// Live frames a slow client may fall behind by before it's dropped (it
@@ -31,6 +36,9 @@ const LIVE_BACKLOG: usize = 4096;
 /// Which frames a subscriber gets.
 pub type Filter = Box<dyn Fn(&Frame) -> bool + Send + Sync>;
 
+/// Whether a project is shared, so its folders are kept as project items.
+type Shares = Box<dyn Fn(&str) -> bool + Send + Sync>;
+
 pub struct Journal {
     path: PathBuf,
     /// The first position of this run of the stream: 1, unless the stream
@@ -38,15 +46,25 @@ pub struct Journal {
     start: u64,
     state: Mutex<State>,
     live: broadcast::Sender<Frame>,
+    /// Set by the Chamber host: the projects whose folders are recorded.
+    keeps_folders: OnceLock<Shares>,
 }
 
 struct State {
     log: BufWriter<File>,
     last: u64,
+    learned: Learned,
+}
+
+/// What the recorded frames say, for lookups.
+#[derive(Default)]
+struct Learned {
     /// The project of every agent the stream has spawned, kept after the
     /// engine forgets deleted ones, so their last frames still find their
     /// subscribers.
     projects: HashMap<AgentId, ProjectId>,
+    /// Each project's folders as last recorded, so a list is never recorded twice.
+    folders: HashMap<ProjectId, Vec<ThreadFolder>>,
 }
 
 /// The line [`Journal::begin`] leaves where the previous run ended.
@@ -68,7 +86,8 @@ impl Journal {
     /// so can't be continued: its history is written again by whoever
     /// feeds the journal, and clients whose cursor is from before start
     /// over ([`Journal::is_stale`]). Project items have no other record, so
-    /// they're carried over, renumbered, ahead of everything else.
+    /// they're carried over, renumbered, ahead of everything else; of each
+    /// project's folders, only the latest.
     pub fn begin(path: PathBuf) -> Result<Self> {
         let frames = read(&path, 0)?;
         let last = last_position(&path, &frames)?;
@@ -77,10 +96,8 @@ impl Journal {
         file.write_all(b"\n")?;
         drop(file);
         let journal = Self::with(path, last + 1, last, &[])?;
-        for frame in frames {
-            if let Frame::Project { envelope, .. } = frame {
-                journal.carry(envelope)?;
-            }
+        for envelope in worth_carrying(frames) {
+            journal.carry(envelope)?;
         }
         Ok(journal)
     }
@@ -95,19 +112,16 @@ impl Journal {
 
     fn with(path: PathBuf, start: u64, last: u64, frames: &[Frame]) -> Result<Self> {
         let log = BufWriter::new(OpenOptions::new().create(true).append(true).open(&path)?);
-        let mut projects = HashMap::new();
+        let mut learned = Learned::default();
         for frame in frames {
-            learn(&mut projects, frame);
+            learned.learn(frame);
         }
         Ok(Self {
             path,
             start,
-            state: Mutex::new(State {
-                log,
-                last,
-                projects,
-            }),
+            state: Mutex::new(State { log, last, learned }),
             live: broadcast::channel(LIVE_BACKLOG).0,
+            keeps_folders: OnceLock::new(),
         })
     }
 
@@ -126,7 +140,28 @@ impl Journal {
     /// The project agent `agent` works in, as the stream recorded it.
     pub fn project_of(&self, agent: &str) -> Option<ProjectId> {
         let state = self.state.lock().expect("journal lock");
-        state.projects.get(agent).cloned()
+        state.learned.projects.get(agent).cloned()
+    }
+
+    /// Record the folders of the projects `shares` says are shared, as the
+    /// engine announces them. Set once, by the Chamber host.
+    pub fn keep_folders_of(&self, shares: impl Fn(&str) -> bool + Send + Sync + 'static) {
+        if self.keeps_folders.set(Box::new(shares)).is_err() {
+            tracing::error!("the journal already keeps a host's folders");
+        }
+    }
+
+    /// Record `project`'s folders as a project item, unless they're what
+    /// was recorded last (none, for a project never recorded).
+    pub fn record_folders(&self, project: &str, folders: Vec<ThreadFolder>) -> Result<()> {
+        let mut state = self.state.lock().expect("journal lock");
+        let last = state.learned.folders.get(project).map(Vec::as_slice);
+        if last.unwrap_or_default() == folders.as_slice() {
+            return Ok(());
+        }
+        let event = ProjectEvent::FoldersChanged { folders };
+        self.record_in(&mut state, project, None, event)?;
+        Ok(())
     }
 
     /// What was recorded after `after`, then live frames, through `filter`.
@@ -155,6 +190,16 @@ impl Journal {
         event: ProjectEvent,
     ) -> Result<ProjectEnvelope> {
         let mut state = self.state.lock().expect("journal lock");
+        self.record_in(&mut state, project, by, event)
+    }
+
+    fn record_in(
+        &self,
+        state: &mut State,
+        project: &str,
+        by: Option<MemberId>,
+        event: ProjectEvent,
+    ) -> Result<ProjectEnvelope> {
         let n = state.last + 1;
         let envelope = ProjectEnvelope {
             seq: n,
@@ -167,7 +212,7 @@ impl Journal {
             n,
             envelope: envelope.clone(),
         };
-        write(&mut state, &frame, true)?;
+        write(state, &frame, true)?;
         let _ = self.live.send(frame);
         Ok(envelope)
     }
@@ -202,16 +247,48 @@ fn write(state: &mut State, frame: &Frame, flush: bool) -> Result<()> {
         state.log.flush()?;
     }
     state.last += 1;
-    learn(&mut state.projects, frame);
+    state.learned.learn(frame);
     Ok(())
 }
 
-fn learn(projects: &mut HashMap<AgentId, ProjectId>, frame: &Frame) {
-    if let Frame::Event { envelope, .. } = frame
-        && let AgentEvent::Spawned { agent } = &envelope.event
-    {
-        projects.insert(agent.id.clone(), agent.project_id.clone());
+impl Learned {
+    fn learn(&mut self, frame: &Frame) {
+        match frame {
+            Frame::Event { envelope, .. } => {
+                if let AgentEvent::Spawned { agent } = &envelope.event {
+                    self.projects
+                        .insert(agent.id.clone(), agent.project_id.clone());
+                }
+            }
+            Frame::Project { envelope, .. } => {
+                if let ProjectEvent::FoldersChanged { folders } = &envelope.event {
+                    self.folders
+                        .insert(envelope.project_id.clone(), folders.clone());
+                }
+            }
+            Frame::Engine { .. } => {}
+        }
     }
+}
+
+/// The project items among `frames`, but of each project's folders only
+/// the latest, which replaces the ones before.
+fn worth_carrying(frames: Vec<Frame>) -> Vec<ProjectEnvelope> {
+    let mut folders_seen = HashSet::new();
+    let mut kept: Vec<ProjectEnvelope> = frames
+        .into_iter()
+        .rev()
+        .filter_map(|frame| match frame {
+            Frame::Project { envelope, .. } => Some(envelope),
+            _ => None,
+        })
+        .filter(|envelope| {
+            !matches!(envelope.event, ProjectEvent::FoldersChanged { .. })
+                || folders_seen.insert(envelope.project_id.clone())
+        })
+        .collect();
+    kept.reverse();
+    kept
 }
 
 impl EventSink for Journal {
@@ -222,6 +299,18 @@ impl EventSink for Journal {
     }
 
     fn engine_event(&self, event: &EngineEvent) {
+        if let EngineEvent::FoldersChanged {
+            project_id,
+            folders,
+        } = event
+            && self
+                .keeps_folders
+                .get()
+                .is_some_and(|keeps| keeps(project_id))
+            && let Err(e) = self.record_folders(project_id, folders.clone())
+        {
+            tracing::error!("couldn't record {project_id}'s folders: {e:#}");
+        }
         self.broadcast(event.clone());
     }
 }
@@ -386,6 +475,99 @@ mod tests {
         journal.emit(&notice("theirs", "c"));
         journal.emit(&notice("mine", "d"));
         assert_eq!(positions(&mut feed, 2).await, vec![1, 5]);
+    }
+
+    fn folders_news(project: &str, names: &[&str]) -> EngineEvent {
+        EngineEvent::FoldersChanged {
+            project_id: project.into(),
+            folders: names
+                .iter()
+                .enumerate()
+                .map(|(order, name)| ThreadFolder {
+                    id: format!("f_{name}"),
+                    name: (*name).into(),
+                    parent_id: None,
+                    order: order as u32,
+                })
+                .collect(),
+        }
+    }
+
+    /// The folder lists recorded as project items, oldest first.
+    fn recorded_folders(journal: &Journal) -> Vec<(String, Vec<String>)> {
+        let mut feed = journal.subscribe(0, everything()).unwrap();
+        std::iter::from_fn(|| feed.next_recorded())
+            .filter_map(|frame| match frame {
+                Frame::Project { envelope, .. } => match envelope.event {
+                    ProjectEvent::FoldersChanged { folders } => Some((
+                        envelope.project_id,
+                        folders.into_iter().map(|f| f.name).collect(),
+                    )),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_shared_projects_folders_are_recorded_once_per_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = Journal::open(dir.path().join("stream.jsonl")).unwrap();
+        // Before a host keeps any, folder news is live only; and a project
+        // without folders has nothing to record.
+        journal.engine_event(&folders_news("p_shop", &["UI"]));
+        journal.record_folders("p_blog", vec![]).unwrap();
+        journal.keep_folders_of(|project| project == "p_shop");
+        journal.engine_event(&folders_news("p_shop", &["UI"]));
+        journal.engine_event(&folders_news("p_shop", &["UI"]));
+        journal.engine_event(&folders_news("p_blog", &["Drafts"]));
+        journal.engine_event(&folders_news("p_shop", &["UI", "Tests"]));
+        journal
+            .record_folders("p_shop", vec![])
+            .and_then(|()| journal.record_folders("p_shop", vec![]))
+            .unwrap();
+        assert_eq!(
+            recorded_folders(&journal),
+            [
+                ("p_shop".to_owned(), vec!["UI".to_owned()]),
+                ("p_shop".into(), vec!["UI".into(), "Tests".into()]),
+                ("p_shop".into(), vec![]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_stream_begun_again_carries_only_each_projects_latest_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("stream.jsonl");
+        let journal = Journal::begin(path.clone()).unwrap();
+        journal.keep_folders_of(|_| true);
+        journal.engine_event(&folders_news("p_shop", &["UI"]));
+        journal.engine_event(&folders_news("p_blog", &["Drafts"]));
+        journal
+            .record_project("p_shop", None, ProjectEvent::Unshared)
+            .unwrap();
+        journal.engine_event(&folders_news("p_shop", &["Tests"]));
+        drop(journal);
+
+        let journal = Journal::begin(path).unwrap();
+        assert_eq!(
+            recorded_folders(&journal),
+            [
+                ("p_blog".to_owned(), vec!["Drafts".to_owned()]),
+                ("p_shop".into(), vec!["Tests".into()]),
+            ]
+        );
+        let mut feed = journal.subscribe(0, everything()).unwrap();
+        let unshared = std::iter::from_fn(|| feed.next_recorded()).any(|frame| {
+            matches!(frame, Frame::Project { envelope, .. } if envelope.event == ProjectEvent::Unshared)
+        });
+        assert!(unshared);
+        // What it carried is what it knows: the same list isn't recorded again.
+        journal.keep_folders_of(|_| true);
+        journal.engine_event(&folders_news("p_shop", &["Tests"]));
+        assert_eq!(recorded_folders(&journal).len(), 2);
     }
 
     #[test]

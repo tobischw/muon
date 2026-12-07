@@ -1023,6 +1023,7 @@ fn project_event_tag(event: &ProjectEvent) -> &'static str {
         ProjectEvent::PolicyChanged { .. } => "policyChanged",
         ProjectEvent::HostRenamed { .. } => "hostRenamed",
         ProjectEvent::AvatarChanged { .. } => "avatarChanged",
+        ProjectEvent::FoldersChanged { .. } => "foldersChanged",
     }
 }
 
@@ -1078,6 +1079,14 @@ fn project_event_samples() -> Vec<ProjectEvent> {
         ProjectEvent::AvatarChanged {
             member: MEMBER.into(),
             avatar: member_info().avatar,
+        },
+        ProjectEvent::FoldersChanged {
+            folders: vec![ThreadFolder {
+                id: "folder-1".into(),
+                name: "Bugs".into(),
+                parent_id: None,
+                order: 0,
+            }],
         },
     ]
 }

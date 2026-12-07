@@ -120,6 +120,33 @@ pub enum Command {
         agent_id: AgentId,
         folder_id: Option<String>,
     },
+    /// A sidebar folder in the project, last among `parent_id`'s (the top
+    /// level for `None`). Answers the folder.
+    CreateFolder {
+        project: ProjectId,
+        name: String,
+        #[serde(default)]
+        parent_id: Option<String>,
+    },
+    RenameFolder {
+        project: ProjectId,
+        folder_id: String,
+        name: String,
+    },
+    /// Into `parent_id`, at `index` among its new siblings: also how
+    /// folders are reordered.
+    MoveFolder {
+        project: ProjectId,
+        folder_id: String,
+        #[serde(default)]
+        parent_id: Option<String>,
+        index: usize,
+    },
+    /// Its threads and subfolders move up to its parent; no thread is deleted.
+    DeleteFolder {
+        project: ProjectId,
+        folder_id: String,
+    },
     Fork {
         agent_id: AgentId,
         turn: u32,
@@ -528,7 +555,11 @@ impl Command {
             | SetProjectContext { project, .. }
             | ProjectMemory { project }
             | SaveMemory { project, .. }
-            | RemoveMemory { project, .. } => Subject::Project(project),
+            | RemoveMemory { project, .. }
+            | CreateFolder { project, .. }
+            | RenameFolder { project, .. }
+            | MoveFolder { project, .. }
+            | DeleteFolder { project, .. } => Subject::Project(project),
             AddComment { agent_id, .. }
             | RemoveComment { agent_id, .. }
             | ShareLayout { agent_id, .. }
@@ -687,5 +718,23 @@ mod tests {
             serde_json::from_value(serde_json::json!({ "method": "resumeTurn", "agentId": "t_1" }))
                 .unwrap();
         assert!(matches!(resume, Command::ResumeTurn { .. }));
+    }
+
+    #[test]
+    fn folder_commands_are_about_their_project_and_need_send() {
+        let json = serde_json::json!({
+            "method": "moveFolder", "project": "p_shop", "folderId": "f_1", "index": 2
+        });
+        let command: Command = serde_json::from_value(json).unwrap();
+        assert!(matches!(
+            command,
+            Command::MoveFolder {
+                parent_id: None,
+                index: 2,
+                ..
+            }
+        ));
+        assert_eq!(command.subject(), Subject::Project("p_shop"));
+        assert_eq!(command.action(), Action::Send);
     }
 }

@@ -184,6 +184,8 @@ impl ChamberHost {
         let members = Arc::new(Members::open(dir.join("members.json"))?);
         members.ensure_owner(owner)?;
         let shared = Arc::new(SharedProjects::open(dir.join("shared.json"))?);
+        let sharing = shared.clone();
+        journal.keep_folders_of(move |project| sharing.is_shared(project));
         let news = engine.turn_news();
         let host = Arc::new(Self {
             directory: Arc::new(SharedDirectory {
@@ -212,6 +214,10 @@ impl ChamberHost {
             window,
         });
         host.owner_avatar_from_profile();
+        // Folders changed while nothing served them, or before folders were shared.
+        for project in host.shared.ids() {
+            host.record_folders(&project);
+        }
         tokio::spawn(tell_turn_news(Arc::downgrade(&host), news));
         tokio::spawn(follow_book(Arc::downgrade(&host)));
         tokio::spawn(presence::expire_silent(Arc::downgrade(&host)));
@@ -310,6 +316,7 @@ impl ChamberHost {
                 self.record(project, &owner.id, joined);
             }
         }
+        self.record_folders(project);
         if let Err(e) = self
             .engine
             .share_project(project, self.roster(project), policy)
@@ -763,6 +770,17 @@ impl ChamberHost {
             }),
             Ok(_) => {}
             Err(e) => tracing::error!("couldn't record a project item: {e:#}"),
+        }
+    }
+
+    /// Record `project`'s folders as they are now, unless the stream has
+    /// them already; later changes the journal records as they happen.
+    fn record_folders(&self, project: &str) {
+        let Ok(folders) = self.engine.folders(project) else {
+            return;
+        };
+        if let Err(e) = self.journal.record_folders(project, folders) {
+            tracing::error!("couldn't record {project}'s folders: {e:#}");
         }
     }
 

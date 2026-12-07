@@ -18,14 +18,19 @@ import { usePreferences, useSetting } from "@/features/preferences/store";
 import type { ProjectId } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
 import { useFocus } from "@/store/focus";
-import { autoGroupThreads, newFolder, useFolders } from "./folders-store";
+import { autoGroupThreads, newFolder, useFolderAccess, useFolders } from "./folders-store";
 import { THREAD_SORT_OPTIONS, type ThreadSort } from "./thread-sort";
 import { useThreadSearch, useThreadSort } from "./thread-view-store";
 
 const AUTO_GROUP_KEY = "threads.autoGroup";
 
-/** The folders menu: a new folder, grouping threads into folders now, and grouping new threads automatically. */
+/**
+ * The folders menu: a new folder, grouping threads into folders now, and grouping new threads
+ * automatically. In a project someone shares with you, its host groups them, and those who may only
+ * look see no menu.
+ */
 export function FoldersMenu({ projectId }: { projectId: ProjectId }) {
+  const access = useFolderAccess(projectId);
   const grouping = useFolders((s) => s.grouping[projectId] === true);
   const autoGroup = useSetting<boolean>(AUTO_GROUP_KEY, true);
   const loadPrefs = usePreferences((s) => s.load);
@@ -35,6 +40,7 @@ export function FoldersMenu({ projectId }: { projectId: ProjectId }) {
     void loadPrefs();
   }, [loadPrefs]);
 
+  if (!access.edit) return null;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -53,24 +59,28 @@ export function FoldersMenu({ projectId }: { projectId: ProjectId }) {
           <FolderPlus />
           New folder
         </DropdownMenuItem>
-        <DropdownMenuItem disabled={grouping} onSelect={() => void autoGroupThreads(projectId)}>
-          {grouping ? <Loader2 className="animate-spin" /> : <FolderSync />}
-          {grouping ? "Grouping threads…" : "Group threads into folders now"}
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        {/* A plain item with a trailing check, so both rows line up. Keeps the menu open to show the change. */}
-        <DropdownMenuItem
-          role="menuitemcheckbox"
-          aria-checked={autoGroup}
-          onSelect={(e) => {
-            e.preventDefault();
-            void setPref(AUTO_GROUP_KEY, !autoGroup);
-          }}
-        >
-          <span className="size-4" aria-hidden />
-          <span className="flex-1">Group new threads automatically</span>
-          <Check className={cn("size-4", !autoGroup && "invisible")} aria-hidden />
-        </DropdownMenuItem>
+        {access.group && (
+          <>
+            <DropdownMenuItem disabled={grouping} onSelect={() => void autoGroupThreads(projectId)}>
+              {grouping ? <Loader2 className="animate-spin" /> : <FolderSync />}
+              {grouping ? "Grouping threads…" : "Group threads into folders now"}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            {/* A plain item with a trailing check, so both rows line up. Keeps the menu open to show the change. */}
+            <DropdownMenuItem
+              role="menuitemcheckbox"
+              aria-checked={autoGroup}
+              onSelect={(e) => {
+                e.preventDefault();
+                void setPref(AUTO_GROUP_KEY, !autoGroup);
+              }}
+            >
+              <span className="size-4" aria-hidden />
+              <span className="flex-1">Group new threads automatically</span>
+              <Check className={cn("size-4", !autoGroup && "invisible")} aria-hidden />
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

@@ -5,9 +5,11 @@ import type { ProjectId, ThreadFolder } from "@/lib/protocol";
 import type { AgentState } from "@/store/agents";
 import { threadFolderDrag } from "./folder-drag";
 import { folderMoveTargets, folderPaths, siblingMove } from "./folders";
-import { deleteFolder, moveFolder, moveThreadToFolder, newFolder, startRenaming, useFolders } from "./folders-store";
+import { deleteFolder, folderAccessNow, moveFolder, moveThreadToFolder, newFolder, startRenaming, useFolders } from "./folders-store";
 
+/** Nothing for someone who may only look at a shared project's folders. */
 export function folderMenu(projectId: ProjectId, folder: ThreadFolder): MenuGroup[] {
+  if (!folderAccessNow(projectId).edit) return [];
   const folders = useFolders.getState().byProject[projectId] ?? [];
   const up = siblingMove(folders, folder.id, -1);
   const down = siblingMove(folders, folder.id, 1);
@@ -36,8 +38,8 @@ export function folderMenu(projectId: ProjectId, folder: ThreadFolder): MenuGrou
 
 /** For threads that can go in folders (see `threadFolderDrag`): every folder, the top level, and a new folder. */
 export function moveToFolderItem(agent: AgentState): MenuItem | false {
-  if (!threadFolderDrag(agent)) return false;
   const { id, projectId } = agent.info;
+  if (!threadFolderDrag(agent) || !folderAccessNow(projectId).edit) return false;
   const folders = useFolders.getState().byProject[projectId] ?? [];
   const submenu: MenuItem[] = [
     ...(agent.folderId !== null ? [{ label: "Top level", onSelect: () => void moveThreadToFolder(id, null) }] : []),

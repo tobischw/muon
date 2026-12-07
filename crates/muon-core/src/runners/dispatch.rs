@@ -51,13 +51,11 @@ pub fn project_of(engine: &Engine, command: &Command) -> Option<String> {
 
 /// Whether `caller` may run `command`, in the project it's about.
 pub fn check(engine: &Engine, caller: &Caller, command: &Command) -> Result<()> {
-    if let (Caller::Member { .. }, Command::Pin { .. } | Command::MoveToFolder { .. }) =
-        (caller, command)
-    {
+    if let (Caller::Member { .. }, Command::Pin { .. }) = (caller, command) {
         // One person's sidebar: kept on each client (protocol §4.2).
         return Err(ChamberError::new(
             ErrorCode::Unsupported,
-            "Pins and folders are kept on your own computer.",
+            "Pins are kept on your own computer.",
         )
         .into());
     }
@@ -222,6 +220,25 @@ async fn run(engine: &Engine, command: Command) -> Result<Value> {
                 .move_thread_to_folder(&agent_id, folder_id.as_deref())
                 .await?,
         ),
+        CreateFolder {
+            project,
+            name,
+            parent_id,
+        } => json(engine.create_folder(&project, &name, parent_id.as_deref())?),
+        RenameFolder {
+            project,
+            folder_id,
+            name,
+        } => json(engine.rename_folder(&project, &folder_id, &name)?),
+        MoveFolder {
+            project,
+            folder_id,
+            parent_id,
+            index,
+        } => json(engine.move_folder(&project, &folder_id, parent_id.as_deref(), index)?),
+        DeleteFolder { project, folder_id } => {
+            json(engine.delete_folder(&project, &folder_id).await?)
+        }
         Fork { agent_id, turn } => json(engine.fork(&agent_id, turn).await?),
         ResolvePermission {
             request_id,

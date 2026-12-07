@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/command";
 import { archiveThread, pinThread } from "@/features/chat/actions";
 import { chatAboutFile, frontFile } from "@/features/file-chat/actions";
-import { autoGroupThreads } from "@/features/agents/folders-store";
+import { autoGroupThreads, useFolderAccess } from "@/features/agents/folders-store";
 import { openBrowser } from "@/features/browser/open";
 import { openTerminal } from "@/features/processes/actions";
 import { ExtensionPaletteGroups } from "@/features/extensions/contributions/PaletteGroups";
@@ -116,6 +116,7 @@ function ThreadSearch({ close }: { close: () => void }) {
 
 function Commands({ close, openPage }: { close: () => void; openPage: (page: PalettePage) => void }) {
   const projectId = useActiveProject();
+  const folders = useFolderAccess(projectId);
   const sharing = useOffersSharing();
   const panels = usePanelEntries();
   const projects = useWorkspace((s) => s.projects);
@@ -194,7 +195,7 @@ function Commands({ close, openPage }: { close: () => void; openPage: (page: Pal
             <Search />
             Search threads
           </CommandItem>
-          {projectId && (
+          {projectId && folders.group && (
             <CommandItem onSelect={run(() => void autoGroupThreads(projectId))}>
               <FolderSync />
               Auto-group threads

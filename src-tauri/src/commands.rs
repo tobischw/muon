@@ -1078,18 +1078,36 @@ async fn pin_thread(hub: State<'_, Hub>, agent_id: String, pinned: bool) -> Resu
     on_runner(&hub, Command::Pin { agent_id, pinned }).await
 }
 
+/// A project's folders: this Mac's own, or a joined project's as its host
+/// last said them, which keeps them on view while it's offline.
 #[tauri::command]
-async fn folders(engine: State<'_, Engine>, project_id: String) -> Result<Vec<ThreadFolder>> {
+async fn folders(
+    hub: State<'_, Hub>,
+    engine: State<'_, Engine>,
+    project_id: String,
+) -> Result<Vec<ThreadFolder>> {
+    if let Some(folders) = hub.joined_folders(&project_id) {
+        return Ok(folders);
+    }
     off_main(&engine, move |engine| engine.folders(&project_id)).await
 }
 
 #[tauri::command]
 async fn create_folder(
+    hub: State<'_, Hub>,
     engine: State<'_, Engine>,
     project_id: String,
     name: String,
     parent_id: Option<String>,
 ) -> Result<ThreadFolder> {
+    let command = Command::CreateFolder {
+        project: project_id.clone(),
+        name: name.clone(),
+        parent_id: parent_id.clone(),
+    };
+    if let Some(answer) = on_joined(&hub, command).await {
+        return answer;
+    }
     off_main(&engine, move |engine| {
         engine.create_folder(&project_id, &name, parent_id.as_deref())
     })
@@ -1098,11 +1116,20 @@ async fn create_folder(
 
 #[tauri::command]
 async fn rename_folder(
+    hub: State<'_, Hub>,
     engine: State<'_, Engine>,
     project_id: String,
     folder_id: String,
     name: String,
 ) -> Result<()> {
+    let command = Command::RenameFolder {
+        project: project_id.clone(),
+        folder_id: folder_id.clone(),
+        name: name.clone(),
+    };
+    if let Some(answer) = on_joined(&hub, command).await {
+        return answer;
+    }
     off_main(&engine, move |engine| {
         engine.rename_folder(&project_id, &folder_id, &name)
     })
@@ -1111,12 +1138,22 @@ async fn rename_folder(
 
 #[tauri::command]
 async fn move_folder(
+    hub: State<'_, Hub>,
     engine: State<'_, Engine>,
     project_id: String,
     folder_id: String,
     parent_id: Option<String>,
     index: usize,
 ) -> Result<()> {
+    let command = Command::MoveFolder {
+        project: project_id.clone(),
+        folder_id: folder_id.clone(),
+        parent_id: parent_id.clone(),
+        index,
+    };
+    if let Some(answer) = on_joined(&hub, command).await {
+        return answer;
+    }
     off_main(&engine, move |engine| {
         engine.move_folder(&project_id, &folder_id, parent_id.as_deref(), index)
     })
@@ -1125,10 +1162,18 @@ async fn move_folder(
 
 #[tauri::command]
 async fn delete_folder(
+    hub: State<'_, Hub>,
     engine: State<'_, Engine>,
     project_id: String,
     folder_id: String,
 ) -> Result<()> {
+    let command = Command::DeleteFolder {
+        project: project_id.clone(),
+        folder_id: folder_id.clone(),
+    };
+    if let Some(answer) = on_joined(&hub, command).await {
+        return answer;
+    }
     engine
         .delete_folder(&project_id, &folder_id)
         .await
@@ -1151,11 +1196,17 @@ async fn move_thread_to_folder(
     .await
 }
 
+/// Grouping calls a model, so a joined project's threads are grouped on its
+/// host, with its keys, as they start; members don't run a copy.
 #[tauri::command]
 async fn auto_group_threads(
+    hub: State<'_, Hub>,
     engine: State<'_, Engine>,
     project_id: String,
 ) -> Result<AutoGroupResult> {
+    if hub.joined_folders(&project_id).is_some() {
+        return Err("A shared project's threads are grouped on its host.".into());
+    }
     engine
         .auto_group_threads(&project_id)
         .await

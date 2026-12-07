@@ -100,6 +100,7 @@ export const DOCS: DocGroup[] = [
     pages: [
       { slug: "multiplayer/sharing", title: "Sharing a project" },
       { slug: "multiplayer/roles", title: "Roles" },
+      { slug: "multiplayer/whats-shared", title: "What's shared" },
       { slug: "multiplayer/keys", title: "Whose keys pay" },
       { slug: "multiplayer/turns", title: "Turns" },
       { slug: "multiplayer/presence", title: "Presence" },

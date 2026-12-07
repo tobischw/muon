@@ -194,5 +194,22 @@ export const projectEvents = [
       "member": "m_4kqzv7hx2w6pe3na",
       "avatar": "9f2c4e1a7b3d5f60c8e2a4b6d8f0e1c3a5b7d9f1e3c5a7b9d1f3e5c7a9b1d3f5"
     }
+  },
+  {
+    "seq": 18240,
+    "projectId": "project-1",
+    "at": 1700000000000,
+    "by": "m_tobixq2w7hpe4nva",
+    "event": {
+      "type": "foldersChanged",
+      "folders": [
+        {
+          "id": "folder-1",
+          "name": "Bugs",
+          "parentId": null,
+          "order": 0
+        }
+      ]
+    }
   }
 ] satisfies ProjectEnvelope[];

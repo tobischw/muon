@@ -10,7 +10,7 @@ import { StatusGlyph } from "./StatusGlyph";
 import { beginFolderDrag, endFolderDrag } from "./folder-drag";
 import { folderMenu } from "./folder-menu";
 import { dropZone, folderActivity, type FolderNode } from "./folders";
-import { renameFolder, startRenaming, useCollapsedFolders, useFolders } from "./folders-store";
+import { renameFolder, startRenaming, useCollapsedFolders, useFolderAccess, useFolders } from "./folders-store";
 import { FOLDER_ICON_Y, FOLDER_NAME, ROW_FOCUS, rowSurface, TOP_GLYPH_Y, TREE_INDENT } from "./tree";
 import { ParentStem, TreeChild } from "./TreeGuide";
 import { useFolderDrop } from "./use-folder-drop";
@@ -34,6 +34,7 @@ export function FolderBranch({ node, projectId, folders, forceExpanded = false, 
   const collapsed = !forceExpanded && storedCollapsed;
   const toggle = useCollapsedFolders((s) => s.toggle);
   const renaming = useFolders((s) => s.renaming === folder.id);
+  const { edit } = useFolderAccess(projectId);
   const activity = useAgents(useShallow((s) => folderActivity(node, s.agents)));
   // The row itself: into the folder, or for a dragged folder near its edges, beside it.
   const row = useFolderDrop(projectId, folders, (e, drag) => {
@@ -73,8 +74,8 @@ export function FolderBranch({ node, projectId, folders, forceExpanded = false, 
               type="button"
               aria-expanded={!collapsed}
               onClick={() => toggle(folder.id)}
-              onDoubleClick={() => startRenaming(folder.id)}
-              draggable
+              onDoubleClick={edit ? () => startRenaming(folder.id) : undefined}
+              draggable={edit}
               onDragStart={(e) => beginFolderDrag(e, { kind: "folder", folderId: folder.id })}
               onDragEnd={endFolderDrag}
               className={cn("flex min-w-0 flex-1 items-center gap-2.5 py-1.5 pr-2 pl-2 text-left", ROW_FOCUS)}

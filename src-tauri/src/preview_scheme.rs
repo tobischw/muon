@@ -2,8 +2,11 @@
 //! sandboxed frames that preview them.
 //!
 //! `muon-preview://localhost/<agentId>/<path>` (`http://muon-preview.localhost/…`
-//! on Windows) is an `.html` file the agent can read, through
-//! `Engine::read_file`, which keeps the path inside its worktree and artifacts.
+//! on Windows) is an `.html` file the agent can read. The hub asks the
+//! engine its thread is on, here, on a runner or on the host of a project
+//! someone shares with you: `Engine::read_file` there keeps the path inside
+//! its worktree and artifacts, and a shared host checks your role and
+//! redacts what it sends.
 //!
 //! A `srcdoc` frame would inherit the app's CSP, which blocks the inline
 //! scripts previews rely on. A frame loaded from this scheme gets its own
@@ -12,7 +15,7 @@
 //! Frames are sandboxed without `allow-same-origin`, so they can't reach
 //! the app or Tauri IPC either.
 
-use muon_core::Engine;
+use muon_core::runners::{Command, Hub};
 use tauri::http::{Request, Response, StatusCode, header};
 use tauri::{Manager, Runtime, UriSchemeContext, UriSchemeResponder};
 
@@ -53,7 +56,7 @@ fn respond(status: StatusCode, mime: &str, body: Vec<u8>) -> Response<Vec<u8>> {
         .expect("valid response")
 }
 
-async fn serve(engine: Option<&Engine>, request_path: &str) -> Response<Vec<u8>> {
+async fn serve(hub: Option<&Hub>, request_path: &str) -> Response<Vec<u8>> {
     let not_found = |message: String| {
         respond(
             StatusCode::NOT_FOUND,
@@ -64,10 +67,17 @@ async fn serve(engine: Option<&Engine>, request_path: &str) -> Response<Vec<u8>>
     let Some((agent, path)) = parse_path(request_path) else {
         return not_found("Not a previewable HTML file".into());
     };
-    let Some(engine) = engine else {
+    let Some(hub) = hub else {
         return not_found("Muon is still starting".into());
     };
-    match engine.read_file(&agent, &path).await {
+    let read = hub.call(Command::ReadFile {
+        agent_id: agent,
+        path,
+    });
+    match read
+        .await
+        .and_then(|html| Ok(serde_json::from_value::<String>(html)?))
+    {
         Ok(html) => respond(
             StatusCode::OK,
             "text/html; charset=utf-8",
@@ -86,8 +96,8 @@ pub fn handle<R: Runtime>(
     let app = ctx.app_handle().clone();
     let path = request.uri().path().to_owned();
     tauri::async_runtime::spawn(async move {
-        let engine = app.try_state::<Engine>();
-        responder.respond(serve(engine.as_deref(), &path).await);
+        let hub = app.try_state::<Hub>();
+        responder.respond(serve(hub.as_deref(), &path).await);
     });
 }
 

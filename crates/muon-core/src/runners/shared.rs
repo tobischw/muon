@@ -28,7 +28,7 @@ use crate::chamber::{ChamberError, PublicKey};
 use crate::engine::turns::StreamDelta;
 use crate::protocol::{
     MemberId, MemberInfo, ProjectEnvelope, ProjectEvent, ProjectId, ProjectPolicy, Role,
-    TeamDirectory, TeamSso,
+    TeamDirectory, TeamSso, ThreadFolder,
 };
 use crate::store::Store;
 
@@ -150,6 +150,8 @@ pub struct SharedProject {
     pub name: String,
     pub policy: ProjectPolicy,
     pub members: BTreeMap<MemberId, MemberInfo>,
+    /// Its sidebar folders, as the host last said them.
+    pub folders: Vec<ThreadFolder>,
 }
 
 /// What a host's project items say, folded: the projects it shares with
@@ -174,6 +176,7 @@ impl HostDirectory {
                         name: name.clone(),
                         policy: policy.clone(),
                         members: BTreeMap::new(),
+                        folders: Vec::new(),
                     });
                 project.name = name.clone();
                 project.policy = policy.clone();
@@ -217,6 +220,11 @@ impl HostDirectory {
                     .and_then(|p| p.members.get_mut(member))
                 {
                     info.avatar = avatar.clone();
+                }
+            }
+            ProjectEvent::FoldersChanged { folders } => {
+                if let Some(project) = self.projects.get_mut(id) {
+                    project.folders = folders.clone();
                 }
             }
             ProjectEvent::DeviceAdded { .. }
@@ -318,6 +326,25 @@ mod tests {
         );
         dir.apply(&item("p_b", ProjectEvent::Unshared), Some(&you));
         assert!(dir.projects.is_empty());
+    }
+
+    #[test]
+    fn folds_the_latest_folders() {
+        let mut dir = HostDirectory::default();
+        let folder = |name: &str| ThreadFolder {
+            id: format!("f_{name}"),
+            name: name.into(),
+            parent_id: None,
+            order: 0,
+        };
+        let folders = |list: Vec<ThreadFolder>| ProjectEvent::FoldersChanged { folders: list };
+        dir.apply(&item("p_shop", shared("shop-app")), None);
+        dir.apply(&item("p_shop", folders(vec![folder("UI")])), None);
+        dir.apply(&item("p_shop", folders(vec![folder("Tests")])), None);
+        assert_eq!(dir.projects["p_shop"].folders, [folder("Tests")]);
+        // Sharing it again keeps them.
+        dir.apply(&item("p_shop", shared("shop")), None);
+        assert_eq!(dir.projects["p_shop"].folders, [folder("Tests")]);
     }
 
     #[test]

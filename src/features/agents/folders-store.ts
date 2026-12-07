@@ -1,11 +1,17 @@
 // Sidebar folders per project, as the engine reports them, plus remembered UI state (collapsed folders,
-// the folder being renamed) and the actions that change them. Failures surface as toasts.
+// the folder being renamed) and the actions that change them. Failures surface as toasts. A project
+// someone shares with you has its host's folders, which collaborators change through the host.
 import { useEffect } from "react";
 import { toast } from "sonner";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { api, onEngineEvent } from "@/lib/api";
 import type { AgentId, ProjectId, ThreadFolder } from "@/lib/protocol";
+import { computerOf, roleIn } from "@/features/multiplayer/people";
+import { useComputer, useRole } from "@/features/multiplayer/use-people";
+import { useRunners } from "@/features/runners/store";
+import { useAgents } from "@/store/agents-store";
+import { folderAccess, type FolderAccess } from "./folder-access";
 
 const NO_FOLDERS: ThreadFolder[] = [];
 
@@ -58,6 +64,16 @@ export function useProjectFolders(projectId: ProjectId | null): ThreadFolder[] {
     );
   }, [projectId, loaded]);
   return folders ?? NO_FOLDERS;
+}
+
+export function useFolderAccess(projectId: ProjectId | null): FolderAccess {
+  return folderAccess(useComputer(projectId), useRole(projectId));
+}
+
+/** `useFolderAccess` for menus and drags, which read the state when they start. */
+export function folderAccessNow(projectId: ProjectId): FolderAccess {
+  const runners = useRunners.getState().list;
+  return folderAccess(computerOf(projectId, runners), roleIn(projectId, runners, useAgents.getState().shared[projectId]));
 }
 
 export function startRenaming(folderId: string | null): void {

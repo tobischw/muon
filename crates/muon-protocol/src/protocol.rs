@@ -3948,6 +3948,11 @@ pub enum ProjectEvent {
         #[ts(optional)]
         avatar: Option<String>,
     },
+    /// The project's sidebar folders, whole, after they changed. Which
+    /// folder each thread is in is the thread's own `movedToFolder`.
+    FoldersChanged {
+        folders: Vec<ThreadFolder>,
+    },
 }
 
 /// An invite's terms, as admins see them (§2.3). Never its secret.

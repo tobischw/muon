@@ -74,6 +74,8 @@ function applyToProject(project: SharedProject, event: ProjectEnvelope["event"])
     }
     case "deviceAdded":
     case "deviceRevoked":
+    // A joined project's folders reach the sidebar as the hub's `foldersChanged` news.
+    case "foldersChanged":
     case "shared":
     case "unshared":
       return project;

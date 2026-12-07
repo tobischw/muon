@@ -1,6 +1,6 @@
 // Generated from crates/muon-protocol/src/protocol.rs by crates/muon-protocol/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: 20056881158f
+// Source hash: 797b038ab964
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -3075,7 +3075,8 @@ export type ProjectEvent =
   | { type: "inviteRevoked"; invite: string }
   | { type: "policyChanged"; policy: ProjectPolicy }
   | { type: "hostRenamed"; name: string }
-  | { type: "avatarChanged"; member: string; avatar?: string };
+  | { type: "avatarChanged"; member: string; avatar?: string }
+  | { type: "foldersChanged"; folders: Array<ThreadFolder> };
 
 /**
  * An invite's terms, as admins see them (§2.3). Never its secret.

@@ -230,7 +230,7 @@ Not built now. The pieces that make it possible:
 - Extension UI that runs in the desktop: panels and frames show, but code hooks registered by an extension's page (`extensionHookCall`) only run for local threads. Hooks from MCP servers and manifests run on the runner.
 - Editing a remote runner's settings, provider keys, extensions or MCP approvals from the desktop. Use the runner's files or CLI.
 - Project context documents for remote threads are the runner's own.
-- Thread folders: remote threads stay at the top level (the folder list is the desktop's).
+- Thread folders for an HTTP v1 runner's threads: they stay at the top level (the folder list is the desktop's). A Chamber runner's own projects keep their folders, which reach everyone in them (multiplayer/what-is-shared.md).
 - Opening a remote thread's worktree locally (only its branch is synced).
 - Cross-machine schedule dependencies (§9).
 - Compacting the runner's journal; it grows with the work done, and a reconnect reads it from the start.

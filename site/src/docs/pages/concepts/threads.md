@@ -30,7 +30,7 @@ A thread counts as waiting when any of its agents is, subagents included.
 
 ## The sidebar
 
-- **Folders.** Muon places new threads into folders with a short model call. Turn this off with **Settings → Threads → Group threads automatically**, or run ⌘K → **Auto-group threads** once. Threads you move yourself stay where you put them.
+- **Folders.** Muon places new threads into folders with a short model call. Turn this off with **Settings → Threads → Group threads automatically**, or run ⌘K → **Auto-group threads** once. Threads you move yourself stay where you put them. In a [shared project](/docs/multiplayer/whats-shared), the folders are the same for everyone, and only the host groups threads.
 - **Names.** Threads are named from what you asked, and renamed only when the subject changes. Rename one yourself and it keeps your name.
 - **Pinned threads** stay at the top and are never moved to Done on their own. Pin from ⌘K → **Pin thread**.
 - **Scheduled** threads wait for other threads or a time before they start. See [Scheduled threads and reminders](/docs/agents/scheduling).

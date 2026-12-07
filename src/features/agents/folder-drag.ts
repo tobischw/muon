@@ -5,6 +5,7 @@ import { create } from "zustand";
 import type { AgentState } from "@/store/agents";
 import { startPanelDrag } from "@/features/workspace/drag";
 import type { FolderDrag, TreeDrop } from "./folders";
+import { folderAccessNow } from "./folders-store";
 
 const FOLDER_DRAG = "application/x-muon-folder-item";
 
@@ -39,11 +40,14 @@ export function folderDragOf(dataTransfer: DataTransfer | null): FolderDrag | nu
   return dataTransfer?.types.includes(FOLDER_DRAG) ? current : null;
 }
 
-/** Drags an agent row: into the dock to open it, and for threads that can go in folders, onto a folder. */
+/**
+ * Drags an agent row: into the dock to open it, and for threads that can go in folders, onto a
+ * folder, unless you may only look at a shared project's folders.
+ */
 export function startAgentDrag(e: DragEvent, agent: AgentState): void {
   startPanelDrag(e, { kind: "agent", agentId: agent.info.id });
   const drag = threadFolderDrag(agent);
-  if (drag) beginFolderDrag(e, drag);
+  if (drag && folderAccessNow(agent.info.projectId).edit) beginFolderDrag(e, drag);
 }
 
 /**
