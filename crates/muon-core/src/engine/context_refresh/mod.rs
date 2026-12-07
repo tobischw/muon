@@ -148,6 +148,11 @@ impl ContextRefresh {
     pub(super) fn set_timing(&self, timing: Timing) {
         *self.timing.lock().expect("timing lock") = timing;
     }
+
+    #[cfg(test)]
+    pub(super) fn waiting(&self, project: &ProjectId) -> usize {
+        self.with_project(project, |state| state.debouncer.waiting())
+    }
 }
 
 /// Check every project's branch now and then, for commits made outside Muon.

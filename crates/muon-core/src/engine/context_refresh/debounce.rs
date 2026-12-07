@@ -103,6 +103,12 @@ impl Debouncer {
     pub fn is_running(&self) -> bool {
         self.running > 0
     }
+
+    /// How many changes wait for the next refresh.
+    #[cfg(test)]
+    pub fn waiting(&self) -> usize {
+        self.burst.as_ref().map_or(0, |burst| burst.changes.len())
+    }
 }
 
 #[cfg(test)]

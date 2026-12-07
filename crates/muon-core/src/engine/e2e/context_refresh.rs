@@ -277,8 +277,22 @@ async fn merges_close_together_make_one_update() {
     let setup = Setup::new(json!({})).await;
     let (first, first_branch) = setup.thread_with_web_app("web").await;
     let (second, second_branch) = setup.thread_with_web_app("docs-site").await;
+    // Close together is within the quiet period, which two merges on a busy
+    // machine can outlast. A running context agent holds changes back just
+    // the same, so one counts as running until both are waiting.
+    let (refresh, project) = (&setup.engine.inner.context_refresh, &setup.project.id);
+    refresh.build_started(project);
     setup.engine.merge(&first).await.unwrap();
     setup.engine.merge(&second).await.unwrap();
+    let deadline = tokio::time::Instant::now() + super::PATIENCE;
+    while refresh.waiting(project) < 2 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the merges never queued"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    setup.engine.inner.context_run_finished(project);
 
     let update = setup
         .recorder
