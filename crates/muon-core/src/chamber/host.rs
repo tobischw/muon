@@ -202,10 +202,7 @@ impl ChamberHost {
         journal.keep_folders_of(move |project| sharing.is_shared(project));
         let news = engine.turn_news();
         let host = Arc::new(Self {
-            directory: Arc::new(SharedDirectory {
-                members: members.clone(),
-                shared: shared.clone(),
-            }),
+            directory: Arc::new(SharedDirectory::new(members.clone(), shared.clone())),
             audit: AuditLog::open(dir.join("audit.jsonl"))?,
             engine,
             journal,
@@ -254,6 +251,7 @@ impl ChamberHost {
     /// Say what this host is in every `welcome` from now on: a runner's
     /// profile, and whether it's sandboxed.
     pub fn set_about(&self, about: HostAbout) {
+        self.directory.set_sandboxed(about.sandboxed);
         *self.about.lock().expect("about lock") = about;
     }
 

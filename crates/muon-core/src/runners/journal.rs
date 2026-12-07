@@ -25,8 +25,8 @@ use tokio::sync::broadcast;
 use super::wire::Frame;
 use crate::engine::EventSink;
 use crate::protocol::{
-    AgentEvent, AgentId, EngineEvent, Envelope, MemberId, ProjectEnvelope, ProjectEvent, ProjectId,
-    ThreadFolder, now_ms,
+    AgentEvent, AgentId, EngineEvent, Envelope, MemberId, ProcessId, ProjectEnvelope, ProjectEvent,
+    ProjectId, ThreadFolder, now_ms,
 };
 
 /// Live frames a slow client may fall behind by before it's dropped (it
@@ -65,6 +65,9 @@ struct Learned {
     projects: HashMap<AgentId, ProjectId>,
     /// Each project's folders as last recorded, so a list is never recorded twice.
     folders: HashMap<ProjectId, Vec<ThreadFolder>>,
+    /// Who opened each terminal (`None`: the host's own user), so a
+    /// member's filter keeps other people's from them, output included.
+    terminals: HashMap<ProcessId, Option<MemberId>>,
 }
 
 /// The line [`Journal::begin`] leaves where the previous run ended.
@@ -141,6 +144,17 @@ impl Journal {
     pub fn project_of(&self, agent: &str) -> Option<ProjectId> {
         let state = self.state.lock().expect("journal lock");
         state.learned.projects.get(agent).cloned()
+    }
+
+    /// Whether `process` is a terminal someone other than `member` opened,
+    /// which nobody but its opener hears of (protocol §4.4).
+    pub fn is_terminal_of_another(&self, process: &str, member: &MemberId) -> bool {
+        let state = self.state.lock().expect("journal lock");
+        state
+            .learned
+            .terminals
+            .get(process)
+            .is_some_and(|opener| opener.as_ref() != Some(member))
     }
 
     /// Record the folders of the projects `shares` says are shared, as the
@@ -254,12 +268,17 @@ fn write(state: &mut State, frame: &Frame, flush: bool) -> Result<()> {
 impl Learned {
     fn learn(&mut self, frame: &Frame) {
         match frame {
-            Frame::Event { envelope, .. } => {
-                if let AgentEvent::Spawned { agent } = &envelope.event {
+            Frame::Event { envelope, .. } => match &envelope.event {
+                AgentEvent::Spawned { agent } => {
                     self.projects
                         .insert(agent.id.clone(), agent.project_id.clone());
                 }
-            }
+                AgentEvent::ProcessUpdated { process } if process.terminal => {
+                    self.terminals
+                        .insert(process.id.clone(), process.opened_by.clone());
+                }
+                _ => {}
+            },
             Frame::Project { envelope, .. } => {
                 if let ProjectEvent::FoldersChanged { folders } = &envelope.event {
                     self.folders

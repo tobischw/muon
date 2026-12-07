@@ -3,6 +3,8 @@ import { toast } from "sonner";
 import { api } from "@/lib/api";
 import type { AgentId, ProcessId, ProcessInfo } from "@/lib/protocol";
 import { openLink } from "@/features/browser/open";
+import { mayOpenTerminalNow } from "@/features/multiplayer/use-people";
+import { useAgents } from "@/store/agents-store";
 import { activeThreadId, openPanel } from "@/features/workspace/open";
 import { portUrl, processLabel } from "./processes";
 import { inputQueue } from "./terminal/input-queue";
@@ -34,10 +36,16 @@ export function resizeTerminal(id: ProcessId, size: TerminalSize): void {
 /**
  * Opens a new terminal: the user's own shell in a thread's folder, the active thread's unless
  * given. Terminals belong to a thread (its processes, its worktree), so there's none without one.
+ * On someone else's computer, only those allowed a shell there get one.
  */
 export function openTerminal(threadId: AgentId | null = activeThreadId()): void {
   if (!threadId) {
     toast("Open a thread to start a terminal in its folder");
+    return;
+  }
+  const projectId = useAgents.getState().agents[threadId]?.info.projectId;
+  if (projectId && !mayOpenTerminalNow(projectId)) {
+    toast("Only the host's owner opens terminals in this project");
     return;
   }
   openPanel({ kind: "terminal", agentId: threadId }, { keep: true });

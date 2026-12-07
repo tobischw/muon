@@ -38,7 +38,8 @@ interface ProcessListHeaderProps {
   onArrowDown: () => void;
   /** Processes shown, while searching or filtering. */
   count: number | null;
-  onNewTerminal: () => void;
+  /** Absent where you may not open a terminal. */
+  onNewTerminal?: () => void;
 }
 
 /** One line above the processes: search, the filter menu, a new terminal, and the Thread/Project switch. */
@@ -55,19 +56,21 @@ export function ProcessListHeader({ filter, onFilter, counts, agents, scope, inp
         trailing={<FilterMenu filter={filter} onFilter={onFilter} counts={counts} agents={agents} />}
         className="flex-1"
       />
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            aria-label="New terminal"
-            onClick={onNewTerminal}
-            className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            <SquareTerminal className="size-4" />
-          </button>
-        </TooltipTrigger>
-        <TooltipContent>New terminal (⌃`)</TooltipContent>
-      </Tooltip>
+      {onNewTerminal && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              aria-label="New terminal"
+              onClick={onNewTerminal}
+              className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <SquareTerminal className="size-4" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>New terminal (⌃`)</TooltipContent>
+        </Tooltip>
+      )}
       {scope && <Segmented options={SCOPE_LABELS} value={scope.value} onChange={scope.onChange} />}
     </div>
   );

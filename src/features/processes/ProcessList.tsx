@@ -6,6 +6,7 @@ import { focusFirstRow, stepRowFocus } from "@/components/search/list-focus";
 import type { AgentId, ProcessInfo, ProjectId } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
 import { ROW_FOCUS } from "@/features/agents/tree";
+import { useMayOpenTerminal } from "@/features/multiplayer/use-people";
 import { useAgents } from "@/store/agents-store";
 import { openTerminal } from "./actions";
 import { useProcessList } from "./list-store";
@@ -39,6 +40,7 @@ export function ProcessList({ listId, threadId, projectId }: ProcessListProps) {
   );
   const agentIds = useMemo(() => processAgents(processes), [processes]);
   const notice = listNotice(processes.length, groups, filter);
+  const terminals = useMayOpenTerminal(projectId);
 
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -64,7 +66,7 @@ export function ProcessList({ listId, threadId, projectId }: ProcessListProps) {
         inputRef={searchRef}
         onArrowDown={() => focusFirstRow(listRef.current, ROW)}
         count={searchCount(groups, filter)}
-        onNewTerminal={() => openTerminal(threadId)}
+        onNewTerminal={terminals ? () => openTerminal(threadId) : undefined}
       />
       {/* Arrow keys step through the rows (and the Finished toggle); up from the first returns to search. */}
       <div ref={listRef} onKeyDown={(e) => stepRowFocus(e, ROW, () => searchRef.current?.focus())} className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">

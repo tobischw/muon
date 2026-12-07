@@ -1,7 +1,7 @@
 // Who's who in a shared project, for the UI (docs/multiplayer/ux.md §2, §3, §7, §9, §10): whose
 // computer a project runs on, who wrote a message, whose account ran a turn, and what each role may
 // do. Pure.
-import type { MemberId, MemberInfo, ProjectId, Role, RunnerSummary } from "@/lib/protocol";
+import type { MemberId, MemberInfo, ProjectId, ProjectPolicy, Role, RunnerSummary } from "@/lib/protocol";
 import type { AgentState, PausedTurn, TranscriptItem } from "@/store/agents";
 import type { SharedProject } from "@/store/shared-projects";
 import { isDown, THIS_MAC } from "@/features/runners/runners";
@@ -228,6 +228,19 @@ export function sharedComposer(computer: Computer | null, role: Role | null, has
   if (!atLeast(role, "collaborator")) return { placeholder, blocked: `Needs the Collaborator role in ${projectName}.` };
   if (!hasProvider) return { placeholder, blocked: "Add a provider to message agents. Your turns use your own keys." };
   return { placeholder, blocked: null };
+}
+
+// ---- Terminals -------------------------------------------------------------------------------
+
+/**
+ * Whether you may open a terminal in a project (protocol §4.2 `shell`, §4.5): on your own Mac,
+ * always. Elsewhere a terminal runs as the host's own account, so only its owner may, and admins
+ * where the project's policy allows it on a sandboxed host.
+ */
+export function mayOpenTerminal(computer: Computer | null, role: Role | null, policy: ProjectPolicy | undefined): boolean {
+  if (!computer || computer.mine) return true;
+  const needed: Role = policy?.shell === "admin" && computer.runner.sandboxed ? "admin" : "owner";
+  return atLeast(role, needed);
 }
 
 // ---- Approvals -------------------------------------------------------------------------------

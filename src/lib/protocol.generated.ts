@@ -1,6 +1,6 @@
 // Generated from crates/muon-protocol/src/protocol.rs by crates/muon-protocol/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: 797b038ab964
+// Source hash: f4a91b1e5745
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -2363,6 +2363,12 @@ export type ProcessInfo = {
    */
   shared?: boolean;
   /**
+   * Who opened this terminal, on a shared host: their member id; `None`
+   * for the host's own user. Nobody else in the project hears of it
+   * (docs/multiplayer/protocol.md §4.4).
+   */
+  openedBy?: string;
+  /**
    * What runs in a terminal's shell right now, by program name (`vim`,
    * `npm`); `None` while it waits at its prompt.
    */
@@ -2869,6 +2875,11 @@ export type Reminder = {
    * Why it waits for the user, while `state` is `blocked`.
    */
   blockedReason?: string;
+  /**
+   * Whose turn set it, in a shared project: the one person it notifies
+   * (docs/multiplayer/protocol.md §9.9). `None` outside shared projects.
+   */
+  setBy?: string;
 };
 
 /**

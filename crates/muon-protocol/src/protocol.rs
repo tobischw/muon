@@ -3094,6 +3094,12 @@ pub struct ProcessInfo {
     /// it, and type into it with the user's approval for each line.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shared: bool,
+    /// Who opened this terminal, on a shared host: their member id; `None`
+    /// for the host's own user. Nobody else in the project hears of it
+    /// (docs/multiplayer/protocol.md §4.4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub opened_by: Option<MemberId>,
     /// What runs in a terminal's shell right now, by program name (`vim`,
     /// `npm`); `None` while it waits at its prompt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3659,6 +3665,11 @@ pub struct Reminder {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub blocked_reason: Option<String>,
+    /// Whose turn set it, in a shared project: the one person it notifies
+    /// (docs/multiplayer/protocol.md §9.9). `None` outside shared projects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub set_by: Option<MemberId>,
 }
 
 /// What the running engine was built from (`engine_info`). The UI compares `protocol` with the

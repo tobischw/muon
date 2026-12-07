@@ -8,13 +8,14 @@
 //! latest state, and never goes stale.
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use muda::{ContextMenu, Menu, MenuItem, PredefinedMenuItem};
 use muon_core::dock::{BADGE_SETTING, DockAction, DockItem, DockState};
-use muon_core::protocol::{EngineEvent, Millis, now_ms};
+use muon_core::protocol::{AgentId, EngineEvent, Millis, now_ms};
 use muon_core::{Engine, Envelope, EventSink};
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{class, msg_send, sel};
@@ -129,6 +130,22 @@ impl Tracker {
 /// Updates the badge now, for when its setting may have changed.
 pub fn refresh() {
     if let Some(shared) = SHARED.get() {
+        let _ = shared.nudge.send(());
+    }
+}
+
+/// Counts and lists only `threads` as waiting on you: the window works out
+/// which waiting threads you may answer.
+pub fn set_waiting_on_you(threads: HashSet<AgentId>) {
+    let Some(shared) = SHARED.get() else {
+        return;
+    };
+    let changed = shared
+        .state
+        .lock()
+        .expect("dock state")
+        .set_waiting_on_you(threads);
+    if changed {
         let _ = shared.nudge.send(());
     }
 }

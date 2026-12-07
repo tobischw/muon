@@ -620,6 +620,11 @@ impl HubInner {
         };
         self.note_routes(&link.id, &envelope);
         if link.is_shared() {
+            // Pins are each person's: the window keeps its own for a shared
+            // host's threads (src/store/personal-pins.ts), never the host's.
+            if matches!(envelope.event, AgentEvent::Pinned { .. }) {
+                return;
+            }
             self.apply_shared_event(link, &thread, &envelope);
             self.emitter.relay(&thread, envelope);
             return;

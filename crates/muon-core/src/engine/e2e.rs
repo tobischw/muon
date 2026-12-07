@@ -50,6 +50,7 @@ mod multiplayer;
 mod network_retries;
 mod notes;
 mod old_logs;
+mod personal;
 mod presence;
 mod processes;
 mod project_model;

@@ -1,5 +1,7 @@
 import { toast } from "sonner";
+import { computerOf } from "@/features/multiplayer/people";
 import { findModel } from "@/features/providers/model";
+import { useRunners } from "@/features/runners/store";
 import { api } from "@/lib/api";
 import type { ProjectId } from "@/lib/protocol";
 import { useWorkspace } from "@/store/workspace";
@@ -43,9 +45,12 @@ export async function updateContext(projectId: ProjectId): Promise<void> {
 
 /**
  * After a thread's model changed from `previous` to `next`: asks whether new threads in its project
- * should use `next` too, unless they already do. Subagents take their thread's model.
+ * should use `next` too, unless they already do. Subagents take their thread's model. Not in a
+ * project on someone else's computer: its model for new threads is its host's to set.
  */
 export function offerProjectModel(projectId: ProjectId, previous: string, next: string): void {
+  const computer = computerOf(projectId, useRunners.getState().list);
+  if (computer && !computer.mine) return;
   const { projects, settings, models, setProjectModel } = useWorkspace.getState();
   const project = projects.find((p) => p.id === projectId);
   if (!project || !settings) return;

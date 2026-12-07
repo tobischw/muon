@@ -12,6 +12,7 @@ import {
   computerOf,
   hasSeveralAuthors,
   initials,
+  mayOpenTerminal,
   memberControls,
   pausedActions,
   pausedLine,
@@ -155,6 +156,21 @@ describe("sharedComposer", () => {
   it("leaves your own Mac's composer alone", () => {
     expect(sharedComposer(computerOf("p_mine", [thisMac]), "owner", false, "mine")).toEqual({ placeholder: null, blocked: null });
     expect(sharedComposer(null, null, false, "x")).toEqual({ placeholder: null, blocked: null });
+  });
+});
+
+describe("mayOpenTerminal", () => {
+  it("lets only the owner open one on someone else's computer, and admins on a sandboxed host that allows it", () => {
+    const admins = { shell: "admin" } as SharedProject["policy"];
+    const theirs = computerOf("p_shop", [tobisMac]);
+    const sandboxed = computerOf("p_shop", [{ ...tobisMac, sandboxed: true }]);
+    expect(mayOpenTerminal(computerOf("p_mine", [thisMac]), "owner", undefined)).toBe(true);
+    expect(mayOpenTerminal(null, null, undefined)).toBe(true);
+    expect(mayOpenTerminal(theirs, "admin", admins)).toBe(false);
+    expect(mayOpenTerminal(sandboxed, "admin", admins)).toBe(true);
+    expect(mayOpenTerminal(sandboxed, "approver", admins)).toBe(false);
+    expect(mayOpenTerminal(sandboxed, "admin", { shell: "owner" } as SharedProject["policy"])).toBe(false);
+    expect(mayOpenTerminal(theirs, "owner", undefined)).toBe(true);
   });
 });
 

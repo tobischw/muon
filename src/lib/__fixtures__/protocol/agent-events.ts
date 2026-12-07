@@ -391,6 +391,7 @@ export const agentEvents = [
       "background": true,
       "terminal": true,
       "shared": true,
+      "openedBy": "m_4kqzv7hx2w6pe3na",
       "foreground": "vim",
       "pid": 4242,
       "startedAt": 1700000000000,
@@ -627,7 +628,8 @@ export const agentEvents = [
         }
       ],
       "state": "blocked",
-      "blockedReason": "UI refactor failed"
+      "blockedReason": "UI refactor failed",
+      "setBy": "m_4kqzv7hx2w6pe3na"
     }
   },
   {

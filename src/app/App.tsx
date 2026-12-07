@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { announceMissedReminders, notifyOnEvent } from "@/features/agents/notifications";
+import { followWaitingOnYou } from "@/features/agents/dock-waiting";
 import { useDockCommands } from "@/features/dock/dock-commands";
 import { OnboardingGate } from "@/features/onboarding/OnboardingGate";
 import { followProcessOutput } from "@/features/processes/output-store";
@@ -59,6 +60,7 @@ export function App() {
     // Once per app, so the main window's; pop-out windows follow the engine for themselves.
     const stopCheckingForUpdates = inMainWindow(followUpdates);
     const stopFollowingPins = inMainWindow(followThreadPins);
+    const stopTellingDock = inMainWindow(followWaitingOnYou);
     const stopAnnouncingJoinRequests = inMainWindow(followJoinRequests);
     const loaded = useWorkspace.getState().load();
     Promise.all([
@@ -103,6 +105,7 @@ export function App() {
       stopClosingExtensionPanels();
       stopCheckingForUpdates();
       stopFollowingPins();
+      stopTellingDock();
       stopAnnouncingJoinRequests();
     };
   }, []);

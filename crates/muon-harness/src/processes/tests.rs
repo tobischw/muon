@@ -285,7 +285,7 @@ async fn foreground_commands_have_no_terminal() {
 async fn user_terminals_are_hidden_from_agents() {
     let s = setup();
     let scope = s.scope("t");
-    let terminal = scope.open_terminal().unwrap();
+    let terminal = scope.open_terminal(None).unwrap();
     let info = terminal.info();
     assert!(info.terminal && info.background);
     assert!(scope.running().is_empty());
@@ -303,7 +303,7 @@ async fn user_terminals_are_hidden_from_agents() {
 #[tokio::test]
 async fn shared_terminals_are_seen_by_every_agent_of_their_thread_only() {
     let s = setup();
-    let terminal = s.scope("t").open_terminal().unwrap();
+    let terminal = s.scope("t").open_terminal(None).unwrap();
     let id = terminal.id().to_owned();
     // A subagent works in its thread's scope under its own agent id.
     let subagent = Scope {
@@ -342,7 +342,7 @@ async fn shared_terminals_are_seen_by_every_agent_of_their_thread_only() {
 #[tokio::test]
 async fn terminals_report_what_runs_in_their_foreground() {
     let s = setup();
-    let terminal = s.scope("t").open_terminal().unwrap();
+    let terminal = s.scope("t").open_terminal(None).unwrap();
     let id = terminal.id().to_owned();
     s.processes.write_input(&id, "sleep 30\n").await.unwrap();
     let running = || terminal.info().foreground.as_deref() == Some("sleep");

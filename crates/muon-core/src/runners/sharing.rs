@@ -669,7 +669,10 @@ impl HubInner {
     pub(super) fn apply_host_news(self: &Arc<Self>, link: &Arc<Link>, event: EngineEvent) {
         let runner = link.id.clone();
         match event {
-            EngineEvent::ProcessOutput { .. } => self.emitter.engine_event(event),
+            // Output of what the host lets this person see, in its own threads.
+            EngineEvent::ProcessOutput { ref thread_id, .. } if link.mirrors(thread_id) => {
+                self.emitter.engine_event(event)
+            }
             EngineEvent::ContextChanged { ref project_id }
             | EngineEvent::MemoryChanged { ref project_id }
                 if link.has_project(project_id) =>

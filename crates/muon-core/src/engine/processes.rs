@@ -10,7 +10,7 @@ use std::time::Duration;
 use anyhow::{Result, anyhow};
 
 use super::agent::Agent;
-use super::emitter::Emitter;
+use super::emitter::{ACTOR, Emitter};
 use super::{Engine, Inner};
 use crate::processes::{Owner, ProcessObserver, Scope, logs_of, read_log, signal_group};
 use crate::protocol::{
@@ -90,6 +90,15 @@ impl Inner {
 }
 
 impl Engine {
+    /// The latest record of process `id`: from memory while this session
+    /// keeps it, else from the log.
+    pub fn process(&self, id: &str) -> Option<ProcessInfo> {
+        match self.inner.processes.get(id) {
+            Some(process) => Some(process.info()),
+            None => self.inner.process_info(id),
+        }
+    }
+
     /// Every tracked process, or one thread's: running first, then the most
     /// recently started.
     pub fn list_processes(&self, thread: Option<&str>) -> Vec<ProcessInfo> {
@@ -147,12 +156,14 @@ impl Engine {
 
     /// Open a terminal for the user in a thread's folder: their own login
     /// shell, tracked with the thread's processes but hidden from its agents.
+    /// On a shared host it's the opener's: the member a command runs for.
     pub fn open_terminal(&self, thread_id: &str) -> Result<ProcessInfo> {
         let thread = self.inner.thread_of(thread_id)?;
+        let opened_by = ACTOR.try_with(Clone::clone).ok();
         let process = self
             .inner
             .process_scope(&thread, None)
-            .open_terminal()
+            .open_terminal(opened_by)
             .map_err(|e| anyhow!("Couldn't start a shell: {e}"))?;
         Ok(process.info())
     }
@@ -290,6 +301,7 @@ mod tests {
             background: true,
             terminal: false,
             shared: false,
+            opened_by: None,
             foreground: None,
             pid: Some(pid),
             started_at,

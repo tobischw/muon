@@ -1,12 +1,15 @@
-// Tells the user when an agent needs them or finishes, in-app and natively.
+// Tells the user when an agent needs them or finishes, in-app and natively. In a shared project,
+// only about what's theirs to answer or follow (multiplayer/for-you.ts).
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { toast } from "sonner";
-import type { AgentId, Envelope, ProjectId } from "@/lib/protocol";
+import type { AgentId, Envelope, MemberId, ProjectId } from "@/lib/protocol";
 import { isActive, type AgentsState } from "@/store/agents";
 import { archiveThread } from "@/features/chat/actions";
 import { firstQuestion } from "@/features/chat/items/questions";
 import { openProjectOverview } from "@/features/project/actions";
 import { contextProgress, count } from "@/features/project/context-progress";
+import { isNewsForYou, remindsYou, viewerIn } from "@/features/multiplayer/for-you";
+import { useRunners } from "@/features/runners/store";
 import { openAgent, openPanel } from "@/features/workspace/open";
 import { useTabs } from "@/features/workspace/tabs-store";
 import { nativeNotificationsEnabled } from "@/features/preferences";
@@ -25,13 +28,18 @@ export function notifyOnEvent(env: Envelope, before: AgentsState): void {
   const agent = before.agents[env.agentId];
   if (!agent) return;
   const { event } = env;
+  // Asked only once there's something to tell: most events are streamed output.
+  const forYou = () => {
+    const viewer = viewerIn(agent.info.projectId, useRunners.getState().list, before.shared);
+    return isNewsForYou(viewer, event, agent, before.agents[agent.info.rootId] ?? agent);
+  };
 
   if (event.type === "archived") {
-    if (event.archived && event.automatic) queueAutoArchived(agent.info.projectId);
+    if (event.archived && event.automatic && forYou()) queueAutoArchived(agent.info.projectId);
     return;
   }
   if (event.type === "reminderFired") {
-    notifyReminder(env.agentId, event.message, env.at);
+    if (forYou()) notifyReminder(env.agentId, event.message, env.at);
     return;
   }
 
@@ -48,6 +56,7 @@ export function notifyOnEvent(env: Envelope, before: AgentsState): void {
   // Subagents finishing is routine: their card in the thread shows it. Only their failures and
   // questions for the user are worth a toast.
   if (kind === "done" && agent.info.kind === "subagent") return;
+  if (!forYou()) return;
 
   if (kind === "done" && agent.info.kind === "context") {
     const { filesRead } = contextProgress(agent);
@@ -84,8 +93,12 @@ function notifyReminder(threadId: AgentId, message: string, at: number) {
 
 /** Reminders that went off before this window listened (due while Muon was closed): announced once, at boot. */
 export function announceMissedReminders() {
-  for (const { threadId, message, at } of unannounced(useAgents.getState(), seenAt(), Date.now())) {
-    notifyReminder(threadId, message, at);
+  const state = useAgents.getState();
+  const runners = useRunners.getState().list;
+  const yours = (projectId: ProjectId, setBy: MemberId | undefined) => remindsYou(viewerIn(projectId, runners, state.shared), setBy);
+  for (const { threadId, projectId, message, at, setBy } of unannounced(state, seenAt(), Date.now())) {
+    if (yours(projectId, setBy)) notifyReminder(threadId, message, at);
+    else markSeen(at);
   }
 }
 

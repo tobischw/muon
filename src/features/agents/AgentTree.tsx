@@ -8,6 +8,7 @@ import { useWorkspace } from "@/store/workspace";
 import { REFERENCE_DROP_ATTR } from "@/features/workspace/drag";
 import { useActiveProject } from "@/features/workspace/tabs-store";
 import { isPendingSchedule } from "@/features/schedule/schedule";
+import { useViewer } from "@/features/multiplayer/use-people";
 import { AgentBranch } from "./AgentBranch";
 import { DoneSection } from "./DoneSection";
 import { FolderBranch } from "./FolderBranch";
@@ -55,7 +56,8 @@ export function AgentTree() {
   const projectNames = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
 
   // Threads waiting on the user are listed in "Waiting on you" instead, unless searching.
-  const waitingIds = useAgents(useShallow((s) => threadIdsNeedingYou(s, projectId)));
+  const viewer = useViewer(projectId);
+  const waitingIds = useAgents(useShallow((s) => threadIdsNeedingYou(s, projectId, viewer)));
   const view = useMemo(() => {
     const waiting = new Set(searching ? [] : waitingIds);
     const listed = waiting.size > 0 ? threads.filter((t) => !waiting.has(t.info.id)) : threads;

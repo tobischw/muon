@@ -1,6 +1,6 @@
 // Reminders that went off while no window was listening (due while Muon was closed, they fire on
 // launch before the UI connects). Each reminder is announced once: live, or at boot from history.
-import type { AgentId } from "@/lib/protocol";
+import type { AgentId, MemberId, ProjectId } from "@/lib/protocol";
 import type { AgentsState } from "@/store/agents";
 
 const SEEN_KEY = "muon.reminders.seenAt";
@@ -10,8 +10,11 @@ const RECENT_MS = 24 * 60 * 60 * 1000;
 
 export interface FiredReminder {
   threadId: AgentId;
+  projectId: ProjectId;
   message: string;
   at: number;
+  /** Whose turn set it, in a shared project. */
+  setBy?: MemberId;
 }
 
 /** Reminders in `state`'s history that went off after `seenAt`, within the last day, oldest first. */
@@ -20,7 +23,9 @@ export function unannounced(state: AgentsState, seenAt: number, now: number): Fi
   return Object.values(state.agents)
     .flatMap((agent) =>
       agent.transcript.flatMap((item) =>
-        item.kind === "reminder" && item.at > since ? [{ threadId: agent.info.id, message: item.message, at: item.at }] : [],
+        item.kind === "reminder" && item.at > since
+          ? [{ threadId: agent.info.id, projectId: agent.info.projectId, message: item.message, at: item.at, ...(item.setBy && { setBy: item.setBy }) }]
+          : [],
       ),
     )
     .sort((a, b) => a.at - b.at);

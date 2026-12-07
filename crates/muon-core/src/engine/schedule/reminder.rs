@@ -100,12 +100,15 @@ fn parse(inner: &Inner, agent: &Agent, input: Value) -> Result<Reminder, ToolOut
         return Err(ToolOutput::error("`message` is empty."));
     }
     let trigger = input.when.trigger(inner, agent)?;
+    // The person who asked for it: the turn's author, or whoever's Muon runs it.
+    let people = inner.turn_people(agent);
     Ok(Reminder {
         id: new_id("r"),
         message: message.to_owned(),
         trigger,
         state: ScheduleState::Waiting,
         blocked_reason: None,
+        set_by: people.author.or(people.loop_owner),
     })
 }
 

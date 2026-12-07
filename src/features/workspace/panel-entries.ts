@@ -2,8 +2,10 @@
 // standalone panels, then the ones active extensions contribute.
 import { useMemo } from "react";
 import { useExtensions } from "@/features/extensions/store";
+import { useMayOpenTerminal } from "@/features/multiplayer/use-people";
 import type { ExtensionSummary, PanelContribution } from "@/lib/protocol";
 import { panelTitle, STANDALONE_KINDS, type PanelSpec } from "./panels";
+import { useActiveProject } from "./tabs-store";
 
 export interface PanelEntry {
   key: string;
@@ -47,9 +49,16 @@ export function paletteLabel(entry: PanelEntry): string {
   return `Show ${entry.title}`;
 }
 
-/** The entries, following installs, enabling and disabling as they happen. */
+/**
+ * The entries, following installs, enabling and disabling as they happen. "New terminal" only
+ * where you may open one: on someone else's computer it's usually its owner's alone.
+ */
 export function usePanelEntries(): PanelEntry[] {
   const panels = useExtensions((s) => s.contributions?.panels);
   const extensions = useExtensions((s) => s.list?.extensions);
-  return useMemo(() => panelEntries(panels ?? [], extensions ?? []), [panels, extensions]);
+  const terminals = useMayOpenTerminal(useActiveProject());
+  return useMemo(() => {
+    const entries = panelEntries(panels ?? [], extensions ?? []);
+    return terminals ? entries : entries.filter((e) => e.spec.kind !== "terminal");
+  }, [panels, extensions, terminals]);
 }

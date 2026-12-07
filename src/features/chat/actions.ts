@@ -3,8 +3,11 @@ import { toast } from "sonner";
 import { api } from "@/lib/api";
 import type { AgentId, AttachmentUpload } from "@/lib/protocol";
 import { askMergeFirst, shouldAskMergeFirst } from "@/features/merging/merge-first";
+import { computerOf } from "@/features/multiplayer/people";
+import { useRunners } from "@/features/runners/store";
 import { openAgent } from "@/features/workspace/open";
 import { useAgents } from "@/store/agents-store";
+import { usePersonalPins } from "@/store/personal-pins-store";
 import type { SendAction } from "./send-mode";
 
 export async function forkAt(agentId: AgentId, turn: number): Promise<void> {
@@ -102,8 +105,17 @@ export async function setThreadArchived(agentId: AgentId, archived: boolean): Pr
   }
 }
 
-/** Pins a thread to the top of the tree (never auto-archived) or unpins it. */
+/**
+ * Pins a thread to the top of the tree (never auto-archived) or unpins it. A thread on someone
+ * else's computer is pinned on this Mac only: pins are each person's own.
+ */
 export async function pinThread(agentId: AgentId, pinned: boolean): Promise<void> {
+  const projectId = useAgents.getState().agents[agentId]?.info.projectId;
+  const computer = projectId ? computerOf(projectId, useRunners.getState().list) : null;
+  if (computer && !computer.mine) {
+    usePersonalPins.getState().setPinned(agentId, pinned);
+    return;
+  }
   try {
     await api.pinThread(agentId, pinned);
   } catch (err) {

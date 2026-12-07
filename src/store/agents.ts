@@ -102,8 +102,8 @@ type ItemBody =
   | { kind: "scheduleProposal"; proposal: ScheduleProposal; state: ScheduleProposalState; threadId: AgentId | null }
   /** This scheduled thread's trigger was met (or it was run now) and it started. */
   | { kind: "scheduleFired"; reason: string }
-  /** A reminder this thread's agent set went off. */
-  | { kind: "reminder"; message: string }
+  /** A reminder this thread's agent set went off; `setBy`: whose turn set it, in a shared project. */
+  | { kind: "reminder"; message: string; setBy?: MemberId }
   /** The agent saved, updated or removed a project memory entry (`remember`, `forget`). */
   | ({ kind: "memory" } & Omit<Extract<AgentEvent, { type: "memoryChanged" }>, "type">)
   /** The user shared one of their terminals with the thread's agents, or stopped. */
@@ -554,8 +554,9 @@ function reduceAgent(agent: AgentState, { event, seq, at, by }: Envelope): Agent
       return { ...agent, reminders };
     }
     case "reminderFired": {
+      const setBy = agent.reminders.find((r) => r.id === event.reminderId)?.setBy;
       const reminders = agent.reminders.filter((r) => r.id !== event.reminderId);
-      return push({ ...agent, reminders }, { kind: "reminder", message: event.message, ...meta });
+      return push({ ...agent, reminders }, { kind: "reminder", message: event.message, ...(setBy && { setBy }), ...meta });
     }
     case "reminderCancelled":
       return { ...agent, reminders: agent.reminders.filter((r) => r.id !== event.reminderId) };

@@ -455,7 +455,7 @@ Each command has one **action**, and each role allows a set of actions. The host
 
 **Folders are the project's.** A shared project's sidebar folders, and which folder each thread is in, are the same for everyone. Collaborators and up change them through the host (`createFolder`, `renameFolder`, `moveFolder`, `deleteFolder`, `moveToFolder`), as they rename and archive threads, but with no ownership rule: filing someone's thread doesn't change the thread. Grouping threads into folders calls a model, so only the host does it, with its own keys and its `threads.autoGroup` setting, as threads start; members' clients don't run a copy, and on-demand grouping is the owner's.
 
-**Not on the wire for members.** `pin` describes one person's sidebar. In shared projects it's kept on each client (§5.1); the host answers `unsupported` when a member sends it.
+**Not on the wire for members.** `pin` describes one person's sidebar. In shared projects it's kept on each client (§5.1); the host answers `unsupported` when a member sends it, and sends no session the host's own `pinned` items.
 
 **Writing what every agent reads needs `admin`.** The context document and shared memory (§5.1) go into every agent's prompt, the owner's own threads' included, so they're project settings like the policy. Others suggest a memory entry by asking an agent to `remember` it, which asks an approver first (§8.5) unless the owner always allowed shared memory. A context agent runs on the host's keys, so only the owner starts one, from their own Muon; that isn't on the wire.
 
@@ -476,6 +476,7 @@ Never sent to anyone but the owner:
 - **Secret files.** `readFile`, `readAsset`, `searchCode` and `fetchBranch` refuse or skip files that look like secrets (`.env*`, `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*`, `.npmrc`, `.netrc`, matched case-insensitively) for anyone below admin.
 - **Tool results sent to a loop owner** (§9.5) get the same redaction as items in the stream, unless the loop owner is the owner. Secret-looking files read by a tool call in their turn ask an approver first.
 - **The host's paths.** A thread's `cwd` and paths in tool calls are shown to members relative to the project (`shop-app/…`), not as `/Users/tobi/…`. This is cosmetic, not a security boundary.
+- **Terminals other people open.** A terminal is its opener's: the host sends nobody else its record, its output or that it was shared with the agent, and commands naming it get `not_found`. The owner's sessions are the exception, since the host runs them all. What an agent reads from a terminal shared with it is a tool result like any other, so everyone in the project sees it in the thread.
 - **Private memory.** It's one person's: a shared project's agents use none, the owner's included, and `projectMemory` answers only `MEMORY.md`'s entries (§5.1).
 - **The host's other projects,** its settings, its extensions and their UI. Extension panels from the host's extensions do not render on members' clients in 0.1; a client shows its own extensions (§10.7).
 
@@ -821,7 +822,7 @@ Everything a turn needs from a model runs on its loop owner's account.
 
 Schedules live on the host and fire there. The question is whose Muon runs a scheduled thread's turns.
 
-- **Reminders call no model.** When one fires, the host notifies the person whose turn set it and adds the line to the transcript. No keys are involved.
+- **Reminders call no model.** When one fires, the host adds the line to the transcript, and only the person whose turn set it (the reminder's `setBy`) is notified. No keys are involved.
 - **Every schedule has a payer:**
   - the member who created it with `scheduleThread`;
   - for a schedule an agent proposed, the approver who confirmed it (the confirm button says "Runs on your account");

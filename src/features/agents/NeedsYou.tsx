@@ -2,6 +2,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useAgents } from "@/store/agents-store";
 import { useActiveProject } from "@/features/workspace/tabs-store";
 import { LetIn } from "@/features/multiplayer/LetIn";
+import { useViewer } from "@/features/multiplayer/use-people";
 import { AgentBranch } from "./AgentBranch";
 import { threadsNeedingYou } from "./needs-you";
 import { SECTION_HEADER } from "./section";
@@ -12,7 +13,8 @@ import { SECTION_HEADER } from "./section";
  */
 export function NeedsYou() {
   const projectId = useActiveProject();
-  const threads = useAgents(useShallow((s) => threadsNeedingYou(s, projectId)));
+  const viewer = useViewer(projectId);
+  const threads = useAgents(useShallow((s) => threadsNeedingYou(s, projectId, viewer)));
   if (threads.length === 0) return <LetIn projectId={projectId} />;
 
   return (

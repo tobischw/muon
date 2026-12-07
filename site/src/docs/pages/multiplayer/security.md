@@ -11,7 +11,7 @@ Sharing a project lets other people's agents work on the host, and trusts the ho
 
 - **Commands wait for an approver** once someone besides the owner writes in a thread. Network tools count as risky.
 - **Secrets are held back.** Members never get the host's keys, tokens or settings. Files that look like secrets (`.env`, `*.pem`, SSH keys) are refused below Admin, and text that matches a known secret is sent as `[redacted]`.
-- **Only the owner** opens a terminal on the host.
+- **Only the owner** opens a terminal on the host, or Admins on a sandboxed server that allows it. A terminal is its opener's: nobody else sees it.
 - **Messages are fenced.** The model sees who wrote what, in headers people can't fake, and text never counts as an approval.
 - **Invites are signed,** so their terms can't be changed, and nobody gets in until you compare a six-digit code. [Company sign-in](/docs/multiplayer/sso) replaces the code only for servers whose key a team extension pins.
 

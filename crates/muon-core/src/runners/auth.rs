@@ -95,7 +95,13 @@ pub fn authorize(caller: &Caller, project: Option<&str>, action: Action) -> Resu
     let Some(role) = role else {
         return Err(not_found().into());
     };
-    let needed = lowest_role(action);
+    let needed = match (caller, project) {
+        // A project's policy may let admins use terminals on a sandboxed host.
+        (Caller::Member { directory, .. }, Some(project)) if action == Action::Shell => {
+            directory.shell_role(project)
+        }
+        _ => lowest_role(action),
+    };
     if role >= needed {
         return Ok(());
     }
@@ -402,6 +408,49 @@ mod tests {
             code(authorize(&ana, Some("shop"), Action::Shell)),
             Some(ErrorCode::Forbidden)
         );
+    }
+
+    /// Kim is an admin and Ana an approver in `shop`, whose policy lets
+    /// admins use terminals on this sandboxed host.
+    struct Sandboxed;
+
+    impl Directory for Sandboxed {
+        fn member_of(&self, _: &DeviceId) -> Option<Member> {
+            None
+        }
+        fn role(&self, member: &MemberId, project: &str) -> Option<Role> {
+            match (member.as_str(), project) {
+                ("m_kim", "shop") => Some(Role::Admin),
+                ("m_ana", "shop") => Some(Role::Approver),
+                _ => None,
+            }
+        }
+        fn projects_of(&self, _: &MemberId) -> Vec<ProjectId> {
+            Vec::new()
+        }
+        fn shell_role(&self, project: &str) -> Role {
+            if project == "shop" {
+                Role::Admin
+            } else {
+                Role::Owner
+            }
+        }
+    }
+
+    #[test]
+    fn admins_use_terminals_only_where_the_host_lets_them() {
+        let shell = |member: &str, directory: &dyn Directory| {
+            let member = member.to_owned();
+            let caller = Caller::Member {
+                member: &member,
+                directory,
+            };
+            code(authorize(&caller, Some("shop"), Action::Shell))
+        };
+        assert_eq!(shell("m_kim", &Sandboxed), None);
+        assert_eq!(shell("m_ana", &Sandboxed), Some(ErrorCode::Forbidden));
+        // Elsewhere terminals are the owner's alone.
+        assert_eq!(shell("m_ana", &Fixed), Some(ErrorCode::Forbidden));
     }
 
     #[test]

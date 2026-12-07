@@ -95,6 +95,12 @@ pub trait Directory: Send + Sync {
     fn role(&self, member: &MemberId, project: &str) -> Option<Role>;
     /// The projects they're in.
     fn projects_of(&self, member: &MemberId) -> Vec<ProjectId>;
+    /// The lowest role that may use a terminal in `project` (§4.2 `shell`,
+    /// §4.5): the owner, unless the project's policy lets admins in and the
+    /// host is sandboxed.
+    fn shell_role(&self, _project: &str) -> Role {
+        Role::Owner
+    }
 }
 
 /// One message of the catalogue in §12.6 (`{ "t": … }`), as JSON. The

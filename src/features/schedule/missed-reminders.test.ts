@@ -40,8 +40,22 @@ describe("reminders missed while no window listened", () => {
     ["t2", "On launch", NOW - 1000],
   ]);
 
+  it("say whose turn set them, in a shared project", () => {
+    const shared = applyEvents(initialAgentsState, [
+      { seq: 1, agentId: "t1", at: 0, event: { type: "spawned", agent: info("t1") } },
+      {
+        seq: 2,
+        agentId: "t1",
+        at: 1,
+        event: { type: "reminderSet", reminder: { id: "r1", message: "Ana's", trigger: [], state: "waiting", setBy: "m_ana" } },
+      },
+      { seq: 3, agentId: "t1", at: NOW - 1000, event: { type: "reminderFired", reminderId: "r1", message: "Ana's", reason: "It's 18:10" } },
+    ]);
+    expect(unannounced(shared, 0, NOW)).toEqual([{ threadId: "t1", projectId: "p1", message: "Ana's", at: NOW - 1000, setBy: "m_ana" }]);
+  });
+
   it("are those after the last one announced, within a day", () => {
-    expect(unannounced(state, NOW - 2 * HOUR, NOW)).toEqual([{ threadId: "t2", message: "On launch", at: NOW - 1000 }]);
+    expect(unannounced(state, NOW - 2 * HOUR, NOW)).toEqual([{ threadId: "t2", projectId: "p1", message: "On launch", at: NOW - 1000 }]);
     expect(unannounced(state, 0, NOW).map((r) => r.message)).toEqual(["Seen", "On launch"]);
   });
 

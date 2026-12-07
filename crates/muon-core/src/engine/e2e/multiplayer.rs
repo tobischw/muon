@@ -1026,6 +1026,43 @@ async fn host_mode_usage_lands_on_the_turns_author_and_budgets_hold() {
     room.engine.shutdown();
 }
 
+/// Sets a reminder for later, then is done.
+fn reminds(steps: usize, _: &ModelRequest) -> Vec<Value> {
+    match steps {
+        0 => vec![tool_use(
+            "r1",
+            "schedule_reminder",
+            json!({ "message": "Check the deploy", "in_minutes": 60 }),
+        )],
+        _ => text("Done."),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reminder_is_for_the_person_whose_turn_set_it() {
+    let room = room(reminds, host_mode(1.0)).await;
+    let set_by = |thread: &str| {
+        room.events_of(thread)
+            .into_iter()
+            .find_map(|e| match e.event {
+                AgentEvent::ReminderSet { reminder } => Some(reminder.set_by),
+                _ => None,
+            })
+    };
+    let anas = room
+        .thread(Some(ANA), "Remind me", PermissionMode::AutoEdit)
+        .await;
+    let tobis = room
+        .thread(None, "Remind me", PermissionMode::AutoEdit)
+        .await;
+    wait_for_turns(&room.recorder, &anas, 1).await;
+    wait_for_turns(&room.recorder, &tobis, 1).await;
+    // Only the person it's for is told when it fires.
+    assert_eq!(set_by(&anas), Some(Some(ANA.to_owned())));
+    assert_eq!(set_by(&tobis), Some(Some(TOBI.to_owned())));
+    room.engine.shutdown();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_running_turn_waits_for_budget() {
     // A step costs $0.0105: Sam's second step passes his $0.015.

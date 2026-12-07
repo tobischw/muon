@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, AgentInfo, AgentKind, Envelope } from "@/lib/protocol";
 import { applyEvents, initialAgentsState, type AgentsState } from "@/store/agents";
-import { threadIdsNeedingYou } from "./needs-you";
+import type { Viewer } from "@/features/multiplayer/for-you";
+import { threadIdsNeedingYou, threadIdsWaitingOnYou } from "./needs-you";
 
 function info(id: string, kind: AgentKind = "thread", parentId: string | null = null, projectId = "p1"): AgentInfo {
   return {
@@ -34,16 +35,31 @@ const waiting = (id: string): [string, AgentEvent] => [id, { type: "status", sta
 describe("threadIdsNeedingYou", () => {
   it("lists a waiting thread once", () => {
     const state = build([spawn("a"), spawn("b"), waiting("a")]);
-    expect(threadIdsNeedingYou(state, "p1")).toEqual(["a"]);
+    expect(threadIdsNeedingYou(state, "p1", null)).toEqual(["a"]);
   });
 
   it("brings up the thread of a waiting subagent, once even when several wait", () => {
     const state = build([spawn("t"), spawn("s1", "subagent", "t"), spawn("s2", "subagent", "t"), waiting("s1"), waiting("s2")]);
-    expect(threadIdsNeedingYou(state, "p1")).toEqual(["t"]);
+    expect(threadIdsNeedingYou(state, "p1", null)).toEqual(["t"]);
   });
 
   it("only counts the project in front", () => {
     const state = build([spawn("a"), spawn("x", "thread", undefined, "p2"), waiting("a"), waiting("x")]);
-    expect(threadIdsNeedingYou(state, "p1")).toEqual(["a"]);
+    expect(threadIdsNeedingYou(state, "p1", null)).toEqual(["a"]);
+  });
+
+  it("leaves out what waits on someone else in a shared project", () => {
+    const asks = (id: string, to: string[]): [string, AgentEvent] => [id, { type: "questionAsked", request: { id: `q-${id}`, questions: [], to } }];
+    const state = build([spawn("a"), spawn("b"), asks("a", ["m_ana"]), asks("b", ["m_sam"]), waiting("a"), waiting("b")]);
+    const ana: Viewer = { you: "m_ana", role: "collaborator", project: undefined };
+    expect(threadIdsNeedingYou(state, "p1", ana)).toEqual(["a"]);
+  });
+});
+
+describe("threadIdsWaitingOnYou", () => {
+  it("gathers every project's, each by who you are there", () => {
+    const state = build([spawn("a"), spawn("x", "thread", undefined, "p2"), waiting("a"), waiting("x")]);
+    const viewer = (projectId: string): Viewer | null => (projectId === "p2" ? { you: "m_ana", role: "viewer", project: undefined } : null);
+    expect(threadIdsWaitingOnYou(state, viewer)).toEqual(["a"]);
   });
 });

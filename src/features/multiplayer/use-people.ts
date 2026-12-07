@@ -6,7 +6,18 @@ import { useRunners } from "@/features/runners/store";
 import { useAgents } from "@/store/agents-store";
 import type { SharedProject } from "@/store/shared-projects";
 import { offersSharing } from "./access";
-import { approvalControls, authorOf, computerOf, hasSeveralAuthors, roleIn, type ApprovalControls, type Author, type Computer } from "./people";
+import { viewerIn, type Viewer } from "./for-you";
+import {
+  approvalControls,
+  authorOf,
+  computerOf,
+  hasSeveralAuthors,
+  mayOpenTerminal,
+  roleIn,
+  type ApprovalControls,
+  type Author,
+  type Computer,
+} from "./people";
 
 const MULTIPLAYER_ENABLED = "multiplayer.enabled";
 
@@ -34,6 +45,12 @@ export function useYou(projectId: ProjectId | null | undefined): string | null {
   return useRunners((s) => (projectId ? (computerOf(projectId, s.list)?.runner.you?.id ?? null) : null));
 }
 
+/** Who you are in a shared project, for what's yours there (for-you.ts); null where nobody shares it. */
+export function useViewer(projectId: ProjectId | null | undefined): Viewer | null {
+  const shared = useAgents((s) => s.shared);
+  return useRunners(useShallow((s) => (projectId ? viewerIn(projectId, s.list, shared) : null)));
+}
+
 export function useRole(projectId: ProjectId | null | undefined): Role | null {
   const project = useSharedProject(projectId);
   return useRunners((s) => (projectId ? roleIn(projectId, s.list, project) : null));
@@ -59,6 +76,19 @@ export function useShowsAuthors(agentId: AgentId): boolean {
     const agent = s.agents[agentId];
     return agent ? hasSeveralAuthors(agent.transcript) : false;
   });
+}
+
+/** Whether "New terminal" is offered in a project: see `mayOpenTerminal`. */
+export function useMayOpenTerminal(projectId: ProjectId | null | undefined): boolean {
+  const project = useSharedProject(projectId);
+  return mayOpenTerminal(useComputer(projectId), useRole(projectId), project?.policy);
+}
+
+/** `useMayOpenTerminal` for menus and actions, which read the state when they run. */
+export function mayOpenTerminalNow(projectId: ProjectId): boolean {
+  const runners = useRunners.getState().list;
+  const project = useAgents.getState().shared[projectId];
+  return mayOpenTerminal(computerOf(projectId, runners), roleIn(projectId, runners, project), project?.policy);
 }
 
 const ALL_APPROVALS: ApprovalControls = { answer: true, always: true, autoAllow: true };

@@ -6,8 +6,10 @@ import { ComputerLabel } from "@/features/multiplayer/ComputerLabel";
 import { SharedMark } from "@/features/multiplayer/Here";
 import { requestsLabel } from "@/features/multiplayer/join-requests";
 import { useRequestCount } from "@/features/multiplayer/use-join-requests";
+import { useViewer } from "@/features/multiplayer/use-people";
+import { agentsWaitingOnYou } from "@/features/agents/needs-you";
 import { selectBuildingLabel } from "@/features/project/context-agents";
-import { selectNeedsYou, selectRunningCount } from "@/store/agents";
+import { selectRunningCount } from "@/store/agents";
 import { useAgents } from "@/store/agents-store";
 import { useNow } from "@/hooks/use-now";
 import { useWorkspace } from "@/store/workspace";
@@ -200,7 +202,8 @@ function TabIcon({ tab }: { tab: TopTab }) {
 }
 
 function ProjectBadges({ projectId }: { projectId: string }): ReactNode {
-  const waiting = useAgents((s) => selectNeedsYou(s, projectId).length > 0);
+  const viewer = useViewer(projectId);
+  const waiting = useAgents((s) => agentsWaitingOnYou(s, projectId, viewer).length > 0);
   const joining = useRequestCount(projectId);
   const buildingContext = useAgents((s) => selectBuildingLabel(s, projectId));
   if (waiting || joining > 0) {

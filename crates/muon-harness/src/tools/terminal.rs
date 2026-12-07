@@ -106,7 +106,7 @@ mod tests {
     async fn types_only_into_shared_terminals() {
         let dir = tempfile::tempdir().unwrap();
         let ctx = ToolContext::in_dir(dir.path());
-        let terminal = ctx.processes.open_terminal().unwrap();
+        let terminal = ctx.processes.open_terminal(None).unwrap();
         let id = terminal.id().to_owned();
         let typing = json!({"id": id, "line": "echo typed-by-agent"});
 

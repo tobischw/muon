@@ -53,7 +53,9 @@ pub use self::log::read as read_log;
 pub use self::plain::plain;
 use self::ports::PortScanner;
 use self::pty::Pty;
-use crate::protocol::{AgentId, ProcessId, ProcessInfo, ProcessLog, ProcessStatus, now_ms};
+use crate::protocol::{
+    AgentId, MemberId, ProcessId, ProcessInfo, ProcessLog, ProcessStatus, now_ms,
+};
 
 /// Output is sent on at most this often; what arrives meanwhile waits to go
 /// with it. The first output after a quiet spell goes at once, so what's
@@ -129,14 +131,17 @@ impl Scope {
             (Kind::Foreground, command.to_owned())
         };
         let shell = shell::Shell::for_commands().command(&line);
-        self.processes.start(self, shell, command, kind)
+        self.processes.start(self, shell, command, kind, None)
     }
 
     /// Open a terminal for the user: their own login shell, in this scope's
     /// folder. It runs until they exit it or it's stopped like any other.
-    pub fn open_terminal(&self) -> std::io::Result<ProcessHandle> {
+    /// `opened_by` is the member who opened it on a shared host, `None` for
+    /// the host's own user.
+    pub fn open_terminal(&self, opened_by: Option<MemberId>) -> std::io::Result<ProcessHandle> {
         let (shell, program) = shell::login_shell();
-        self.processes.start(self, shell, &program, Kind::Terminal)
+        self.processes
+            .start(self, shell, &program, Kind::Terminal, opened_by)
     }
 
     /// One of this thread's processes its agents may see, while its output
@@ -230,13 +235,14 @@ impl Processes {
         }
     }
 
-    /// Start `command`, shown as `command_line`.
+    /// Start `command`, shown as `command_line`; a terminal `opened_by` a member.
     fn start(
         &self,
         scope: &Scope,
         mut command: Command,
         command_line: &str,
         kind: Kind,
+        opened_by: Option<MemberId>,
     ) -> std::io::Result<ProcessHandle> {
         crate::child_env::scrub(command.as_std_mut());
         command
@@ -269,6 +275,7 @@ impl Processes {
             background: kind != Kind::Foreground,
             terminal: kind == Kind::Terminal,
             shared: false,
+            opened_by,
             foreground: None,
             pid: child.id(),
             started_at: now_ms(),

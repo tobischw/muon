@@ -6,11 +6,11 @@ use anyhow::Result;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::auth::{Caller, Identity, authorize, looseness, not_found};
+use super::auth::{Caller, Identity, Role, authorize, looseness, not_found};
 use super::wire::{Action, Command, Subject};
 use crate::chamber::{ChamberError, ErrorCode};
 use crate::engine::{Engine, NewMessage, NewThread, as_actor};
-use crate::protocol::{MemoryScope, ProjectMemory};
+use crate::protocol::{MemoryScope, ProcessInfo, ProjectMemory};
 
 /// Check that `identity` may run `command`, then run it as them.
 pub async fn dispatch(engine: &Engine, identity: &Identity, command: Command) -> Result<Value> {
@@ -18,17 +18,18 @@ pub async fn dispatch(engine: &Engine, identity: &Identity, command: Command) ->
 }
 
 /// Check that `caller` may run `command`, then run it as them. A member's
-/// answers to commands about no project in particular hold only their
-/// projects' threads and processes.
+/// lists hold only their projects' threads and processes, and no one
+/// else's terminals.
 pub async fn dispatch_as(engine: &Engine, caller: &Caller<'_>, command: Command) -> Result<Value> {
     check(engine, caller, &command)?;
-    let lists = matches!(
-        command,
-        Command::ListThreads | Command::ListProcesses { thread_id: None }
+    let (threads, processes) = (
+        matches!(command, Command::ListThreads),
+        matches!(command, Command::ListProcesses { .. }),
     );
     let value = as_actor(caller.actor(), run(engine, command)).await?;
     Ok(match caller {
-        Caller::Member { .. } if lists => visible_only(engine, caller, value),
+        Caller::Member { .. } if threads => visible_threads(caller, value),
+        Caller::Member { .. } if processes => visible_processes(engine, caller, value)?,
         _ => value,
     })
 }
@@ -70,7 +71,43 @@ pub fn check(engine: &Engine, caller: &Caller, command: &Command) -> Result<()> 
         }
         None => {}
     }
+    if caller.member().is_some()
+        && let Some(process) = process_named(engine, command)
+        && !sees_process(engine, caller, &process)
+    {
+        return Err(not_found().into());
+    }
     authorize(caller, project.as_deref(), action(engine, caller, command))
+}
+
+/// The process `command` is about, if it's about one.
+fn process_named(engine: &Engine, command: &Command) -> Option<ProcessInfo> {
+    use Command::*;
+    match command {
+        ProcessOutput { process_id }
+        | StopProcess { process_id }
+        | WriteProcessInput { process_id, .. }
+        | ResizeProcess { process_id, .. }
+        | ShareTerminal { process_id, .. } => engine.process(process_id),
+        _ => None,
+    }
+}
+
+/// Whether `caller` may know of `process`: one in a project they're in,
+/// unless it's a terminal someone else opened (protocol §4.4). The owner's
+/// computer runs every one, so the owner sees them all.
+fn sees_process(engine: &Engine, caller: &Caller, process: &ProcessInfo) -> bool {
+    let Some(member) = caller.member() else {
+        return true;
+    };
+    let role = engine
+        .project_of(&process.thread_id)
+        .and_then(|project| caller.role_in(&project));
+    match role {
+        None => false,
+        Some(Role::Owner) => true,
+        Some(_) => !process.terminal || process.opened_by.as_ref() == Some(member),
+    }
 }
 
 /// The command's action, with protocol §4.2's rules about whose thing it
@@ -126,21 +163,25 @@ fn action(engine: &Engine, caller: &Caller, command: &Command) -> Action {
     }
 }
 
-/// A list of threads or processes, without those of projects `caller` isn't in.
-fn visible_only(engine: &Engine, caller: &Caller, mut value: Value) -> Value {
+/// A list of threads, without those of projects `caller` isn't in.
+fn visible_threads(caller: &Caller, mut value: Value) -> Value {
     if let Value::Array(items) = &mut value {
         items.retain(|item| {
-            let project = match item.get("projectId").and_then(Value::as_str) {
-                Some(project) => Some(project.to_owned()),
-                None => item
-                    .get("threadId")
-                    .and_then(Value::as_str)
-                    .and_then(|thread| engine.project_of(thread)),
-            };
-            project.is_some_and(|p| caller.sees(&p))
+            let project = item.get("projectId").and_then(Value::as_str);
+            project.is_some_and(|p| caller.sees(p))
         });
     }
     value
+}
+
+/// A list of processes, of only those `caller` may know of.
+fn visible_processes(engine: &Engine, caller: &Caller, value: Value) -> Result<Value> {
+    let processes: Vec<ProcessInfo> = serde_json::from_value(value)?;
+    let seen: Vec<ProcessInfo> = processes
+        .into_iter()
+        .filter(|p| sees_process(engine, caller, p))
+        .collect();
+    json(seen)
 }
 
 fn json(value: impl Serialize) -> Result<Value> {

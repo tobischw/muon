@@ -98,6 +98,11 @@ pub struct DockState {
     /// People waiting to be let in to a shared project, by device, with
     /// when each request lapses.
     join_requests: HashMap<DeviceId, Millis>,
+    /// The waiting threads that wait on this person, as the window works
+    /// them out from their role in each shared project and whom each
+    /// question is for (src/features/agents/for-you.ts). Until it says,
+    /// every waiting thread does.
+    yours: Option<HashSet<AgentId>>,
 }
 
 #[derive(Debug)]
@@ -196,8 +201,16 @@ impl DockState {
         }
     }
 
+    /// Which of the waiting threads wait on you, as the window says.
+    /// Returns whether that changed the badge's threads.
+    pub fn set_waiting_on_you(&mut self, threads: HashSet<AgentId>) -> bool {
+        let changed = self.yours.as_ref() != Some(&threads);
+        self.yours = Some(threads);
+        changed
+    }
+
     /// How many threads wait on you: one of their agents is blocked on a
-    /// permission prompt or a question.
+    /// permission prompt or a question you may answer.
     pub fn waiting_count(&self) -> usize {
         self.waiting().len()
     }
@@ -307,7 +320,11 @@ impl DockState {
     }
 
     fn waiting(&self) -> Vec<Listed<'_>> {
-        self.listed(|status| status == AgentStatus::Waiting)
+        let mut waiting = self.listed(|status| status == AgentStatus::Waiting);
+        if let Some(yours) = &self.yours {
+            waiting.retain(|l| yours.contains(l.id));
+        }
+        waiting
     }
 
     /// Threads with an agent at work that aren't waiting on you.
@@ -540,6 +557,23 @@ mod tests {
         }));
         assert!(!labels(&menu).contains(&"(Running)".to_owned()));
         assert_eq!(state.waiting_count(), 1);
+    }
+
+    #[test]
+    fn once_the_window_says_whom_threads_wait_on_only_yours_count() {
+        let mut state = fold(&[
+            spawn("t1", "t1", "p1", "Fix the login", 1),
+            spawn("t2", "t2", "p1", "Ana's question", 2),
+            status("t1", AgentStatus::Waiting, 3),
+            status("t2", AgentStatus::Waiting, 4),
+        ]);
+        assert_eq!(state.waiting_count(), 2);
+        assert!(state.set_waiting_on_you(HashSet::from(["t1".to_owned()])));
+        assert!(!state.set_waiting_on_you(HashSet::from(["t1".to_owned()])));
+        assert_eq!(state.waiting_count(), 1);
+        let menu = labels(&state.menu(&[project("p1", "muon")]));
+        assert!(menu.contains(&"Fix the login — muon".to_owned()));
+        assert!(!menu.contains(&"Ana's question — muon".to_owned()));
     }
 
     #[test]

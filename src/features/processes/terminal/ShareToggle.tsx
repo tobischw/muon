@@ -2,12 +2,20 @@ import { useId } from "react";
 import { Switch } from "radix-ui";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ProcessInfo } from "@/lib/protocol";
+import { useComputer } from "@/features/multiplayer/use-people";
+import { useAgents } from "@/store/agents-store";
 import { shareTerminal } from "../actions";
 
-/** In a terminal's header: whether the thread's agent may read it and, asking each time, type into it. Off by default. */
+/**
+ * In a terminal's header: whether the thread's agent may read it and, asking each time, type into
+ * it. Off by default. In a shared project the terminal stays yours, but what the agent reads from
+ * it is in the thread, which everyone in the project sees.
+ */
 export function ShareToggle({ terminal }: { terminal: ProcessInfo }) {
   const id = useId();
   const shared = !!terminal.shared;
+  const projectId = useAgents((s) => s.agents[terminal.threadId]?.info.projectId);
+  const inSharedProject = useComputer(projectId) !== null;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -25,8 +33,9 @@ export function ShareToggle({ terminal }: { terminal: ProcessInfo }) {
           </Switch.Root>
         </span>
       </TooltipTrigger>
-      <TooltipContent>
-        {shared ? "The agent can read this terminal, and type into it when you approve" : "Let the agent read this terminal"}
+      <TooltipContent className="max-w-64">
+        {shared ? "The agent can read this terminal, and type into it when you approve." : "Let the agent read this terminal."}
+        {inSharedProject && " What it reads shows in the thread, for everyone in the project."}
       </TooltipContent>
     </Tooltip>
   );

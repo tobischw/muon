@@ -4,12 +4,14 @@ import type { DockviewApi } from "dockview-react";
 import { useExtensions } from "@/features/extensions/store";
 import { useCurrentRequests } from "@/features/multiplayer/use-join-requests";
 import { useSignInServers } from "@/features/multiplayer/use-team-sign-in";
+import { useViewer } from "@/features/multiplayer/use-people";
+import { agentsWaitingOnYou } from "@/features/agents/needs-you";
 import { isRunning, selectProcesses } from "@/features/processes/processes";
 import { useLoad } from "@/hooks/use-load";
 import { useNow } from "@/hooks/use-now";
 import { api } from "@/lib/api";
 import type { ProjectId } from "@/lib/protocol";
-import { selectNeedsYou, selectRunningCount, selectWorktreeVersion } from "@/store/agents";
+import { selectRunningCount, selectWorktreeVersion } from "@/store/agents";
 import { useAgents } from "@/store/agents-store";
 import { justFinished } from "../tab-badges";
 import { useActiveThreadId } from "../use-active-thread";
@@ -43,7 +45,8 @@ export function useSidebarState(dock: DockviewApi | null): SidebarState {
 
 export function useViewBadges(projectId: ProjectId): Record<string, ViewBadge> {
   const threadId = useActiveThreadId();
-  const waiting = useAgents((s) => selectNeedsYou(s, projectId).length);
+  const viewer = useViewer(projectId);
+  const waiting = useAgents((s) => agentsWaitingOnYou(s, projectId, viewer).length);
   // Rechecked every half minute, so a finished thread's badge goes once it's no longer new.
   const now = useNow(true, 30_000);
   const finished = useAgents((s) => justFinished(s, projectId, now));

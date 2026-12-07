@@ -13,7 +13,7 @@ The gaps we know about, and what to do instead. Most are on the [roadmap](/docs/
 ## Turns and agents
 
 - **No subagents** in turns that run in a member's Muon. The agent does the work itself.
-- **Approvals are bare.** Requests don't name who can approve or say who answered, and they aren't routed to approvers.
+- **Approvals are bare.** Requests don't name who can approve or say who answered. Only people who can answer one are told about it.
 - **No hint when steering someone else's turn.** A message sent while Ana's turn runs reaches it at its next step, on her account, without saying so.
 - **Budgets reset when the host restarts.**
 
@@ -22,3 +22,4 @@ The gaps we know about, and what to do instead. Most are on the [roadmap](/docs/
 - **Whose keys pay, the floor, the budget,** and whether approvers may allow their own turns are fixed at the first share. To choose again, stop sharing and share again; members are kept.
 - **No usage or activity view** in the Multiplayer panel, and no way there to revoke one of a member's devices. On a runner, `muon-runner revoke-device` does it.
 - **No comments or mentions yet,** so Commenters differ from Viewers only in suggesting layouts. People can't edit files; only agents can.
+- **Pins in someone else's project stay on one Mac.** They don't follow you to your other Macs.

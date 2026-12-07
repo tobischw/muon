@@ -541,6 +541,7 @@ export const processInfo = {
   "background": true,
   "terminal": true,
   "shared": true,
+  "openedBy": "m_4kqzv7hx2w6pe3na",
   "foreground": "vim",
   "pid": 4242,
   "startedAt": 1700000000000,

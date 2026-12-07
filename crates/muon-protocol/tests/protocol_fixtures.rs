@@ -623,6 +623,7 @@ fn agent_event_samples() -> Vec<AgentEvent> {
                 trigger: schedule_trigger(),
                 state: ScheduleState::Blocked,
                 blocked_reason: Some("UI refactor failed".into()),
+                set_by: Some(MEMBER.into()),
             },
         },
         AgentEvent::ReminderFired {
@@ -1475,6 +1476,7 @@ fn process_info() -> ProcessInfo {
         background: true,
         terminal: true,
         shared: true,
+        opened_by: Some(MEMBER.into()),
         foreground: Some("vim".into()),
         pid: Some(4242),
         started_at: 1_700_000_000_000,

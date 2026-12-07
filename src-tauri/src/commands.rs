@@ -175,6 +175,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         preferences,
         set_preference,
         write_preferences_file,
+        set_waiting_on_you,
         providers,
         model_profiles,
         set_provider_key,
@@ -1508,6 +1509,16 @@ async fn set_defaults(engine: State<'_, Engine>, defaults: AgentOptions) -> Resu
 #[tauri::command]
 async fn preferences(engine: State<'_, Engine>) -> Result<Preferences> {
     off_main(&engine, |engine| Ok(engine.preferences())).await
+}
+
+/// The waiting threads that wait on you, by your role and whom each
+/// question is for, as the window works them out: the Dock counts only these.
+#[tauri::command]
+fn set_waiting_on_you(thread_ids: Vec<AgentId>) {
+    #[cfg(target_os = "macos")]
+    crate::dock::set_waiting_on_you(thread_ids.into_iter().collect());
+    #[cfg(not(target_os = "macos"))]
+    let _ = thread_ids;
 }
 
 /// `value: null` removes the setting from the file (back to its default).

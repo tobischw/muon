@@ -414,6 +414,8 @@ export const api = {
   setPreference: (key: string, value: JsonValue | null) => invoke<Preferences>("set_preference", { key, value }),
   /** Replace the whole file (from the JSON editor). Rejects with a message if it isn't valid JSON. */
   writePreferencesFile: (text: string) => invoke<Preferences>("write_preferences_file", { text }),
+  /** The waiting threads that wait on you, by role and addressee: the Dock badge counts only these. */
+  setWaitingOnYou: (threadIds: AgentId[]) => invoke<void>("set_waiting_on_you", { threadIds }),
 
   // Runners (docs/remote-runners.md). Status changes arrive as `runnerStatus` engine events.
   /** Every runner, this computer's first. */
