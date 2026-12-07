@@ -2,11 +2,13 @@
 
 The **Git** panel shows a project's branches: the threads', your local ones and the remote ones, each with its history and how it compares with the default branch. Open it from the activity bar, or ⌘K → **Show Git**.
 
-It only reads, except for two things you ask for: **Fetch** and **Create branch…**. It never checks out a branch or changes your checkout.
+It only reads, except for what you ask for: **Fetch**, **Create branch…** and **Update all threads**. It never checks out a branch or changes your checkout.
 
 ## Branches
 
 The header shows your checkout: its branch and whether it has uncommitted changes. Beside it, **Fetch** runs `git fetch` so remote branches are current.
+
+Under it, a line counts finished threads whose work isn't merged into your branch yet. When your branch has moved on, **Update all threads** brings its new commits into every finished thread that can take them without conflicts, each in its own worktree ([Merging work](/docs/concepts/worktrees#merging-work)).
 
 Below, branches are grouped as **Threads**, **Local** and **Remote**, the default branch first, then the most recently committed. Each row has its last commit, when it was made, and how far it's ahead (↑) or behind (↓) the default branch. A thread's branch shows the thread's title and status; double-click it to open the thread.
 

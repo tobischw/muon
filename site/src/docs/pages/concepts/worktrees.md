@@ -13,14 +13,37 @@ Muon only ever creates and changes branches that start with `muon/`, unless you 
 
 With **Settings → Threads → Commit as they go** on (the default), agents commit their work on the thread's branch after each working step, and anything left over is committed when a turn ends. They don't push unless you ask, for example with the PR helper's **Open PR**.
 
-## Reviewing and merging
+## Merging work
 
-Open the **Changes** panel for the thread in front. It lists changed files, and opens each as a diff.
+A thread's work reaches your branch only when it's merged. Muon keeps track of each thread's branch against the branch your checkout is on, and says when there's something to do. It looks again when a turn ends, after every merge, and when your branch moves, whether another thread merged or you committed. It never touches your checkout to find out: conflicts are predicted with `git merge-tree`, which needs git 2.38 or newer.
 
-- **Commit** commits what's uncommitted on the thread's branch, with a message you write.
-- **Merge** merges the thread's branch (`git merge --no-ff`) into whatever branch your checkout has checked out.
+When a thread finishes with work that isn't merged, a bar above the composer says so, with the real branch name:
 
-Merge refuses when the thread has uncommitted changes ("Commit the thread's changes before merging") or when your checkout has uncommitted changes of its own. If the merge hits a conflict, it's aborted and nothing changes.
+| The bar says | What it offers |
+|---|---|
+| 3 commits not on main | **Merge** and **Review changes**, which opens the Changes panel |
+| Uncommitted changes not on main | **Commit and merge**, with the thread's title as the message |
+| Conflicts with main in 2 files | **Ask the agent to fix**: it merges main into its own branch, in its worktree, and resolves the conflicts. Then the bar offers Merge again |
+| main has 2 new commits | **Update**, when there's nothing to merge but your branch moved on |
+
+**Not yet** hides the bar until something changes. **Merge** runs `git merge --no-ff` into whatever branch your checkout has checked out, with your git hooks. It refuses when your checkout has uncommitted changes of its own, and a merge that hits a conflict is undone, so nothing changes.
+
+Agents know their work lands only once it's merged. They say when it's ready, and don't merge it themselves unless you ask.
+
+Reminders stay quiet:
+
+- Thread rows show a small merge mark while their branch has commits that aren't merged, in Done too.
+- Moving such a thread to Done asks **Merge first?** once, with Merge or Done anyway. Done keeps the branch either way.
+- The Git panel counts finished threads that aren't merged.
+- A finished thread that sat unmerged for a while gets one reminder (**Settings → Threads → Remind about unmerged threads**, 2 hours by default, 0 for none).
+
+**Settings → Threads → When a thread finishes** chooses between **Ask to merge** (the default), **Merge automatically** when there are no conflicts, and **Don't ask**. An automatic merge still runs your hooks, and never happens with conflicts, uncommitted changes, or in a shared project, where only approvers merge and everyone else sees "Waiting for someone to merge".
+
+### Keeping threads up to date
+
+Threads branch from your checkout when they start, so while they work, your branch moves on. **Update** brings its new commits into a thread's branch, in the thread's own worktree; your checkout isn't touched. The agent hears about it before its next step. **Settings → Threads → Update threads by** picks merging (the default, which keeps the thread's commits and checkpoints as they are) or rebasing. If updating would conflict, it's undone and you can ask the agent to do it instead. The Git panel's **Update all threads** updates every finished thread that can be.
+
+The **Changes** panel shows what merging would bring: the thread's own work since it started, without what it brought in from your branch.
 
 You can also merge by hand, like any branch:
 
@@ -31,6 +54,8 @@ git merge --no-ff muon/add-dark-mode-k3x9
 ## Cleaning up
 
 When a thread moves to Done, its worktree folder is removed once everything in it is committed (**Settings → Threads → Clean up worktrees of done threads**). The branch and the thread's history stay, and reopening the thread brings the folder back.
+
+Deleting a thread deletes its branch too, and says first if it has commits that aren't merged.
 
 To list and delete branches of threads you no longer need:
 

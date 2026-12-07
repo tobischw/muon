@@ -48,7 +48,7 @@ Everything else in the window helps you run many agents at once. Each task gets 
 | :--- | :--- |
 | **Threads** | One thread per task. Threads run side by side with separate context. |
 | **Subagents** | Agents split work across subagents, each with its own transcript, status, and cost. |
-| **Worktrees** | Each thread works on a `muon/*` branch in its own worktree. Your checkout stays untouched. |
+| **Worktrees** | Each thread works on a `muon/*` branch in its own worktree. Your checkout stays untouched until you merge, which Muon offers when a thread finishes. |
 | **Checkpoints** | Every turn saves a checkpoint commit. Fork from any turn to try another approach. |
 | **Permissions** | Ask, Auto-edit, or Auto-allow. Reads never ask, and approved rules are saved per project. |
 | **Nothing lost** | Every change is appended to an event log, and reopening Muon restores every thread. |
