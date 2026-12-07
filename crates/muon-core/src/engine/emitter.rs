@@ -295,7 +295,8 @@ mod tests {
 
     use super::*;
 
-    /// Records seqs; blocks on the first event until released.
+    /// Records seqs; blocks on the first event until released, or for a
+    /// minute, so a sink that's waited on fails its test instead of hanging it.
     struct GatedSink {
         seqs: Mutex<Vec<u64>>,
         gate: Mutex<mpsc::Receiver<()>>,
@@ -308,7 +309,7 @@ mod tests {
                     .gate
                     .lock()
                     .unwrap()
-                    .recv_timeout(Duration::from_secs(5));
+                    .recv_timeout(Duration::from_secs(60));
             }
             self.seqs.lock().unwrap().push(envelope.seq);
         }
@@ -343,7 +344,6 @@ mod tests {
         });
         let emitter = Emitter::new(EventHistory::default(), store, sink.clone());
 
-        let started = Instant::now();
         std::thread::scope(|scope| {
             for t in 0..8 {
                 let emitter = &emitter;
@@ -355,8 +355,9 @@ mod tests {
                 });
             }
         });
+        // All emitted while the sink still holds the first event.
         assert!(
-            started.elapsed() < Duration::from_secs(2),
+            sink.seqs.lock().unwrap().is_empty(),
             "emitters waited on the sink"
         );
         assert_eq!(emitter.snapshot().len(), 400);
