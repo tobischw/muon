@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::{Recorder, bundled_extensions, is_idle};
 use crate::engine::{Engine, NewMessage, NewThread};
-use crate::image_fit::tests::sample;
+use crate::image_fit::testing::sample;
 use crate::protocol::{
     AgentEvent, AgentOptions, AgentStatus, Effort, Envelope, MessageMode, PermissionMode,
 };

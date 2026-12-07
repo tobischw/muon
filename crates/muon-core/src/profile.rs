@@ -100,7 +100,7 @@ pub fn from_upload(data: &str) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::image_fit::tests::sample;
+    use crate::image_fit::testing::sample;
     use image::{GenericImageView, ImageFormat};
 
     #[test]

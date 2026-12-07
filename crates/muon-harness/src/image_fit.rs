@@ -160,7 +160,7 @@ fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
 /// on panic, so a decoder panic would still take the app down: the decoders
 /// (`png`, `zune-jpeg`, `gif`, `image-webp`) are fuzzed and return errors
 /// for malformed input, which is the protection relied on here.
-pub(crate) fn reader(bytes: &[u8], format: ImageFormat) -> ImageReader<Cursor<&[u8]>> {
+pub fn reader(bytes: &[u8], format: ImageFormat) -> ImageReader<Cursor<&[u8]>> {
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_DECODED_EDGE);
     limits.max_image_height = Some(MAX_DECODED_EDGE);
@@ -212,12 +212,15 @@ fn encode(image: &DynamicImage, format: ImageFormat) -> Option<Vec<u8>> {
     Some(out.into_inner())
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
+/// Images for tests, here and in the crates that enable the `testing` feature.
+#[cfg(any(test, feature = "testing"))]
+pub mod testing {
+    use std::io::Cursor;
+
+    use image::{DynamicImage, ImageFormat};
 
     /// A `width` × `height` image in `format`, with some detail so encoders have work to do.
-    pub(crate) fn sample(width: u32, height: u32, format: ImageFormat) -> Vec<u8> {
+    pub fn sample(width: u32, height: u32, format: ImageFormat) -> Vec<u8> {
         let image = image::RgbImage::from_fn(width, height, |x, y| {
             image::Rgb([(x % 256) as u8, (y % 256) as u8, ((x + y) % 7 * 30) as u8])
         });
@@ -229,6 +232,12 @@ pub(crate) mod tests {
         image.write_to(&mut out, format).unwrap();
         out.into_inner()
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::sample;
+    use super::*;
 
     fn size_of(bytes: &[u8]) -> (u32, u32) {
         dimensions(bytes).unwrap()

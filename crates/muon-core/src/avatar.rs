@@ -236,7 +236,7 @@ impl PictureDir {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::image_fit::tests::sample;
+    use crate::image_fit::testing::sample;
 
     #[test]
     fn a_photo_becomes_a_small_square_webp() {

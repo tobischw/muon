@@ -1,0 +1,28 @@
+[package]
+name = "muon-harness"
+description = "Muon's agent harness: the agent loop, model providers, tools, permissions, MCP and hooks, with no UI, store or git."
+version.workspace = true
+edition.workspace = true
+
+[features]
+# Helpers muon-core's tests share.
+testing = []
+
+[dependencies]
+base64.workspace = true
+futures.workspace = true
+image.workspace = true
+libc.workspace = true
+muon-protocol = { path = "../muon-protocol" }
+regex.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+# CRCs for PNG headers the image tests forge.
+flate2.workspace = true
+tempfile.workspace = true

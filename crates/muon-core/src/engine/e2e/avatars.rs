@@ -23,7 +23,7 @@ use crate::chamber::sso::fake_issuer::{FakeIssuer, Person};
 use crate::chamber::sso::nonce;
 use crate::chamber::{BlobPurpose, Directory, Incoming, Session};
 use crate::engine::EventSink;
-use crate::image_fit::tests::sample;
+use crate::image_fit::testing::sample;
 use crate::protocol::{EngineEvent, Envelope, Project, ProjectEvent, ProjectPolicy, Role};
 use crate::runners::{Command, DesktopHost, Hub};
 
