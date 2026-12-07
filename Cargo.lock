@@ -3247,6 +3247,7 @@ dependencies = [
  "jsonwebtoken",
  "libc",
  "muon-chamber",
+ "muon-extensions",
  "muon-harness",
  "muon-io",
  "muon-protocol",
@@ -3271,6 +3272,32 @@ dependencies = [
  "tokio-util",
  "tracing",
  "unicode-normalization",
+ "uuid",
+]
+
+[[package]]
+name = "muon-extensions"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "flate2",
+ "globset",
+ "muon-chamber",
+ "muon-harness",
+ "muon-protocol",
+ "notify",
+ "regex",
+ "reqwest",
+ "semver",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "sha2 0.10.9",
+ "tar",
+ "tempfile",
+ "tokio",
+ "tracing",
  "uuid",
 ]
 

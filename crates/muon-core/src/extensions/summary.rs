@@ -1,9 +1,9 @@
 //! How the Extensions view sees an extension: its list row and its detail
 //! page with the Contributions tab.
 
+use super::Extension;
 use super::capabilities::{self, mcp_target};
 use super::contributions;
-use super::extension::Extension;
 use super::manifest::Contributes;
 use super::registry::Registry;
 use super::state::Overrides;

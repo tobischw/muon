@@ -71,6 +71,6 @@ mod tests {
         assert_eq!(second["contributes"]["mcpServers"]["fetch"]["args"][0], "mcp-server-fetch");
         let clash = with_server(Some(&second), "fetch", &fetch).unwrap_err();
         assert!(clash.to_string().contains("already"), "{clash}");
-        crate::extensions::manifest::parse(&second.to_string()).unwrap();
+        crate::manifest::parse(&second.to_string()).unwrap();
     }
 }

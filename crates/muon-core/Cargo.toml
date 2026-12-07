@@ -27,6 +27,7 @@ image.workspace = true
 jsonwebtoken.workspace = true
 libc.workspace = true
 muon-chamber = { path = "../muon-chamber" }
+muon-extensions = { path = "../muon-extensions" }
 muon-harness = { path = "../muon-harness" }
 muon-io = { path = "../muon-io" }
 muon-protocol = { path = "../muon-protocol" }

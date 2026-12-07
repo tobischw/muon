@@ -11,7 +11,6 @@ mod engine;
 mod extensions;
 mod git;
 mod history;
-mod layout;
 mod managed;
 mod mcp;
 mod memory;
@@ -26,6 +25,7 @@ use muon_harness::{
     assets, attachments, child_env, hooks, image_fit, pending, permissions, processes, provider,
     skills, tools,
 };
+use muon_extensions::layout;
 use muon_io::{http_guard, net};
 pub use muon_protocol as protocol;
 

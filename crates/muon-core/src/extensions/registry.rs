@@ -9,10 +9,10 @@ use std::sync::Arc;
 
 use anyhow::{Result, anyhow, bail};
 
+use super::Extension;
 use super::capabilities::{self, COMMAND_HOOKS_PREFIX, base_id};
 use super::contributions;
 use super::effective::{self, EffectiveSet};
-use super::extension::Extension;
 use super::state::{Overrides, State};
 use super::validate::{self, Author, Header, Package, camel_name};
 use super::{ExtensionAsset, HOOKS_PERMISSION_PREFIX, USER_MCP, install};

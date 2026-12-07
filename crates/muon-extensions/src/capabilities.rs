@@ -406,7 +406,7 @@ fn host(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extensions::manifest::parse;
+    use crate::manifest::parse;
 
     const KIT: &str = r#"{ "manifestVersion": 1, "id": "acme.kit", "version": "1.0.0", "engines": { "muon": "*" },
          "displayName": "Kit", "description": "A kit.", "categories": ["tools"],

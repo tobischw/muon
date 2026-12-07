@@ -5,6 +5,7 @@ members = [
     "crates/muon-io",
     "crates/muon-harness",
     "crates/muon-chamber",
+    "crates/muon-extensions",
     "crates/muon-core",
     "crates/muon-relay",
     "crates/muon-runner",

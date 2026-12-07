@@ -122,7 +122,7 @@ static NETWORK_ORIGIN: LazyLock<Regex> = LazyLock::new(|| regex(r"^(\*|https?://
 static ENV_NAME: LazyLock<Regex> = LazyLock::new(|| regex(r"^[A-Za-z_][A-Za-z0-9_]*$"));
 
 /// Whether `name` may key an MCP server: tools are `mcp__<name>__<tool>`.
-pub(crate) fn is_server_name(name: &str) -> bool {
+pub fn is_server_name(name: &str) -> bool {
     SERVER_NAME.is_match(name)
 }
 

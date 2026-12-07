@@ -334,7 +334,8 @@ fn icon_data_url(dir: &Path, icon: &str) -> Result<String, String> {
     Ok(format!("data:{mime};base64,{data}"))
 }
 
-pub(crate) fn host(url: &str) -> String {
+/// `url`'s host and port, without its scheme or path.
+pub fn host(url: &str) -> String {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     rest.split(['/', '?', '#'])
         .next()

@@ -292,7 +292,7 @@ pub fn settings(package: &Package) -> Vec<SettingSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extensions::manifest::parse;
+    use crate::manifest::parse;
     use crate::protocol::ShareMode;
 
     #[test]
