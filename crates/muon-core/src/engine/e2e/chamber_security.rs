@@ -473,15 +473,22 @@ async fn messages_to_agents_are_rate_limited_per_member() {
         .join(&setup.shop, Role::Collaborator, "Sam", ip(1))
         .await;
     let b = busy(&setup, &mut sam).await;
-    // `busy` sent one already; thirty a minute in all.
+    let mut ana = setup
+        .join(&setup.shop, Role::Collaborator, "Ana", ip(2))
+        .await;
+    // Thirty a minute, refilled as it goes: the clock stops, so a busy
+    // machine sending them slowly doesn't earn Ana another.
+    tokio::time::pause();
     let message =
         json!({ "method": "sendMessage", "agentId": b.thread, "text": "more", "mode": "queue" });
-    for _ in 1..30 {
-        sam.call(message.clone()).await.unwrap();
+    for _ in 0..30 {
+        ana.call(message.clone()).await.unwrap();
     }
-    let refused = sam.call(message).await.unwrap_err();
+    let refused = ana.call(message.clone()).await.unwrap_err();
     assert_eq!(refused["code"], "rate_limited");
     assert!(refused["details"]["retryAfterMs"].as_u64().unwrap() > 0);
+    // Sam's are his own.
+    sam.call(message).await.unwrap();
 }
 
 #[tokio::test]
