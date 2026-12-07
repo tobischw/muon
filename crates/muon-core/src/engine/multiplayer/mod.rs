@@ -356,6 +356,8 @@ impl Inner {
     pub(crate) async fn wait_for_budget(&self, agent: &Agent, cancel: &CancellationToken) {
         let mut told = false;
         loop {
+            // Listening before looking: a limit raised in between still wakes it.
+            let changed = self.shared.policy_changed.notified();
             let Some(payer) = self.payer(agent) else {
                 return;
             };
@@ -367,7 +369,7 @@ impl Inner {
                 agent.emit(&self.emitter, event);
             }
             tokio::select! {
-                _ = self.shared.policy_changed.notified() => {}
+                _ = changed => {}
                 _ = tokio::time::sleep(BUDGET_RECHECK) => {}
                 _ = cancel.cancelled() => return,
             }
