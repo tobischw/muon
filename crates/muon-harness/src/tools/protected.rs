@@ -10,7 +10,7 @@ use super::resolve_symlinks;
 
 /// Credentials. Matched as text prefixes, so `config.json.corrupt-…` backups
 /// count too.
-pub(crate) const SECRET_STORES: &[&str] = &[
+pub const SECRET_STORES: &[&str] = &[
     ".muon/config.json",
     ".ssh",
     ".aws",
@@ -30,7 +30,7 @@ pub(crate) const SECRET_STORES: &[&str] = &[
 
 /// Files every new shell runs, so writing one runs code later, outside any
 /// prompt. They often export tokens too.
-pub(crate) const SHELL_STARTUP: &[&str] = &[
+pub const SHELL_STARTUP: &[&str] = &[
     ".zshenv",
     ".zprofile",
     ".zshrc",

@@ -144,7 +144,7 @@ fn started_in_background(process: &ProcessHandle) -> ToolOutput {
 
 /// Its output for the model: the start and the end, trimmed. Extension
 /// shell calls return the same.
-pub(crate) fn output_text(process: &ProcessHandle) -> String {
+pub fn output_text(process: &ProcessHandle) -> String {
     let text = process.output_from(0).ends(KEPT_BYTES).into_text();
     truncate_middle(text.trim_end(), MAX_OUTPUT_CHARS)
 }

@@ -3,8 +3,6 @@
 //! [`Engine`] is the whole public surface: the UI layer calls its methods and
 //! receives every change as an [`Envelope`] through an [`EventSink`].
 
-mod assets;
-mod attachments;
 pub mod avatar;
 pub mod build_info;
 pub mod chamber;
@@ -25,11 +23,9 @@ mod prompt;
 mod provider;
 pub mod runners;
 mod runtimes;
-mod skills;
 mod store;
-mod tools;
 
-use muon_harness::{child_env, image_fit, pending, processes};
+use muon_harness::{assets, attachments, child_env, image_fit, pending, processes, skills, tools};
 use muon_io::{http_guard, net};
 pub use muon_protocol as protocol;
 

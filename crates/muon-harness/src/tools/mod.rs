@@ -15,15 +15,19 @@ mod fs;
 mod outline;
 mod page_server;
 mod process;
-pub(crate) mod protected;
+// Until permissions joins the harness, core reads the protected places.
+#[doc(hidden)]
+pub mod protected;
 mod reads;
-pub(crate) use reads::ReadLedger;
+pub use reads::ReadLedger;
 mod screenshot;
 mod search;
 
 pub use search::search_contents;
 mod shell;
-pub(crate) use shell::output_text as capped_output;
+// Extension shell calls return the same output as the agent's shell tool.
+#[doc(hidden)]
+pub use shell::output_text as capped_output;
 mod skill;
 mod terminal;
 
@@ -151,7 +155,7 @@ impl ToolContext {
     }
 
     /// A context rooted at `dir`, with artifacts in `dir/.artifacts`.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pub fn in_dir(dir: &Path) -> Self {
         let roots = Roots {
             cwd: dir.to_path_buf(),
@@ -464,7 +468,8 @@ fn confine(cwd: &Path, raw: &str) -> Result<(PathBuf, PathBuf), String> {
 /// `path` made absolute with `.`, `..` and every symlink resolved, like
 /// `realpath`, except that missing components are kept as written. A dangling
 /// link resolves to its target, so it can't point a new file outside the root.
-pub(crate) fn resolve_symlinks(path: &Path) -> Result<PathBuf, String> {
+#[doc(hidden)]
+pub fn resolve_symlinks(path: &Path) -> Result<PathBuf, String> {
     let absolute = std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut pending = components_reversed(&absolute);
     let mut resolved = PathBuf::from("/");

@@ -3244,13 +3244,23 @@ dependencies = [
 name = "muon-harness"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "async-trait",
  "base64 0.22.1",
+ "dirs 6.0.0",
  "flate2",
  "futures",
+ "globset",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "ignore",
  "image",
  "libc",
  "muon-protocol",
  "regex",
+ "reqwest",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",

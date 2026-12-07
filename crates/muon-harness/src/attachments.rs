@@ -32,13 +32,13 @@ const MAX_NAME_CHARS: usize = 120;
 
 /// Saved files, and the content blocks that show them to the model.
 #[derive(Debug, Default)]
-pub(crate) struct Attached {
+pub struct Attached {
     pub attachments: Vec<Attachment>,
     pub blocks: Vec<Value>,
 }
 
 /// Save `uploads` into `artifacts/attachments/` and describe them for the model.
-pub(crate) fn attach(artifacts: &Path, uploads: &[AttachmentUpload]) -> Result<Attached> {
+pub fn attach(artifacts: &Path, uploads: &[AttachmentUpload]) -> Result<Attached> {
     if uploads.is_empty() {
         return Ok(Attached::default());
     }
@@ -168,7 +168,7 @@ fn text(text: String) -> Value {
 }
 
 /// The formats the model reads, by their magic bytes (names and declared types can lie).
-pub(crate) fn image_media_type(bytes: &[u8]) -> Option<&'static str> {
+pub fn image_media_type(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("image/png")
     } else if bytes.starts_with(b"\xff\xd8\xff") {
@@ -208,7 +208,7 @@ fn human_size(bytes: usize) -> String {
 /// included, becomes `-`. macOS screenshot names hold an invisible narrow
 /// no-break space before "AM", which a model retypes as a plain space, so a
 /// name kept as-is was one agents couldn't find.
-pub(crate) fn sanitize(name: &str) -> String {
+pub fn sanitize(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let mut cleaned = String::new();
     for c in base.chars().take(MAX_NAME_CHARS) {
@@ -236,7 +236,7 @@ pub(crate) fn sanitize(name: &str) -> String {
 }
 
 /// Write `bytes` as `dir/name`, or `name-2`, `name-3`… if taken. Returns the name used.
-pub(crate) fn save(dir: &Path, name: &str, bytes: &[u8]) -> Result<String> {
+pub fn save(dir: &Path, name: &str, bytes: &[u8]) -> Result<String> {
     let (stem, extension) = match name.rsplit_once('.') {
         Some((stem, ext)) if !stem.is_empty() => (stem, format!(".{ext}")),
         _ => (name, String::new()),
