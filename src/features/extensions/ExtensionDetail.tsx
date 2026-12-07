@@ -5,7 +5,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { RelativeTime } from "@/components/RelativeTime";
 import { Markdown } from "@/features/chat/items/Markdown";
 import { api } from "@/lib/api";
-import type { ExtensionSummary, MarketplaceDetail, MarketplaceRating, MarketplaceSourceSummary } from "@/lib/protocol";
+import type { ExtensionSummary, MarketplaceDetail, MarketplaceRating, MarketplaceSourceSummary, SkillContribution } from "@/lib/protocol";
 import { reloadDev } from "./actions";
 import { CapabilityList } from "./CapabilityList";
 import { ContributionsList } from "./ContributionsList";
@@ -39,6 +39,8 @@ export function ExtensionDetail({ selection }: { selection: ExtensionSelection }
   const readme = detail?.readme ?? market?.readme ?? null;
   const changelog = detail?.changelog ?? market?.changelog ?? null;
   const origin = installed ? sourceDescription(installed.source, sources) : (sources.find((s) => s.id === market?.source)?.name ?? market?.source);
+  // Before an install, the source's list of its skills; once installed, Contributions has them.
+  const skills = detail ? [] : (market?.skills ?? []);
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-5 px-8 py-8">
@@ -76,7 +78,10 @@ export function ExtensionDetail({ selection }: { selection: ExtensionSelection }
           <TabsTrigger value="capabilities">What it can do</TabsTrigger>
           {(market || changelog) && <TabsTrigger value="versions">Versions</TabsTrigger>}
         </TabsList>
-        <TabsContent value="overview">{readme ? <Markdown text={readme} html /> : <p className="text-sm text-muted-foreground">No README.</p>}</TabsContent>
+        <TabsContent value="overview" className="flex flex-col gap-6">
+          {skills.length > 0 && <Skills skills={skills} />}
+          {readme ? <Markdown text={readme} html /> : <p className="text-sm text-muted-foreground">No README.</p>}
+        </TabsContent>
         {detail && (
           <TabsContent value="contributions">
             <ContributionsList extensionId={detail.id} contributions={detail.contributions} />
@@ -190,6 +195,25 @@ function Versions({ market, installed }: { market: MarketplaceDetail; installed:
         ))}
       </tbody>
     </table>
+  );
+}
+
+/** A skill pack's skills: each name, with what it does. */
+function Skills({ skills }: { skills: readonly SkillContribution[] }) {
+  return (
+    <section aria-label="Skills" className="flex flex-col gap-2">
+      <h3 className="text-sm font-semibold">
+        Skills <span className="font-normal text-muted-foreground tabular-nums">{skills.length}</span>
+      </h3>
+      <ul className="flex flex-col gap-2">
+        {skills.map((skill) => (
+          <li key={skill.name} className="flex flex-col text-sm">
+            <span className="font-medium">{skill.name}</span>
+            <span className="text-muted-foreground">{skill.description}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

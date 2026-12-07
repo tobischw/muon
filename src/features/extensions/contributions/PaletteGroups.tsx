@@ -30,6 +30,7 @@ export function ExtensionPaletteGroups({ run }: { run: Run }) {
         <CommandItem onSelect={run(() => openExtensions({ list: "marketplace", focusSearch: true }))}>Extensions: Search marketplace…</CommandItem>
         <CommandItem onSelect={run(() => browseContributions("externalAgents"))}>Extensions: Browse external agents</CommandItem>
         <CommandItem onSelect={run(() => browseContributions("themes"))}>Extensions: Browse themes</CommandItem>
+        <CommandItem onSelect={run(() => browseContributions("skills"))}>Extensions: Browse skills</CommandItem>
         {(searching || safeMode) && (
           <CommandItem onSelect={run(() => void setSafeMode(!safeMode))}>
             {safeMode ? "Extensions: Leave safe mode" : "Extensions: Safe mode (disable all)"}

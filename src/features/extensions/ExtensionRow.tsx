@@ -17,10 +17,12 @@ interface ExtensionRowProps {
   onSelect: () => void;
   /** The search, to mark where the name and line match it. */
   query?: string;
+  /** The skills it adds, "Skills: a, b", with their descriptions as the tooltip. */
+  skills?: { text: string; title: string } | null;
 }
 
 /** One extension in the list column: icon, name and version, one line, and a state glyph. */
-export function ExtensionRow({ icon, name, version, line, label, glyph, rating, selected, onSelect, query = "" }: ExtensionRowProps) {
+export function ExtensionRow({ icon, name, version, line, label, glyph, rating, selected, onSelect, query = "", skills }: ExtensionRowProps) {
   return (
     <li>
       <button
@@ -50,6 +52,11 @@ export function ExtensionRow({ icon, name, version, line, label, glyph, rating, 
             {label && <span className="text-foreground/70">{label} · </span>}
             <Highlighted text={line} query={query} />
           </span>
+          {skills && (
+            <span title={skills.title} className="truncate text-xs text-muted-foreground">
+              {skills.text}
+            </span>
+          )}
         </span>
         {glyph && (
           <span role="img" aria-label={glyph.label} title={glyph.label} className="w-3 shrink-0 text-center text-xs leading-5 text-muted-foreground">

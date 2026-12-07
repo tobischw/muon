@@ -9,6 +9,7 @@ import type { ExtensionSummary, MarketplaceEntry, MarketplaceSourceSummary } fro
 import { cn } from "@/lib/utils";
 import { ExtensionActions } from "./ExtensionActions";
 import { ExtensionRow } from "./ExtensionRow";
+import { skillsLine } from "./skills";
 import { setupLine } from "./runtime-setup";
 import { CONTRIBUTION_KINDS, CONTRIBUTION_LABEL } from "./contributes";
 import { FilterMenu } from "./FilterMenu";
@@ -316,6 +317,7 @@ function MarketplaceSection({ title, entries }: { title: string | null; entries:
             selected={selected?.id === entry.id && (selected.source === null || selected.source === entry.source)}
             onSelect={() => selectExtension({ id: entry.id, source: entry.source })}
             query={query}
+            skills={skillsLine(entry.skills)}
           />
         ))}
       </ul>

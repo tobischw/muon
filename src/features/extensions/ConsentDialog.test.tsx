@@ -53,6 +53,28 @@ describe("ConsentDialog", () => {
     expect(within(dialog).getByText("node guard.mjs")).toBeTruthy();
   });
 
+  it("says when a skill pack's skills bring scripts the agent can run", async () => {
+    const plan: InstallPlan = {
+      ...UPDATE_PLAN,
+      id: "muon-samples.release-kit",
+      displayName: "Release kit",
+      version: "1.0.0",
+      replaces: null,
+      newPermissions: [],
+      capabilities: [
+        { id: "skills", group: "agents", text: "Adds skills that change what agents are told; agents may act on them", detail: null },
+        { id: "skills:scripts#0a1b2c3d4e5f", group: "code", text: "Includes scripts the agent can run", detail: "bump-version\nchangelog-entry" },
+      ],
+    };
+    render(<ConsentDialog />);
+    act(() => useConsent.setState({ queue: [{ plan, publisher: "Muon Samples", answer: () => {} }] }));
+
+    const dialog = await screen.findByRole("dialog");
+    const code = within(dialog).getByRole("region", { name: "Can run code on your computer" });
+    expect(within(code).getByText("Includes scripts the agent can run")).toBeTruthy();
+    expect(within(code).getByText(/bump-version/)).toBeTruthy();
+  });
+
   it("installs only after the user agrees", async () => {
     invoke.mockImplementation(async (command: string) => {
       if (command === "extension_plan_install") return UPDATE_PLAN;
