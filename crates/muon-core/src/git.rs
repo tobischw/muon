@@ -821,24 +821,32 @@ mod tests {
         );
         std::fs::write(p.join("b.txt"), "b\n").unwrap();
         git(p, &["add", "-A"]).await.unwrap();
-        let started = std::time::Instant::now();
-        let error = run(
+        // The timeout only bounds a hook that never starts: see below.
+        let commit = run(
             p,
             &["commit", "-m", "x"],
             None,
             Hooks::User,
-            // Long enough for the hook to start even on a busy machine.
-            Duration::from_secs(3),
-        )
-        .await
-        .unwrap_err();
+            Duration::from_secs(60),
+        );
+        tokio::pin!(commit);
+        let hook_pid =
+            || -> Option<i32> { std::fs::read_to_string(&pid_file).ok()?.trim().parse().ok() };
+        let pid = loop {
+            if let Some(pid) = hook_pid() {
+                break pid;
+            }
+            tokio::select! {
+                ended = &mut commit => panic!("git ended before its hook started: {ended:?}"),
+                () = tokio::time::sleep(Duration::from_millis(20)) => {}
+            }
+        };
+        // However long the hook took to start on a busy machine, git's time
+        // runs out only now: with the clock stopped, it jumps to the timeout.
+        tokio::time::pause();
+        let error = commit.await.unwrap_err();
+        tokio::time::resume();
         assert!(error.to_string().contains("timed out"), "{error:#}");
-        assert!(started.elapsed() < Duration::from_secs(10));
-        let pid: i32 = std::fs::read_to_string(&pid_file)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
         let mut gone = false;
         for _ in 0..100 {
             // SAFETY: signal 0 only checks whether the process exists.
