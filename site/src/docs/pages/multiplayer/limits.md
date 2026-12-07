@@ -6,7 +6,7 @@ The gaps we know about, and what to do instead. Most are on the [roadmap](/docs/
 
 - **Guest Wi-Fi often keeps devices apart,** so the same network may not work at a café or a hotel. Use [Tailscale or a relay](/docs/multiplayer/pair#1-make-sure-they-can-reach-you) there.
 - **Someone who joined on the same network keeps that address.** If your Mac's local address changes, they can't reconnect until you send them a new invite. With Tailscale or a relay set up when they joined, they'd have used that instead.
-- **Keep awake does nothing yet.** **Settings → Multiplayer → Keep awake while shared** has no effect, so keep your Mac awake yourself while people work.
+- **Closing the lid still puts your Mac to sleep,** even with **Keep awake while shared** on, and so does a low battery.
 - **Join lists only a team's servers,** the ones a [team extension](/docs/multiplayer/teams) names, not projects on other people's Macs.
 - **Team invites come only from runners** (`muon-runner team-invite`). A Mac can't invite people to itself, only to a project.
 

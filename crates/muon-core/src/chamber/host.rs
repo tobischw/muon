@@ -362,6 +362,15 @@ impl ChamberHost {
             .any(|s| s.member.as_ref() == Some(member))
     }
 
+    /// Whether any member has a session open.
+    pub fn members_connected(&self) -> bool {
+        self.sessions
+            .lock()
+            .expect("sessions lock")
+            .values()
+            .any(|s| s.member.is_some())
+    }
+
     /// Offer `member`'s devices a turn to run on their account (§9.4).
     pub fn offer_turn(&self, member: &MemberId, offer: &TurnOffer) {
         let message = json!({

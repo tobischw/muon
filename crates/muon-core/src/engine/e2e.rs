@@ -38,6 +38,7 @@ mod hostile_host;
 mod hostile_runner;
 mod interrupt_now;
 mod interruptions;
+mod keep_awake;
 mod layouts;
 mod managed;
 mod mcp;

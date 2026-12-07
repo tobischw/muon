@@ -27,7 +27,8 @@ use super::agent::Agent;
 use super::emitter::ACTOR;
 use crate::chamber::{Roster, RosterChange};
 use crate::protocol::{
-    AgentEvent, AgentId, AgentKind, MemberId, ProjectId, ProjectPolicy, Role, TurnMode, Usage,
+    AgentEvent, AgentId, AgentKind, AgentStatus, MemberId, ProjectId, ProjectPolicy, Role,
+    TurnMode, Usage,
 };
 
 /// How often a turn waiting for budget looks again, for a day turning over.
@@ -137,6 +138,19 @@ impl Inner {
         projects.remove(project);
         drop(projects);
         self.shared.policy_changed.notify_waiters();
+    }
+
+    /// Whether an agent of a shared project is thinking or running a tool.
+    pub(crate) fn shared_agents_running(&self) -> bool {
+        let shared: Vec<ProjectId> = {
+            let projects = self.shared.projects.lock().expect("shared lock");
+            projects.keys().cloned().collect()
+        };
+        let agents = self.agents.lock().expect("agents lock");
+        agents.values().any(|agent| {
+            shared.contains(&agent.info.project_id)
+                && matches!(agent.status(), AgentStatus::Thinking | AgentStatus::Working)
+        })
     }
 
     pub(crate) fn shared_project(&self, project: &str) -> Option<SharedProject> {

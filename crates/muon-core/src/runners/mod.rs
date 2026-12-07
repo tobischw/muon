@@ -14,6 +14,7 @@ mod http;
 mod hub;
 mod in_process;
 pub mod journal;
+mod keep_awake;
 mod link;
 mod mirror;
 mod offers;

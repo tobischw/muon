@@ -131,7 +131,7 @@ Settings, in `preferences.rs`:
 | `multiplayer.defaultFloor` | `autoEdit` | The floor for newly shared projects. |
 | `multiplayer.defaultDailyBudget` | `5` | US dollars per member per day, for newly shared projects that use this Mac's keys. |
 | `multiplayer.runMySchedules` | `true` | Run the scheduled threads you set up in shared projects automatically, when this Mac is on. |
-| `multiplayer.keepAwake` | `true` | Keep the Mac awake while a shared project has running agents. |
+| `multiplayer.keepAwake` | `true` | Hold off idle sleep (`caffeinate -i`, not the display) while a member is connected or an agent in a shared project is working. |
 
 A project's policy (mode, floor, budgets) is shared state on the host, recorded as project events, not a setting.
 

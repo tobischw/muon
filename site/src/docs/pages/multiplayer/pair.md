@@ -13,7 +13,7 @@ Pick whichever fits:
 
 Ana's Muon tries Tailscale and relays first, since they keep working when either of you changes networks, then the local network. Each way is encrypted end to end and checked against your Mac's key from the invite, so nobody else on the Wi-Fi can read the session or pose as your Mac. On a network you don't trust, like a café's, turn off **Settings → Multiplayer → Same network**.
 
-The Share dialog says which of these work. Ana can reach you only while your Mac is awake and Muon is open.
+The Share dialog says which of these work. Ana can reach you only while Muon is open. While she's connected, or agents are working in what you share, Muon keeps your Mac from going to sleep; the display still turns off. To allow sleep, turn off **Settings → Multiplayer → Keep awake while shared**.
 
 ## 2. Share
 

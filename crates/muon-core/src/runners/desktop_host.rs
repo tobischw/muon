@@ -33,6 +33,7 @@ use super::addresses::{invite_addresses, is_tailscale, this_macs_addresses};
 use super::host::Host;
 use super::hub::Hub;
 use super::journal::Journal;
+use super::keep_awake::{Activity, keep_awake};
 use super::registry;
 use super::wire::Frame;
 use crate::chamber::host::{ChamberHost, SharedProjects};
@@ -54,11 +55,14 @@ const NETWORK_EVERY: Duration = Duration::from_secs(10);
 pub struct DesktopHost {
     hub: Hub,
     serving: Mutex<Option<Serving>>,
+    /// Hold off idle sleep while people use what's shared ([`Self::keeping_awake`]).
+    keep_awake: bool,
 }
 
 struct Serving {
     host: Arc<Host>,
-    /// Stops the listeners, the relays' registrations and the journal's feed.
+    /// Stops the listeners, the relays' registrations, the journal's feed
+    /// and keeping awake.
     stop: CancellationToken,
 }
 
@@ -67,6 +71,17 @@ impl DesktopHost {
         Self {
             hub,
             serving: Mutex::new(None),
+            keep_awake: false,
+        }
+    }
+
+    /// Hold off this Mac's idle sleep while people use what it shares, as
+    /// `multiplayer.keepAwake` says. The app turns this on; tests don't, so
+    /// they never start `caffeinate`.
+    pub fn keeping_awake(self) -> Self {
+        Self {
+            keep_awake: true,
+            ..self
         }
     }
 
@@ -169,6 +184,16 @@ impl DesktopHost {
         }
     }
 
+    /// Whether this Mac holds off idle sleep now, or would with
+    /// [`Self::keeping_awake`]: something is shared and someone is
+    /// connected or an agent in it is working (`multiplayer.keepAwake`).
+    pub async fn stays_awake(&self) -> bool {
+        let serving = self.serving.lock().await;
+        serving
+            .as_ref()
+            .is_some_and(|s| Activity::of(&s.host).keeps_awake())
+    }
+
     /// [`Self::addresses`] before sharing, without listening anywhere.
     fn planned_addresses(&self) -> Result<Vec<String>> {
         let engine = self.hub.local();
@@ -215,6 +240,9 @@ impl DesktopHost {
         network.follow(this_macs_addresses(lan_on(&engine))).await;
         host.serve_relays(&network.relays, stop.clone());
         follow_network(network, engine);
+        if self.keep_awake {
+            keep_awake(host.clone(), stop.clone());
+        }
         *serving = Some(Serving {
             host: host.clone(),
             stop,

@@ -714,7 +714,7 @@ fn declarations() -> Vec<Spec> {
             key: keys::MULTIPLAYER_KEEP_AWAKE,
             category: "Multiplayer",
             title: "Keep awake while shared",
-            description: "Keep this Mac awake while a project it shares has agents running.",
+            description: "Keep this Mac from going to sleep while people are connected to a project it shares, or its agents are working. The display still turns off.",
             kind: SettingKind::Boolean,
             default: json!(true),
             applies_to: Engine,

@@ -96,8 +96,9 @@ pub fn run() {
             })?;
             #[cfg(target_os = "macos")]
             dock.install(app.handle(), hub.local().clone());
-            // Sharing a project from this Mac serves it from here (docs/multiplayer/).
-            let desktop = DesktopHost::new(hub.clone());
+            // Sharing a project from this Mac serves it from here (docs/multiplayer/),
+            // and keeps the Mac awake while people use it.
+            let desktop = DesktopHost::new(hub.clone()).keeping_awake();
             tauri::async_runtime::block_on(async {
                 if let Err(e) = desktop.resume().await {
                     tracing::warn!("couldn't serve the shared projects again: {e:#}");

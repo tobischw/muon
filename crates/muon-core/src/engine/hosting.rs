@@ -110,6 +110,12 @@ impl Engine {
         self.inner.unshare_project(project);
     }
 
+    /// Whether an agent in a shared project is thinking or running a tool:
+    /// a member's turn, or the owner's own agents.
+    pub fn shared_agents_running(&self) -> bool {
+        self.inner.shared_agents_running()
+    }
+
     /// Who started the thread `agent` belongs to, in a shared project: the
     /// owner of its renames, archiving and schedule (protocol §4.2). `None`
     /// for the host's own user.
