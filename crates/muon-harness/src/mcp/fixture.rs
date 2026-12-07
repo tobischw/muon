@@ -62,9 +62,10 @@ pub fn command() -> (String, Vec<String>, BTreeMap<String, String>) {
     )
 }
 
-/// A no-op in a normal test run.
-#[test]
-fn serve_when_asked() {
+/// Serve MCP when this test binary was started as the fixture; a no-op in a
+/// normal test run. Each test binary that runs [`command`] has a test at
+/// `mcp::fixture::serve_when_asked` that calls it (muon-core has one too).
+pub fn serve_if_asked() {
     if std::env::var_os(FIXTURE_ENV).is_none() {
         return;
     }
@@ -78,6 +79,12 @@ fn serve_when_asked() {
         let _ = service.waiting().await;
     });
     std::process::exit(0);
+}
+
+#[cfg(test)]
+#[test]
+fn serve_when_asked() {
+    serve_if_asked()
 }
 
 /// Straight to stderr: the test harness would capture `eprintln!`.

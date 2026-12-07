@@ -12,8 +12,8 @@
 
 pub mod add;
 mod client;
-#[cfg(test)]
-pub(crate) mod fixture;
+#[cfg(any(test, feature = "testing"))]
+pub mod fixture;
 pub mod project_file;
 pub mod secrets;
 mod server;

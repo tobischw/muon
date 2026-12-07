@@ -6,8 +6,8 @@ edition.workspace = true
 
 [features]
 # Helpers muon-core's tests share: image samples, a fake model API, a registry of the bundled
-# providers.
-testing = ["dep:tempfile"]
+# providers, the MCP fixture server.
+testing = ["dep:tempfile", "rmcp/server", "rmcp/transport-io"]
 
 [dependencies]
 anyhow.workspace = true
@@ -32,6 +32,7 @@ muon-io = { path = "../muon-io" }
 muon-protocol = { path = "../muon-protocol" }
 regex.workspace = true
 reqwest.workspace = true
+rmcp.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error.workspace = true
@@ -48,4 +49,6 @@ uuid.workspace = true
 flate2.workspace = true
 # Retries that wait milliseconds (`net::RetryPolicy::STANDARD`).
 muon-io = { path = "../muon-io", features = ["testing"] }
+# The server side, for the stdio MCP server the tests run.
+rmcp = { workspace = true, features = ["server", "transport-io"] }
 tempfile.workspace = true

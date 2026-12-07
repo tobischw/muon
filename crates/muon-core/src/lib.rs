@@ -11,12 +11,10 @@ mod engine;
 mod extensions;
 mod git;
 mod history;
-mod hooks;
 mod layout;
 mod managed;
 mod mcp;
 mod memory;
-mod permissions;
 mod preferences;
 pub mod profile;
 mod prompt;
@@ -25,7 +23,8 @@ mod runtimes;
 mod store;
 
 use muon_harness::{
-    assets, attachments, child_env, image_fit, pending, processes, provider, skills, tools,
+    assets, attachments, child_env, hooks, image_fit, pending, permissions, processes, provider,
+    skills, tools,
 };
 use muon_io::{http_guard, net};
 pub use muon_protocol as protocol;

@@ -15,9 +15,7 @@ mod fs;
 mod outline;
 mod page_server;
 mod process;
-// Until permissions joins the harness, core reads the protected places.
-#[doc(hidden)]
-pub mod protected;
+pub(crate) mod protected;
 mod reads;
 pub use reads::ReadLedger;
 mod screenshot;
@@ -468,8 +466,7 @@ fn confine(cwd: &Path, raw: &str) -> Result<(PathBuf, PathBuf), String> {
 /// `path` made absolute with `.`, `..` and every symlink resolved, like
 /// `realpath`, except that missing components are kept as written. A dangling
 /// link resolves to its target, so it can't point a new file outside the root.
-#[doc(hidden)]
-pub fn resolve_symlinks(path: &Path) -> Result<PathBuf, String> {
+pub(crate) fn resolve_symlinks(path: &Path) -> Result<PathBuf, String> {
     let absolute = std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut pending = components_reversed(&absolute);
     let mut resolved = PathBuf::from("/");

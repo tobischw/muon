@@ -34,7 +34,6 @@ regex.workspace = true
 rustls.workspace = true
 rustls-platform-verifier.workspace = true
 reqwest.workspace = true
-rmcp.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -52,14 +51,12 @@ unicode-normalization.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-# The harness's test helpers (image samples, …).
+# The harness's test helpers (image samples, a fake model API, the MCP fixture server, …).
 muon-harness = { path = "../muon-harness", features = ["testing"] }
 # Retries that wait milliseconds (`net::RetryPolicy::STANDARD`).
 muon-io = { path = "../muon-io", features = ["testing"] }
 # A real relay on localhost for the end-to-end tests (engine/e2e/relay.rs).
 muon-relay = { path = "../muon-relay" }
-# The server side, for the stdio MCP server the tests run.
-rmcp = { workspace = true, features = ["server", "transport-io"] }
 tempfile.workspace = true
 # Paused clocks for rate limits, pings and leases.
 tokio = { workspace = true, features = ["test-util"] }

@@ -7,10 +7,9 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+use muon_io::fs::write_atomic;
 use serde::Serialize;
 use serde_json::{Value, json};
-
-use crate::store::write_atomic;
 
 pub const PROJECT_FILE: &str = ".mcp.json";
 
