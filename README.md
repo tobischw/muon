@@ -134,6 +134,7 @@ Run threads on a machine you control with `muon-runner`, and follow them from th
 ### Extensions and tools
 
 - **Extensions.** Skills, providers, themes, commands, hooks, MCP servers, and panels come as extensions. The built-in ones are bundled and can be turned off. See [`docs/extensions-design.md`](docs/extensions-design.md).
+- **Skills.** Folders of instructions in Claude Code's format, from the project, your own folders, or extensions. Agents load one when a task matches, and typing `/` in the composer starts one. The Skills panel shows which skill wins each name, turns skills on or off per project, and makes new ones. Share them in the repository or as a skill pack from the marketplace. See [`docs/skills.md`](docs/skills.md).
 - **MCP servers.** Add a server in Settings, paste a Claude Code snippet, or import from Claude Code. Agents can propose a server too, and you add, edit, or cancel it.
 - **Claude Code compatibility.** `CLAUDE.md`, `AGENTS.md`, `.claude/skills`, and MCP servers from `~/.claude.json` work as they are.
 

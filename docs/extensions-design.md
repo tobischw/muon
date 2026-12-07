@@ -195,6 +195,8 @@ These are paths to skill folders, each containing a `SKILL.md` in Claude Code's 
 "skills": ["skills/code-review", "skills/release-notes"]
 ```
 
+An extension with only `contributes.skills` is a **skill pack**, the way to share skills: `pack.mjs --skills` makes one from a folder of skills (docs/skills.md, "Sharing skills"). A skill folder may bundle any files; when one holds scripts, consent says so (`skills:scripts`, §18).
+
 **Widget templates fold into skills.** A skill may include `widgets/*.json`, each a `show_widget` input. At install, these are checked with `engine/widgets/validate.rs` and any failure is a problem. Agents read them with `skill(name, file: "widgets/dashboard.json")`. So there's no new tool and no change to the cached `show_widget` description.
 
 #### `instructions`: `{id, file, roles?, when?}[]`
@@ -704,7 +706,7 @@ Implied permissions from declarative contributions appear in the same list: inst
 
 | Kind | Precedence (highest first) | When two collide |
 |---|---|---|
-| Skills | project `.muon/skills` > project `.claude/skills` > `~/.muon/skills` (new) > `~/.claude/skills` > extensions (sorted by id) > bundled | The higher one keeps the bare name. A lower **extension** skill is renamed `<extName>:<skill>` (still listed). A lower user or project skill is shadowed, as today. |
+| Skills | project `.muon/skills` > project `.claude/skills` (an agent's own worktree before the project's checkout) > `~/.muon/skills` > `~/.claude/skills` > extensions (sorted by id) > bundled | The higher one keeps the bare name. A lower **extension** skill is renamed `<extName>:<skill>` (still listed). A lower user or project skill is shadowed, and the Skills panel shows which one wins. A name turned off (`skills.disabled`, `skills.disabledInProjects`) isn't handed to the skill it shadowed. See docs/skills.md. |
 | Instructions | Order in the prompt: CLAUDE.md / AGENTS.md, writing style, extension blocks (sorted by id), custom instructions, project context | No conflicts, because blocks are additive. The size budget is enforced, and an extension over it gets a problem and is skipped. |
 | Writing style | Exactly one, chosen by `building.writingStyle` | Ids are namespaced, so there are no conflicts. |
 | Providers | user file `~/.muon/providers/<id>.json` > extension > bundled | When two extensions share a provider id, the first by extension id wins and the other gets a problem. |
@@ -1506,6 +1508,7 @@ Each extension's granted permission ids are stored in `state.json` under `grante
 | `providerTool:<name>` | implied by `contributes.providerTools` ("Lets agents search the web through your model provider; …") | data |
 | `externalAgent:<id>#…` | implied by `contributes.externalAgents` ("Sends conversations you share to <host>", see `external-agents.md` §5) | data |
 | `skills`, `instructions`, `writingStyles` | implied ("Changes what agents are told; agents may act on it") | agents |
+| `skills:scripts#…` | implied when a skill folder holds a script, found from the package's files (detail: those skills' folders) ("Includes scripts the agent can run") | code |
 | `theme`, `settings`, `previews`, `presets`, `panels`, `layoutProfiles`, `modelProfiles` | implied | low |
 
 An implied id marked `#…` ends in `#` and the first 12 hex digits of the sha256 of its details, so a changed command, matcher, host or `baseUrl` is a new id (§23). The packer computes `permissions` in the index with the same rules, without the hashes; the index's list is a hint, and Muon decides from the package. WP-A owns the engine's computation (manifest to `Vec<Capability>`) and the sentences. WP-D renders the groups and the trust notice.
@@ -1777,6 +1780,13 @@ This amends WP-C. `docs/marketplace-protocol.md` is now `muon-marketplace/1.1`: 
 - **Bundled:** `muon.sharing` 1.0: Pair with someone, Small team, Review only, Demo or class.
 - **UI:** `features/multiplayer/share-presets.ts` (pure, tested) orders presets and fills the dialog; `SharePresets.tsx` draws the list and the Adjust fields. Settings rows show a lock for locked keys.
 - **Example:** `docs/examples/team-extension/`.
+
+### Skills as built (2026-12-07)
+
+Skills get their own Skills panel, `/name` in the composer, and a way into the marketplace. The guide is docs/skills.md.
+- **Engine:** `muon_harness::skills` reads SKILL.md (Claude Code's frontmatter: `when_to_use`, `argument-hint`, `disable-model-invocation`, `user-invocable`; the rest is ignored), lists every skill with the one that wins each name, and parses `/name` at the start of a line. `engine/skills.rs` lists, creates (into `.muon/skills` or `~/.muon/skills`), deletes and turns skills off, and watches the skill folders. An agent's `skill` tool reads a book that's refreshed at its next step after any change, with a "[Muon] Skills changed" note; the system prompt never changes mid-thread. A shared project's turns use the host's project and extension skills only (`projectSkills`, multiplayer protocol §9.5).
+- **Marketplace:** protocol 1.2 lists each version's skills (`skills`); `pack.mjs --skills` and `cli.mjs publish --skills` make a skill pack from a folder of skills; `muon-samples.release-kit` is the sample. A skill folder with scripts adds `skills:scripts` to consent, computed from the package (`capabilities::of_folder`, used by every install plan so the plan and the installed package agree).
+- **UI:** the Extensions view shows a pack's skills on its row and, before an install, on its overview; `browseSkills()` (`features/extensions/browse.ts`) opens the Marketplace filtered to skills.
 
 ### Extensions on runners (2026-12-05)
 

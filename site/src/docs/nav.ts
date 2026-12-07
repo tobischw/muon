@@ -45,6 +45,7 @@ export const DOCS: DocGroup[] = [
       { slug: "agents/processes", title: "Processes and the terminal" },
       { slug: "agents/browser", title: "The browser panel" },
       { slug: "agents/scheduling", title: "Scheduled threads and reminders" },
+      { slug: "agents/skills", title: "Skills" },
       { slug: "agents/memory", title: "Project memory" },
       { slug: "agents/project-context", title: "Project context" },
     ],

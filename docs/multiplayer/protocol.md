@@ -435,7 +435,7 @@ Each command has one **action**, and each role allows a set of actions. The host
 
 | Action | Lowest role | Commands |
 |---|---|---|
-| `view` | viewer | `changes`, `fileVersions`, `turnChanges`, `turnFileVersions`, `listFiles`, `readFile`, `searchCode`, `readAsset`, `listArtifacts`, `listProcesses`, `processOutput`, `listThreads`, `listMembers`, `projectContext`, `projectMemory`, `fetchBranch` (needs `git`), `usage` (own) |
+| `view` | viewer | `changes`, `fileVersions`, `turnChanges`, `turnFileVersions`, `listFiles`, `readFile`, `searchCode`, `readAsset`, `listArtifacts`, `listProcesses`, `processOutput`, `listThreads`, `listMembers`, `projectContext`, `projectMemory`, `projectSkills`, `fetchBranch` (needs `git`), `usage` (own) |
 | `comment` | commenter | `addComment`, `removeComment` (own), `shareLayout` |
 | `send` | collaborator | `createThread`, `sendMessage`, `cancelQueuedMessage`\*, `interruptWith`\*, `retryTurn`, `resumeTurn`, `takeOverTurn`, `claimTurn`°, `turnContext`°, `step`°, `toolCall`°, `pauseTurn`°, `endTurn`°, `configure`†, `cancel`, `rename`\*, `archive`\*, `fork`, `editTasks`, `submitWidget`, `dismissWidget`, `answerQuestion`‡, `resolveConflicts`, `scheduleThread`, `updateSchedule`\*, `cancelSchedule`\*, `cancelReminder`\*, `runNow`\*, `stopProcess`, `acquireLease`, `renewLease`, `releaseLease`, `saveFile`, `createFolder`, `renameFolder`, `moveFolder`, `deleteFolder`, `moveToFolder` |
 | `approve` | approver | `resolvePermission`, `resolveScheduleProposal`, `runWidgetCommand`, `discardFileChanges`, `commit`, `merge`, `updateThread`, `deleteArtifact` |
@@ -520,7 +520,7 @@ Each shared project has a policy, set by admins, stored on the host, recorded as
 | Presence (ephemeral, not in the log) | |
 | Edit leases (ephemeral, not in the log) | |
 
-**The context document and shared memory** live on the host too. Members read them with `projectContext` and `projectMemory`, and hear each change as live `engine` news with only the project id (`contextChanged`, `memoryChanged`); they then read again, as they do after reconnecting. The text stays out of the log: a document is long and changes often, and each read passes the role check and redaction (§4.4). The context agent is one of the project's agents, so members see a build as it runs. A shared project's agents use shared memory only: one person's private preferences aren't everyone's, and prompts reach every loop owner.
+**The context document and shared memory** live on the host too. Members read them with `projectContext` and `projectMemory`, and hear each change as live `engine` news with only the project id (`contextChanged`, `memoryChanged`); they then read again, as they do after reconnecting. The text stays out of the log: a document is long and changes often, and each read passes the role check and redaction (§4.4). The context agent is one of the project's agents, so members see a build as it runs. A shared project's agents use shared memory only: one person's private preferences aren't everyone's, and prompts reach every loop owner. Skills work the same way: the host's project and extension skills, never anyone's personal ones, the owner's included; members list them with `projectSkills`, and their Skills panel shows their own personal skills as not used in shared turns.
 
 **Code** lives on the host. Clients read it through commands (`readFile`, `changes`, …). Members don't push their own `HEAD`: new threads start from the host's project. A member allowed by `allowGitFetch` can fetch a thread's branch and checkpoints into a repository on their own machine, under `refs/muon/shared/<host id>/…` only, with the same rules runners use for the owner's sync: only those refs are written, branch names are checked, bundles are verified, and hooks are off.
 
@@ -1286,6 +1286,7 @@ Items marked "admins only" are filtered out of other members' streams. A member 
 | `projectMemory` | `project` | `{ shared, private: [] }`: `MEMORY.md`'s entries; never anyone's private memory | view |
 | `saveMemory` | `project`, `text`, `replaces?` | as `projectMemory`; adds an entry to `MEMORY.md`, or puts it in place of `replaces` | admin |
 | `removeMemory` | `project`, `text` | as `projectMemory` | admin |
+| `projectSkills` | `project` | `SkillList` with `shared: true`: the project's and its extensions' skills, as the host's turns use them; never anyone's personal skills (§9.5) | view |
 | `createFolder` | `project`, `name`, `parentId?` | the folder | send |
 | `renameFolder` | `project`, `folderId`, `name` | | send |
 | `moveFolder` | `project`, `folderId`, `parentId?`, `index` | | send; also how folders are reordered |
