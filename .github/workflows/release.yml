@@ -127,12 +127,11 @@ jobs:
           retention-days: 1
 
   # Attaches the runner tarballs, their SHA256SUMS and install-runner.sh to the release the build
-  # job created. Writing to the release is what needs the release environment's approval; the
-  # signing key isn't used here.
+  # job created. It holds no secrets and runs only after `build`, whose approval in the release
+  # environment already covers this tag, so it needs no second approval of its own.
   runner-release:
     needs: [build, runners]
     runs-on: ubuntu-24.04
-    environment: release
     permissions:
       contents: write
     steps:

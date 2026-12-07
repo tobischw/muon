@@ -127,10 +127,10 @@ In `release.yml`, the `runners` job builds each target on a native runner (`maco
 `ubuntu-22.04`, `ubuntu-22.04-arm`) with a read-only token and no secrets, and hands the tarballs on as
 artifacts. Ubuntu 22.04's glibc (2.35) is the oldest the Linux binaries need, so they run on Debian 12,
 Ubuntu 22.04 and newer. The `runner-release` job writes `SHA256SUMS` and uploads everything to the release the
-`build` job created. It also runs in the `release` environment, so a release asks for **two
-approvals**: one for `build` when the run starts, and one for `runner-release` once the builds finish.
-Until the second is approved, the release has the app but no runner files, and `install-runner.sh`
-from `latest` fails with "couldn't download". Approve both together, or expect that gap.
+`build` job created. It holds no secrets and runs only after `build`, so the one approval of `build`
+in the `release` environment covers the whole release. Until it finishes, the release has the app
+but no runner files, and `install-runner.sh` from `latest` fails with "couldn't download" for those
+few minutes.
 
 `SHA256SUMS` catches a broken or swapped download, not a compromised release: it's published from the
 same place as the tarballs. The runner binaries aren't code-signed or notarized; on macOS,
