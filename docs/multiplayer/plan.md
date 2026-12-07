@@ -126,6 +126,7 @@ Settings, in `preferences.rs`:
 |---|---|---|
 | `multiplayer.enabled` | `false` | Shows Share and Join, and lets the host listen. Experimental until M2 ships. |
 | `multiplayer.listen` | `127.0.0.1:7391` | Where a desktop hosting a project listens (plus its Tailscale address, if it has one). |
+| `multiplayer.lan` | `true` | Also listen on this Mac's local network addresses while sharing, and offer them in invites (protocol §3.2). |
 | `multiplayer.relays` | `[]` | Relay URLs (M2). |
 | `multiplayer.defaultFloor` | `autoEdit` | The floor for newly shared projects. |
 | `multiplayer.defaultDailyBudget` | `5` | US dollars per member per day, for newly shared projects that use this Mac's keys. |

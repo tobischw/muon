@@ -25,7 +25,7 @@ Muon ships four, in the built-in **Sharing presets** extension. A [team extensio
 
 ## Who can reach this Mac
 
-Before a project's first share, Muon checks how others could reach your Mac, trying each relay for real. It says the result in one line, like "Only people on your tailnet can reach this Mac, through Tailscale.", with at most one fix: **Set up a relay** or **Install Tailscale**. Once shared, the dialog shows **Reachable through** instead. See [the ways in](/docs/multiplayer/pair#1-make-sure-they-can-reach-you).
+Before a project's first share, Muon checks how others could reach your Mac, trying each relay for real. It says the result in one line, like "Only people on your tailnet can reach this Mac, through Tailscale.", with at most one fix: **Set up a relay** or **Install Tailscale**. Once shared, the dialog shows **Reachable through** instead, like "Tailscale (100.101.1.2), Same network (192.168.1.20)". See [the ways in](/docs/multiplayer/pair#1-make-sure-they-can-reach-you).
 
 ## Letting people in
 

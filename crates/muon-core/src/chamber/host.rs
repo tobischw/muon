@@ -253,6 +253,11 @@ impl ChamberHost {
         *self.addrs.lock().expect("addrs lock") = addrs;
     }
 
+    /// Where the invites it makes say the host is reached.
+    pub fn addrs(&self) -> Vec<String> {
+        self.addrs.lock().expect("addrs lock").clone()
+    }
+
     /// Start sharing `project` under `policy`, with its owner as its first
     /// member. Sharing it again changes the policy.
     pub fn share(&self, project: &str, policy: ProjectPolicy) -> Result<()> {

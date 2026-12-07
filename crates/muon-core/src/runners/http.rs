@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::transport::{LinkError, Subscription, Transport};
 use super::wire::{Command, Frame, Hello};
-use crate::chamber::client::require_private_or_tls;
+use crate::chamber::plain::{Carrying, require_private_or_tls};
 use crate::protocol::{AgentId, ProjectId};
 
 /// How long a call may take; bundles and streams have no limit.
@@ -82,11 +82,11 @@ impl Http {
 
 impl Http {
     /// Plain http carries the token and the code in the clear, so it's only
-    /// used where the network keeps them private (the rule Chamber uses
-    /// too). Checked on every connect, so a runner added before this rule
-    /// is held to it too.
+    /// used where the network encrypts them itself: stricter than Chamber,
+    /// whose sessions are sealed. Checked on every connect, so a runner
+    /// added before this rule is held to it too.
     async fn check_plain_http(&self) -> Result<()> {
-        require_private_or_tls(&Url::parse(&self.base)?).await
+        require_private_or_tls(&Url::parse(&self.base)?, Carrying::BearerToken).await
     }
 }
 

@@ -8,7 +8,7 @@ Share a project, and other people work in it with you: they follow its threads l
 
 | | Who it's for | What you need | Setup |
 |---|---|---|---|
-| [Pair with a friend](/docs/multiplayer/pair) | Two people working together for a day | Muon on both Macs, and Tailscale or a relay | A few minutes |
+| [Pair with a friend](/docs/multiplayer/pair) | Two people working together for a day | Muon on both Macs, on the same network or with Tailscale or a relay | A few minutes |
 | [A small team](/docs/multiplayer/small-team) | A few people sharing projects every day, without IT | A computer that stays on, running `muon-runner` | Under an hour |
 | [A company](/docs/multiplayer/company) | Everyone at work, with the company account | A team server, an app at Okta, Google or Entra, and IT to roll Muon out | A day for IT, one click for everyone else |
 

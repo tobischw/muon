@@ -381,7 +381,7 @@ async fn join(chamber: &Arc<ChamberHost>, project: &Project, name: &str) -> Clie
 async fn a_desktop_that_shares_shows_its_persons_picture_and_keeps_its_members() {
     let home = tempfile::tempdir().unwrap();
     let settings = r#"{ "context.projectContext": false, "multiplayer.enabled": true,
-                        "multiplayer.listen": "127.0.0.1:0" }"#;
+                        "multiplayer.listen": "127.0.0.1:0", "multiplayer.lan": false }"#;
     std::fs::write(home.path().join("settings.json"), settings).unwrap();
     let hub = Hub::open(
         home.path().to_path_buf(),

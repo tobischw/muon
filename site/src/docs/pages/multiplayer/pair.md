@@ -4,11 +4,14 @@ A friend joins a project on your Mac from their own Muon. They follow your threa
 
 ## 1. Make sure they can reach you
 
-Muon only connects over links nobody in between can read, and your Mac doesn't serve TLS, so the same Wi-Fi isn't enough, even in the same room. Pick one:
+Pick whichever fits:
 
-- **Tailscale** is easiest. Put both Macs on one [tailnet](https://tailscale.com), or share your Mac with them from Tailscale's admin console. Invites then carry your Mac's Tailscale address.
+- **The same network,** like one Wi-Fi at home or in the office, needs nothing set up. While you share, your Mac listens on its local network address too, and invites carry it. If the macOS firewall is on, it asks once whether Muon may accept incoming connections: click **Allow**.
+- **Tailscale** works wherever you both are. Put both Macs on one [tailnet](https://tailscale.com), or share your Mac with them from Tailscale's admin console. Invites then carry your Mac's Tailscale address.
 - **A relay** works when they can't join your tailnet. [Run one](/docs/multiplayer/relays) and add it in **Settings → Multiplayer → Relays** before you share.
 - **An SSH tunnel** works for a quick test with someone who can log in to your Mac: `ssh -N -L 7391:127.0.0.1:7391 you@your-mac`.
+
+Ana's Muon tries Tailscale and relays first, since they keep working when either of you changes networks, then the local network. Each way is encrypted end to end and checked against your Mac's key from the invite, so nobody else on the Wi-Fi can read the session or pose as your Mac. On a network you don't trust, like a café's, turn off **Settings → Multiplayer → Same network**.
 
 The Share dialog says which of these work. Ana can reach you only while your Mac is awake and Muon is open.
 

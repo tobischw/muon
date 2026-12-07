@@ -107,6 +107,7 @@ pub mod keys {
     pub const MULTIPLAYER_NAME: &str = "multiplayer.name";
     pub const MULTIPLAYER_ENABLED: &str = "multiplayer.enabled";
     pub const MULTIPLAYER_LISTEN: &str = "multiplayer.listen";
+    pub const MULTIPLAYER_LAN: &str = "multiplayer.lan";
     pub const MULTIPLAYER_RELAYS: &str = "multiplayer.relays";
     pub const MULTIPLAYER_DEFAULT_FLOOR: &str = "multiplayer.defaultFloor";
     pub const MULTIPLAYER_DEFAULT_DAILY_BUDGET: &str = "multiplayer.defaultDailyBudget";
@@ -646,9 +647,18 @@ fn declarations() -> Vec<Spec> {
             key: keys::MULTIPLAYER_LISTEN,
             category: "Multiplayer",
             title: "Listen on",
-            description: "The address and port this Mac listens on while it shares a project, as host:port. Its Tailscale address is added when it has one.",
+            description: "The address and port this Mac listens on while it shares a project, as host:port. Its Tailscale address is added when it has one, and its local network address unless Same network is off.",
             kind: SettingKind::String { multiline: false },
             default: json!("127.0.0.1:7391"),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::MULTIPLAYER_LAN,
+            category: "Multiplayer",
+            title: "Same network",
+            description: "While you share a project, people on the same Wi-Fi or office network can connect to this Mac directly. Sessions are encrypted either way, and only people you let in can join. Turn this off on networks you don't trust.",
+            kind: SettingKind::Boolean,
+            default: json!(true),
             applies_to: Engine,
         },
         Spec {

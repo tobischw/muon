@@ -21,6 +21,7 @@ pub mod link;
 pub mod members;
 pub mod noise;
 pub mod picture;
+pub mod plain;
 pub mod presence;
 pub mod relay;
 pub mod server;

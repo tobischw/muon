@@ -1,30 +1,37 @@
 //! Setting up multiplayer (docs/multiplayer/ux.md §3–4): sharing and
-//! joining turn shared projects on, and the first share checks who can
-//! reach this Mac, trying its relays for real.
+//! joining turn shared projects on, the first share checks who can reach
+//! this Mac, trying its relays for real, and someone on the same network
+//! reaches it directly.
 
+use std::net::Ipv4Addr;
 use std::sync::Arc;
 use std::time::Duration;
+
+use reqwest::Url;
+use serde_json::{Value, json};
 
 use super::{bundled_extensions, git};
 use crate::chamber::client::{Target, connect};
 use crate::chamber::keys::KeyPair;
 use crate::chamber::noise::Expect;
 use crate::chamber::relay::client_address;
+use crate::chamber::session::NoiseSession;
+use crate::chamber::{Incoming, Session};
 use crate::preferences::keys;
-use crate::protocol::{Project, ProjectPolicy};
-use crate::runners::{DesktopHost, Hub};
+use crate::protocol::{Project, ProjectPolicy, Role};
+use crate::runners::{Command, DesktopHost, Hub};
 
 /// A desktop with one project, on settings that say nothing about multiplayer.
-struct Desktop {
+pub(super) struct Desktop {
     _home: tempfile::TempDir,
     _repo: tempfile::TempDir,
-    hub: Hub,
-    desktop: DesktopHost,
-    project: Project,
+    pub hub: Hub,
+    pub desktop: DesktopHost,
+    pub project: Project,
 }
 
 impl Desktop {
-    async fn new(settings: serde_json::Value) -> Self {
+    pub async fn new(settings: serde_json::Value) -> Self {
         Self::in_home(tempfile::tempdir().unwrap(), settings).await
     }
 
@@ -59,10 +66,12 @@ impl Desktop {
     }
 }
 
-fn quiet() -> serde_json::Value {
+/// Settings for a desktop that shares on this Mac only.
+pub(super) fn quiet() -> serde_json::Value {
     serde_json::json!({
         "context.projectContext": false,
         "multiplayer.listen": "127.0.0.1:0",
+        "multiplayer.lan": false,
     })
 }
 
@@ -194,5 +203,112 @@ async fn the_setup_check_tries_each_relay_and_leaves_the_hosts_own_registration_
     connect(&target)
         .await
         .expect("the host's own registration is still up");
+    mac.desktop.shutdown().await;
+}
+
+/// A member's session with `mac` at `url`: a new device redeems an invite
+/// to its project and is let in.
+pub(super) async fn let_in(mac: &Desktop, url: &str) -> NoiseSession {
+    let chamber = mac.desktop.chamber().await.unwrap();
+    let invite = mac
+        .desktop
+        .call_as_owner(Command::CreateInvite {
+            project: mac.project.id.clone(),
+            role: Role::Viewer,
+            label: "Ana".into(),
+            expires_in: None,
+            uses: None,
+            admit: None,
+            member: None,
+        })
+        .await
+        .unwrap();
+    let target = Target {
+        url: url.to_owned(),
+        expect: Expect::Pinned(*chamber.key().public()),
+        device: Arc::new(KeyPair::generate().unwrap()),
+        software: crate::build_info::software(),
+    };
+    let mut session = connect(&target).await.unwrap();
+    let redeem = json!({ "t": "redeem", "id": 1, "invite": invite["link"], "name": "Ana" });
+    Session::send(&mut session, &redeem).await.unwrap();
+    next_matching(&mut session, |m| m["id"] == 1).await;
+    let device = target.device.public().device_id();
+    mac.desktop
+        .call_as_owner(Command::Admit { device })
+        .await
+        .unwrap();
+    next_matching(&mut session, |m| m["t"] == "admitted").await;
+    session
+}
+
+async fn next_matching(session: &mut NoiseSession, found: impl Fn(&Value) -> bool) -> Value {
+    loop {
+        let incoming = tokio::time::timeout(Duration::from_secs(20), Session::recv(session))
+            .await
+            .expect("the host answered")
+            .unwrap();
+        if let Incoming::Message(message) = incoming
+            && found(&message)
+        {
+            return message;
+        }
+    }
+}
+
+/// The first address on a local network (RFC 1918) among `addresses`.
+fn on_the_local_network(addresses: &[String]) -> Option<Url> {
+    addresses
+        .iter()
+        .filter_map(|a| Url::parse(a).ok())
+        .find(|url| {
+            url.host_str()
+                .and_then(|host| host.parse::<Ipv4Addr>().ok())
+                .is_some_and(|ip| ip.is_private())
+        })
+}
+
+#[tokio::test]
+async fn someone_on_the_same_network_joins_over_plain_ws() {
+    let mut settings = quiet();
+    settings["multiplayer.lan"] = true.into();
+    let mac = Desktop::new(settings).await;
+    let Some(planned) = on_the_local_network(&mac.desktop.addresses().await) else {
+        eprintln!("skipped: this computer has no local network address to listen on");
+        return;
+    };
+    assert!(mac.desktop.check_reachability().await.local_network);
+
+    mac.desktop
+        .share(&mac.project.id, ProjectPolicy::default())
+        .await
+        .unwrap();
+    // Invites offer it after Tailscale and relays, and before this Mac itself.
+    let addresses = mac.desktop.addresses().await;
+    let url = on_the_local_network(&addresses).expect("invites offer the local network");
+    assert_eq!(url.host_str(), planned.host_str());
+    let at = addresses.iter().position(|a| *a == url.as_str()).unwrap();
+    assert_eq!(at, addresses.len() - 2, "{addresses:?}");
+    assert!(
+        addresses[at + 1].starts_with("ws://127.0.0.1:"),
+        "{addresses:?}"
+    );
+
+    // Plain ws:// to a private address that isn't this machine's loopback,
+    // with the host's key checked inside the session.
+    let _member = let_in(&mac, url.as_str()).await;
+    mac.desktop.shutdown().await;
+}
+
+#[tokio::test]
+async fn with_same_network_off_this_mac_listens_only_where_it_did() {
+    let mac = Desktop::new(quiet()).await;
+    assert!(!mac.desktop.check_reachability().await.local_network);
+    mac.desktop
+        .share(&mac.project.id, ProjectPolicy::default())
+        .await
+        .unwrap();
+    let addresses = mac.desktop.addresses().await;
+    assert!(on_the_local_network(&addresses).is_none(), "{addresses:?}");
     mac.desktop.shutdown().await;
 }

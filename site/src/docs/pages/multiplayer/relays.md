@@ -1,6 +1,6 @@
 # Running a relay
 
-A relay lets people reach a Mac that can't accept connections, like a laptop behind a home router. You don't need one if everyone can be on your Tailscale network. Muon runs no public relay, so this guide sets up your own.
+A relay lets people reach a Mac that can't accept connections, like a laptop behind a home router. You don't need one if everyone is on the same network as your Mac, or can be on your Tailscale network. Muon runs no public relay, so this guide sets up your own.
 
 ## How it works
 

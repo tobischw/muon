@@ -1,6 +1,6 @@
 // Generated from crates/muon-protocol/src/protocol.rs by crates/muon-protocol/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: 5a2dec042d80
+// Source hash: c53a46e072b2
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -3522,7 +3522,9 @@ export type Reachability = {
    */
   relays: Array<RelayCheck>;
   /**
-   * Whether `multiplayer.listen` is open to the local network, not just this Mac.
+   * Whether people on the same network can connect directly: this Mac
+   * has a local network address and `multiplayer.lan` is on, or
+   * `multiplayer.listen` is open beyond this Mac.
    */
   localNetwork: boolean;
 };

@@ -344,7 +344,7 @@ async fn until(what: &str, holds: impl Fn() -> bool) {
 async fn the_owners_window_follows_a_member_of_a_project_it_shares() {
     let home = tempfile::tempdir().unwrap();
     let settings = r#"{ "context.projectContext": false, "multiplayer.enabled": true,
-                        "multiplayer.listen": "127.0.0.1:0" }"#;
+                        "multiplayer.listen": "127.0.0.1:0", "multiplayer.lan": false }"#;
     std::fs::write(home.path().join("settings.json"), settings).unwrap();
     let window = Arc::new(Window::default());
     let hub = Hub::open(

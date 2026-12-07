@@ -77,17 +77,18 @@ Share shop-app
 
 - **Everyone waits for you to let them in** (§5). There's no option to skip it, so the dialog doesn't show one.
 - **Turns use** starts at "Each person's own account" on a desktop: everyone's messages run on their own provider keys and limits. The other choice, "This Mac's keys", pays for everyone from your keys and adds the daily budget below. On a runner or server the default is the machine's keys.
-- **Who can reach this Mac.** The first time a project is shared, the dialog opens with a short check, above the presets: Tailscale, each relay (Muon registers with it for real, with a throwaway key, so a registration this Mac already holds stays up), and whether `multiplayer.listen` is open to the local network. It says the result in a line, with at most one fix, and never holds up sharing:
+- **Who can reach this Mac.** The first time a project is shared, the dialog opens with a short check, above the presets: Tailscale, each relay (Muon registers with it for real, with a throwaway key, so a registration this Mac already holds stays up), and whether people on the same network can connect directly (`multiplayer.lan`, or `multiplayer.listen` open beyond this Mac). It says the result in a line, with at most one fix, and never holds up sharing:
 
 | Found | Line | Fix |
 |---|---|---|
 | A relay that answered | People on other networks can reach this Mac through relay.acme.dev. | |
 | A relay that didn't | relay.acme.dev didn't answer. | Set up a relay (opens Settings) |
 | Only Tailscale | Only people on your tailnet can reach this Mac, through Tailscale. | Set up a relay |
-| Only the local network | Only people on this Mac's network can reach it. | Install Tailscale (tailscale.com) |
+| Tailscale and the local network | Only people on your tailnet or the same network can reach this Mac. | Set up a relay |
+| Only the local network | Only people on the same network can reach this Mac. | Install Tailscale (tailscale.com) |
 | Nothing | Nobody on another computer can reach this Mac yet. | Install Tailscale |
 
-- **Reachable through**, once the project is shared, shows how others connect: Tailscale when this Mac has it, a relay if one is set up, or "Not reachable from other networks yet" with a Set up link.
+- **Reachable through**, once the project is shared, shows how others connect: Tailscale when this Mac has it, a relay if one is set up, the same network with this Mac's local address, or "Not reachable from other networks yet" with a Set up link.
 - **Listed for the team**, once the project is shared: members of this computer (people in any of its projects, and anyone let in to the computer itself, §4) see the project's name and an optional one-line description in Join, and can ask to join it. Nothing else about it is shown until someone lets them in. Off by default.
 - The first time you share a project, the dialog has one more section, above the buttons:
 

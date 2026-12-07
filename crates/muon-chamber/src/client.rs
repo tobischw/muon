@@ -4,7 +4,6 @@
 //! through. Reconnecting is the hub's job, as for runners.
 
 use std::collections::{HashMap, VecDeque};
-use std::net::IpAddr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -28,6 +27,7 @@ use super::keys::KeyPair;
 use super::members::verification_code;
 use super::noise::{Expect, LocalIdentity, initiate};
 use super::picture;
+use super::plain::{Carrying, require_private_or_tls};
 use super::presence::{Heard, Report};
 use super::server::SUBPROTOCOL;
 use super::session::{NoiseSession, Pipe, SessionClosed, close, websocket_config};
@@ -54,70 +54,12 @@ const BLOB_TIMEOUT: Duration = Duration::from_secs(120);
 /// Finished blobs kept until someone takes them.
 const KEPT_BLOBS: usize = 8;
 
-/// Plain `http://` and `ws://` carry everything in the clear (Chamber's
-/// inner session still protects its content, but not who connects where),
-/// so they're only used where the network keeps them private: this
-/// machine (an SSH tunnel) or a Tailscale address, whose traffic WireGuard
-/// encrypts. Anything else needs `https://` or `wss://`. Shared with
-/// runners' HTTP transport (§3.2).
-pub async fn require_private_or_tls(url: &Url) -> Result<()> {
-    if matches!(url.scheme(), "https" | "wss") {
-        return Ok(());
-    }
-    let Some(host) = url.host_str() else {
-        bail!("{url} has no host");
-    };
-    let host = host.trim_start_matches('[').trim_end_matches(']');
-    let addresses: Vec<IpAddr> = match host.parse() {
-        Ok(ip) => vec![ip],
-        Err(_) if host == "localhost" => return Ok(()),
-        Err(_) => {
-            let port = url.port_or_known_default().unwrap_or(80);
-            tokio::net::lookup_host((host, port))
-                .await
-                .map_err(|e| LinkError::Unreachable(format!("{host}: {e}")))?
-                .map(|address| address.ip())
-                .collect()
-        }
-    };
-    if addresses.is_empty() || !addresses.iter().all(|ip| is_private_link(*ip)) {
-        let secure = if url.scheme() == "ws" {
-            "wss://"
-        } else {
-            "https://"
-        };
-        bail!(
-            "{url} is plain {}:// on a network that can read it. Use {secure}, an SSH tunnel or Tailscale.",
-            url.scheme()
-        );
-    }
-    Ok(())
-}
-
-/// Whether traffic to `ip` in the clear stays private: loopback, or
-/// Tailscale's ranges (100.64.0.0/10 and fd7a:115c:a1e0::/48).
-fn is_private_link(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => {
-            let [a, b, ..] = ip.octets();
-            ip.is_loopback() || (a == 100 && b & 0xc0 == 64)
-        }
-        IpAddr::V6(ip) => {
-            let tailscale = ip.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0];
-            ip.is_loopback()
-                || tailscale
-                || ip
-                    .to_ipv4_mapped()
-                    .is_some_and(|v4| is_private_link(v4.into()))
-        }
-    }
-}
-
 /// Where to connect, as whom, and which host key to accept.
 #[derive(Debug, Clone)]
 pub struct Target {
-    /// `wss://…/chamber`, or `ws://` on loopback or Tailscale. It may be a
-    /// relay's `wss://…/c/<host id>`: the host key is checked inside the
+    /// `wss://…/chamber`, or `ws://` where [`super::plain::allows_plain`] lets a Noise
+    /// session go plain: this machine, Tailscale or the local network. It
+    /// may be a relay's `wss://…/c/<host id>`: the host key is checked inside the
     /// session either way, so a relay can't stand in for the host.
     pub url: String,
     pub expect: Expect,
@@ -151,13 +93,15 @@ pub(crate) trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
 
 /// A connection to `url`'s server, inside TLS for `wss://`; plain `ws://`
-/// only where [`require_private_or_tls`] allows it. Shared with hosts
-/// registering at relays.
+/// only where [`require_private_or_tls`] allows a Noise session. Shared
+/// with hosts registering at relays, whose sessions are Noise too.
 pub(crate) async fn dial(url: &Url) -> Result<Box<dyn Stream>> {
     if !matches!(url.scheme(), "ws" | "wss") {
-        bail!("A shared host's address starts with wss:// (or ws:// on this machine or Tailscale)");
+        bail!(
+            "A shared host's address starts with wss:// (or ws:// on this machine, Tailscale or the local network)"
+        );
     }
-    require_private_or_tls(url).await?;
+    require_private_or_tls(url, Carrying::Noise).await?;
     let host = url.host_str().context("The address has no host")?;
     let host = host
         .trim_start_matches('[')
@@ -1224,43 +1168,8 @@ mod tests {
                 "streamEnd": 42 })
     }
 
-    #[test]
-    fn plain_transport_is_only_for_loopback_and_tailscale() {
-        let private = |ip: &str| is_private_link(ip.parse().unwrap());
-        for ip in [
-            "127.0.0.1",
-            "::1",
-            "100.101.102.103",
-            "fd7a:115c:a1e0::1",
-            "::ffff:127.0.0.1",
-        ] {
-            assert!(private(ip), "{ip}");
-        }
-        for ip in [
-            "192.168.1.20",
-            "10.0.0.2",
-            "100.128.0.1",
-            "8.8.8.8",
-            "fe80::1",
-            "::ffff:10.0.0.2",
-        ] {
-            assert!(!private(ip), "{ip}");
-        }
-    }
-
     #[tokio::test]
-    async fn ws_to_a_public_address_is_refused_and_loopback_allowed() {
-        let check = |url: &str| {
-            let url = Url::parse(url).unwrap();
-            async move { require_private_or_tls(&url).await }
-        };
-        let refused = check("ws://192.168.1.20:7391/chamber").await.unwrap_err();
-        assert!(refused.to_string().contains("wss://"), "{refused}");
-        check("ws://127.0.0.1:7391/chamber").await.unwrap();
-        check("ws://localhost:7391/chamber").await.unwrap();
-        check("ws://100.100.1.2:7391/chamber").await.unwrap();
-        check("wss://host.example.com/chamber").await.unwrap();
-
+    async fn ws_to_a_public_address_is_refused_before_connecting() {
         let device = Arc::new(KeyPair::generate().unwrap());
         let public = Target {
             url: "ws://8.8.8.8:7391/chamber".into(),

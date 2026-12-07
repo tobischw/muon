@@ -4,14 +4,22 @@
 //!
 //! While anything is shared, a [`Journal`] records the local engine's
 //! stream (its history first, then live events, taken from the same
-//! fan-out the hub reads), and a [`Host`] serves it on `multiplayer.listen`
-//! and through the relays in `multiplayer.relays` and the installed teams'.
-//! When the last project stops being shared, the listener and the relays'
-//! registrations close and the sessions end. Nothing listens otherwise
-//! (protocol §10.6).
+//! fan-out the hub reads), and a [`Host`] serves it on `multiplayer.listen`,
+//! on this Mac's Tailscale and local network addresses, and through the
+//! relays in `multiplayer.relays` and the installed teams'. Those addresses
+//! are looked at again every few seconds, since Wi-Fi changes under a
+//! laptop. When the last project stops being shared, the listeners and the
+//! relays' registrations close and the sessions end. Nothing listens
+//! otherwise (protocol §10.6).
+//!
+//! Listening on the local network exposes only what `multiplayer.listen`
+//! does: Chamber, where nobody gets past the Noise handshake and an invite,
+//! under the per-address limits of protocol §10.5, and HTTP v1, which a
+//! desktop pairs no clients for, so it answers every request 401.
 
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use futures::StreamExt;
@@ -21,12 +29,12 @@ use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use super::Command;
+use super::addresses::{invite_addresses, is_tailscale, this_macs_addresses};
 use super::host::Host;
 use super::hub::Hub;
 use super::journal::Journal;
 use super::registry;
 use super::wire::Frame;
-use crate::chamber::HostId;
 use crate::chamber::host::{ChamberHost, SharedProjects};
 use crate::chamber::keys::KeyRole;
 use crate::chamber::relay;
@@ -38,6 +46,9 @@ use crate::protocol::{LOCAL_RUNNER, ProjectPolicy, Reachability, RelayCheck};
 /// Where a desktop listens unless `multiplayer.listen` says otherwise.
 const DEFAULT_LISTEN: &str = "127.0.0.1:7391";
 
+/// How often this Mac's addresses are looked at again while it shares.
+const NETWORK_EVERY: Duration = Duration::from_secs(10);
+
 /// The desktop as a host. Cheap to keep around: it opens nothing until a
 /// project is shared.
 pub struct DesktopHost {
@@ -47,10 +58,8 @@ pub struct DesktopHost {
 
 struct Serving {
     host: Arc<Host>,
-    /// Stops the listener, the relays' registrations and the journal's feed.
+    /// Stops the listeners, the relays' registrations and the journal's feed.
     stop: CancellationToken,
-    /// What invite links carry.
-    addrs: Vec<String>,
 }
 
 impl DesktopHost {
@@ -123,7 +132,7 @@ impl DesktopHost {
     /// sent (ux §3).
     pub async fn addresses(&self) -> Vec<String> {
         if let Some(serving) = self.serving.lock().await.as_ref() {
-            return serving.addrs.clone();
+            return serving.host.chamber().addrs();
         }
         self.planned_addresses().unwrap_or_else(|e| {
             tracing::debug!("couldn't tell where this Mac would be reached: {e:#}");
@@ -146,13 +155,17 @@ impl DesktopHost {
             };
             RelayCheck { url, reachable }
         });
-        let local_network = listen_on(engine)
+        let network = this_macs_addresses(lan_on(engine));
+        let open_beyond_this_mac = listen_on(engine)
             .parse::<SocketAddr>()
             .is_ok_and(|listen| !listen.ip().is_loopback());
         Reachability {
-            tailscale: tailscale_address().map(|ip| ip.to_string()),
+            tailscale: network
+                .iter()
+                .find(|ip| is_tailscale(**ip))
+                .map(IpAddr::to_string),
             relays: futures::future::join_all(tried).await,
-            local_network,
+            local_network: open_beyond_this_mac || network.iter().any(|ip| !is_tailscale(*ip)),
         }
     }
 
@@ -160,13 +173,10 @@ impl DesktopHost {
     fn planned_addresses(&self) -> Result<Vec<String>> {
         let engine = self.hub.local();
         let listen: SocketAddr = listen_on(engine).parse()?;
-        let mut direct = vec![listen];
-        if let Some(tailscale) = tailscale_address() {
-            direct.insert(0, SocketAddr::new(tailscale, listen.port()));
-        }
         let key = stored_keys::load_or_create(engine.store(), KeyRole::Host)?;
         Ok(invite_addresses(
-            &direct,
+            listen,
+            &this_macs_addresses(lan_on(engine)),
             &relays(engine),
             &key.public().host_id(),
         ))
@@ -188,48 +198,26 @@ impl DesktopHost {
         let journal = Arc::new(Journal::begin(dir.join("stream.jsonl"))?);
         let host = Host::for_engine(engine.clone(), journal.clone())?;
         let listen = listen_on(&engine);
-        let mut listeners = vec![
-            TcpListener::bind(&listen)
-                .await
-                .with_context(|| format!("Couldn't listen on {listen}"))?,
-        ];
-        let port = listeners[0].local_addr()?.port();
-        // People on other machines reach it over Tailscale, when there is one.
-        if let Some(tailscale) = tailscale_address() {
-            match TcpListener::bind(SocketAddr::new(tailscale, port)).await {
-                Ok(listener) => listeners.insert(0, listener),
-                Err(e) => tracing::warn!("couldn't listen on Tailscale ({tailscale}): {e}"),
-            }
-        }
-        let direct: Vec<SocketAddr> = listeners
-            .iter()
-            .filter_map(|l| l.local_addr().ok())
-            .collect();
-        let relays = relays(&engine);
-        let host_id = host.chamber().key().public().host_id();
-        let addrs = invite_addresses(&direct, &relays, &host_id);
-        host.chamber().set_addrs(addrs.clone());
+        let listener = TcpListener::bind(&listen)
+            .await
+            .with_context(|| format!("Couldn't listen on {listen}"))?;
         let stop = CancellationToken::new();
         self.record_into(journal, stop.clone()).await?;
-        host.serve_relays(&relays, stop.clone());
-        for listener in listeners {
-            let served = host.clone();
-            let stopped = stop.clone();
-            tokio::spawn(async move {
-                tokio::select! {
-                    () = stopped.cancelled() => {}
-                    result = served.serve(listener) => {
-                        if let Err(e) = result {
-                            tracing::error!("stopped sharing: {e:#}");
-                        }
-                    }
-                }
-            });
-        }
+        let mut network = Network {
+            host: host.clone(),
+            listen: listener.local_addr()?,
+            stop: stop.clone(),
+            found: None,
+            listening: Vec::new(),
+            relays: relays(&engine),
+        };
+        serve(host.clone(), listener, stop.clone());
+        network.follow(this_macs_addresses(lan_on(&engine))).await;
+        host.serve_relays(&network.relays, stop.clone());
+        follow_network(network, engine);
         *serving = Some(Serving {
             host: host.clone(),
             stop,
-            addrs,
         });
         Ok(host)
     }
@@ -272,81 +260,105 @@ fn relays(engine: &Engine) -> Vec<String> {
     engine.sharing_relays()
 }
 
-/// What invites carry, in the order clients try them: Tailscale, then the
-/// relays, then the listener itself (this Mac, or an SSH tunnel to it).
-fn invite_addresses(direct: &[SocketAddr], relays: &[String], host: &HostId) -> Vec<String> {
-    let url = |address: &&SocketAddr| format!("ws://{address}/chamber");
-    let (tailnet, local): (Vec<&SocketAddr>, Vec<&SocketAddr>) =
-        direct.iter().partition(|a| is_tailscale(a.ip()));
-    tailnet
-        .iter()
-        .map(url)
-        .chain(relays.iter().map(|r| relay::client_address(r, host)))
-        .chain(local.iter().map(url))
-        .collect()
+/// Whether to listen on the local network too: `multiplayer.lan`.
+fn lan_on(engine: &Engine) -> bool {
+    engine.preference_on(keys::MULTIPLAYER_LAN)
 }
 
-fn is_tailscale(ip: IpAddr) -> bool {
-    matches!(ip, IpAddr::V4(v4) if v4.octets()[0] == 100 && v4.octets()[1] & 0xc0 == 64)
-}
-
-/// This Mac's address on Tailscale (100.64.0.0/10), if it's on one.
-fn tailscale_address() -> Option<IpAddr> {
-    let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
-    // SAFETY: getifaddrs fills `list` with a linked list we free below.
-    if unsafe { libc::getifaddrs(&mut list) } != 0 {
-        return None;
-    }
-    let mut found = None;
-    let mut entry = list;
-    while !entry.is_null() && found.is_none() {
-        // SAFETY: `entry` is a node of the list getifaddrs returned.
-        let ifaddr = unsafe { &*entry };
-        if !ifaddr.ifa_addr.is_null()
-            // SAFETY: checked non-null; every sockaddr starts with its family.
-            && i32::from(unsafe { (*ifaddr.ifa_addr).sa_family }) == libc::AF_INET
-        {
-            // SAFETY: an AF_INET address is a sockaddr_in.
-            let addr = unsafe { &*(ifaddr.ifa_addr as *const libc::sockaddr_in) };
-            let ip = Ipv4Addr::from(u32::from_be(addr.sin_addr.s_addr));
-            let [a, b, ..] = ip.octets();
-            if a == 100 && b & 0xc0 == 64 {
-                found = Some(IpAddr::V4(ip));
+/// Answer connections on `listener` until `stop`.
+fn serve(host: Arc<Host>, listener: TcpListener, stop: CancellationToken) {
+    tokio::spawn(async move {
+        tokio::select! {
+            () = stop.cancelled() => {}
+            result = host.serve(listener) => {
+                if let Err(e) = result {
+                    tracing::error!("stopped sharing: {e:#}");
+                }
             }
         }
-        entry = ifaddr.ifa_next;
+    });
+}
+
+/// The listeners on this Mac's own addresses, on Tailscale and the local
+/// network, which come and go with the network, and the invite addresses
+/// they make.
+struct Network {
+    host: Arc<Host>,
+    /// The listener on `multiplayer.listen`; the others share its port.
+    listen: SocketAddr,
+    stop: CancellationToken,
+    /// The addresses the last look found; `None` before the first.
+    found: Option<Vec<IpAddr>>,
+    /// A listener for each found address the main one doesn't answer at.
+    listening: Vec<(IpAddr, CancellationToken)>,
+    relays: Vec<String>,
+}
+
+impl Network {
+    /// Listen at `found`, stop listening where it isn't any more, and
+    /// update what invites carry. An address it couldn't listen at isn't
+    /// offered, and is tried again when the network changes.
+    async fn follow(&mut self, found: Vec<IpAddr>) {
+        if self.found.as_ref() == Some(&found) {
+            return;
+        }
+        self.listening.retain(|(ip, stop)| {
+            let kept = found.contains(ip);
+            if !kept {
+                stop.cancel();
+            }
+            kept
+        });
+        for ip in &found {
+            if self.answers_at(*ip) {
+                continue;
+            }
+            match TcpListener::bind(SocketAddr::new(*ip, self.listen.port())).await {
+                Ok(listener) => {
+                    let stop = self.stop.child_token();
+                    serve(self.host.clone(), listener, stop.clone());
+                    self.listening.push((*ip, stop));
+                }
+                Err(e) => tracing::warn!("couldn't listen on {ip}: {e}"),
+            }
+        }
+        let answering: Vec<IpAddr> = found
+            .iter()
+            .copied()
+            .filter(|ip| self.answers_at(*ip))
+            .collect();
+        self.found = Some(found);
+        let host_id = self.host.chamber().key().public().host_id();
+        let addrs = invite_addresses(self.listen, &answering, &self.relays, &host_id);
+        self.host.chamber().set_addrs(addrs);
     }
-    // SAFETY: `list` came from getifaddrs and is freed once.
-    unsafe { libc::freeifaddrs(list) };
-    found
+
+    /// Whether a listener answers at `ip` already: the main one, on every
+    /// interface or this one, or one of this Mac's own.
+    fn answers_at(&self, ip: IpAddr) -> bool {
+        self.listen.ip().is_unspecified()
+            || self.listen.ip() == ip
+            || self.listening.iter().any(|(at, _)| *at == ip)
+    }
+}
+
+/// Look at this Mac's addresses again every few seconds while it shares:
+/// Wi-Fi changes, Tailscale comes up, `multiplayer.lan` is turned off.
+fn follow_network(mut network: Network, engine: Engine) {
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                () = network.stop.cancelled() => return,
+                () = tokio::time::sleep(NETWORK_EVERY) => {}
+            }
+            network.follow(this_macs_addresses(lan_on(&engine))).await;
+        }
+    });
 }
 
 fn stop(serving: Option<Serving>) {
     if let Some(serving) = serving {
         serving.host.chamber().close_all();
         serving.stop.cancel();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn invites_offer_tailscale_then_relays_then_this_mac() {
-        let direct: Vec<SocketAddr> = vec![
-            "100.101.1.2:7391".parse().unwrap(),
-            "127.0.0.1:7391".parse().unwrap(),
-        ];
-        let relays = vec!["wss://relay.example.org".to_owned()];
-        let host: HostId = "h_7q2mx4kdhw3ra5ntj6bzyfe2lu".into();
-        assert_eq!(
-            invite_addresses(&direct, &relays, &host),
-            [
-                "ws://100.101.1.2:7391/chamber",
-                "wss://relay.example.org/c/h_7q2mx4kdhw3ra5ntj6bzyfe2lu",
-                "ws://127.0.0.1:7391/chamber",
-            ]
-        );
     }
 }

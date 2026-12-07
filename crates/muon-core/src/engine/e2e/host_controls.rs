@@ -325,7 +325,7 @@ async fn stopping_a_share_on_a_desktop_closes_everyone_out_and_stops_listening_w
  {
     let home = tempfile::tempdir().unwrap();
     let settings = r#"{ "context.projectContext": false, "multiplayer.enabled": true,
-                        "multiplayer.listen": "127.0.0.1:0" }"#;
+                        "multiplayer.listen": "127.0.0.1:0", "multiplayer.lan": false }"#;
     std::fs::write(home.path().join("settings.json"), settings).unwrap();
     let hub = Hub::open(
         home.path().to_path_buf(),

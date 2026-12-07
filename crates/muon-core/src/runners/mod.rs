@@ -2,6 +2,7 @@
 //! [`Hub`] reaches each runner through a [`transport::Transport`]: the
 //! engine in this process, or a [`Host`] serving one over HTTP elsewhere.
 
+mod addresses;
 pub mod auth;
 mod avatars;
 mod connection;

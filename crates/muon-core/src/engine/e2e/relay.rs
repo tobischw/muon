@@ -137,6 +137,7 @@ impl Sharing {
             "context.projectContext": false,
             "multiplayer.enabled": true,
             "multiplayer.listen": "127.0.0.1:0",
+            "multiplayer.lan": false,
             "multiplayer.relays": [relay],
         });
         std::fs::write(home.path().join("settings.json"), settings.to_string()).unwrap();

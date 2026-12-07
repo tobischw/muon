@@ -846,7 +846,7 @@ async fn a_member_joins_and_follows_a_thread_over_a_real_localhost_session() {
 async fn a_desktop_serves_what_it_shares_and_stops_listening_when_nothing_is() {
     let home = tempfile::tempdir().unwrap();
     let settings = r#"{ "context.projectContext": false, "multiplayer.enabled": true,
-                        "multiplayer.listen": "127.0.0.1:0" }"#;
+                        "multiplayer.listen": "127.0.0.1:0", "multiplayer.lan": false }"#;
     std::fs::write(home.path().join("settings.json"), settings).unwrap();
     let hub = crate::runners::Hub::open(
         home.path().to_path_buf(),

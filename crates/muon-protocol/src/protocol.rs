@@ -4386,7 +4386,9 @@ pub struct Reachability {
     pub tailscale: Option<String>,
     /// Each relay this Mac would register with, and whether it took a registration.
     pub relays: Vec<RelayCheck>,
-    /// Whether `multiplayer.listen` is open to the local network, not just this Mac.
+    /// Whether people on the same network can connect directly: this Mac
+    /// has a local network address and `multiplayer.lan` is on, or
+    /// `multiplayer.listen` is open beyond this Mac.
     pub local_network: bool,
 }
 
