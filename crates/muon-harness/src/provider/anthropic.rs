@@ -142,8 +142,8 @@ pub(super) fn betas(body: &Value) -> Vec<&'static str> {
 }
 
 /// [`for_provider`] for the built-in Anthropic provider.
-#[cfg(test)]
-pub(crate) fn for_anthropic(messages: &[Value]) -> Cow<'_, [Value]> {
+#[cfg(any(test, feature = "testing"))]
+pub fn for_anthropic(messages: &[Value]) -> Cow<'_, [Value]> {
     for_provider(messages, super::definition::DEFAULT_PROVIDER)
 }
 
@@ -275,8 +275,8 @@ pub(super) fn replacement_id(id: &str) -> Option<String> {
 
 /// What the Messages API streaming `events` assemble to for `provider_id`,
 /// with what reached `on_event`: for engine tests with Claude-shaped replies.
-#[cfg(test)]
-pub(crate) fn assemble(
+#[cfg(any(test, feature = "testing"))]
+pub fn assemble(
     provider_id: &str,
     events: Vec<Value>,
     on_event: &mut (dyn FnMut(StreamEvent) + Send),

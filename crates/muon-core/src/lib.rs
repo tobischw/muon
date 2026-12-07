@@ -20,12 +20,13 @@ mod permissions;
 mod preferences;
 pub mod profile;
 mod prompt;
-mod provider;
 pub mod runners;
 mod runtimes;
 mod store;
 
-use muon_harness::{assets, attachments, child_env, image_fit, pending, processes, skills, tools};
+use muon_harness::{
+    assets, attachments, child_env, image_fit, pending, processes, provider, skills, tools,
+};
 use muon_io::{http_guard, net};
 pub use muon_protocol as protocol;
 

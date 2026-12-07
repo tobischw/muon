@@ -5,13 +5,20 @@ version.workspace = true
 edition.workspace = true
 
 [features]
-# Helpers muon-core's tests share.
-testing = []
+# Helpers muon-core's tests share: image samples, a fake model API, a registry of the bundled
+# providers.
+testing = ["dep:tempfile"]
 
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true
+aws-config.workspace = true
+aws-credential-types.workspace = true
+aws-sigv4.workspace = true
+aws-smithy-eventstream.workspace = true
+aws-smithy-types.workspace = true
 base64.workspace = true
+bytes.workspace = true
 dirs.workspace = true
 futures.workspace = true
 globset.workspace = true
@@ -21,11 +28,16 @@ hyper-util.workspace = true
 ignore.workspace = true
 image.workspace = true
 libc.workspace = true
+muon-io = { path = "../muon-io" }
 muon-protocol = { path = "../muon-protocol" }
 regex.workspace = true
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde_path_to_error.workspace = true
 sha2.workspace = true
+tempfile = { workspace = true, optional = true }
+thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
@@ -34,5 +46,6 @@ uuid.workspace = true
 [dev-dependencies]
 # CRCs for PNG headers the image tests forge.
 flate2.workspace = true
-reqwest.workspace = true
+# Retries that wait milliseconds (`net::RetryPolicy::STANDARD`).
+muon-io = { path = "../muon-io", features = ["testing"] }
 tempfile.workspace = true

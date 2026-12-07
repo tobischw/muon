@@ -23,7 +23,7 @@ pub(super) const STATE_BLOCK: &str = "muon_provider_state";
 const CLIENT_ORIGIN: &str = "muon";
 
 /// A compaction marker holding `summary`, as Muon writes it into the history.
-pub(crate) fn client_compaction(summary: &str) -> Value {
+pub fn client_compaction(summary: &str) -> Value {
     json!({ "type": "compaction", "content": summary, "origin": CLIENT_ORIGIN })
 }
 
@@ -41,14 +41,14 @@ pub(super) fn summary_text(summary: &str) -> String {
 /// editing. The outputs stay in the history; translators send a short stub
 /// in their place. Appended to the not-yet-sent user message, so requests
 /// before it keep their prefix.
-pub(crate) const CLEARED_BLOCK: &str = "muon_cleared_outputs";
+pub const CLEARED_BLOCK: &str = "muon_cleared_outputs";
 
-pub(crate) fn cleared_outputs(tool_use_ids: &[String]) -> Value {
+pub fn cleared_outputs(tool_use_ids: &[String]) -> Value {
     json!({ "type": CLEARED_BLOCK, "tool_use_ids": tool_use_ids })
 }
 
 /// Every tool call whose output was cleared.
-pub(crate) fn cleared_ids(messages: &[Value]) -> HashSet<&str> {
+pub fn cleared_ids(messages: &[Value]) -> HashSet<&str> {
     messages
         .iter()
         .filter_map(|m| m["content"].as_array())
@@ -84,7 +84,7 @@ fn has_compaction(message: &Value) -> bool {
 
 /// The index of the message the model's view of the history starts at: the
 /// one holding the last compaction block (server-side or Muon's), else 0.
-pub(crate) fn visible_start(messages: &[Value]) -> usize {
+pub fn visible_start(messages: &[Value]) -> usize {
     messages.iter().rposition(has_compaction).unwrap_or(0)
 }
 

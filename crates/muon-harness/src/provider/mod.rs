@@ -15,8 +15,8 @@ mod bedrock_converse;
 mod content;
 mod definition;
 mod event_stream;
-#[cfg(test)]
-pub(crate) mod fake_api;
+#[cfg(any(test, feature = "testing"))]
+pub mod fake_api;
 mod gemini;
 mod http;
 mod limits;
@@ -29,15 +29,16 @@ mod rejected;
 #[cfg(test)]
 mod retry_tests;
 mod server_tools;
-pub(crate) mod sse;
+#[doc(hidden)]
+pub mod sse;
 
-#[cfg(test)]
-pub(crate) use anthropic::{assemble as assemble_anthropic, for_anthropic};
-pub(crate) use content::CLEARED_BLOCK;
-pub(crate) use content::{cleared_ids, cleared_outputs, client_compaction, visible_start};
-pub use definition::{TEMPLATE as PROVIDER_TEMPLATE, Tier, parse as parse_definition};
-#[cfg(test)]
-pub(crate) use registry::testing;
+#[cfg(any(test, feature = "testing"))]
+pub use anthropic::{assemble as assemble_anthropic, for_anthropic};
+pub use content::CLEARED_BLOCK;
+pub use content::{cleared_ids, cleared_outputs, client_compaction, visible_start};
+pub use definition::{ModelDef, TEMPLATE as PROVIDER_TEMPLATE, Tier, parse as parse_definition};
+#[cfg(any(test, feature = "testing"))]
+pub use registry::testing;
 pub use profile::{ModelProfile, names_exactly as profile_names_exactly};
 pub use registry::{ContributedProvider, ProfilePick, Registry, Sources};
 pub use rejected::RejectedBlock;
@@ -80,7 +81,7 @@ pub struct ModelRequest {
 /// The headings a compaction summary is written under, server-side or by
 /// Muon. Losing plans and failed approaches is what makes long sessions go
 /// wrong, so they're named explicitly.
-pub(crate) const SUMMARY_TEMPLATE: &str = "Write the summary under these headings, in this order, \
+pub const SUMMARY_TEMPLATE: &str = "Write the summary under these headings, in this order, \
 leaving out a heading only when it has nothing:
 ## Goal: what the user wants, in their words.
 ## Instructions and preferences: everything the user asked for or ruled out, verbatim where short.

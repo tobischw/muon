@@ -642,7 +642,7 @@ pub fn load_dir(dir: &Path) -> std::io::Result<Loaded> {
 
 /// The built-in provider files (in the bundled `muon.providers`
 /// extension), for tests.
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub fn repo_builtins_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../src-tauri/resources/extensions/muon.providers/providers")

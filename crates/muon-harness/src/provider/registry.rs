@@ -151,8 +151,8 @@ impl Registry {
         next
     }
 
-    /// Route every model of provider `id` to `provider`.
-    #[cfg(test)]
+    /// Route every model of provider `id` to `provider`: how an embedder plugs in a model API of
+    /// its own, or a test a scripted model.
     pub fn with_provider(&self, id: &str, provider: Arc<dyn Provider>) -> Self {
         let mut next = self.clone();
         if let Some(entry) = next.entries.iter_mut().find(|e| e.id == id) {
@@ -247,7 +247,7 @@ impl Registry {
 
     /// What's known about `model`: its provider's listing and hints, as
     /// requests use them. `None` when no provider serves it.
-    pub(crate) fn model_def(&self, model: &str) -> Option<ModelDef> {
+    pub fn model_def(&self, model: &str) -> Option<ModelDef> {
         let (entry, local) = self.resolve(model)?;
         if let Some(listed) = entry.models.iter().find(|m| m.id == local) {
             return Some(listed.clone());
@@ -553,13 +553,13 @@ impl Entry {
 }
 
 /// Registries built from the bundled provider files, for tests.
-#[cfg(test)]
-pub(crate) mod testing {
+#[cfg(any(test, feature = "testing"))]
+pub mod testing {
     use super::*;
 
     /// A registry with the built-in providers, `user_files` in the user's
     /// folder, saved `keys`, and `cached` model lists.
-    pub(crate) fn registry(
+    pub fn registry(
         user_files: &[(&str, &str)],
         keys: &[(&str, &str)],
         cached: &[(&str, &[&str])],

@@ -12,7 +12,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 /// How the server answers one request.
-pub(crate) enum Reply {
+pub enum Reply {
     /// A complete SSE body.
     Stream(String),
     /// The start of an SSE body, then the connection drops mid-response.
@@ -23,7 +23,7 @@ pub(crate) enum Reply {
 
 type Handler = Arc<dyn Fn(&str) -> Reply + Send + Sync>;
 
-pub(crate) struct FakeApi {
+pub struct FakeApi {
     port: u16,
     requests: Arc<AtomicUsize>,
 }
@@ -157,7 +157,7 @@ async fn answer(stream: &mut TcpStream, reply: Reply) -> std::io::Result<()> {
 }
 
 /// Anthropic Messages SSE for `events`.
-pub(crate) fn anthropic_sse(events: &[Value]) -> String {
+pub fn anthropic_sse(events: &[Value]) -> String {
     events
         .iter()
         .map(|e| {
@@ -170,7 +170,7 @@ pub(crate) fn anthropic_sse(events: &[Value]) -> String {
 }
 
 /// The start of an Anthropic reply: `text` streamed in the given pieces, unfinished.
-pub(crate) fn anthropic_start(pieces: &[&str]) -> Vec<Value> {
+pub fn anthropic_start(pieces: &[&str]) -> Vec<Value> {
     let mut events = vec![
         json!({"type": "message_start", "message": {"usage": {"input_tokens": 10}}}),
         json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
@@ -182,7 +182,7 @@ pub(crate) fn anthropic_start(pieces: &[&str]) -> Vec<Value> {
 }
 
 /// A whole Anthropic reply of `text`.
-pub(crate) fn anthropic_reply(text: &str) -> String {
+pub fn anthropic_reply(text: &str) -> String {
     let mut events = anthropic_start(&[text]);
     events.extend([
         json!({"type": "content_block_stop", "index": 0}),
@@ -193,18 +193,18 @@ pub(crate) fn anthropic_reply(text: &str) -> String {
 }
 
 /// An Anthropic error body, as a status or an SSE `error` event carries it.
-pub(crate) fn anthropic_error(kind: &str, message: &str) -> Value {
+pub fn anthropic_error(kind: &str, message: &str) -> Value {
     json!({"type": "error", "error": {"type": kind, "message": message}})
 }
 
 /// A provider that speaks Anthropic Messages to `base_url`, without a key.
-pub(crate) fn anthropic_provider(base_url: &str) -> Arc<dyn super::Provider> {
+pub fn anthropic_provider(base_url: &str) -> Arc<dyn super::Provider> {
     let def = super::definition::parse(&anthropic_definition(base_url)).expect("valid definition");
     super::connect(Arc::new(def), None, None, Arc::default())
 }
 
 /// A provider file that sends Anthropic requests to `base_url`.
-pub(crate) fn anthropic_definition(base_url: &str) -> String {
+pub fn anthropic_definition(base_url: &str) -> String {
     json!({
         "id": "anthropic",
         "name": "Anthropic",
