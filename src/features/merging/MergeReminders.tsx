@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { toast } from "sonner";
+import { isMainWindow } from "@/features/popout/window-mode";
 import { settingValue } from "@/features/preferences/store";
 import { openAgent, openPanel } from "@/features/workspace/open";
 import { useAgents } from "@/store/agents-store";
@@ -16,10 +17,12 @@ const REMINDER_TOAST_MS = 20_000;
 
 /**
  * Renders nothing: now and then, one gentle toast about finished threads that sat unmerged for
- * longer than the setting allows. Each thread is reminded once per commit of its branch.
+ * longer than the setting allows. Each thread is reminded once per commit of its branch, by the
+ * main window only, as with other once-per-app news.
  */
 export function MergeReminders() {
   useEffect(() => {
+    if (!isMainWindow()) return;
     const check = () => {
       const due = dueReminders({
         threads: Object.values(useAgents.getState().agents),
