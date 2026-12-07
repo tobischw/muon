@@ -791,5 +791,16 @@ export const agentEvents = [
       "kind": "done",
       "summary": "Fixed"
     }
+  },
+  {
+    "type": "mergeChecked",
+    "state": {
+      "target": "main",
+      "head": "0123456789abcdef0123456789abcdef01234567",
+      "ahead": 3,
+      "behind": 2,
+      "uncommitted": false,
+      "conflicts": 1
+    }
   }
 ] satisfies AgentEvent[];

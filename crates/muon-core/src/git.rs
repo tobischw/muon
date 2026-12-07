@@ -15,6 +15,7 @@ use crate::protocol::{ChangedFile, FileStatus};
 
 pub mod browse;
 pub mod bundle;
+pub mod merging;
 pub mod share;
 
 /// Long enough for a checkpoint of a large tree; a git that takes longer is
@@ -62,6 +63,31 @@ async fn run(
     hooks: Hooks,
     timeout: Duration,
 ) -> Result<String> {
+    let output = output(dir, args, index, hooks, timeout).await?;
+    if !output.status.success() {
+        bail!(
+            "git {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// [`run`] without hooks, for a command whose exit status is an answer
+/// (`merge-tree` says 1 for conflicts) rather than only success or failure.
+async fn git_output(dir: &Path, args: &[&str]) -> Result<std::process::Output> {
+    output(dir, args, None, Hooks::Off, TIMEOUT).await
+}
+
+/// What git printed and how it exited; [`run`] has the details.
+async fn output(
+    dir: &Path,
+    args: &[&str],
+    index: Option<&Path>,
+    hooks: Hooks,
+    timeout: Duration,
+) -> Result<std::process::Output> {
     let mut command = Command::new("git");
     crate::child_env::scrub(command.as_std_mut());
     if hooks == Hooks::Off {
@@ -92,14 +118,7 @@ async fn run(
         ),
     };
     group.disarm();
-    if !output.status.success() {
-        bail!(
-            "git {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    Ok(output)
 }
 
 /// Kills a git process group unless disarmed once git has exited.

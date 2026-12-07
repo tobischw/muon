@@ -376,6 +376,11 @@ export const api = {
   commitThread: (agentId: AgentId, message: string) =>
     invoke<string>("commit_thread", { agentId, message }),
   mergeThread: (agentId: AgentId) => invoke<string>("merge_thread", { agentId }),
+  /**
+   * Brings the project branch's new commits into the thread's branch, in its own worktree (merging
+   * or rebasing per `threads.updateWith`). Resolves to the branch's new commit.
+   */
+  updateThread: (agentId: AgentId) => invoke<string>("update_thread", { agentId }),
 
   // Git panel: the project's repository on this machine. Everything but `gitFetch` and
   // `createBranch` only reads what's already fetched.

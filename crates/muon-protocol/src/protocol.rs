@@ -533,6 +533,13 @@ pub enum AgentEvent {
     Finished {
         outcome: Outcome,
     },
+    /// The thread's branch compared with the project's branch: after a turn,
+    /// a commit or a merge, and when the project's branch moves. Sent only
+    /// when it changed; the latest one is current. `None` when there's
+    /// nothing to compare with (the project's checkout is on a detached HEAD).
+    MergeChecked {
+        state: Option<MergeState>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -4500,6 +4507,30 @@ pub struct GitBranches {
     pub default_branch: Option<String>,
     pub checkout: GitCheckout,
     pub branches: Vec<GitBranch>,
+}
+
+/// A thread's own branch against the branch its work merges into: what's
+/// unmerged, what it's missing, and whether merging would conflict. Counts
+/// only, never a diff.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeState {
+    /// The branch the project's checkout is on, which a merge goes into: `main`.
+    pub target: String,
+    /// The thread branch's newest commit.
+    pub head: String,
+    /// Commits on the thread's branch that `target` doesn't have.
+    pub ahead: u32,
+    /// Commits on `target` that the thread's branch doesn't have. Always 0
+    /// for a thread in Done, where nothing is brought in.
+    pub behind: u32,
+    /// The thread's worktree has changes that aren't committed.
+    pub uncommitted: bool,
+    /// Files merging into `target` would conflict in. Absent when git is
+    /// too old to tell without merging (before 2.38).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub conflicts: Option<u32>,
 }
 
 /// One page of a branch's history, newest first (`git_log`).

@@ -258,6 +258,7 @@ fn agent_event_tag(event: &AgentEvent) -> &'static str {
         AgentEvent::TurnWaiting { .. } => "turnWaiting",
         AgentEvent::ScheduleRunMissed { .. } => "scheduleRunMissed",
         AgentEvent::Finished { .. } => "finished",
+        AgentEvent::MergeChecked { .. } => "mergeChecked",
     }
 }
 
@@ -759,6 +760,16 @@ fn agent_event_samples() -> Vec<AgentEvent> {
             outcome: Outcome::Done {
                 summary: "Fixed".into(),
             },
+        },
+        AgentEvent::MergeChecked {
+            state: Some(MergeState {
+                target: "main".into(),
+                head: "0123456789abcdef0123456789abcdef01234567".into(),
+                ahead: 3,
+                behind: 2,
+                uncommitted: false,
+                conflicts: Some(1),
+            }),
         },
     ]
 }

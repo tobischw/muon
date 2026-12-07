@@ -29,6 +29,7 @@ mod marketplace;
 mod mcp;
 mod mcp_add;
 mod memory;
+mod merging;
 mod model_profiles;
 mod multiplayer;
 mod new_project;
@@ -143,6 +144,8 @@ pub(crate) struct Inner {
     memory: memory::MemoryState,
     /// Shared projects' turns that people's Muons run (`turns::serve`, `turns::remote`).
     turns: turns::Turns,
+    /// Each thread's branch against the project's, as last told, and where checkouts were.
+    merges: merging::MergeWatch,
 }
 
 /// A new thread's first message, and who it goes to when it mentions
@@ -787,6 +790,7 @@ impl Engine {
 
         let (mcp_events, mcp_receiver) = mpsc::unbounded_channel();
         let notes = notes::Notes::from_history(&history);
+        let merges = merging::MergeWatch::from_history(&history);
         let schedules = schedule::Scheduler::default();
         let sink = schedules.watch(sink);
         let emitter = Arc::new(Emitter::new(history, store.clone(), sink));
@@ -820,6 +824,7 @@ impl Engine {
             mcp_proposals: mcp_add::Proposals::default(),
             memory: memory::MemoryState::default(),
             turns: turns::Turns::open(&store),
+            merges,
             store,
         });
         inner.hooks.bind(&inner);
@@ -834,6 +839,7 @@ impl Engine {
         archive::start_sweeper(Arc::downgrade(&inner));
         schedule::start(Arc::downgrade(&inner));
         context_refresh::start_drift_watch(Arc::downgrade(&inner));
+        merging::start_watch(Arc::downgrade(&inner));
         inner.watch_dev_folders();
         runtimes::prepare_guards(&inner);
         // Tests never reach the network.

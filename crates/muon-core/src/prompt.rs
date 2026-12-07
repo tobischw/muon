@@ -110,6 +110,10 @@ isn't obvious, why. Never rewrite history (no amend, rebase or reset of commits)
 const SUBAGENT_COMMIT_GUIDANCE: &str =
     " Don't commit: the agent that started you commits the work on this branch.";
 
+const MERGE_GUIDANCE: &str = " Your work reaches the project only once it's merged. When you finish, say whether \
+it's ready to merge. Don't merge it into another branch yourself, or change the project's own checkout, unless the \
+user asks; if they ask you to bring in their branch's new commits, merge them into this branch here.";
+
 const VISUAL_GUIDANCE: &str = "\n\nBe visual. Whenever you build or change something that renders (web pages, UI \
 components, charts, diagrams, HTML artifacts), take screenshots with the `screenshot` tool at meaningful milestones \
 and when you finish, and look at each one to check your work before saying it's done. For UI changes, capture \
@@ -138,6 +142,9 @@ pub fn system_prompt(inputs: &PromptInputs) -> String {
             Role::Thread if inputs.auto_commit => prompt.push_str(COMMIT_GUIDANCE),
             Role::Subagent => prompt.push_str(SUBAGENT_COMMIT_GUIDANCE),
             _ => {}
+        }
+        if inputs.role == Role::Thread {
+            prompt.push_str(MERGE_GUIDANCE);
         }
     }
     prompt.push_str(&format!("\nPlatform: {}", std::env::consts::OS));
@@ -253,4 +260,37 @@ fn project_instructions(cwd: &Path) -> Vec<(String, String)> {
         .filter_map(|(label, path)| std::fs::read_to_string(path).ok().map(|text| (label, text)))
         .filter(|(_, text)| !text.trim().is_empty())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn prompt(role: Role, branch: Option<&str>) -> String {
+        system_prompt(&PromptInputs {
+            role,
+            cwd: Path::new("/nowhere"),
+            branch,
+            skills: &[],
+            custom_instructions: "",
+            project_context: None,
+            memory: None,
+            other_threads: &[],
+            auto_commit: true,
+            visual: false,
+            writing_style: "",
+            extension_instructions: &[],
+            efficient_reads: false,
+        })
+    }
+
+    #[test]
+    fn threads_on_a_branch_hear_that_work_lands_when_merged() {
+        let thread = prompt(Role::Thread, Some("muon/fix-ab12"));
+        assert!(thread.contains("reaches the project only once it's merged"));
+        assert!(thread.contains("Don't merge it into another branch yourself"));
+        // Subagents and threads in the project folder have nothing to merge.
+        assert!(!prompt(Role::Subagent, Some("muon/fix-ab12")).contains("once it's merged"));
+        assert!(!prompt(Role::Thread, None).contains("once it's merged"));
+    }
 }

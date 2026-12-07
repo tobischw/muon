@@ -128,6 +128,7 @@ async fn complete_turn(
         }
     }
     finish_turn(inner, agent, turn).await;
+    inner.after_turn_merges(agent);
     if agent.info.kind == AgentKind::Context {
         inner.context_agent_ended(agent);
     }

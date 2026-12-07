@@ -37,6 +37,7 @@ import {
   type SharedFile,
   type SkippedFile,
   type MemberId,
+  type MergeState,
   type PauseReason,
   type ProjectEnvelope,
 } from "@/lib/protocol";
@@ -217,6 +218,8 @@ export interface AgentState {
   paused: PausedTurn | null;
   /** A queued or scheduled turn waiting for its person to come online. */
   waitingFor: { turn: number; member: MemberId } | null;
+  /** A thread's branch against the project's (`mergeChecked`); null until there's something to say. */
+  merge: MergeState | null;
 }
 
 /** Muon asking before sending files to an external agent; `decision` is null while unanswered. */
@@ -344,6 +347,7 @@ function spawn(info: AgentInfo, seq: number, at: number): AgentState {
     loops: {},
     paused: null,
     waitingFor: null,
+    merge: null,
   };
 }
 
@@ -604,6 +608,8 @@ function reduceAgent(agent: AgentState, { event, seq, at, by }: Envelope): Agent
         { ...transition(agent, statusForOutcome(event.outcome), at), outcome: event.outcome, activity: null },
         { kind: "outcome", outcome: event.outcome, ...meta },
       );
+    case "mergeChecked":
+      return { ...agent, merge: event.state };
   }
 }
 

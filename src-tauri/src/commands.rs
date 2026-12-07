@@ -168,6 +168,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         delete_artifact,
         commit_thread,
         merge_thread,
+        update_thread,
         models,
         settings,
         set_defaults,
@@ -1477,6 +1478,11 @@ async fn write_preferences_file(engine: State<'_, Engine>, text: String) -> Resu
     #[cfg(target_os = "macos")]
     crate::dock::refresh();
     preferences
+}
+
+#[tauri::command]
+async fn update_thread(hub: State<'_, Hub>, agent_id: String) -> Result<Value> {
+    on_runner(&hub, Command::UpdateThread { agent_id }).await
 }
 
 #[tauri::command]

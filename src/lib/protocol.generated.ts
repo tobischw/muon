@@ -1,6 +1,6 @@
 // Generated from crates/muon-protocol/src/protocol.rs by crates/muon-protocol/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: c53a46e072b2
+// Source hash: 20056881158f
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -225,7 +225,8 @@ export type AgentEvent =
   | { type: "turnTakenOver"; turn: number; from: string; to: string }
   | { type: "turnWaiting"; turn: number; for: string }
   | { type: "scheduleRunMissed"; due: number }
-  | { type: "finished"; outcome: Outcome };
+  | { type: "finished"; outcome: Outcome }
+  | { type: "mergeChecked"; state: MergeState | null };
 
 export type AgentInfo = {
   id: string;
@@ -3661,6 +3662,40 @@ export type GitBranches = {
   defaultBranch?: string;
   checkout: GitCheckout;
   branches: Array<GitBranch>;
+};
+
+/**
+ * A thread's own branch against the branch its work merges into: what's
+ * unmerged, what it's missing, and whether merging would conflict. Counts
+ * only, never a diff.
+ */
+export type MergeState = {
+  /**
+   * The branch the project's checkout is on, which a merge goes into: `main`.
+   */
+  target: string;
+  /**
+   * The thread branch's newest commit.
+   */
+  head: string;
+  /**
+   * Commits on the thread's branch that `target` doesn't have.
+   */
+  ahead: number;
+  /**
+   * Commits on `target` that the thread's branch doesn't have. Always 0
+   * for a thread in Done, where nothing is brought in.
+   */
+  behind: number;
+  /**
+   * The thread's worktree has changes that aren't committed.
+   */
+  uncommitted: boolean;
+  /**
+   * Files merging into `target` would conflict in. Absent when git is
+   * too old to tell without merging (before 2.38).
+   */
+  conflicts?: number;
 };
 
 /**

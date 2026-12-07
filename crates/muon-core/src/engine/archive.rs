@@ -95,6 +95,7 @@ impl Inner {
         self.tasks.forget(agents);
         self.widgets.forget_thread(thread);
         self.hooks.forget_thread(thread);
+        self.merges.forget(thread);
     }
 
     /// Remove a thread's worktree, branch and checkpoint refs, if they're Muon's.
@@ -146,6 +147,8 @@ impl Inner {
             self.restore_worktree(agent).await;
         }
         self.save(agent).await;
+        // In Done only what's unmerged is followed; back out, everything is.
+        self.check_merge(agent).await;
     }
 
     /// Archive threads that have been idle for at least `idle_for`. Returns how many.

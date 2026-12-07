@@ -77,6 +77,9 @@ pub mod keys {
     pub const AUTO_COMMIT: &str = "threads.autoCommit";
     pub const AUTO_ARCHIVE_HOURS: &str = "threads.autoArchiveAfterHours";
     pub const REMOVE_WORKTREE_ON_ARCHIVE: &str = "threads.removeWorktreeOnArchive";
+    pub const WHEN_FINISHED: &str = "threads.whenFinished";
+    pub const UPDATE_WITH: &str = "threads.updateWith";
+    pub const MERGE_REMINDER_HOURS: &str = "threads.mergeReminderHours";
     pub const AUTO_TITLE: &str = "threads.autoTitle";
     pub const TITLE_MODEL: &str = "threads.titleModel";
     pub const AUTO_GROUP: &str = "threads.autoGroup";
@@ -308,6 +311,58 @@ fn declarations() -> Vec<Spec> {
             kind: SettingKind::Boolean,
             default: json!(true),
             applies_to: Engine,
+        },
+        Spec {
+            key: keys::WHEN_FINISHED,
+            category: "Threads",
+            title: "When a thread finishes",
+            description: "What happens to a finished thread's commits that aren't on your checkout's branch yet. Merging on its own runs your git hooks, and never happens with conflicts, uncommitted changes, or in a shared project, where an approver merges.",
+            kind: SettingKind::Enum {
+                options: vec![
+                    option("ask", "Ask to merge", "Offer Merge above the composer"),
+                    option(
+                        "merge",
+                        "Merge automatically",
+                        "When there are no conflicts",
+                    ),
+                    option("never", "Don't ask", "Merge from the Changes panel"),
+                ],
+                open: false,
+            },
+            default: json!("ask"),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::UPDATE_WITH,
+            category: "Threads",
+            title: "Update threads by",
+            description: "How Update brings new commits from your checkout's branch into a thread's branch, in the thread's own worktree.",
+            kind: SettingKind::Enum {
+                options: vec![
+                    option(
+                        "merge",
+                        "Merging",
+                        "Keeps the thread's commits and checkpoints as they are",
+                    ),
+                    option(
+                        "rebase",
+                        "Rebasing",
+                        "Replays the thread's commits on top, in a straight line",
+                    ),
+                ],
+                open: false,
+            },
+            default: json!("merge"),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::MERGE_REMINDER_HOURS,
+            category: "Threads",
+            title: "Remind about unmerged threads",
+            description: "Hours a finished thread can sit with commits that aren't merged before Muon reminds you, once. 0 turns reminders off.",
+            kind: integer(0, 168),
+            default: json!(2),
+            applies_to: Ui,
         },
         Spec {
             key: keys::AUTO_TITLE,

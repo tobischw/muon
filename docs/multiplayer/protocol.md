@@ -418,7 +418,7 @@ Roles are per project and ordered: each includes everything the ones above it in
 | **viewer** | See threads, transcripts, task lists, diffs, files, artifacts, process output, members and presence | Someone following along, a demo |
 | **commenter** | + comment on transcript items, diffs and files; react | A reviewer, a client, a parent watching |
 | **collaborator** | + start threads, send and queue messages, run their own turns (on their own account in `members` mode, §9), steer and stop agents, answer agents' questions, edit task lists, submit widgets, schedule threads, edit files with a lease | A teammate |
-| **approver** | + answer permission prompts, run widget commands, discard changes, commit, merge, delete artifacts | A lead |
+| **approver** | + answer permission prompts, run widget commands, discard changes, commit, merge, update threads from the project's branch, delete artifacts | A lead |
 | **admin** | + invite and admit people, change roles, remove members, set project policy and budgets, delete threads, approve MCP servers, read the audit log | A co-owner of the project |
 | **owner** | Everything, on every project of the host, including a shell | The host's operator; not a role you can invite someone to |
 
@@ -437,7 +437,7 @@ Each command has one **action**, and each role allows a set of actions. The host
 | `view` | viewer | `changes`, `fileVersions`, `turnChanges`, `turnFileVersions`, `listFiles`, `readFile`, `searchCode`, `readAsset`, `listArtifacts`, `listProcesses`, `processOutput`, `listThreads`, `listMembers`, `projectContext`, `projectMemory`, `fetchBranch` (needs `git`), `usage` (own) |
 | `comment` | commenter | `addComment`, `removeComment` (own), `shareLayout` |
 | `send` | collaborator | `createThread`, `sendMessage`, `cancelQueuedMessage`\*, `interruptWith`\*, `retryTurn`, `resumeTurn`, `takeOverTurn`, `claimTurn`°, `turnContext`°, `step`°, `toolCall`°, `pauseTurn`°, `endTurn`°, `configure`†, `cancel`, `rename`\*, `archive`\*, `fork`, `editTasks`, `submitWidget`, `dismissWidget`, `answerQuestion`‡, `scheduleThread`, `updateSchedule`\*, `cancelSchedule`\*, `cancelReminder`\*, `runNow`\*, `stopProcess`, `acquireLease`, `renewLease`, `releaseLease`, `saveFile` |
-| `approve` | approver | `resolvePermission`, `resolveScheduleProposal`, `runWidgetCommand`, `discardFileChanges`, `commit`, `merge`, `deleteArtifact` |
+| `approve` | approver | `resolvePermission`, `resolveScheduleProposal`, `runWidgetCommand`, `discardFileChanges`, `commit`, `merge`, `updateThread`, `deleteArtifact` |
 | (any member of the host) | | `listJoinable` (§2.9): the caller's own view, never another project's contents |
 | `admin` | admin | `delete`, `resolveMcpServerProposal`, `createInvite`, `listInvites`, `revokeInvite`, `admit`, `deny`, `setRole`, `removeMember`, `disconnectMember`, `revokeDevice` (others'), `setProjectPolicy`, `setBudget`, `auditLog`, `usage` (everyone's), `setProjectContext`, `saveMemory`, `removeMemory` |
 | `shell` | owner | `openTerminal`, `writeProcessInput`, `resizeProcess` |

@@ -1,4 +1,5 @@
-//! The code an agent works on: diffs, files, search, artifacts, commit, merge.
+//! The code an agent works on: diffs, files, search, artifacts, commit.
+//! Merging is in `merging.rs`.
 //!
 //! Every query accepts any agent id and works on that agent's thread, so
 //! subagents share their thread's worktree, base commit and artifacts.
@@ -22,16 +23,21 @@ const MAX_SEARCH_HITS: usize = 500;
 const MAX_LISTED_FILES: usize = 20_000;
 
 impl Engine {
+    /// What the thread changed: since its base commit, or since the newest
+    /// commit of the project's branch it has taken in (`Inner::diff_base`).
     pub async fn changes(&self, agent_id: &str) -> Result<Vec<ChangedFile>> {
         let thread = self.inner.thread_of(agent_id)?;
         let base = thread.conversation.lock().await.base_sha.clone();
         match base {
-            Some(base) => git::changes(&thread.cwd(), &base).await,
+            Some(base) => {
+                let base = self.inner.diff_base(&thread, &base).await;
+                git::changes(&thread.cwd(), &base).await
+            }
             None => Ok(Vec::new()),
         }
     }
 
-    /// A file at the thread's base commit and now. Artifacts have no base; a
+    /// A file at the base `changes` uses and now. Artifacts have no base; a
     /// thread without a base commit compares against the copy kept when a
     /// conversation about the file began, if there is one.
     pub async fn file_versions(&self, agent_id: &str, path: &str) -> Result<FileVersions> {
@@ -44,7 +50,10 @@ impl Engine {
         let base = thread.conversation.lock().await.base_sha.clone();
         let original = match base {
             _ if path.starts_with(ARTIFACT_PREFIX) => String::new(),
-            Some(base) => git::show(&thread.cwd(), &base, path).await,
+            Some(base) => {
+                let base = self.inner.diff_base(&thread, &base).await;
+                git::show(&thread.cwd(), &base, path).await
+            }
             None => self
                 .inner
                 .focus_start(&thread.info.id, path)
@@ -214,25 +223,9 @@ impl Engine {
         if thread.info.branch.is_none() {
             bail!("This thread isn't on its own branch");
         }
-        git::commit_all(&thread.cwd(), message).await
-    }
-
-    /// Merge the thread's branch into the project's current branch.
-    pub async fn merge(&self, agent_id: &str) -> Result<String> {
-        let thread = self.inner.thread_of(agent_id)?;
-        let branch = thread
-            .info
-            .branch
-            .as_deref()
-            .ok_or_else(|| anyhow!("This thread isn't on its own branch"))?;
-        if !git::is_clean(&thread.cwd()).await? {
-            bail!("Commit the thread's changes before merging");
-        }
-        let project = self.inner.project(&thread.info.project_id)?;
-        // The user's merge into their own checkout runs their hooks, as git does.
-        let merged = git::merge(Path::new(&project.path), branch, git::Hooks::User).await?;
-        self.inner.after_merge(&thread, branch);
-        Ok(merged)
+        let sha = git::commit_all(&thread.cwd(), message).await?;
+        self.inner.check_merge(&thread).await;
+        Ok(sha)
     }
 }
 

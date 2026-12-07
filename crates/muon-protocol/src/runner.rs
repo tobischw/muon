@@ -230,6 +230,11 @@ pub enum Command {
     Merge {
         agent_id: AgentId,
     },
+    /// Bring the project branch's new commits into the thread's branch, in
+    /// its own worktree; the project's checkout isn't touched.
+    UpdateThread {
+        agent_id: AgentId,
+    },
     ListProcesses {
         thread_id: Option<AgentId>,
     },
@@ -488,7 +493,8 @@ impl Command {
             | ListArtifacts { agent_id }
             | DeleteArtifact { agent_id, .. }
             | Commit { agent_id, .. }
-            | Merge { agent_id } => Subject::Agent(agent_id),
+            | Merge { agent_id }
+            | UpdateThread { agent_id } => Subject::Agent(agent_id),
             UpdateSchedule { thread_id, .. }
             | CancelSchedule { thread_id }
             | CancelReminder { thread_id, .. }
@@ -588,6 +594,7 @@ impl Command {
             | DiscardFileChanges { .. }
             | Commit { .. }
             | Merge { .. }
+            | UpdateThread { .. }
             | DeleteArtifact { .. }
             | MoveQueuedToEnd { .. } => Action::Approve,
             Delete { .. }
