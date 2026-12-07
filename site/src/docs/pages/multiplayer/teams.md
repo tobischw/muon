@@ -64,4 +64,4 @@ An optional file that sets settings, locks some, and installs extensions.
 - **`settings`** replace Muon's defaults, with the keys of [`settings.json`](/docs/workspace/settings). Unknown keys and wrong values are ignored, and shown as problems in Settings.
 - **`lock`** lists settings people can't change, marked "Set by your organization". Locking `multiplayer.enabled` off hides Share and **Join a project…**.
 - **`extensions`** are installed at launch. `source` is a `.tgz`, a folder, or a marketplace id; without it, the first marketplace that has the extension. People can disable them but not uninstall them.
-- **No secrets.** Managed settings never touch keys or tokens.
+- **No secrets.** Managed settings never touch keys or tokens. They can set and lock the command that prints each person's provider key, though: see [Keys from a command](/docs/models/key-commands#for-a-company).

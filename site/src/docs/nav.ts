@@ -53,6 +53,7 @@ export const DOCS: DocGroup[] = [
     title: "Models",
     pages: [
       { slug: "models/providers", title: "Providers" },
+      { slug: "models/key-commands", title: "Keys from a command" },
       { slug: "models/smart-models", title: "Smart models and profiles" },
       { slug: "models/token-savings", title: "Spending fewer tokens" },
     ],

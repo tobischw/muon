@@ -15,7 +15,7 @@ A provider is where models come from. Six are built in, and you can add any serv
 | Inception | Mercury | `INCEPTION_API_KEY` |
 | Amazon Bedrock | Claude and other models on AWS | AWS credentials, or a Bedrock API key |
 
-Add keys in **Settings → Providers**. They're saved in `~/.muon/config.json`, readable only by you, and used only to call that provider. A saved key is used before the environment variable.
+Add keys in **Settings → Providers**. They're saved in `~/.muon/config.json`, readable only by you, and used only to call that provider. A saved key is used before the environment variable. A key can also come from a command, such as a password manager: see [Keys from a command](/docs/models/key-commands).
 
 Each provider's models come from its own API, fetched at startup, when you save a key and when you click **Reload**. Settings also shows what the provider reports about your rate limits or remaining credit, without spending tokens to find out.
 

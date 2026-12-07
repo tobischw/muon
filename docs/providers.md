@@ -135,7 +135,53 @@ What they do shows in the transcript as tool rows ("Searched: … · 5 results",
 
 ## Keys
 
-Keys are saved per provider in `~/.muon/config.json` (readable only by you). A saved key comes first, then the `auth.env` variable, then, for providers with `auth.aws`, the AWS credentials.
+Keys are saved per provider in `~/.muon/config.json` (readable only by you). A key command comes first, then a saved key, then the `auth.env` variable, then, for providers with `auth.aws`, the AWS credentials.
+
+### Keys from a command
+
+A provider's key can come from a command that prints it: a password manager, a vault, or a company script that trades a sign-in for a short-lived token. It's the same idea as Claude Code's `apiKeyHelper`, and a script written for that works unchanged. Set it in Settings → Providers → **Key from a command…**, or in `settings.json`:
+
+```json
+{
+  "auth.command": "op read op://Work/Anthropic/credential",
+  "auth.commands": {
+    "openai": "security find-generic-password -s openai-api-key -w",
+    "bedrock": "~/bin/bedrock-token"
+  },
+  "auth.commandTtlSeconds": 300
+}
+```
+
+| Setting | |
+|---|---|
+| `auth.command` | Anthropic's command, like `apiKeyHelper`. |
+| `auth.commands` | Every other provider's, by provider id. A provider from an extension other than `muon.providers` is `<extension id>/<provider id>`, the slot its saved key uses. Anthropic isn't allowed here, so its command is only ever in one setting. |
+| `auth.commandTtlSeconds` | How long a key is used before the command runs again: 300 (five minutes) by default, `0` to run it for every request. |
+
+How it runs:
+
+- **When.** On the first request, again once the TTL is up, and again at once when the provider answers 401 or 403, after which the request is sent once more. A second refusal fails the request. Requests that need a key while the command runs wait for that run instead of starting their own, so it runs at most once at a time per provider.
+- **How.** In `/bin/sh -c`, without startup files, from your home folder, with the PATH Muon took from your login shell at launch (minus relative entries), without any provider key in its environment, and with `MUON_PROVIDER` set to the provider's id, so one script can serve several. It gets 30 seconds.
+- **What counts.** Its standard output, trimmed: one line of visible ASCII up to 16 KB. Its error output is never read, since scripts that trace (`set -x`) print the key there. The key goes in the provider's `auth.header` with its `prefix`, like a saved key. Claude Code sends its helper's output as both `x-api-key` and `Authorization: Bearer`; Muon uses only the header the provider file names, so for a gateway that reads `Authorization`, override the provider file's `auth`.
+- **Failures.** A non-zero exit, a timeout, empty output, or more than a key fails the request with a message that names the command and how it ended, never what it printed.
+- **Where the key goes.** Memory only. It's never written to `config.json`, `settings.json`, thread logs or Muon's logs. A command wins over a saved key, the environment variable and AWS credentials; Settings shows "From a command" and says so.
+- **Test.** Settings runs the command once and shows `Got a key (sk-…abcd)`, or the error. Nothing is kept.
+
+Where a command may come from: it runs code, so only your own `~/.muon/settings.json` and your organization's `managed.json` can set one. A project's files (`.muon/`, `.claude/settings.json`'s `apiKeyHelper`), a repository, an extension (even with `settings:write`) and a shared host never can. Settings shows each command and where it comes from, and changing it is an explicit Save.
+
+For a company, IT sets the command in `managed.json` and locks it (see [teams.md](multiplayer/teams.md#managed-settings)):
+
+```json
+{
+  "settings": {
+    "auth.command": "/usr/local/bin/acme-llm-token anthropic",
+    "auth.commands": { "openai": "/usr/local/bin/acme-llm-token openai" }
+  },
+  "lock": ["auth.command", "auth.commands"]
+}
+```
+
+A locked command shows in Settings with "Set by your organization", can be tested, and can't be changed or removed. An unlocked one is a default: a person's own `auth.commands` replaces the organization's whole map.
 
 ## Amazon Bedrock
 
