@@ -24,10 +24,10 @@ use crate::provider::fake_api::{
 const TOO_LARGE: &str = "At least one of the image dimensions exceed max allowed size for many-image requests: 3000 pixels";
 
 /// A test run: the engine, its thread, and every request body the thread sent.
-struct Run {
-    engine: Engine,
-    thread: String,
-    recorder: Arc<Recorder>,
+pub(super) struct Run {
+    pub(super) engine: Engine,
+    pub(super) thread: String,
+    pub(super) recorder: Arc<Recorder>,
     bodies: Arc<Mutex<Vec<Value>>>,
     _api: FakeApi,
     _dirs: [tempfile::TempDir; 2],
@@ -35,7 +35,7 @@ struct Run {
 
 /// A thread asked `prompt` in a project holding `files`, against a fake API
 /// that answers the thread's requests with `reply`, given how many came before.
-async fn run(
+pub(super) async fn run(
     prompt: &str,
     files: &[(&str, Vec<u8>)],
     reply: impl Fn(usize) -> Reply + Send + Sync + 'static,
@@ -99,7 +99,7 @@ async fn run(
 }
 
 impl Run {
-    async fn ended(&self, status: AgentStatus) -> Envelope {
+    pub(super) async fn ended(&self, status: AgentStatus) -> Envelope {
         let thread = self.thread.clone();
         self.recorder
             .wait_for("the turn to end", move |e| {
@@ -110,7 +110,7 @@ impl Run {
     }
 
     /// Send `text` and wait for the thread's `turns`th turn to end.
-    async fn send(&self, text: &str, turns: usize) {
+    pub(super) async fn send(&self, text: &str, turns: usize) {
         self.engine
             .send_message(&self.thread, NewMessage::new(text, MessageMode::Queue))
             .unwrap();
@@ -123,16 +123,16 @@ impl Run {
             .await;
     }
 
-    async fn history(&self) -> Vec<Value> {
+    pub(super) async fn history(&self) -> Vec<Value> {
         let agent = self.engine.inner.agent(&self.thread).unwrap();
         agent.conversation.lock().await.messages.clone()
     }
 
-    fn bodies(&self) -> Vec<Value> {
+    pub(super) fn bodies(&self) -> Vec<Value> {
         self.bodies.lock().unwrap().clone()
     }
 
-    fn notices(&self) -> Vec<String> {
+    pub(super) fn notices(&self) -> Vec<String> {
         self.recorder
             .events()
             .into_iter()
@@ -146,7 +146,7 @@ impl Run {
 }
 
 /// A reply that reads `path`.
-fn reads(path: &str) -> Reply {
+pub(super) fn reads(path: &str) -> Reply {
     let input = json!({ "path": path }).to_string();
     Reply::Stream(anthropic_sse(&[
         json!({"type": "message_start", "message": {"usage": {"input_tokens": 10}}}),

@@ -24,8 +24,8 @@ use bytes::Bytes;
 use serde_json::Value;
 
 pub use crate::protocol::turn::{
-    LeaseId, Step, StreamDelta, ToolCallRequest, ToolCallResult, TurnClaim, TurnCommand,
-    TurnContext, TurnEnd, TurnOffer,
+    LeaseId, ReplyEnd, Step, StreamDelta, ToolCallRequest, ToolCallResult, TurnClaim,
+    TurnCommand, TurnContext, TurnEnd, TurnOffer,
 };
 pub use crate::protocol::{PauseReason, TurnOfferReason};
 pub(crate) use engine::{Gate, Turns, remote_author, run_remote, wait_for_author};

@@ -35,11 +35,12 @@ pub trait TurnHost: Send + Sync {
     }
     /// The model answered without tool calls. Whether the turn goes on
     /// anyway: messages arrived meanwhile, or the host has something to say
-    /// before it ends (a task left in progress, a stop hook's objection),
-    /// which the next [`context`](Self::context) carries. After a reply
-    /// `cut_off` at the output limit, only arrived messages keep it going.
-    async fn goes_on(&self, cut_off: bool) -> Result<bool> {
-        let _ = cut_off;
+    /// before it ends (a task left in progress, a stop hook's objection, a
+    /// nudge after an empty reply), which the next [`context`](Self::context)
+    /// carries. After a reply cut off at the output limit or the context
+    /// window, only arrived messages keep it going.
+    async fn goes_on(&self, reply: ReplyEnd) -> Result<bool> {
+        let _ = reply;
         Ok(false)
     }
     /// The model API refused a request of `sent` messages. With `rejected`,

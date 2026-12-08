@@ -46,9 +46,9 @@ pub use key_command::{
     KeyCommand, PROVIDER_VAR as KEY_COMMAND_PROVIDER_VAR, TIMEOUT as KEY_COMMAND_TIMEOUT,
     masked as masked_key, run as run_key_command,
 };
+pub use profile::{ModelProfile, names_exactly as profile_names_exactly};
 #[cfg(any(test, feature = "testing"))]
 pub use registry::testing;
-pub use profile::{ModelProfile, names_exactly as profile_names_exactly};
 pub use registry::{ContributedProvider, ProfilePick, Registry, Sources};
 pub use rejected::RejectedBlock;
 pub use server_tools::{NAMES as SERVER_TOOL_NAMES, ServerToolRequest, WEB_FETCH, WEB_SEARCH};
@@ -187,6 +187,8 @@ pub enum StopReason {
     EndTurn,
     ToolUse,
     MaxTokens,
+    /// The reply filled the model's context window.
+    ContextWindowExceeded,
     PauseTurn,
     Refusal,
     Other(String),
@@ -198,10 +200,16 @@ impl StopReason {
             "end_turn" | "stop_sequence" => Self::EndTurn,
             "tool_use" => Self::ToolUse,
             "max_tokens" => Self::MaxTokens,
+            "model_context_window_exceeded" => Self::ContextWindowExceeded,
             "pause_turn" => Self::PauseTurn,
             "refusal" => Self::Refusal,
             other => Self::Other(other.to_owned()),
         }
+    }
+
+    /// The reply stopped at a limit, so it may end mid-sentence or mid-call.
+    pub fn cut_off(&self) -> bool {
+        matches!(self, Self::MaxTokens | Self::ContextWindowExceeded)
     }
 }
 

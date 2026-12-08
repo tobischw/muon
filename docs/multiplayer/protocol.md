@@ -1304,7 +1304,7 @@ Items marked "admins only" are filtered out of other members' streams. A member 
 | `step` | `lease`, `index`, `content`, `model`, `usage` | `{ at }` | lease holder |
 | `toolCall` | `lease`, `callId`, `name`, `input` | `{ ok, content, summary, images? }` (redacted), once it has run; `denied` if an approver said no | lease holder, then §9.5 |
 | `refuseCall` | `lease`, `callId`, `error` | `{}`; the host records `error` as the call's result (its input wasn't valid JSON, or the reply was cut off mid-call). Once per `callId` | lease holder |
-| `goesOn` | `lease`, `cutOff` | `{ goesOn }`: whether the turn continues after a reply without tool calls (messages arrived, a task left open, a stop hook objected). Once per step | lease holder |
+| `goesOn` | `lease`, `cutOff`, `empty?` | `{ goesOn }`: whether the turn continues after a reply without tool calls (messages arrived, a task left open, a stop hook objected, an empty reply right after tool results to nudge). Once per step | lease holder |
 | `pauseTurn` | `lease`, `reason` | | lease holder |
 | `endTurn` | `lease`, `stop` | | lease holder |
 | `takeOverTurn` | `agentId`, `turn` | `{ lease, context }` | send; only a paused or waiting turn |

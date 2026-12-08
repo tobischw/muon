@@ -353,7 +353,6 @@ impl StreamDecoder for Decoder<'_> {
             }
             _ if has_tool_calls => StopReason::ToolUse,
             Some("guardrail_intervened" | "content_filtered") => StopReason::Refusal,
-            Some("model_context_window_exceeded") => StopReason::MaxTokens,
             Some(reason) => StopReason::parse(reason),
         };
 

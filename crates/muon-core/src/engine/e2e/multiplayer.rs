@@ -14,8 +14,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::{Recorder, SkipsTitles, bundled_extensions, is_idle, tool_use, wait_for_turns};
 use crate::engine::turns::{
-    LocalTurnHost, PauseReason, Step, StreamDelta, ToolCallRequest, ToolCallResult, TurnContext,
-    TurnEnd, TurnHost,
+    LocalTurnHost, PauseReason, ReplyEnd, Step, StreamDelta, ToolCallRequest, ToolCallResult,
+    TurnContext, TurnEnd, TurnHost,
 };
 use crate::engine::{Engine, NewMessage, NewThread, compaction};
 use crate::protocol::{
@@ -414,8 +414,8 @@ impl TurnHost for Watching {
         self.note(format!("end {end:?}"));
         self.local.end(end).await
     }
-    async fn goes_on(&self, cut_off: bool) -> anyhow::Result<bool> {
-        self.local.goes_on(cut_off).await
+    async fn goes_on(&self, reply: ReplyEnd) -> anyhow::Result<bool> {
+        self.local.goes_on(reply).await
     }
 }
 

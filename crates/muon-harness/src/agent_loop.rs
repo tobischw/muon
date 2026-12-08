@@ -16,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::compaction::{self, ContextState};
 use super::step_stream::StepStream;
-use super::turns::{Step, ToolCallRequest, TurnEnd, TurnHost, append_step};
+use super::turns::{ReplyEnd, Step, ToolCallRequest, TurnEnd, TurnHost, append_step};
 use crate::image_fit;
 use crate::protocol::{
     AgentEvent, AgentOptions, AgentStatus, RateLimit, StreamedKind, Task, Usage,
@@ -293,19 +293,30 @@ async fn drive(
                 resuming = true;
                 continue;
             }
-            let cut_off = response.stop_reason == StopReason::MaxTokens;
-            if host.goes_on(cut_off).await.map_err(LoopError::Host)? {
+            let reply = match &response.stop_reason {
+                stop if stop.cut_off() => ReplyEnd::CutOff,
+                StopReason::EndTurn
+                    if is_empty_after_results(&response.content, &request.messages) =>
+                {
+                    ReplyEnd::Empty
+                }
+                _ => ReplyEnd::Done,
+            };
+            if host.goes_on(reply).await.map_err(LoopError::Host)? {
+                // An empty reply never joined the host's history, and the
+                // host adds its news to the last message, which was sent.
+                whole = whole || response.content.iter().all(is_blank);
                 continue;
             }
-            if cut_off {
-                let message = "The reply hit the output limit and was cut off.".to_owned();
+            if let Some(message) = cut_off_notice(&response.stop_reason) {
                 agent.emit(AgentEvent::Notice { message });
             }
             return Ok(());
         }
 
-        // A reply cut off at max_tokens may hold a truncated call; never run it.
-        let truncated = response.stop_reason == StopReason::MaxTokens;
+        // A reply cut off at a limit may hold a truncated call; never run it.
+        // Past the context window, the next request compacts first.
+        let truncated = response.stop_reason.cut_off();
         let calls = calls.into_iter().map(|block| {
             let id = block["id"].as_str().unwrap_or_default().to_owned();
             let invalid = response.invalid_tool_inputs.get(&id).cloned();
@@ -320,6 +331,43 @@ async fn drive(
         let sent: anyhow::Result<Vec<()>> = join_all(calls).await.into_iter().collect();
         sent.map_err(LoopError::Host)?;
     }
+}
+
+/// Why the turn ended with its reply incomplete, for the transcript.
+fn cut_off_notice(stop: &StopReason) -> Option<String> {
+    match stop {
+        StopReason::MaxTokens => Some("The reply hit the output limit and was cut off.".into()),
+        StopReason::ContextWindowExceeded => {
+            Some("The reply filled the model's context window and was cut off.".into())
+        }
+        _ => None,
+    }
+}
+
+/// A reply with nothing to show (no text, no calls) to a request that
+/// ended with tool results: the model took the results as the end.
+fn is_empty_after_results(content: &[Value], sent: &[Value]) -> bool {
+    let after_results = sent.last().is_some_and(|message| {
+        message["role"] == "user"
+            && message["content"]
+                .as_array()
+                .is_some_and(|blocks| blocks.iter().any(|b| b["type"] == "tool_result"))
+    });
+    after_results
+        && content
+            .iter()
+            .all(|block| is_blank(block) || is_thinking(block))
+}
+
+fn is_blank(block: &Value) -> bool {
+    block["type"] == "text" && block["text"].as_str().is_none_or(|t| t.trim().is_empty())
+}
+
+fn is_thinking(block: &Value) -> bool {
+    matches!(
+        block["type"].as_str(),
+        Some("thinking" | "redacted_thinking")
+    )
 }
 
 /// Send one call to the host, or tell it why the call won't run.

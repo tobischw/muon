@@ -21,7 +21,7 @@ use tokio::time::Instant;
 use super::lease::LEASE_GRACE;
 use super::provider_state;
 use super::{
-    LeaseId, PauseReason, Step, StreamDelta, ToolCallRequest, ToolCallResult, TurnClaim,
+    LeaseId, PauseReason, ReplyEnd, Step, StreamDelta, ToolCallRequest, ToolCallResult, TurnClaim,
     TurnCommand, TurnContext, TurnEnd, TurnHost, TurnLink,
 };
 use crate::chamber::{ChamberError, ErrorCode};
@@ -246,11 +246,12 @@ impl TurnHost for RemoteTurnHost {
         .map(drop)
     }
 
-    async fn goes_on(&self, cut_off: bool) -> Result<bool> {
+    async fn goes_on(&self, reply: ReplyEnd) -> Result<bool> {
         let answer = self
             .call(TurnCommand::GoesOn {
                 lease: self.lease.clone(),
-                cut_off,
+                cut_off: reply == ReplyEnd::CutOff,
+                empty: reply == ReplyEnd::Empty,
             })
             .await?;
         answer["goesOn"]

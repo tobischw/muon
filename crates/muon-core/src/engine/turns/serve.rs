@@ -31,7 +31,7 @@ use super::lease::{LEASE_GRACE, Leases, Online, no_lease};
 use super::offer::TurnNews;
 use super::provider_state::{account_change_note, for_account, is_loop_marker, loop_marker};
 use super::{
-    LeaseId, PauseReason, Step, StreamDelta, ToolCallRequest, ToolCallResult, TurnClaim,
+    LeaseId, PauseReason, ReplyEnd, Step, StreamDelta, ToolCallRequest, ToolCallResult, TurnClaim,
     TurnCommand, TurnContext, TurnEnd, TurnHost, TurnOffer, TurnOfferReason, schema,
 };
 use crate::chamber::{ChamberError, ErrorCode};
@@ -547,7 +547,14 @@ impl TurnServer {
                 self.run_call(member, &lease, call, Some(error)).await?;
                 Ok(json!({}))
             }
-            TurnCommand::GoesOn { lease, cut_off } => self.goes_on(member, &lease, cut_off).await,
+            TurnCommand::GoesOn {
+                lease,
+                cut_off,
+                empty,
+            } => {
+                let reply = ReplyEnd::from_flags(cut_off, empty);
+                self.goes_on(member, &lease, reply).await
+            }
             TurnCommand::PauseTurn { lease, reason } => {
                 let (agent, _) = self.leased(&lease, member)?;
                 self.pause_lease(&*backend, &agent, &lease, reason, false);
@@ -813,7 +820,7 @@ impl TurnServer {
 
     /// Whether the turn goes on after a reply without tool calls: the
     /// host's to say, once per step.
-    async fn goes_on(&self, member: &MemberId, lease: &str, cut_off: bool) -> Result<Value> {
+    async fn goes_on(&self, member: &MemberId, lease: &str, reply: ReplyEnd) -> Result<Value> {
         let (agent, run) = self.leased(lease, member)?;
         let steps = {
             let state = self.lock();
@@ -824,7 +831,7 @@ impl TurnServer {
             }
             served.steps
         };
-        let goes_on = in_loop(member, run.host.goes_on(cut_off)).await?;
+        let goes_on = in_loop(member, run.host.goes_on(reply)).await?;
         let mut state = self.lock();
         if let Some(run) = state.turns.get_mut(&agent).and_then(|s| s.run.as_mut()) {
             run.goes_on = Some((steps, goes_on));

@@ -20,8 +20,8 @@ use tokio_util::sync::CancellationToken;
 
 pub(crate) use self::calls::{PendingCall, decide, finish_call, tool_result};
 use super::{
-    PauseReason, Step, StreamDelta, ToolCallRequest, ToolCallResult, TurnContext, TurnEnd,
-    TurnHost, append_step, is_marker,
+    PauseReason, ReplyEnd, Step, StreamDelta, ToolCallRequest, ToolCallResult, TurnContext,
+    TurnEnd, TurnHost, append_step, is_marker,
 };
 use crate::engine::Inner;
 use crate::engine::agent::{Agent, Conversation, UserMessage};
@@ -65,7 +65,13 @@ struct RunState {
     /// in so far, which join the history together as one message.
     calls: Vec<String>,
     results: Vec<(String, Value)>,
+    /// An empty reply after tool results was nudged once this run.
+    nudged: bool,
 }
+
+/// The nudge after an empty reply right after tool results.
+const EMPTY_REPLY_NOTE: &str =
+    "[Muon] Your last reply was empty. Continue the task, or say briefly why you're done.";
 
 impl LocalTurnHost {
     /// A host for one run of `agent`, stopped by `cancel`.
@@ -337,14 +343,20 @@ impl TurnHost for LocalTurnHost {
         self.agent.emit(&self.inner.emitter, event);
     }
 
-    async fn goes_on(&self, cut_off: bool) -> Result<bool> {
+    async fn goes_on(&self, reply: ReplyEnd) -> Result<bool> {
         let (inner, agent) = (&self.inner, &self.agent);
         // The user said something while it was answering: keep going so it's heard.
         if agent.has_steering() {
             return Ok(true);
         }
-        if cut_off {
-            return Ok(false);
+        match reply {
+            ReplyEnd::CutOff => return Ok(false),
+            // Once a run: a second empty reply means it's done.
+            ReplyEnd::Empty if !std::mem::replace(&mut self.state().nudged, true) => {
+                inner.leave_note(&agent.info.id, EMPTY_REPLY_NOTE.to_owned());
+                return Ok(true);
+            }
+            _ => {}
         }
         // One nudge to settle a task left in progress, then the stop
         // hooks (which may run tests) on the settled work; then the turn ends.

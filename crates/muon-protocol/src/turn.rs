@@ -85,6 +85,30 @@ pub enum TurnEnd {
     Failed { error: String },
 }
 
+/// How a model reply without tool calls ended, which decides whether the
+/// turn goes on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplyEnd {
+    /// The model finished.
+    Done,
+    /// The reply hit the output limit or filled the context window.
+    CutOff,
+    /// Nothing came back right after tool results, which the model
+    /// sometimes does when it reads text after the results as its cue to stop.
+    Empty,
+}
+
+impl ReplyEnd {
+    /// From `goesOn`'s fields.
+    pub fn from_flags(cut_off: bool, empty: bool) -> Self {
+        match (cut_off, empty) {
+            (true, _) => Self::CutOff,
+            (false, true) => Self::Empty,
+            (false, false) => Self::Done,
+        }
+    }
+}
+
 /// A host's offer of a turn to one of its person's devices.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -163,10 +187,13 @@ pub enum TurnCommand {
     },
     /// The model answered without tool calls: whether the turn goes on
     /// (messages arrived meanwhile, a task left in progress, a stop hook's
-    /// objection). Answers `{ "goesOn": bool }`.
+    /// objection, an empty reply to nudge). Answers `{ "goesOn": bool }`.
     GoesOn {
         lease: LeaseId,
         cut_off: bool,
+        /// The reply was empty, right after tool results.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        empty: bool,
     },
     PauseTurn {
         lease: LeaseId,
