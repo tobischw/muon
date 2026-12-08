@@ -396,7 +396,6 @@ async fn run(engine: &Engine, command: Command) -> Result<Value> {
         DeleteArtifact { agent_id, path } => json(engine.delete_artifact(&agent_id, &path).await?),
         Commit { agent_id, message } => json(engine.commit(&agent_id, &message).await?),
         Merge { agent_id } => json(engine.merge(&agent_id).await?),
-        MergeNow { agent_id } => json(engine.merge_now(&agent_id).await?),
         CancelMerge { agent_id } => json(engine.cancel_merge(&agent_id)?),
         UpdateThread { agent_id } => json(engine.update_thread(&agent_id).await?),
         ListProcesses { thread_id } => json(engine.list_processes(thread_id.as_deref())),

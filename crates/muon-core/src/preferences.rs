@@ -370,7 +370,7 @@ fn declarations() -> Vec<Spec> {
             key: keys::WHEN_FINISHED,
             category: "Threads",
             title: "When a thread finishes",
-            description: "Whether a finished thread with commits that aren't on your checkout's branch offers to merge them. Muon never merges on its own: a merge is always your click, and the thread's agent gets the branch ready first.",
+            description: "Whether a finished thread with commits that aren't on your checkout's branch offers to merge them. Muon never merges on its own: a merge is always your click, and the thread's agent does it.",
             kind: SettingKind::Enum {
                 options: vec![
                     option("ask", "Ask to merge", "Offer Merge above the composer"),

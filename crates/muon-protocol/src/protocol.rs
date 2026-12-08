@@ -573,11 +573,11 @@ pub enum AgentEvent {
         target_head: String,
         message: String,
     },
-    /// The user clicked Merge: the thread's agent was asked to get its branch
-    /// ready to merge into `target`, and Muon merges it once that turn ends
-    /// with the branch ahead, nothing conflicting and nothing uncommitted.
-    /// Pending until `MergeRequestEnded`. `by`: who clicked, in a shared
-    /// project; Muon merges only while they may still merge there.
+    /// The user clicked Merge: the thread's agent was asked to merge its
+    /// branch into `target` in the project's checkout. Pending until
+    /// `MergeRequestEnded`, when Muon checks whether it did. `by`: who
+    /// clicked, in a shared project; the merge's git commands run without
+    /// asking only while they may still merge there.
     MergeRequested {
         target: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5055,7 +5055,7 @@ pub struct MergeState {
     pub conflicts: Option<u32>,
 }
 
-/// What Merge or Update did (`mergeThread`, `mergeNow`, `updateThread`).
+/// What Merge or Update did (`mergeThread`, `updateThread`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(
     tag = "kind",
@@ -5063,7 +5063,8 @@ pub struct MergeState {
     rename_all_fields = "camelCase"
 )]
 pub enum MergeOutcome {
-    /// Merged, or nothing to bring in; `head` is the branch's commit now.
+    /// Merged (a remote runner's thread, which Muon merges itself), or
+    /// nothing to bring in; `head` is the branch's commit now.
     Done { head: String },
     /// The thread's agent was asked to do it; Merge then waits for its turn
     /// to end (`MergeRequested`).
@@ -5078,12 +5079,13 @@ pub enum MergeOutcome {
     rename_all_fields = "camelCase"
 )]
 pub enum MergeRequestEnd {
-    /// Muon merged the branch; `head` is the target's new commit.
+    /// The branch is on the target: the agent merged it. `head` is the
+    /// target's commit.
     Merged { head: String },
-    /// The agent's turn ended and the branch wasn't ready, so nothing was
-    /// merged. What's in the way is in the thread's latest `MergeState`,
-    /// and here: what the agent said is left (`not_ready`), or why Muon's
-    /// own merge didn't happen (`error`).
+    /// The agent's turn ended without the branch on the target. What's in
+    /// the way is in the thread's latest `MergeState`, and here: what the
+    /// agent said is left (`not_ready`), or else why it isn't merged
+    /// (`error`).
     Left {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]

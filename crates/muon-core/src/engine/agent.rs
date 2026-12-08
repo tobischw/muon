@@ -405,6 +405,13 @@ impl Agent {
         std::mem::take(&mut self.pending.lock().expect("pending lock").steering)
     }
 
+    /// Whether queued message `message_id` is still waiting for its turn.
+    pub fn is_waiting(&self, message_id: &str) -> bool {
+        let pending = self.pending.lock().expect("pending lock");
+        pending.queued.contains_key(message_id)
+            || pending.promoted.iter().any(|(id, _)| id == message_id)
+    }
+
     /// Withdraw a message that hasn't been delivered. False if it already was.
     pub fn withdraw(&self, message_id: &str) -> bool {
         let mut pending = self.pending.lock().expect("pending lock");
@@ -562,6 +569,7 @@ impl Agent {
     pub fn start_turn(&self) -> CancellationToken {
         let mut turns = self.turns.lock().expect("turns lock");
         turns.token = self.retired.child_token();
+        turns.running = true;
         let stopped = match turns.promoted.take() {
             // Promoted ahead of the inbox: stopped only by a stop since it was taken.
             Some(stops) => turns.stops > stops,
@@ -569,7 +577,6 @@ impl Agent {
                 turns.started += 1;
                 turns.started <= turns.stopped_through
             }
-        turns.running = true;
         };
         if stopped {
             turns.token.cancel();
@@ -628,6 +635,9 @@ impl Agent {
     }
 
     pub fn set_status(&self, emitter: &Emitter, status: AgentStatus, activity: Option<String>) {
+        if !status.is_active() {
+            self.turns.lock().expect("turns lock").running = false;
+        }
         *self.status.lock().expect("status lock") = status;
         self.emit(emitter, AgentEvent::Status { status, activity });
     }
@@ -635,9 +645,6 @@ impl Agent {
     pub fn add_usage(&self, emitter: &Emitter, delta: &Usage) {
         // Published under the lock, so totals from concurrent calls (a title
         // call beside a turn) go out in order.
-        if !status.is_active() {
-            self.turns.lock().expect("turns lock").running = false;
-        }
         let mut usage = self.usage.lock().expect("usage lock");
         usage.add(delta);
         self.emit(emitter, AgentEvent::Usage { usage: *usage });
@@ -802,13 +809,6 @@ pub(crate) mod tests {
         }
     }
 
-    fn thread_agent() -> (Agent, mpsc::UnboundedReceiver<Inbound>) {
-        let (inbox, messages) = mpsc::unbounded_channel();
-        let agent = Agent::new(
-            thread_info("t"),
-            String::new(),
-            ToolSet::read_only(),
-            Conversation::default(),
     struct Nowhere;
 
     impl crate::engine::EventSink for Nowhere {
@@ -835,6 +835,13 @@ pub(crate) mod tests {
         assert!(!agent.is_busy());
     }
 
+    fn thread_agent() -> (Agent, mpsc::UnboundedReceiver<Inbound>) {
+        let (inbox, messages) = mpsc::unbounded_channel();
+        let agent = Agent::new(
+            thread_info("t"),
+            String::new(),
+            ToolSet::read_only(),
+            Conversation::default(),
             CancellationToken::new(),
             Some(inbox),
         );
@@ -903,6 +910,7 @@ pub(crate) mod tests {
         // B's own turn in the inbox is skipped.
         let more = tokio::time::timeout(Duration::from_millis(50), agent.next_turn(&mut inbox));
         assert!(more.await.is_err());
+        end_turn(&agent);
         assert!(!agent.is_busy());
         assert!(agent.interrupt_with("b").is_err(), "already delivered");
     }
@@ -910,7 +918,6 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn interrupting_with_steering_promotes_it() {
         let (agent, mut inbox) = thread_agent();
-        end_turn(&agent);
         agent.queue_message("current", None).unwrap();
         next_message(&agent, &mut inbox).await;
         let current = agent.start_turn();

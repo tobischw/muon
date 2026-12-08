@@ -10,7 +10,7 @@ import { useMergeStore } from "./merge-store";
 
 /**
  * Asked once when a thread with unmerged commits moves to Done: merge them first, which keeps it out of
- * Done while its agent gets the branch ready, or move it anyway.
+ * Done while its agent merges it, or move it anyway.
  */
 export function MergeFirstDialog() {
   const agentId = useMergeStore((s) => s.mergeFirst);

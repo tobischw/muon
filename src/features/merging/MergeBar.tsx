@@ -6,7 +6,7 @@ import { openPanel } from "@/features/workspace/open";
 import type { AgentId } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
 import { finishedTurn, type AgentState } from "@/store/agents";
-import { cancelMerge, mergeAnyway, mergeThread, updateThread } from "./actions";
+import { cancelMerge, mergeThread, updateThread } from "./actions";
 import { BAR_LABELS, barActions, promptKey, type BarAction, type MergePrompt } from "./merge-state";
 import { remember } from "./merge-store";
 
@@ -38,7 +38,6 @@ export function MergeBar({ agent, prompt }: { agent: AgentState; prompt: MergePr
     commitAndMerge: merge,
     cancel: run(cancelMerge),
     askAgain: merge,
-    mergeAnyway: run(mergeAnyway),
     update: run(updateThread),
     review: () => openPanel({ kind: "changes", rootId: id }),
     notYet,

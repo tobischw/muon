@@ -240,6 +240,12 @@ async fn authorize(
     };
     let access = permission.access;
     let mut policy = permissions::evaluate(mode, access, permission.subject, &rules);
+    // The git commands a merge the user asked for needs in their checkout.
+    if let Subject::Command(command, _) = permission.subject
+        && inner.merge_allows(agent, command)
+    {
+        policy = Verdict::Allow;
+    }
     let risky = multiplayer::is_network_tool(&call.name)
         || (access == Access::Read && multiplayer::reads_secret_file(&call.input));
     if shared_input.is_some() && risky && policy == Verdict::Allow {
