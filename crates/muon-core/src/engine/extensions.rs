@@ -112,6 +112,8 @@ impl Inner {
         self.refresh_mcp_servers();
         self.retire_code_hooks();
         self.watch_dev_folders();
+        // Skills come and go with their extension, for running agents too.
+        self.skills_changed(None);
         self.emitter
             .engine_event(EngineEvent::ExtensionsChanged { generation });
     }
@@ -409,7 +411,8 @@ impl Engine {
     }
 
     /// Enable or disable globally, or for one project when `project_id` is set.
-    /// Running threads keep what they started with.
+    /// Running threads keep what they started with, except skills, which
+    /// they hear about at their next step.
     pub fn extension_set_enabled(
         &self,
         id: &str,

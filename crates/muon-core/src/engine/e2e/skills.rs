@@ -2,8 +2,9 @@
 //! the project's checkout and parses; a running thread hears about new and
 //! turned-off skills at its next step, its system prompt unchanged, also
 //! when a folder changes on disk; `/name` gives the agent that skill's
-//! instructions with the message; turned-off skills don't reach new
-//! threads; and a shared project's agents get nobody's personal skills.
+//! instructions with the message; an extension's skills go with it;
+//! turned-off skills don't reach new threads; and a shared project's agents
+//! get nobody's personal skills.
 
 use super::*;
 use crate::chamber::Roster;
@@ -240,6 +241,14 @@ async fn threads_hear_of_skill_changes_and_slash_starts_one() {
     send(&engine, &recorder, &thread, "Anything new?", 6).await;
     let (_, messages) = model.wait_for(OPEN, 6).await;
     assert!(messages.contains("Added: notes: Keep notes"), "{messages}");
+
+    // An extension's skills go with it.
+    engine
+        .extension_set_enabled("muon.building", false, Some(&project))
+        .unwrap();
+    send(&engine, &recorder, &thread, "And the web kit?", 7).await;
+    let (_, messages) = model.wait_for(OPEN, 7).await;
+    assert!(messages.contains("Removed: web-ui"), "{messages}");
 
     // A new thread's prompt lists what's on, not what's off.
     let fresh = engine
