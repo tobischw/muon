@@ -334,7 +334,9 @@ fn declared(permission: &str) -> Capability {
         "shell" => (Code, "Runs shell commands in your projects".into()),
         "agents:control" => (
             Muon,
-            "Stops, resumes and forks agents, and answers their questions and permission prompts"
+            "Stops, resumes and forks agents, answers their questions and permission prompts, \
+             edits their task lists, and changes their model, effort and mode: Ask or Auto-edit, \
+             never Full auto"
                 .into(),
         ),
         "settings:write" => (Muon, "Changes any Muon setting".into()),

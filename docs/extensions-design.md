@@ -637,7 +637,7 @@ export interface Muon {
     openPanel(panelId: string, params?: Json): Promise<void>;          // own panels only
     openFile(threadId: string, path: string, line?: number): void;
     openAgent(agentId: string, opts?: { taskId?: number }): Promise<void>;  // agents:read; with taskId, scrolled to where that task last changed
-    openUrl(url: string): Promise<void>;                               // http(s) only, through the OS opener; outside `network:` grants the user confirms the URL
+    openUrl(url: string): Promise<void>;                               // http(s) only, where `links.openIn` says (usually Muon's browser panel); outside `network:` grants the user confirms the URL
     setTitle(title: string): void;                                     // this panel's tab title
     setStatus(itemId: string, text: string | null): void;              // own status items only
   };
@@ -1787,6 +1787,13 @@ Skills get their own Skills panel, `/name` in the composer, and a way into the m
 - **Engine:** `muon_harness::skills` reads SKILL.md (Claude Code's frontmatter: `when_to_use`, `argument-hint`, `disable-model-invocation`, `user-invocable`; the rest is ignored), lists every skill with the one that wins each name, and parses `/name` at the start of a line. `engine/skills.rs` lists, creates (into `.muon/skills` or `~/.muon/skills`), deletes and turns skills off, and watches the skill folders. An agent's `skill` tool reads a book that's refreshed at its next step after any change, with a "[Muon] Skills changed" note; the system prompt never changes mid-thread. A shared project's turns use the host's project and extension skills only (`projectSkills`, multiplayer protocol §9.5).
 - **Marketplace:** protocol 1.2 lists each version's skills (`skills`); `pack.mjs --skills` and `cli.mjs publish --skills` make a skill pack from a folder of skills; `muon-samples.release-kit` is the sample. A skill folder with scripts adds `skills:scripts` to consent, computed from the package (`capabilities::of_folder`, used by every install plan so the plan and the installed package agree).
 - **UI:** the Extensions view shows a pack's skills on its row and, before an install, on its overview; `browseSkills()` (`features/extensions/browse.ts`) opens the Marketplace filtered to skills.
+
+### Fixes before step 1 of the API expansion (2026-12-07)
+
+From `docs/extension-api-audit.md` §2:
+- **No extension switches an agent to Full auto.** `agents.configure` refuses `mode: "fullAuto"` with `permission_denied`, for every extension, bundled ones included, since none needs it: the bridge (`permissions.ts`) and the engine (`extension_host.rs`, `switches_to_full_auto`) both check. It takes Ask and Auto-edit. The `agents:control` consent line now says what it allows: "Stops, resumes and forks agents, answers their questions and permission prompts, edits their task lists, and changes their model, effort and mode: Ask or Auto-edit, never Full auto". The SDK types `configure`'s options as `Partial<ConfigurableOptions>`.
+- **Frames get the request ids `agents.answerQuestion` and `agents.resolvePermission` need.** `AgentSummary.waiting` is `WaitingFor { requestId, kind: "question" | "permission", title } | null`, and the lite event `{ type: "waiting", agentId, ...WaitingFor }` comes with each `permissionRequested` and `questionAsked`; `permissionResolved` and `questionAnswered` send a `status` event, whose summary has `waiting: null`. `title` never says what's asked ("Needs your permission", "Has a question"). With `transcripts:read`, `permission { tool, title, detail }` and `questions` (with options) are added. `engine/e2e/extensions.rs` answers a question and a permission prompt through a dev extension.
+- **`ui.openUrl` follows `links.openIn`** through `openLink`, like Muon's own links: usually Muon's browser panel, or the default browser. The contract, SDK types and §8 say so now.
 
 ### Extensions on runners (2026-12-05)
 

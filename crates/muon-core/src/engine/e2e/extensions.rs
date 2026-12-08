@@ -1,6 +1,8 @@
 //! Extensions reach agents: an installed extension's skill and
 //! instructions, and a linked dev extension's writing style, show up in the
 //! system prompt of new threads, and leave it when disabled in the project.
+//! Code extensions act on agents through the host API: answering what an
+//! agent waits for by its request id, never switching one to Full auto.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -10,13 +12,13 @@ use async_trait::async_trait;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
-use super::{bundled_extensions, is_idle, reply, use_model};
+use super::{bundled_extensions, is_idle, reply, tool_use, use_model};
 use crate::engine::NewThread;
 use crate::engine::{Engine, EventSink};
 use crate::extensions::install::{self, Expected};
 use crate::protocol::{
-    AgentOptions, Effort, EngineEvent, Envelope, ExtensionAgentCall, ExtensionSource,
-    ExtensionStatus, PermissionMode,
+    AgentEvent, AgentOptions, Effort, EngineEvent, Envelope, ExtensionAgentCall, ExtensionSource,
+    ExtensionStatus, PermissionDecision, PermissionMode, QuestionAnswer,
 };
 use crate::provider::{
     ModelRequest, ModelResponse, Provider, ProviderError, StopReason, StreamEvent,
@@ -53,6 +55,17 @@ impl Sink {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         panic!("{thread} never went idle");
+    }
+
+    /// The first event that `found` picks something out of, once there is one.
+    async fn wait_for<T>(&self, what: &str, found: impl Fn(&Envelope) -> Option<T>) -> T {
+        for _ in 0..2000 {
+            if let Some(found) = self.envelopes.lock().unwrap().iter().find_map(&found) {
+                return found;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("timed out waiting for {what}");
     }
 
     fn generations(&self) -> Vec<u64> {
@@ -374,4 +387,165 @@ async fn an_extension_off_in_a_project_leaves_its_agents_alone() {
     };
     assert!(engine.extension_agents("acme.watch", start).await.is_err());
     tasks(&in_on).await.expect("still on in the other project");
+}
+
+/// Asks the user a question, then runs a command that needs permission in
+/// Ask mode, then ends its turn.
+struct AsksThenRuns;
+
+#[async_trait]
+impl Provider for AsksThenRuns {
+    async fn stream(
+        &self,
+        request: &ModelRequest,
+        _on_event: &mut (dyn FnMut(StreamEvent) + Send),
+        _cancel: &CancellationToken,
+    ) -> Result<ModelResponse, ProviderError> {
+        let turns = request
+            .messages
+            .iter()
+            .filter(|m| m["role"] == "assistant")
+            .count();
+        Ok(match turns {
+            0 => reply(
+                vec![tool_use(
+                    "q1",
+                    "ask_user",
+                    json!({"questions": [{
+                        "question": "Which database?",
+                        "options": [{"label": "Postgres"}, {"label": "SQLite"}]
+                    }]}),
+                )],
+                StopReason::ToolUse,
+            ),
+            1 => reply(
+                vec![tool_use(
+                    "b1",
+                    "bash",
+                    json!({"command": "touch answered.txt"}),
+                )],
+                StopReason::ToolUse,
+            ),
+            _ => reply(
+                vec![json!({ "type": "text", "text": "Done." })],
+                StopReason::EndTurn,
+            ),
+        })
+    }
+}
+
+/// Links `manifest` as a dev extension, which grants what it declares.
+fn link_dev(engine: &Engine, manifest: serde_json::Value) -> tempfile::TempDir {
+    let folder = tempfile::tempdir().unwrap();
+    write(folder.path(), "muon-extension.json", &manifest.to_string());
+    write(folder.path(), "index.html", "<p>panel</p>");
+    engine
+        .extension_add_dev(folder.path().to_str().unwrap())
+        .unwrap();
+    folder
+}
+
+/// A frame answers a question and a permission prompt with the request ids
+/// it's given, and can't put the agent in Full auto.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_answers_what_an_agent_waits_for() {
+    let repo = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.path().join("settings.json"),
+        json!({ "threads.useWorktrees": false, "context.projectContext": false }).to_string(),
+    )
+    .unwrap();
+    let sink = Arc::new(Sink::default());
+    let engine = Engine::open(
+        home.path().to_path_buf(),
+        bundled_extensions(),
+        sink.clone(),
+    )
+    .unwrap();
+    let _dev = link_dev(
+        &engine,
+        json!({
+            "manifestVersion": 1, "id": "acme.answers", "version": "1.0.0",
+            "engines": { "muon": ">=0.1.0" }, "displayName": "Answers",
+            "description": "Answers agents.", "categories": ["panels"],
+            "permissions": ["agents:read", "agents:control"],
+            "contributes": {
+                "panels": [{ "id": "main", "title": "Answers", "entry": "index.html", "scope": "global" }]
+            }
+        }),
+    );
+    use_model(&engine, Arc::new(AsksThenRuns));
+    let project = engine
+        .add_project(repo.path().to_str().unwrap())
+        .await
+        .unwrap();
+    let options = AgentOptions {
+        model: "test".into(),
+        effort: Effort::Low,
+        mode: PermissionMode::Ask,
+    };
+    let thread = engine
+        .create_thread(NewThread::new(&project.id, "Set up storage", options))
+        .await
+        .unwrap();
+    let call = |call: ExtensionAgentCall| engine.extension_agents("acme.answers", call);
+
+    let question = sink
+        .wait_for("a question", |e| match &e.event {
+            AgentEvent::QuestionAsked { request } => Some(request.id.clone()),
+            _ => None,
+        })
+        .await;
+    call(ExtensionAgentCall::AnswerQuestion {
+        request_id: question.clone(),
+        answers: Some(vec![QuestionAnswer {
+            question: "Which database?".into(),
+            selected: vec!["Postgres".into()],
+            other: None,
+        }]),
+    })
+    .await
+    .unwrap();
+
+    let permission = sink
+        .wait_for("a permission prompt", |e| match &e.event {
+            AgentEvent::PermissionRequested { request } => Some(request.id.clone()),
+            _ => None,
+        })
+        .await;
+    let full_auto = ExtensionAgentCall::Configure {
+        agent_id: thread.clone(),
+        options: json!({ "mode": "fullAuto" }).as_object().unwrap().clone(),
+    };
+    let refused = call(full_auto).await.unwrap_err().to_string();
+    assert!(refused.contains("Full auto"), "{refused}");
+    call(ExtensionAgentCall::ResolvePermission {
+        request_id: permission.clone(),
+        decision: PermissionDecision::AllowOnce,
+    })
+    .await
+    .unwrap();
+    sink.wait_idle(&thread).await;
+
+    let events = sink.envelopes.lock().unwrap().clone();
+    let answered = events.iter().find_map(|e| match &e.event {
+        AgentEvent::QuestionAnswered {
+            request_id,
+            answers,
+        } if *request_id == question => answers.clone(),
+        _ => None,
+    });
+    assert_eq!(answered.unwrap()[0].selected, ["Postgres"]);
+    assert!(events.iter().any(|e| matches!(
+        &e.event,
+        AgentEvent::PermissionResolved { request_id, decision: PermissionDecision::AllowOnce }
+            if *request_id == permission
+    )));
+    assert!(repo.path().join("answered.txt").exists(), "the command ran");
+    assert_eq!(
+        engine.inner.agent(&thread).unwrap().options().mode,
+        PermissionMode::Ask,
+        "still asks"
+    );
 }

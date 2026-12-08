@@ -98,9 +98,11 @@ Defined in `src/lib/extension-host-api.ts`. The bridge checks each call (`src/fe
 ## 2. What extensions can't do today
 
 ### Fix these first
-- **`agents.answerQuestion` and `resolvePermission` can't be used.** They need a request id, but no event, summary or transcript item gives one to frames (`host/backend.ts:64`, `agent-summary.ts`).
-- **`agents:control` can switch an agent to Full auto.** `agents.configure` accepts `mode: "fullAuto"` (`extension_host.rs:607`, `merge_options`). The consent sentence doesn't mention it (`capabilities.rs:335`), and §8 says code can't change permissions. Bundled Cost guard and Ticket board hold this permission.
-- **The `ui.openUrl` docs are out of date.** The comments say it uses the OS opener; it actually calls `openLink`, which follows `linksOpenIn` and usually opens Muon's browser panel (`features/browser/open.ts:14`).
+
+All three are fixed (2026-12-07; extensions-design.md §18, "Fixes before step 1").
+- **`agents.answerQuestion` and `resolvePermission` can't be used.** They need a request id, but no event, summary or transcript item gives one to frames (`host/backend.ts:64`, `agent-summary.ts`). *Done:* `AgentSummary.waiting` and the lite `waiting` event carry `requestId`; what's asked only with `transcripts:read`.
+- **`agents:control` can switch an agent to Full auto.** `agents.configure` accepts `mode: "fullAuto"` (`extension_host.rs:607`, `merge_options`). The consent sentence doesn't mention it (`capabilities.rs:335`), and §8 says code can't change permissions. Bundled Cost guard and Ticket board hold this permission. *Done:* refused for every extension, bundled ones too; the consent sentence names the modes it allows.
+- **The `ui.openUrl` docs are out of date.** The comments say it uses the OS opener; it actually calls `openLink`, which follows `linksOpenIn` and usually opens Muon's browser panel (`features/browser/open.ts:14`). *Done.*
 
 ### Gaps
 

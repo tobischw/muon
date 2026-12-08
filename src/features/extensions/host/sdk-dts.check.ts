@@ -11,6 +11,9 @@ export const shapes: {
   frameContext: Same<Sdk.FrameContext, Host.FrameContext>;
   theme: Same<Sdk.ThemeState, Host.ThemeState>;
   agentSummary: Same<Sdk.AgentSummary, Host.AgentSummary>;
+  waitingFor: Same<Sdk.WaitingFor, Host.WaitingFor>;
+  question: Same<Sdk.Question, Protocol.Question>;
+  configurableOptions: Same<Sdk.ConfigurableOptions, Host.ConfigurableOptions>;
   agentEvent: Same<Sdk.AgentEventLite, Host.AgentEventLite>;
   transcript: Same<Sdk.TranscriptItem, Host.TranscriptItem>;
   runtimeCommand: Same<Sdk.RuntimeCommand, Host.RuntimeCommand>;
@@ -27,6 +30,9 @@ export const shapes: {
   frameContext: true,
   theme: true,
   agentSummary: true,
+  waitingFor: true,
+  question: true,
+  configurableOptions: true,
   agentEvent: true,
   transcript: true,
   runtimeCommand: true,

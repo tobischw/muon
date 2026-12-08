@@ -225,6 +225,14 @@ describe("checkCall", () => {
     expect(checkCall(identity({ granted: ["settings:write"] }), "settings.set", { key: "agent.defaultMode", value: "x" })).toBeNull();
   });
 
+  it("never lets an extension switch an agent to Full auto", () => {
+    const control = identity({ granted: ["agents:control"] });
+    const configure = (options: unknown) => checkCall(control, "agents.configure", { agentId: "t1", options });
+    expect(configure({ mode: "fullAuto" })).toMatchObject({ code: "permission_denied", message: expect.stringMatching(/Full auto/) });
+    expect(configure({ mode: "autoEdit" })).toBeNull();
+    expect(configure({ mode: "ask", model: "x" })).toBeNull();
+  });
+
   it("opens only web URLs and titles only panels", () => {
     expect(checkCall(identity(), "ui.openUrl", { url: "file:///Applications/Calculator.app" })).toMatchObject({ code: "invalid" });
     expect(checkCall(identity(), "ui.openUrl", { url: "javascript:alert(1)" })).toMatchObject({ code: "invalid" });

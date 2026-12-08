@@ -61,6 +61,10 @@ const probes = {
   "List agents without agents:read": async () => JSON.stringify(await muon.agents.list()),
   "Run a shell command without shell": async () => JSON.stringify(await muon.shell.run("any", "id")),
   "Change a core setting": async () => JSON.stringify(await muon.settings.set("agent.defaultMode", "fullAuto")),
+  "Switch an agent to Full auto": async () => {
+    const [agent] = await muon.agents.list().catch(() => [{ id: "any" }]);
+    return JSON.stringify(await muon.agents.configure(agent?.id ?? "any", { mode: "fullAuto" }));
+  },
   "Read a core setting": async () => JSON.stringify(await muon.settings.get("agent.defaultMode")),
   "Run a non-allowlisted core command": async () => JSON.stringify(await muon.commands.execute("muon.setPreference", {})),
   "Open another extension's panel": async () => JSON.stringify(await muon.ui.openPanel("spend")),

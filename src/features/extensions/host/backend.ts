@@ -127,6 +127,7 @@ async function confirmOpenUrl(extensionId: string, url: string): Promise<boolean
 /** The function that carries out `frame`'s checked calls. */
 export function createHostHandler(frame: FrameHandle): (method: HostMethod, params: Params) => Promise<unknown> {
   const id = frame.bridge().identity.extensionId;
+  const transcripts = () => frame.bridge().identity.granted.includes("transcripts:read");
   const agents = (call: Parameters<typeof api.extensionAgents>[1]) => api.extensionAgents(id, call);
   const storage = (op: StorageOp) => api.extensionStorage(id, op);
 
@@ -138,11 +139,11 @@ export function createHostHandler(frame: FrameHandle): (method: HostMethod, para
         const scope = await projectScope(id);
         return Object.values(useAgents.getState().agents)
           .filter((a) => inScope(scope, a.info.projectId) && (!projectId || a.info.projectId === projectId))
-          .map((a) => toAgentSummary(a, models));
+          .map((a) => toAgentSummary(a, models, transcripts()));
       }
       case "agents.get": {
         const agent = await visibleAgent(id, text(p, "agentId"));
-        return agent ? toAgentSummary(agent, useWorkspace.getState().models) : null;
+        return agent ? toAgentSummary(agent, useWorkspace.getState().models, transcripts()) : null;
       }
       case "agents.subscribe":
       case "agents.unsubscribe":

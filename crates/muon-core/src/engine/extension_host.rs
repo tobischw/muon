@@ -136,6 +136,18 @@ fn same_origin(granted: &str, origin: &str) -> bool {
     Url::parse(granted).is_ok_and(|g| g.origin().ascii_serialization() == origin)
 }
 
+/// Whether the call would put an agent in Full auto, where nothing asks
+/// before it acts. No extension may, bundled ones included: none needs it,
+/// and `agents:control` doesn't promise it.
+fn switches_to_full_auto(call: &ExtensionAgentCall) -> bool {
+    match call {
+        ExtensionAgentCall::Configure { options, .. } => {
+            options.get("mode").and_then(Value::as_str) == Some("fullAuto")
+        }
+        _ => false,
+    }
+}
+
 /// The permission an agent call needs.
 fn agent_call_permission(call: &ExtensionAgentCall) -> &'static str {
     match call {
@@ -548,9 +560,11 @@ impl Engine {
     /// `muon.agents.*` calls that act through the engine; see
     /// [`ExtensionAgentCall`] for the permission each needs.
     pub async fn extension_agents(&self, id: &str, call: ExtensionAgentCall) -> Result<Value> {
-        self.inner
-            .extension_grants_for_call(id, &call)?
-            .require(agent_call_permission(&call))?;
+        let grants = self.inner.extension_grants_for_call(id, &call)?;
+        grants.require(agent_call_permission(&call))?;
+        if switches_to_full_auto(&call) {
+            return Err(grants.denied("can't switch agents to Full auto"));
+        }
         let done = Ok(Value::Null);
         match call {
             ExtensionAgentCall::Send {
@@ -733,6 +747,29 @@ mod tests {
     }
 
     #[test]
+    fn no_call_switches_an_agent_to_full_auto() {
+        let configure = |options: Value| -> ExtensionAgentCall {
+            serde_json::from_value(
+                json!({"method": "configure", "agentId": "a", "options": options}),
+            )
+            .unwrap()
+        };
+        assert!(switches_to_full_auto(&configure(
+            json!({"mode": "fullAuto"})
+        )));
+        for allowed in [
+            json!({"mode": "ask"}),
+            json!({"mode": "autoEdit", "model": "x"}),
+            json!({"model": "x"}),
+        ] {
+            assert!(
+                !switches_to_full_auto(&configure(allowed.clone())),
+                "{allowed}"
+            );
+        }
+    }
+
+    #[test]
     fn storage_round_trips_and_is_capped() {
         let dir = tempfile::tempdir().unwrap();
         let path = storage_path(dir.path(), "acme.meter").unwrap();
@@ -878,7 +915,11 @@ mod tests {
             "{:?}",
             held.problems
         );
-        for (id, permissions) in [("evil.probe", vec!["agents:read"]), ("acme.other", vec![])] {
+        for (id, permissions) in [
+            ("evil.probe", vec!["agents:read"]),
+            ("evil.control", vec!["agents:read", "agents:control"]),
+            ("acme.other", vec![]),
+        ] {
             let granted = permissions.iter().copied().chain(["panels"]).collect();
             let summary = install(id, permissions, granted);
             assert_eq!(
@@ -938,6 +979,25 @@ mod tests {
                 )
                 .await,
         );
+
+        // agents:control never reaches Full auto, for any extension: not a
+        // granted one, and not a bundled one that holds the permission.
+        for id in ["evil.control", "muon.cost-guard", "muon.ticket-board"] {
+            let options = json!({ "mode": "fullAuto" }).as_object().unwrap().clone();
+            let call = ExtensionAgentCall::Configure {
+                agent_id: "t1".into(),
+                options,
+            };
+            let error = engine
+                .extension_agents(id, call)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.starts_with(PERMISSION_DENIED) && error.contains("Full auto"),
+                "{id}: {error}"
+            );
+        }
 
         // Storage is per extension: neither sees the other's keys.
         let set = StorageOp::Set {

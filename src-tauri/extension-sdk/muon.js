@@ -162,7 +162,10 @@ export const muon = {
   agents: {
     list: (filter = {}) => call("agents.list", filter),
     get: (agentId) => call("agents.get", { agentId }),
-    /** Status, activity, cost and spawn events; text and tool events need transcripts:read. */
+    /**
+     * Status, activity, cost and spawn events, and `waiting` with the request id to answer; text and
+     * tool events, and what a waiting agent asks, need transcripts:read.
+     */
     onEvent(callback) {
       if (agentListeners.size === 0) call("agents.subscribe").catch(warn("agents.onEvent"));
       agentListeners.add(callback);

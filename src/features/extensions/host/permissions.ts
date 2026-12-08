@@ -106,6 +106,12 @@ export function checkCall(frame: FrameIdentity, method: string, rawParams: unkno
       return frame.surface === "panel" ? null : denied("Only panels have a title");
     case "ui.openUrl":
       return webOrigin(str(params, "url") ?? "") ? null : invalid("Only http(s) URLs open");
+    case "agents.configure": {
+      // Full auto never asks before anything, so only the user turns it on (extension_host.rs checks too).
+      const options = params.options;
+      const mode = options && typeof options === "object" ? (options as Record<string, unknown>).mode : undefined;
+      return mode === "fullAuto" ? denied("Extensions can't switch agents to Full auto") : null;
+    }
     case "commands.execute": {
       const commandId = str(params, "commandId") ?? "";
       // It can push code, so it takes what pushing from a shell would; the user still confirms it.

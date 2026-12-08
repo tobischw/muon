@@ -45,7 +45,7 @@ vi.mock("@/store/workspace", () => ({ useWorkspace: { getState: () => ({ models:
 vi.mock("../contributions/commands", () => ({ runCommand: m.runCommand }));
 vi.mock("../store", () => ({ useExtensions: { getState: () => ({ contributions: { commands: m.commands } }) } }));
 vi.mock("./agent-summary", () => ({
-  toAgentSummary: (a: { info: { id: string } }) => ({ id: a.info.id }),
+  toAgentSummary: (a: { info: { id: string } }, _models: unknown, transcripts: boolean) => ({ id: a.info.id, ...(transcripts && { transcripts }) }),
   toTranscript: (a: { info: { id: string } }) => [`transcript of ${a.info.id}`],
 }));
 vi.mock("./frames", () => ({
@@ -183,6 +183,28 @@ describe("createHostHandler", () => {
         [EXT, { method: "tasks", agentId: "a" }],
         [EXT, { method: "fork", agentId: "a", turn: 3 }],
         [EXT, { method: "startThread", projectId: "p", prompt: "go", model: undefined }],
+      ]);
+    });
+
+    it("says what a waiting agent asks only with transcripts:read", async () => {
+      expect(await call("agents.get", { agentId: "a" })).toEqual({ id: "a" });
+      bridge.identity.granted.push("transcripts:read");
+      try {
+        expect(await call("agents.get", { agentId: "a" })).toEqual({ id: "a", transcripts: true });
+        expect(await call("agents.list", { projectId: "p" })).toEqual([{ id: "a", transcripts: true }]);
+      } finally {
+        bridge.identity.granted.pop();
+      }
+    });
+
+    it("answers what a visible agent waits for, by its request id", async () => {
+      m.agents = { a: { ...agent("a", "p"), pendingPermission: { id: "perm-1" }, pendingQuestion: { id: "ask-1" } } };
+      const answers = [{ question: "Which database?", selected: ["Postgres"], other: null }];
+      await call("agents.resolvePermission", { requestId: "perm-1", decision: "allowOnce" });
+      await call("agents.answerQuestion", { requestId: "ask-1", answers });
+      expect(api.extensionAgents.mock.calls).toEqual([
+        [EXT, { method: "resolvePermission", requestId: "perm-1", decision: "allowOnce" }],
+        [EXT, { method: "answerQuestion", requestId: "ask-1", answers }],
       ]);
     });
 

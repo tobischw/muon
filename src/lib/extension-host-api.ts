@@ -22,6 +22,7 @@ import type {
   JsonValue,
   PermissionDecision,
   ProjectId,
+  Question,
   QuestionAnswer,
   Task,
   TaskId,
@@ -121,10 +122,12 @@ export interface HostMethods {
   /** Reopens a stopped or archived thread. */
   "agents.resume": Call<{ agentId: AgentId }, null>;
   "agents.fork": Call<{ agentId: AgentId; turn: number }, AgentId>;
-  /** `answers: null` skips the questions. */
+  /** A `waiting` event's `requestId`; `answers: null` skips the questions. */
   "agents.answerQuestion": Call<{ requestId: string; answers: QuestionAnswer[] | null }, null>;
+  /** A `waiting` event's `requestId`. */
   "agents.resolvePermission": Call<{ requestId: string; decision: PermissionDecision }, null>;
-  "agents.configure": Call<{ agentId: AgentId; options: Partial<AgentOptions> }, null>;
+  /** Never to Full auto: `mode` takes Ask or Auto-edit only, for every extension. */
+  "agents.configure": Call<{ agentId: AgentId; options: Partial<ConfigurableOptions> }, null>;
   /** The agent's task list (the `tasks` tool). */
   "agents.tasks": Call<{ agentId: AgentId }, Task[]>;
   /** Applied in order, all or nothing; the agent hears about it at its next step. */
@@ -141,7 +144,11 @@ export interface HostMethods {
   "ui.openFile": Call<{ threadId: AgentId; path: string; line?: number }, null>;
   /** Shows the agent's conversation; with `taskId`, scrolled to where that task last changed. */
   "ui.openAgent": Call<{ agentId: AgentId; taskId?: TaskId }, null>;
-  /** http(s) only, through the OS opener. The user confirms links outside the extension's `network:` grants. */
+  /**
+   * http(s) only. Opens where the user's `links.openIn` setting says, as Muon's own links do: usually
+   * Muon's browser panel, or the default browser. The user confirms links outside the extension's
+   * `network:` grants first.
+   */
   "ui.openUrl": Call<{ url: string }, null>;
   /** This panel's tab title. */
   "ui.setTitle": Call<{ title: string }, null>;
@@ -272,6 +279,26 @@ export interface ThemeState {
   tokens: Record<string, string>;
 }
 
+/** The permission modes an extension may set: Full auto, where nothing asks, is the user's alone. */
+export type ConfigurableMode = Exclude<AgentOptions["mode"], "fullAuto">;
+
+export type ConfigurableOptions = Omit<AgentOptions, "mode"> & { mode: ConfigurableMode };
+
+/**
+ * What an agent waits on the user for. Answer it with `agents.answerQuestion` or
+ * `agents.resolvePermission` and its `requestId` (agents:control).
+ */
+export interface WaitingFor {
+  requestId: string;
+  kind: "question" | "permission";
+  /** "Needs your permission" or "Has a question": never what it asks. */
+  title: string;
+  /** transcripts:read only: the prompt's tool, what it would do, and the details. */
+  permission?: { tool: string; title: string; detail: string | null };
+  /** transcripts:read only: the questions to answer, with their options. */
+  questions?: Question[];
+}
+
 export interface AgentSummary {
   id: AgentId;
   parentId: AgentId | null;
@@ -288,10 +315,14 @@ export interface AgentSummary {
   color: number;
   /** Threads only: moved to Done. Subagents follow their thread. */
   archived: boolean;
+  /** What it waits on the user for, if anything. */
+  waiting: WaitingFor | null;
 }
 
 export type AgentEventLite =
   | { type: "spawned" | "status" | "finished"; agent: AgentSummary }
+  /** It asked the user something; a `status` event follows once it's answered. */
+  | ({ type: "waiting"; agentId: AgentId } & WaitingFor)
   /** Its task list changed; read it with `agents.tasks`. */
   | { type: "tasks"; agentId: AgentId }
   /** Needs transcripts:read. */

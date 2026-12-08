@@ -60,10 +60,37 @@ export interface AgentSummary {
   color: number;
   /** Threads only: moved to Done. Subagents follow their thread. */
   archived: boolean;
+  /** What it waits on you for, if anything. */
+  waiting: WaitingFor | null;
+}
+
+/**
+ * What an agent waits on the user for. Answer it with `agents.answerQuestion` or
+ * `agents.resolvePermission` and its `requestId` (agents:control).
+ */
+export interface WaitingFor {
+  requestId: string;
+  kind: "question" | "permission";
+  /** "Needs your permission" or "Has a question": never what it asks. */
+  title: string;
+  /** transcripts:read only: the prompt's tool, what it would do, and the details. */
+  permission?: { tool: string; title: string; detail: string | null };
+  /** transcripts:read only: the questions to answer, with their options. */
+  questions?: Question[];
+}
+
+export interface Question {
+  question: string;
+  /** A very short label, like "Database". */
+  header: string | null;
+  options: { label: string; description: string | null }[];
+  multiSelect: boolean;
 }
 
 export type AgentEventLite =
   | { type: "spawned" | "status" | "finished"; agent: AgentSummary }
+  /** It asked you something; a `status` event follows once it's answered. */
+  | ({ type: "waiting"; agentId: string } & WaitingFor)
   /** Its task list changed; read it with `agents.tasks`. */
   | { type: "tasks"; agentId: string }
   /** Needs transcripts:read. */
@@ -109,6 +136,9 @@ export interface AgentOptions {
   effort: "low" | "medium" | "high" | "xhigh" | "max";
   mode: "ask" | "autoEdit" | "fullAuto";
 }
+
+/** What `agents.configure` may change: Full auto, where nothing asks, is the user's alone. */
+export type ConfigurableOptions = Omit<AgentOptions, "mode"> & { mode: "ask" | "autoEdit" };
 
 // ---- Hooks ----------------------------------------------------------------------------------
 
@@ -206,12 +236,12 @@ export interface Muon {
     resume(agentId: string): Promise<null>;
     /** agents:control; resolves to the fork's id. */
     fork(agentId: string, turn: number): Promise<string>;
-    /** agents:control; `null` skips the questions. */
+    /** agents:control: `requestId` from a `waiting` event or `AgentSummary.waiting`; `null` skips the questions. */
     answerQuestion(requestId: string, answers: QuestionAnswer[] | null): Promise<null>;
-    /** agents:control */
+    /** agents:control: `requestId` from a `waiting` event or `AgentSummary.waiting`. */
     resolvePermission(requestId: string, decision: PermissionDecision): Promise<null>;
-    /** agents:control: changes only the given options. */
-    configure(agentId: string, options: Partial<AgentOptions>): Promise<null>;
+    /** agents:control: changes only the given options. `mode: "fullAuto"` is refused with `permission_denied`. */
+    configure(agentId: string, options: Partial<ConfigurableOptions>): Promise<null>;
     /** agents:read: the agent's task list. */
     tasks(agentId: string): Promise<Task[]>;
     /** agents:control: the agent hears about it at its next step. */
@@ -239,7 +269,11 @@ export interface Muon {
     openFile(threadId: string, path: string, line?: number): Promise<null>;
     /** agents:read: shows the agent's conversation; with `taskId`, scrolled to where that task last changed. */
     openAgent(agentId: string, opts?: { taskId?: number }): Promise<null>;
-    /** http(s) only, in the user's browser. Outside your `network:` grants the user confirms the URL first; declining rejects with `permission_denied`. */
+    /**
+     * http(s) only. Opens where the user's `links.openIn` setting says, like Muon's own links: usually
+     * Muon's browser panel, or their default browser. Outside your `network:` grants the user confirms
+     * the URL first; declining rejects with `permission_denied`.
+     */
     openUrl(url: string): Promise<null>;
     /** Panels only: this panel's tab title. */
     setTitle(title: string): Promise<null>;
