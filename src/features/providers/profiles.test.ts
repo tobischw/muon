@@ -8,7 +8,7 @@ function model(id: string, label: string): ModelInfo {
 }
 
 function provider(id: string, name: string): ProviderSummary {
-  return { id, name, api: "openai-chat", builtIn: true, path: null, keyStatus: "missing", keyEnv: null, error: null, models: [], extensionId: null };
+  return { id, name, api: "openai-chat", builtIn: true, path: null, keyStatus: "missing", keyEnv: null, error: null, models: [], extensionId: null, local: false };
 }
 
 const models = [

@@ -14,6 +14,7 @@ function provider(overrides: Partial<ProviderSummary> = {}): ProviderSummary {
     error: null,
     models: [],
     extensionId: "muon.providers",
+    local: false,
     ...overrides,
   };
 }

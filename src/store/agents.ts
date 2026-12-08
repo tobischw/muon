@@ -233,6 +233,20 @@ export interface AgentState {
   waitingFor: { turn: number; member: MemberId } | null;
   /** A thread's branch against the project's (`mergeChecked`); null until there's something to say. */
   merge: MergeState | null;
+  /** Every model call this agent made, in order, with its duration and tokens. */
+  modelCalls: ModelCallRecord[];
+}
+
+/** One model call, from a `modelCall` event. */
+export interface ModelCallRecord {
+  /** `provider:model`, as the request asked for it. */
+  model: string;
+  /** What the call took, in milliseconds. */
+  durationMs: number;
+  /** This call's tokens. */
+  usage: Usage;
+  /** Why the call failed, when it did. */
+  error: string | null;
 }
 
 /** Muon asking before sending files to an external agent; `decision` is null while unanswered. */
@@ -362,6 +376,7 @@ function spawn(info: AgentInfo, seq: number, at: number): AgentState {
     paused: null,
     waitingFor: null,
     merge: null,
+    modelCalls: [],
   };
 }
 
@@ -448,6 +463,14 @@ function reduceAgent(agent: AgentState, { event, seq, at, by }: Envelope): Agent
       return push(agent, { kind: "notice", message: event.message, approvals: true, ...meta });
     case "contextUsed":
       return { ...agent, context: event.context };
+    case "modelCall":
+      return {
+        ...agent,
+        modelCalls: [
+          ...agent.modelCalls,
+          { model: event.model, durationMs: event.durationMs, usage: event.usage, error: event.error ?? null },
+        ],
+      };
     case "compacted": {
       const { type: _type, ...compaction } = event;
       return push(agent, { kind: "compacted", ...compaction, ...meta });
