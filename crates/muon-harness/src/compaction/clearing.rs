@@ -24,9 +24,10 @@ const MIN_OUTPUT_TOKENS: u64 = 500;
 const AT_LEAST_TOKENS: u64 = 8_000;
 /// The server clears more at a time: each clearing rewrites its cache.
 const SERVER_AT_LEAST_TOKENS: u64 = 20_000;
-/// The user's answers, subagent reports and the task list can't be had
-/// again by rerunning a tool.
-const KEEP_TOOLS: [&str; 3] = ["ask_user", "task", "tasks"];
+/// The user's answers, subagent and scout reports and the task list can't
+/// be had again by rerunning a tool, and a skill's instructions are still
+/// being followed: clearing them would drop them mid-task without a word.
+const KEEP_TOOLS: [&str; 5] = ["ask_user", "task", "tasks", "skill", "scout"];
 
 /// Claude's server-side clearing: from the soft threshold on.
 pub(crate) fn server_policy(threshold: u64) -> ClearToolOutputs {
@@ -190,6 +191,21 @@ mod tests {
         messages.extend(round("r1", "read_file", read.clone(), 40_000));
         messages.extend(round("r2", "read_file", read, 40));
         assert_eq!(choose(&messages, &HashSet::new()), None);
+    }
+
+    #[test]
+    fn skill_instructions_and_scout_reports_stay() {
+        for kept in ["skill", "scout"] {
+            let mut messages = vec![json!({ "role": "user", "content": "Go" })];
+            messages.extend(round("k1", kept, json!({ "name": "web-ui" }), 40_000));
+            messages.extend(round("b1", "bash", json!({ "command": "ls" }), 40_000));
+            for i in 0..KEEP_RECENT {
+                messages.extend(round(&format!("s{i}"), "grep", json!({}), 10));
+            }
+            let batch = choose(&messages, &HashSet::new()).unwrap();
+            assert_eq!(batch.ids, ["b1"], "{kept}");
+        }
+        assert!(server_policy(150_000).keep_tools.contains(&"skill"));
     }
 
     #[test]
