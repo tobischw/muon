@@ -123,7 +123,8 @@ export const providerSummary = {
       }
     }
   ],
-  "extensionId": "muon.providers"
+  "extensionId": "muon.providers",
+  "local": false
 } satisfies ProviderSummary;
 
 export const extensionSummary = {

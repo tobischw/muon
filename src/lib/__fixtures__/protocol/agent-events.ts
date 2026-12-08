@@ -354,6 +354,17 @@ export const agentEvents = [
     }
   },
   {
+    "type": "modelCall",
+    "model": "ollama:qwen3-coder:30b",
+    "durationMs": 4210,
+    "usage": {
+      "inputTokens": 1200,
+      "outputTokens": 340,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0
+    }
+  },
+  {
     "type": "tasksChanged",
     "tasks": [
       {

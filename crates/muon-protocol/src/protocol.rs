@@ -287,6 +287,21 @@ pub enum AgentEvent {
     ContextUsed {
         context: ContextUsage,
     },
+    /// One model call finished: how long it took, what it used, and whether
+    /// it failed. Emitted after every reply, a success or an error.
+    ModelCall {
+        /// `provider:model`, the request's.
+        model: String,
+        /// What one call of it took, in milliseconds.
+        duration_ms: u64,
+        /// This call's tokens. Empty when the call failed.
+        usage: Usage,
+        /// Why the call failed, when it did. Retries are not included here;
+        /// the engine counts those separately.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        error: Option<String>,
+    },
     /// The agent's task list after an edit by it or the user: the whole list, in order.
     TasksChanged {
         tasks: Vec<Task>,
@@ -983,6 +998,9 @@ pub struct ProviderSummary {
     /// The extension that contributes this provider; `None` for core and
     /// user providers.
     pub extension_id: Option<String>,
+    /// Its server runs on this machine (a loopback base URL), so its models
+    /// are local.
+    pub local: bool,
 }
 
 /// A model profile for the picker, with the model each tier resolves to now

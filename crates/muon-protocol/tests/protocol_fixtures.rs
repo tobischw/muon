@@ -221,6 +221,7 @@ fn agent_event_tag(event: &AgentEvent) -> &'static str {
         AgentEvent::MovedToFolder { .. } => "movedToFolder",
         AgentEvent::Compacted { .. } => "compacted",
         AgentEvent::ContextUsed { .. } => "contextUsed",
+        AgentEvent::ModelCall { .. } => "modelCall",
         AgentEvent::TasksChanged { .. } => "tasksChanged",
         AgentEvent::StepsCollapsed { .. } => "stepsCollapsed",
         AgentEvent::HookRan { .. } => "hookRan",
@@ -482,6 +483,16 @@ fn agent_event_samples() -> Vec<AgentEvent> {
                 max_output_tokens: Some(32_000),
                 compact_at: 160_000,
             },
+        },
+        AgentEvent::ModelCall {
+            model: "ollama:qwen3-coder:30b".into(),
+            duration_ms: 4210,
+            usage: Usage {
+                input_tokens: 1200,
+                output_tokens: 340,
+                ..Usage::default()
+            },
+            error: None,
         },
         AgentEvent::TasksChanged {
             tasks: vec![Task {
@@ -1708,6 +1719,7 @@ fn provider_summary() -> ProviderSummary {
         error: Some("bad override".into()),
         models: vec![model_info()],
         extension_id: Some("muon.providers".into()),
+        local: false,
     }
 }
 

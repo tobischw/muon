@@ -40,7 +40,8 @@ pub use anthropic::{assemble as assemble_anthropic, for_anthropic};
 pub use content::CLEARED_BLOCK;
 pub use content::{cleared_ids, cleared_outputs, client_compaction, visible_start};
 pub use definition::{
-    DEFAULT_PROVIDER, ModelDef, TEMPLATE as PROVIDER_TEMPLATE, Tier, parse as parse_definition,
+    DEFAULT_PROVIDER, ModelDef, TEMPLATE as PROVIDER_TEMPLATE, Tier, ProviderDef, is_local_base_url,
+    parse as parse_definition,
 };
 pub use key_command::{
     KeyCommand, PROVIDER_VAR as KEY_COMMAND_PROVIDER_VAR, TIMEOUT as KEY_COMMAND_TIMEOUT,
@@ -233,6 +234,8 @@ pub struct ModelResponse {
     pub invalid_tool_inputs: HashMap<String, String>,
     /// What the reply's headers said about the provider's rate limits.
     pub rate_limits: Vec<RateLimit>,
+    /// How long the call took, in milliseconds. Zero when unknown.
+    pub duration_ms: u64,
 }
 
 #[derive(Debug, thiserror::Error)]

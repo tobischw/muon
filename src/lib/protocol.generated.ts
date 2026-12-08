@@ -1,6 +1,6 @@
 // Generated from crates/muon-protocol/src/protocol.rs by crates/muon-protocol/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: f849e3d42b35
+// Source hash: 784b3b744aab
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -124,6 +124,26 @@ export type AgentEvent =
       savedTokens?: number;
     }
   | { type: "contextUsed"; context: ContextUsage }
+  | {
+      type: "modelCall";
+      /**
+       * `provider:model`, the request's.
+       */
+      model: string;
+      /**
+       * What one call of it took, in milliseconds.
+       */
+      durationMs: number;
+      /**
+       * This call's tokens. Empty when the call failed.
+       */
+      usage: Usage;
+      /**
+       * Why the call failed, when it did. Retries are not included here;
+       * the engine counts those separately.
+       */
+      error?: string;
+    }
   | { type: "tasksChanged"; tasks: Array<Task>; by: TaskEditor }
   | { type: "stepsCollapsed"; fromCallId: string; toCallId: string; summary: string }
   | {
@@ -568,6 +588,11 @@ export type ProviderSummary = {
    * user providers.
    */
   extensionId: string | null;
+  /**
+   * Its server runs on this machine (a loopback base URL), so its models
+   * are local.
+   */
+  local: boolean;
 };
 
 /**

@@ -38,7 +38,8 @@ export const engineEvents = [
             }
           }
         ],
-        "extensionId": "muon.providers"
+        "extensionId": "muon.providers",
+        "local": false
       }
     ],
     "models": [
