@@ -37,9 +37,9 @@ When you send it, the agent gets the skill's instructions with your message and 
 
 Open **Skills** from the activity bar or ⌘K. It lists every skill the active project's agents can use, grouped as This project, Personal and Extensions, with each one's description and folder. Click a skill to read its `SKILL.md`.
 
-- **Turn a skill off** for this project or everywhere. Agents running now stop being offered it at their next step. Turning a name off doesn't hand it to the skill it shadowed.
-- **New skill**: a name and a description scaffold a `SKILL.md` in this project or in Personal. **Ask the agent to write it** starts a thread that writes the instructions with you.
-- **Edit** opens `SKILL.md` in your editor, or asks an agent to change it. **Delete** removes a project or personal skill's folder. An extension's skills come and go with the extension.
+- **Turn off in this project** or **Turn off everywhere**, from a skill's menu (its **…** button or a right-click). Agents running now stop being offered it at their next step. Turning a name off doesn't hand it to the skill it shadowed. A skill that's off, overridden by another of the same name, or (in a shared project) personal says so under its folder.
+- **New skill** (**+**): a name and a description scaffold a `SKILL.md` in this project or in Personal, which opens for you to fill in. **Ask an agent to write it** starts a thread that writes it instead: a project skill on the thread's branch, which reaches the project when you merge it; a personal one in `~/.muon/skills`, which the agent writes with a shell command Muon asks you about first.
+- **Open in editor** opens `SKILL.md` in the app your Mac edits Markdown with. **Ask an agent to change it** puts a request in the new-thread composer for you to finish. **Delete** removes a project or personal skill's folder. An extension's skills come and go with the extension.
 - **Browse skills** opens the Marketplace filtered to extensions that add skills.
 
 New skills go into `.muon/skills/<name>/` in the project's checkout, or `~/.muon/skills/<name>/` for Personal. Muon reads Claude Code's folders but writes its own, so it never edits another tool's setup; `.muon/skills` also wins over `.claude/skills` here, so the skill you made is the one used. The format is the same, so moving the folder to `.claude/skills` shares it with Claude Code. A project skill is part of the repository: commit it to share it with your team.

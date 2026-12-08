@@ -27,9 +27,9 @@ Open **Skills** from the activity bar or ⌘K. It lists every skill this project
 When two skills share a name, the project's wins over yours, and yours over an extension's. The panel marks the ones that lose. An installed extension's skill that loses keeps a name of its own, like `review-kit:review`.
 
 - **Click** a skill to read its `SKILL.md`.
-- **Turn it off** for this project or everywhere. Agents that are working now stop using it at their next step.
-- **New skill**: give a name and a description, and Muon writes the `SKILL.md` for you to fill in, in this project or in Personal. Or choose **Ask the agent to write it**, which starts a thread that writes it with you.
-- **Edit** opens it in your editor, or asks an agent to change it. **Delete** works for project and personal skills; an extension's skills come and go with the extension.
+- **Turn it off** in this project or everywhere, from its **…** menu. Agents that are working now stop using it at their next step.
+- **New skill** (**+**): give a name and a description, and Muon writes the `SKILL.md` for you to fill in, in this project or in Personal. Or choose **Ask an agent to write it**, which starts a thread that writes it. A project skill written that way reaches the project when you merge the thread.
+- **Open in editor** opens it in your Markdown editor; **Ask an agent to change it** starts a request in the new-thread composer. **Delete** works for project and personal skills; an extension's skills come and go with the extension.
 - **Browse skills** opens the Marketplace, filtered to extensions that add skills.
 
 New skills go in `.muon/skills` (or `~/.muon/skills` for Personal). Commit a project's skills to share them with your team. Changes to the folders, by you or anyone, reach agents right away: a working agent hears about them at its next step.
