@@ -196,6 +196,15 @@ fn when_to_use_joins_the_description_and_scripts_are_noticed() {
     assert!(!skills[0].has_scripts, "markdown isn't a script");
     std::fs::write(dir.join("scripts/release.sh"), "echo hi").unwrap();
     assert!(has_scripts(&dir));
+
+    // Too deep to look through counts as having scripts.
+    let deep = root.path().join("deep");
+    std::fs::create_dir_all(deep.join("a/b/c/d/e")).unwrap();
+    assert!(has_scripts(&deep));
+    let shallow = root.path().join("shallow");
+    std::fs::create_dir_all(shallow.join("a/b")).unwrap();
+    std::fs::write(shallow.join("a/b/notes.md"), "x").unwrap();
+    assert!(!has_scripts(&shallow));
 }
 
 #[test]

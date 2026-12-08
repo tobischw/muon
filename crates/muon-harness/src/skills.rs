@@ -221,7 +221,8 @@ const SCRIPT_EXTENSIONS: &[&str] = &[
 ];
 
 /// Whether a skill's folder holds scripts: files with a script's extension,
-/// or executable ones. Looks a few levels deep, at a bounded number of files.
+/// or executable ones. Consent relies on it, so a folder too large or too
+/// deep to look through counts as having some.
 pub fn has_scripts(dir: &Path) -> bool {
     const MAX_DEPTH: usize = 4;
     const MAX_ENTRIES: usize = 500;
@@ -234,13 +235,16 @@ pub fn has_scripts(dir: &Path) -> bool {
         for entry in entries.filter_map(Result::ok) {
             seen += 1;
             if seen > MAX_ENTRIES {
-                return false;
+                return true;
             }
             let Ok(kind) = entry.file_type() else {
                 continue;
             };
             let path = entry.path();
-            if kind.is_dir() && depth < MAX_DEPTH {
+            if kind.is_dir() {
+                if depth == MAX_DEPTH {
+                    return true;
+                }
                 stack.push((path, depth + 1));
             } else if kind.is_file() && is_script(&path, &entry) {
                 return true;
