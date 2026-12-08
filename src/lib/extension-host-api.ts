@@ -23,11 +23,14 @@ import type {
   MergeState,
   PermissionDecision,
   ProjectId,
+  ProviderSummary,
   Question,
   QuestionAnswer,
   Task,
   TaskId,
   TaskOp,
+  Usage,
+  ContextUsage,
 } from "./protocol";
 
 export const HOST_PROTOCOL_VERSION = 1;
@@ -212,6 +215,8 @@ export interface HostMethods {
   "storage.set": Call<{ key: string; value: JsonValue }, null>;
   "storage.delete": Call<{ key: string }, null>;
   "storage.keys": Call<Record<string, never>, string[]>;
+  /** Every provider this project can see, with its models and whether it runs locally. */
+  "providers.list": Call<Record<string, never>, ProviderSummary[]>;
   "net.fetch": Call<FetchRequest, FetchResponse>;
   "clipboard.writeText": Call<{ text: string }, null>;
   /** `main` only. The host later calls `hook` with the returned id. */
@@ -272,6 +277,7 @@ export const HOST_METHOD_PERMISSIONS: { readonly [M in HostMethod]: MethodPermis
   "storage.set": null,
   "storage.delete": null,
   "storage.keys": null,
+  "providers.list": null,
   "net.fetch": "network",
   "clipboard.writeText": "clipboard:write",
   "hooks.on": "hooks",
@@ -404,6 +410,12 @@ export type AgentEventLite =
   | { type: "skillsChanged"; projectId: ProjectId | null }
   /** Its task list changed: the whole list, as `agents.tasks` would read it. */
   | { type: "tasks"; agentId: AgentId; tasks: Task[] }
+  /** Its cumulative usage changed, after each model call. */
+  | { type: "usage"; agentId: AgentId; usage: Usage }
+  /** How full its context is, after a reply or a compaction. */
+  | { type: "contextUsed"; agentId: AgentId; context: ContextUsage }
+  /** One model call finished: its duration, tokens and any error. */
+  | { type: "modelCall"; agentId: AgentId; model: string; durationMs: number; usage: Usage; error?: string }
   /** Needs transcripts:read. */
   | { type: "text"; agentId: AgentId; text: string }
   /** Needs transcripts:read. */

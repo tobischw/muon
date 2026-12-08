@@ -409,6 +409,9 @@ export function createHostHandler(frame: FrameHandle): (method: HostMethod, para
       case "storage.keys":
         return storage({ op: "keys" });
 
+      case "providers.list":
+        return api.providers();
+
       case "net.fetch":
         return api.extensionFetch(id, {
           url: text(p, "url"),

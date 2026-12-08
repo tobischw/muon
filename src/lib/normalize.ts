@@ -33,7 +33,7 @@ export const normalizeProcess = (process: ProcessInfo): ProcessInfo =>
   withDefaults(process, { ports: [], callId: null, background: false, terminal: false, pid: null, endedAt: null });
 
 export function normalizeProvider(provider: ProviderSummary): ProviderSummary {
-  return withDefaults(provider, { models: [], extensionId: null, keyEnv: null, error: null, path: null });
+  return withDefaults(provider, { models: [], extensionId: null, keyEnv: null, error: null, path: null, local: false });
 }
 
 export function normalizeExtension(extension: ExtensionSummary): ExtensionSummary {

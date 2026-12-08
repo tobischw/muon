@@ -248,6 +248,11 @@ export const muon = {
     fetch: (url, init = {}) => call("net.fetch", { url, ...init }),
   },
 
+  providers: {
+    /** Every provider this project can see, with its models and whether it runs locally. */
+    list: () => call("providers.list"),
+  },
+
   clipboard: {
     writeText: (text) => call("clipboard.writeText", { text }),
   },

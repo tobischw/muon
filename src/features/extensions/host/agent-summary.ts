@@ -106,13 +106,27 @@ export function toEventsLite(event: AgentEvent, agent: AgentState, models: reado
     case "spawned":
       return [{ type: "spawned", agent: summary() }];
     case "status":
-    case "usage":
     case "configured":
     case "retitled":
     case "archived":
     case "permissionResolved":
     case "questionAnswered":
       return [{ type: "status", agent: summary() }];
+    case "usage":
+      return [{ type: "usage", agentId, usage: event.usage }];
+    case "contextUsed":
+      return [{ type: "contextUsed", agentId, context: event.context }];
+    case "modelCall":
+      return [
+        {
+          type: "modelCall",
+          agentId,
+          model: event.model,
+          durationMs: event.durationMs,
+          usage: event.usage,
+          ...(event.error ? { error: event.error } : {}),
+        },
+      ];
     case "permissionRequested":
       return [{ type: "waiting", agentId, ...permissionWait(event.request, transcripts) }];
     case "questionAsked":
