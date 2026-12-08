@@ -33,7 +33,10 @@ fn compaction_instructions() -> String {
          summary; respond with text only."
     )
 }
-const MAX_TOKENS: u32 = 64_000;
+/// The output limit of a model whose own maximum isn't known. A known one
+/// gets its maximum: a high `max_tokens` costs nothing until it's used, and
+/// doesn't count against rate limits.
+const DEFAULT_MAX_TOKENS: u32 = 64_000;
 
 pub(super) async fn stream(
     endpoint: &Endpoint,
@@ -70,13 +73,10 @@ pub(super) fn request_body(model: &ModelDef, request: &ModelRequest, messages: &
     } else {
         json!({ "type": "ephemeral" })
     };
+    let model_limit = model.max_output_tokens.unwrap_or(DEFAULT_MAX_TOKENS);
     let max_tokens = request
-        .output_limit(Some(
-            model
-                .max_output_tokens
-                .map_or(MAX_TOKENS, |m| m.min(MAX_TOKENS)),
-        ))
-        .unwrap_or(MAX_TOKENS);
+        .output_limit(Some(model_limit))
+        .unwrap_or(model_limit);
     let mut body = json!({
         "model": model.id,
         "max_tokens": max_tokens,
@@ -645,6 +645,29 @@ mod tests {
         assert_eq!(long["system"][0]["cache_control"]["ttl"], "1h");
         let short = request_body(&model, &request(false), &[]);
         assert!(short["cache_control"].get("ttl").is_none());
+    }
+
+    #[test]
+    fn replies_may_use_the_models_whole_output_limit() {
+        let listed = |max_output_tokens| {
+            super::super::definition::builtin("anthropic").describe(&super::super::ListedModel {
+                id: "claude-opus-5-5".into(),
+                max_output_tokens,
+                ..Default::default()
+            })
+        };
+        let body = request_body(&listed(Some(128_000)), &request(false), &[]);
+        assert_eq!(body["max_tokens"], 128_000);
+        let unknown = request_body(&listed(None), &request(false), &[]);
+        assert_eq!(unknown["max_tokens"], DEFAULT_MAX_TOKENS);
+        let capped = ModelRequest {
+            max_tokens: Some(4_000),
+            ..request(false)
+        };
+        assert_eq!(
+            request_body(&listed(Some(128_000)), &capped, &[])["max_tokens"],
+            4_000
+        );
     }
 
     #[test]
