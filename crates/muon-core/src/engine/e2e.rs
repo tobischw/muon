@@ -53,6 +53,7 @@ mod model_calls;
 mod model_profiles;
 mod multiplayer;
 mod network_retries;
+mod next_steps;
 mod notes;
 mod old_logs;
 mod personal;
@@ -99,9 +100,9 @@ fn use_model_with_titles(engine: &Engine, model: Arc<dyn Provider>) {
     *providers = Arc::new(providers.with_provider("anthropic", model));
 }
 
-/// Answers the side calls (thread titles, auto-grouping into folders, new projects' folder names) with
-/// nothing, which keeps the fallback title and leaves threads where they are; passes the rest on.
-/// Both are on by default, so scripted models would otherwise see them.
+/// Answers the side calls (thread titles, auto-grouping into folders, new projects' folder names,
+/// next steps) with nothing, which keeps the fallback title and leaves threads where they are;
+/// passes the rest on. They're on by default, so scripted models would otherwise see them.
 struct SkipsTitles(Arc<dyn Provider>);
 
 #[async_trait]
@@ -115,6 +116,7 @@ impl Provider for SkipsTitles {
         if request.system == super::titles::SYSTEM
             || request.system == super::auto_group::SYSTEM
             || request.system == super::new_project::NAME_SYSTEM
+            || request.system == super::next_steps::SYSTEM
         {
             return Ok(ModelResponse {
                 content: Vec::new(),
@@ -2915,7 +2917,8 @@ async fn titling_engine(model: Arc<TitlingModel>, settings: Value) -> Titling {
     let repo = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
     // Auto-grouping makes a model call of its own, which would add to the token counts checked here.
-    let mut all = json!({ "threads.useWorktrees": false, "context.projectContext": false, "threads.autoGroup": false });
+    // So do next steps.
+    let mut all = json!({ "threads.useWorktrees": false, "context.projectContext": false, "threads.autoGroup": false, "threads.suggestNextSteps": false });
     all.as_object_mut()
         .unwrap()
         .extend(settings.as_object().unwrap().clone());

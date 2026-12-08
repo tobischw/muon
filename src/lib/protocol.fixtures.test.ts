@@ -71,6 +71,7 @@ const AGENT_EVENT_TAGS: Record<AgentEvent["type"], true> = {
   modelCall: true,
   tasksChanged: true,
   stepsCollapsed: true,
+  nextStepsSuggested: true,
   hookRan: true,
   processUpdated: true,
   terminalShared: true,
@@ -108,6 +109,8 @@ const AGENT_EVENT_TAGS: Record<AgentEvent["type"], true> = {
   finished: true,
   mergeChecked: true,
   conflictsSentToAgent: true,
+  mergeRequested: true,
+  mergeRequestEnded: true,
 };
 
 const ENGINE_EVENT_TAGS: Record<EngineEvent["type"], true> = {
@@ -188,7 +191,7 @@ describe("protocol fixtures from Rust", () => {
     } satisfies AllKeys<Project>],
     ["ProviderSummary", summaries.providerSummary, {
       id: true, name: true, api: true, builtIn: true, path: true, keyStatus: true, keyEnv: true,
-      keyCommand: true, error: true, models: true, extensionId: true, local: true,
+      keyCommand: true, error: true, models: true, extensionId: true, local: true, tiers: true,
     } satisfies AllKeys<ProviderSummary>],
     ["ExtensionSummary", summaries.extensionSummary, {
       id: true, version: true, displayName: true, description: true, icon: true, categories: true,

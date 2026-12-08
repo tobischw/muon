@@ -22,37 +22,52 @@ When a thread finishes with work that isn't merged, a bar above the composer say
 | The bar says | What it offers |
 |---|---|
 | 3 commits not on main | **Merge** and **Review changes**, which opens the Changes panel |
-| Uncommitted changes not on main | **Commit and merge**, with the thread's title as the message |
-| Conflicts with main in 2 files | **Ask the agent to fix**, when Muon didn't ask it already (see below) |
-| The agent couldn't resolve conflicts with main in 2 files | **Ask the agent to fix**, to have it try again |
+| Uncommitted changes not on main | **Commit and merge** |
+| Conflicts with main in 2 files | **Merge**: the agent resolves them first |
 | main has 2 new commits | **Update**, when there's nothing to merge but your branch moved on |
 
-**Not yet** hides the bar until something changes. **Merge** runs `git merge --no-ff` into whatever branch your checkout has checked out, with your git hooks. It refuses when your checkout has uncommitted changes of its own. Muon never merges on its own: work reaches your branch only when you click **Merge** or **Commit and merge**.
+**Not yet** hides the bar until something changes. Muon never merges on its own: work reaches your branch only when you click **Merge** or **Commit and merge**.
+
+### What Merge does
+
+Merge goes through the thread's agent. It sends the agent a message, shown in the thread as yours:
+
+> Get this ready to merge into `main`: commit any uncommitted work, merge `main` into your branch here in your worktree, resolve any conflicts, and run the project's checks if you know them, fixing what fails. Don't touch the project's own checkout: Muon merges once you're done. If something is still in the way, say "Not ready:" and what.
+
+If the agent is working, the message waits for its turn to end; it doesn't interrupt. The bar says **Preparing the merge…** with **Cancel**.
+
+When that turn ends, Muon looks at the branch again. If it's ahead of yours, nothing conflicts, nothing is uncommitted and the agent didn't say it isn't ready, Muon merges it itself: `git merge --no-ff` into whatever branch your checkout has checked out, with your git hooks. You already asked by clicking, so there's no second click, and the thread says "Merged into main". The agent only ever works in its own worktree; the one change to your checkout is Muon's merge, which refuses when your checkout has uncommitted changes of its own.
+
+Otherwise nothing is merged, and the bar says what's left:
+
+| The bar says | What it offers |
+|---|---|
+| Still conflicts with main in 2 files | **Ask again** |
+| Not ready: the auth tests fail | **Ask again**, **Merge anyway** |
+| Uncommitted changes left | **Ask again**, **Merge anyway** when there are commits to merge |
+
+**Merge anyway** merges what's committed now, without asking the agent. It's never offered with conflicts, and refuses them: Muon never starts a merge into your checkout that would conflict, and with a git too old to predict conflicts (before 2.38), one that meets them is undone.
+
+The pending merge is dropped, and the bar goes back to normal, when you click **Cancel**, when anyone sends the thread a message before the turn ends, or when the agent stops or fails. Cancel withdraws the message if it's still waiting; an agent already at work carries on, but nothing is merged. A pending merge is kept across a restart: if its turn had ended, Muon checks it once and merges only if it's ready; if Muon closed during the turn, it's dropped.
 
 Agents know their work lands only once it's merged. They say when it's ready, and don't merge it themselves unless you ask.
-
-### Conflicts
-
-When a thread's work would conflict with your branch, Muon asks the thread's agent to resolve the conflicts. That happens when a turn ends with conflicts predicted, and when **Merge** or **Update** runs into them. Conflicts that appear while a thread sits finished, because your branch moved, wait for you: the bar offers **Ask the agent to fix**. The thread shows one quiet line, "Conflicts with main in 2 files: asked the agent to resolve them", and the agent gets a turn: it merges your branch into its own, in its worktree, resolves every conflict, runs the project's checks if it knows them, and commits. Your checkout isn't touched: a merge that would conflict doesn't start, and with a git too old to predict conflicts (before 2.38), one that meets them is undone first. If the agent is busy, the request waits for its turn to end.
-
-When the agent's turn ends and the conflicts are gone, the bar offers **Merge** again, and you merge. If they're still there, the bar says the agent couldn't resolve them and keeps **Ask the agent to fix**. Muon asks on its own once for each state of your branch, so it never goes round in circles; it asks again only when your branch moves on, or when you click.
-
-To resolve conflicts yourself, turn off **Settings → Threads → Ask the agent to fix merge conflicts**. The bar then shows the conflicts with **Ask the agent to fix**, for when you'd like the agent to after all.
 
 Reminders stay quiet:
 
 - Thread rows show a small merge mark while their branch has commits that aren't merged, in Done too.
-- Moving such a thread to Done asks **Merge first?** once, with Merge or Done anyway. Done keeps the branch either way.
+- Moving such a thread to Done asks **Merge first?** once, with Merge or Done anyway. Merge keeps the thread out of Done while its agent gets it ready; Done keeps the branch either way.
 - The Git panel counts finished threads that aren't merged.
 - A finished thread that sat unmerged for a while gets one reminder (**Settings → Threads → Remind about unmerged threads**, 2 hours by default, 0 for none).
 
-**Settings → Threads → When a thread finishes** chooses between **Ask to merge** (the default) and **Don't ask**, which leaves merging to the Changes panel. Earlier versions also offered "Merge automatically"; that choice now reads as Ask to merge. With Don't ask, Muon doesn't ask the agent about conflicts when a turn ends, only when Merge or Update runs into them.
+**Settings → Threads → When a thread finishes** chooses between **Ask to merge** (the default) and **Don't ask**, which leaves merging to the Changes panel. It only decides whether the bar offers Merge; a merge you ask for from anywhere shows **Preparing the merge…** either way. Earlier versions also offered "Merge automatically", which now reads as Ask to merge, and "Ask the agent to fix merge conflicts", which is gone: conflicts are always the agent's, as part of Merge.
 
-In a shared project, only approvers merge and update; everyone else sees "Waiting for someone to merge". Collaborators and up can **Ask the agent to fix**, as they can send it a message. Conflict requests run on the host, as the thread's normal turn.
+In a shared project, only approvers can click Merge, Update or Cancel; everyone else sees "Waiting for someone to merge". The message to the agent counts as the approver's, like any message they send, and runs on the host as the thread's normal turn. Muon merges at the end only if whoever clicked is still an approver; if not, the bar says so and another approver can click.
+
+Threads on a remote runner merge straight away, as before: the branch is fetched to this Mac and merged into your checkout with the repository's hooks off, since the remote agent can't see your checkout's branch to prepare the merge.
 
 ### Keeping threads up to date
 
-Threads branch from your checkout when they start, so while they work, your branch moves on. **Update** brings its new commits into a thread's branch, in the thread's own worktree; your checkout isn't touched. It's always your click. The agent hears about it before its next step. **Settings → Threads → Update threads by** picks merging (the default, which keeps the thread's commits and checkpoints as they are) or rebasing. If updating would conflict, it's undone and the conflicts go to the agent, as above. The Git panel's **Update all threads** updates every finished thread that can be.
+Threads branch from your checkout when they start, so while they work, your branch moves on. **Update** asks the thread's agent to bring its new commits in: to merge your branch into its own (or rebase onto it), in its worktree, resolve any conflicts and run the project's checks. Your checkout isn't touched, and it's always your click. **Settings → Threads → Update threads by** picks merging (the default, which keeps the thread's commits and checkpoints as they are) or rebasing. The Git panel's **Update all threads** asks every finished thread that's behind.
 
 The **Changes** panel shows what merging would bring: the thread's own work since it started, without what it brought in from your branch.
 

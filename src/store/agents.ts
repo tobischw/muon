@@ -37,6 +37,7 @@ import {
   type SharedFile,
   type SkippedFile,
   type MemberId,
+  type MergeRequestEnd,
   type MergeState,
   type PauseReason,
   type ProjectEnvelope,
@@ -172,6 +173,13 @@ export type TranscriptItem = ItemBody & { key: string; at: number };
 export type TranscriptItemKind = TranscriptItem["kind"];
 export type LayoutItem = Extract<TranscriptItem, { kind: "layout" }>;
 
+/** Follow-up requests suggested after a turn, and the project's test command if it has an obvious one. */
+export interface NextStepsSuggested {
+  turn: number;
+  prompts: string[];
+  testCommand: string | null;
+}
+
 export interface AgentState {
   info: AgentInfo;
   status: AgentStatus;
@@ -225,6 +233,8 @@ export interface AgentState {
   reminders: Reminder[];
   /** The last layout suggested in it, by its agent or a person, whether or not the user took it. */
   layoutSuggestion: LayoutItem | null;
+  /** What the user might do after the turn `turn` (`nextStepsSuggested`): the latest suggestions. */
+  nextSteps: NextStepsSuggested | null;
   /** Shared projects: whose Muon ran each turn, by turn; turns the host ran itself aren't here. */
   loops: Record<number, MemberId>;
   /** Its paused turn, until someone resumes, takes over or stops it. */
@@ -235,6 +245,8 @@ export interface AgentState {
   merge: MergeState | null;
   /** Every model call this agent made, in order, with its duration and tokens. */
   modelCalls: ModelCallRecord[];
+  /** The last merge the user asked for: pending while its agent prepares it, then how it ended. */
+  mergeRequest: MergeRequestState | null;
 }
 
 /** One model call, from a `modelCall` event. */
@@ -248,6 +260,9 @@ export interface ModelCallRecord {
   /** Why the call failed, when it did. */
   error: string | null;
 }
+
+/** A merge request (`mergeRequested`, `mergeRequestEnded`); `seq` is its latest event's. */
+export type MergeRequestState = { kind: "pending"; seq: number } | { kind: "ended"; end: MergeRequestEnd; seq: number };
 
 /** Muon asking before sending files to an external agent; `decision` is null while unanswered. */
 export interface ExternalFileRequest {
@@ -372,11 +387,13 @@ function spawn(info: AgentInfo, seq: number, at: number): AgentState {
     schedule: null,
     reminders: [],
     layoutSuggestion: null,
+    nextSteps: null,
     loops: {},
     paused: null,
     waitingFor: null,
     merge: null,
     modelCalls: [],
+    mergeRequest: null,
   };
 }
 
@@ -477,6 +494,8 @@ function reduceAgent(agent: AgentState, { event, seq, at, by }: Envelope): Agent
     }
     case "tasksChanged":
       return { ...agent, tasks: trackTasks(agent.tasks, event.tasks, agent.transcript.at(-1)?.key ?? null) };
+    case "nextStepsSuggested":
+      return { ...agent, nextSteps: { turn: event.turn, prompts: event.prompts ?? [], testCommand: event.testCommand ?? null } };
     case "stepsCollapsed":
       return { ...agent, collapses: [...agent.collapses, { key: meta.key, fromCallId: event.fromCallId, toCallId: event.toCallId, summary: event.summary }] };
     case "pinned":
@@ -657,6 +676,10 @@ function reduceAgent(agent: AgentState, { event, seq, at, by }: Envelope): Agent
       );
     case "mergeChecked":
       return { ...agent, merge: event.state };
+    case "mergeRequested":
+      return { ...agent, mergeRequest: { kind: "pending", seq } };
+    case "mergeRequestEnded":
+      return { ...agent, mergeRequest: { kind: "ended", end: event.end, seq } };
     case "conflictsSentToAgent":
       return push(agent, { kind: "notice", message: event.message, ...meta });
   }

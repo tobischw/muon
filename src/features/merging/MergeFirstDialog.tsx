@@ -3,12 +3,15 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { setThreadArchived } from "@/features/chat/actions";
 import { useAgents } from "@/store/agents-store";
-import { commitAndMerge, mergeThread } from "./actions";
+import { mergeThread } from "./actions";
 import { answerMergeFirst, dismissMergeFirst } from "./merge-first";
 import { mergeFirstText } from "./merge-state";
 import { useMergeStore } from "./merge-store";
 
-/** Asked once when a thread with unmerged commits moves to Done: merge them first, or move it anyway. */
+/**
+ * Asked once when a thread with unmerged commits moves to Done: merge them first, which keeps it out of
+ * Done while its agent gets the branch ready, or move it anyway.
+ */
 export function MergeFirstDialog() {
   const agentId = useMergeStore((s) => s.mergeFirst);
   const agent = useAgents((s) => (agentId ? s.agents[agentId] : undefined));
@@ -16,16 +19,15 @@ export function MergeFirstDialog() {
   const merge = agent?.merge;
   if (!agentId || !agent || !merge) return null;
 
-  const conflicts = merge.conflicts ?? 0;
   const done = async () => {
     answerMergeFirst(agentId, merge.head);
     await setThreadArchived(agentId, true);
   };
-  const mergeThenDone = async () => {
+  const mergeFirst = async () => {
     setBusy(true);
-    const merged = await (merge.uncommitted ? commitAndMerge : mergeThread)(agentId);
+    const started = await mergeThread(agentId);
     setBusy(false);
-    if (merged) await done();
+    if (started) answerMergeFirst(agentId, merge.head);
   };
 
   return (
@@ -39,11 +41,9 @@ export function MergeFirstDialog() {
           <Button variant="ghost" onClick={() => void done()} disabled={busy}>
             Done anyway
           </Button>
-          {conflicts === 0 && (
-            <Button onClick={() => void mergeThenDone()} disabled={busy} autoFocus>
-              {merge.uncommitted ? "Commit and merge" : "Merge"}
-            </Button>
-          )}
+          <Button onClick={() => void mergeFirst()} disabled={busy} autoFocus>
+            {merge.uncommitted ? "Commit and merge" : "Merge"}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -3,11 +3,11 @@
 //! branch the project's checkout is on (`MergeChecked`): at the end of its
 //! turns, after commits and merges, and when the project's branch moves
 //! (another thread merged, or the user committed). Merge and Update are
-//! always the user's click; conflicts either would run into go to the
-//! thread's agent ([`conflicts`]). Nothing here touches the project's
-//! checkout except the user's merge.
+//! always the user's click, and go through the thread's agent
+//! ([`request`]). Nothing here touches the project's checkout except the
+//! merge the user asked for.
 
-mod conflicts;
+mod request;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -16,14 +16,15 @@ use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
 
+use request::Request;
+
 use super::agent::Agent;
 use super::{Engine, Inner};
-use crate::git::merging::{self, Target, UpdateWith};
+use crate::git::merging::{self, Target};
 use crate::git::{self, Hooks};
 use crate::history::EventHistory;
-use crate::preferences::keys;
 use crate::protocol::{
-    AgentEvent, AgentId, AgentKind, AgentStatus, MergeOutcome, MergeState, Project, ProjectId,
+    AgentEvent, AgentId, AgentKind, MergeOutcome, MergeState, Project, ProjectId,
 };
 
 /// How often each project's checkout is looked at for a moved branch.
@@ -39,8 +40,8 @@ pub(super) struct MergeWatch {
     told: Mutex<HashMap<AgentId, Option<MergeState>>>,
     /// Where each project's checkout was at the last look.
     targets: Mutex<HashMap<ProjectId, Option<Target>>>,
-    /// Per thread, the conflicts its agent was last asked to resolve.
-    asked: Mutex<HashMap<AgentId, conflicts::Asked>>,
+    /// Per thread, the merge the user asked for, while its agent prepares it.
+    requests: Mutex<HashMap<AgentId, Request>>,
     /// Held while merging into a checkout: two merges at once would race
     /// for its index.
     merging: tokio::sync::Mutex<()>,
@@ -50,22 +51,25 @@ impl MergeWatch {
     /// Starts from what the event log last said about each thread.
     pub(super) fn from_history(history: &EventHistory) -> Self {
         let mut told = HashMap::new();
-        let mut asked = HashMap::new();
+        let mut requests = HashMap::new();
         for envelope in history.events() {
             let thread = envelope.agent_id.clone();
             match &envelope.event {
                 AgentEvent::MergeChecked { state } => {
                     told.insert(thread, state.clone());
                 }
-                AgentEvent::ConflictsSentToAgent { target_head, .. } => {
-                    asked.insert(thread, conflicts::Asked::before_launch(target_head));
+                AgentEvent::MergeRequested { target, by } => {
+                    requests.insert(thread, Request::new(target.clone(), by.clone()));
+                }
+                AgentEvent::MergeRequestEnded { .. } => {
+                    requests.remove(&thread);
                 }
                 _ => {}
             }
         }
         Self {
             told: Mutex::new(told),
-            asked: Mutex::new(asked),
+            requests: Mutex::new(requests),
             ..Self::default()
         }
     }
@@ -101,7 +105,10 @@ impl MergeWatch {
 
     pub(super) fn forget(&self, thread: &str) {
         self.told.lock().expect("merge watch lock").remove(thread);
-        self.asked.lock().expect("merge watch lock").remove(thread);
+        self.requests
+            .lock()
+            .expect("merge watch lock")
+            .remove(thread);
     }
 }
 
@@ -149,7 +156,6 @@ async fn compare(
         behind,
         uncommitted,
         conflicts,
-        unresolved: false,
     })
 }
 
@@ -179,19 +185,13 @@ pub(super) fn start_watch(inner: Weak<Inner>) {
 }
 
 impl Engine {
-    /// Merge the thread's branch into the branch the project's checkout is
-    /// on. Conflicts leave the checkout as it was and go to the agent.
-    pub async fn merge(&self, agent_id: &str) -> Result<MergeOutcome> {
+    /// "Merge anyway": merge the thread's branch into the project's
+    /// checkout now, without its agent, as a merge request does once the
+    /// agent is done. Refused when it would conflict.
+    pub async fn merge_now(&self, agent_id: &str) -> Result<MergeOutcome> {
         let thread = self.inner.thread_of(agent_id)?;
-        self.inner.merge_thread(&thread).await
-    }
-
-    /// Bring the project branch's new commits into the thread's branch, in
-    /// its own worktree, by merging or rebasing as the settings say. The
-    /// project's checkout isn't touched. Conflicts go to the agent.
-    pub async fn update_thread(&self, agent_id: &str) -> Result<MergeOutcome> {
-        let thread = self.inner.thread_of(agent_id)?;
-        self.inner.update_thread(&thread).await
+        let head = self.inner.merge_into_target(&thread).await?;
+        Ok(MergeOutcome::Done { head })
     }
 }
 
@@ -222,9 +222,7 @@ impl Inner {
         let repo = Path::new(&project.path);
         let target = merging::target(repo).await?;
         let in_done = thread.conversation.lock().await.archived;
-        let mut state = compare(repo, &target, branch, &thread.cwd(), in_done).await?;
-        state.unresolved = state.conflicts.is_some_and(|n| n > 0)
-            && self.merges.unresolved(&thread.info.id, &target.sha);
+        let state = compare(repo, &target, branch, &thread.cwd(), in_done).await?;
         Some((target, state))
     }
 
@@ -264,10 +262,10 @@ impl Inner {
             .collect()
     }
 
-    /// A thread's turn ended, after its leftovers were committed: compare its
-    /// branch again, and if it would conflict, ask its agent to resolve that
-    /// (never merging: that's the user's click). A thread working in the
-    /// project's own folder may have moved the project's branch instead.
+    /// A thread's turn ended, after its leftovers were committed: finish a
+    /// merge the user asked for once nothing more is queued, and compare its
+    /// branch again. A thread working in the project's own folder may have
+    /// moved the project's branch instead.
     pub(super) fn after_turn_merges(self: &Arc<Self>, agent: &Arc<Agent>) {
         if !matches!(agent.info.kind, AgentKind::Thread | AgentKind::Fork) || agent.is_retired() {
             return;
@@ -280,20 +278,8 @@ impl Inner {
                 }
                 return;
             }
-            // With nothing more queued, its agent has had its turn at any
-            // conflicts it was asked to resolve.
-            if !thread.is_busy() {
-                inner.merges.turn_ended(&thread.info.id);
-            }
-            let Some((target, state)) = inner.check_merge_against(&thread).await else {
-                return;
-            };
-            let conflicts = state.conflicts.unwrap_or(0);
-            // Only after a turn that ended well, while merges are offered at all.
-            let ended_well = thread.status() == AgentStatus::Idle;
-            let offers_merge = inner.prefs().str(keys::WHEN_FINISHED) != "never";
-            if conflicts > 0 && ended_well && offers_merge {
-                inner.conflicts_found(&thread, &target, conflicts);
+            if thread.is_busy() || !inner.finish_merge_request(&thread).await {
+                inner.check_merge(&thread).await;
             }
         });
     }
@@ -301,26 +287,30 @@ impl Inner {
     /// Merge `thread`'s branch into the project's checkout, running the
     /// user's hooks as git does, and say so in the thread. Then compare the
     /// project's threads again: the merged one has nothing left, and the
-    /// others may be behind. Conflicts, predicted or met, go to the agent
-    /// instead, and the checkout stays as it was.
-    async fn merge_thread(self: &Arc<Self>, thread: &Agent) -> Result<MergeOutcome> {
+    /// others may be behind. A merge that would conflict doesn't start, so
+    /// the checkout stays as it was; with a git too old to predict, one that
+    /// meets conflicts is undone.
+    async fn merge_into_target(self: &Arc<Self>, thread: &Agent) -> Result<String> {
         let branch = thread
             .info
             .branch
             .as_deref()
+            .filter(|_| has_own_branch(thread))
             .ok_or_else(|| anyhow!("This thread isn't on its own branch"))?;
-        let worktree = thread.cwd();
-        // A thread in Done may have had its (clean) worktree folder removed.
-        if worktree.exists() && !git::is_clean(&worktree).await? {
-            bail!("Commit the thread's changes before merging");
-        }
         let project = self.project(&thread.info.project_id)?;
         let repo = Path::new(&project.path);
         let target = merging::target(repo).await;
         if let Some(target) = &target {
+            let (ahead, _) = merging::ahead_behind(repo, &target.sha, branch).await?;
+            if ahead == 0 {
+                bail!("Everything in this thread is on {}", target.branch);
+            }
             let predicted = merging::predict_conflicts(repo, &target.sha, branch).await;
-            if let Some(conflicts) = predicted.unwrap_or(None).filter(|n| *n > 0) {
-                return Ok(self.conflicts_outcome(thread, target, conflicts));
+            if let Some(files) = predicted.unwrap_or(None).filter(|n| *n > 0) {
+                bail!(
+                    "{}",
+                    request::conflicts_with(&target.branch, files as usize)
+                );
             }
         }
         // The user's merge into their own checkout runs their hooks, as git does.
@@ -328,86 +318,17 @@ impl Inner {
             let _one_at_a_time = self.merges.merging.lock().await;
             git::merge(repo, branch, Hooks::User).await
         };
-        let head = match merged {
-            Ok(head) => head,
-            // A git too old to predict them: the merge met them and was undone.
-            Err(error) => {
-                let files = error
-                    .downcast_ref::<git::Conflicts>()
-                    .map(|c| c.files.len());
-                return match (files, &target) {
-                    (Some(files), Some(target)) => {
-                        Ok(self.conflicts_outcome(thread, target, files as u32))
-                    }
-                    _ => Err(error),
-                };
-            }
-        };
         let into = target.map_or_else(|| "the project's checkout".to_owned(), |t| t.branch);
+        let head = merged.map_err(|error| match error.downcast_ref::<git::Conflicts>() {
+            Some(conflicts) => anyhow!("{}", request::conflicts_with(&into, conflicts.files.len())),
+            None => error,
+        })?;
         let message = format!("Merged into {into}");
         thread.emit(&self.emitter, AgentEvent::Notice { message });
         self.after_merge(thread, branch);
         self.check_merge(thread).await;
         self.check_merges_if_moved(&project).await;
-        Ok(MergeOutcome::Done { head })
-    }
-
-    async fn update_thread(&self, thread: &Agent) -> Result<MergeOutcome> {
-        let branch = thread
-            .info
-            .branch
-            .as_deref()
-            .filter(|_| has_own_branch(thread))
-            .ok_or_else(|| anyhow!("This thread isn't on its own branch"))?;
-        if thread.is_busy() {
-            bail!("The agent is working. Update once it's done.");
-        }
-        let worktree = thread.cwd();
-        if !worktree.exists() {
-            bail!("Reopen the thread first: its worktree folder was cleaned up.");
-        }
-        let project = self.project(&thread.info.project_id)?;
-        let repo = Path::new(&project.path);
-        let target = merging::target(repo)
-            .await
-            .ok_or_else(|| anyhow!("The project's checkout isn't on a branch"))?;
-        let (_, behind) = merging::ahead_behind(repo, &target.sha, branch).await?;
-        if behind == 0 {
-            let head = git::rev_parse(repo, branch).await?;
-            return Ok(MergeOutcome::Done { head });
-        }
-        let how = match self.prefs().str(keys::UPDATE_WITH) {
-            "rebase" => UpdateWith::Rebase,
-            _ => UpdateWith::Merge,
-        };
-        let head = match merging::update(&worktree, &target.branch, how).await {
-            Ok(head) => head,
-            Err(error) => match error.downcast_ref::<git::Conflicts>() {
-                Some(conflicts) => {
-                    let files = conflicts.files.len() as u32;
-                    return Ok(self.conflicts_outcome(thread, &target, files));
-                }
-                None => return Err(error),
-            },
-        };
-        let commits = match behind {
-            1 => "1 new commit".to_owned(),
-            n => format!("{n} new commits"),
-        };
-        let message = format!("Brought in {commits} from {}", target.branch);
-        thread.emit(&self.emitter, AgentEvent::Notice { message });
-        // Its files changed between turns; it should know before it edits them.
-        let note = format!(
-            "[Muon] The user brought {commits} from `{}` into this branch ({}). Your worktree has them now.",
-            target.branch,
-            match how {
-                UpdateWith::Merge => "merged",
-                UpdateWith::Rebase => "rebased onto it",
-            }
-        );
-        self.leave_note(&thread.info.id, note);
-        self.check_merge(thread).await;
-        Ok(MergeOutcome::Done { head })
+        Ok(head)
     }
 
     /// What a thread's changes are shown against: where it started, or the
@@ -456,7 +377,6 @@ mod tests {
             behind,
             uncommitted,
             conflicts,
-            unresolved: false,
         }
     }
 
@@ -487,21 +407,24 @@ mod tests {
     }
 
     #[test]
-    fn updating_and_merging_are_an_approvers_to_do_and_asking_the_agent_a_send() {
+    fn merging_updating_and_cancelling_a_merge_are_an_approvers_to_do() {
         // docs/multiplayer/protocol.md §4.2.
+        let agent_id = || "t".to_owned();
         for command in [
             Command::Merge {
-                agent_id: "t".into(),
+                agent_id: agent_id(),
+            },
+            Command::MergeNow {
+                agent_id: agent_id(),
+            },
+            Command::CancelMerge {
+                agent_id: agent_id(),
             },
             Command::UpdateThread {
-                agent_id: "t".into(),
+                agent_id: agent_id(),
             },
         ] {
             assert_eq!(command.action(), Action::Approve);
         }
-        let ask = Command::ResolveConflicts {
-            agent_id: "t".into(),
-        };
-        assert_eq!(ask.action(), Action::Send);
     }
 }

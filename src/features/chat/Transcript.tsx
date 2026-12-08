@@ -26,6 +26,7 @@ import { MessageAuthor, SharedNotice, TurnLoopAvatar } from "@/features/multipla
 import { TranscriptPresence } from "@/features/multiplayer/TranscriptPresence";
 import { TypingLine } from "@/features/multiplayer/TypingLine";
 import { useWrittenByOthers } from "@/features/multiplayer/use-people";
+import { NextSteps } from "@/features/next-steps/NextSteps";
 import { forkAt, resumeTurn, retryTurn, stopAgent } from "./actions";
 import { timeLabel } from "./sent-at";
 import { COLUMN, COLUMN_INSET } from "./column";
@@ -120,6 +121,7 @@ export function Transcript({ agent }: { agent: AgentState }) {
         <div className={COLUMN}>
           <div className={cn(COLUMN_INSET, "flex flex-col gap-7 py-8")}>
             <EntryRuns entries={shown} renderEntry={renderEntry} />
+            <NextSteps agent={agent} />
             {isActive(agent.status) && <LiveLine agent={agent} />}
             <PendingMessages agent={agent} />
             <TypingLine projectId={agent.info.projectId} threadId={agent.info.rootId} />

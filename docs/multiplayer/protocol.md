@@ -437,8 +437,8 @@ Each command has one **action**, and each role allows a set of actions. The host
 |---|---|---|
 | `view` | viewer | `changes`, `fileVersions`, `turnChanges`, `turnFileVersions`, `listFiles`, `readFile`, `searchCode`, `readAsset`, `listArtifacts`, `listProcesses`, `processOutput`, `listThreads`, `listMembers`, `projectContext`, `projectMemory`, `projectSkills`, `fetchBranch` (needs `git`), `usage` (own) |
 | `comment` | commenter | `addComment`, `removeComment` (own), `shareLayout` |
-| `send` | collaborator | `createThread`, `sendMessage`, `cancelQueuedMessage`\*, `interruptWith`\*, `retryTurn`, `resumeTurn`, `takeOverTurn`, `claimTurn`°, `turnContext`°, `step`°, `toolCall`°, `pauseTurn`°, `endTurn`°, `configure`†, `cancel`, `rename`\*, `archive`\*, `fork`, `editTasks`, `submitWidget`, `dismissWidget`, `answerQuestion`‡, `resolveConflicts`, `scheduleThread`, `updateSchedule`\*, `cancelSchedule`\*, `cancelReminder`\*, `runNow`\*, `stopProcess`, `acquireLease`, `renewLease`, `releaseLease`, `saveFile`, `createFolder`, `renameFolder`, `moveFolder`, `deleteFolder`, `moveToFolder` |
-| `approve` | approver | `resolvePermission`, `resolveScheduleProposal`, `runWidgetCommand`, `discardFileChanges`, `commit`, `merge`, `updateThread`, `deleteArtifact` |
+| `send` | collaborator | `createThread`, `sendMessage`, `cancelQueuedMessage`\*, `interruptWith`\*, `retryTurn`, `resumeTurn`, `takeOverTurn`, `claimTurn`°, `turnContext`°, `step`°, `toolCall`°, `pauseTurn`°, `endTurn`°, `configure`†, `cancel`, `rename`\*, `archive`\*, `fork`, `editTasks`, `submitWidget`, `dismissWidget`, `answerQuestion`‡, `scheduleThread`, `updateSchedule`\*, `cancelSchedule`\*, `cancelReminder`\*, `runNow`\*, `stopProcess`, `acquireLease`, `renewLease`, `releaseLease`, `saveFile`, `createFolder`, `renameFolder`, `moveFolder`, `deleteFolder`, `moveToFolder` |
+| `approve` | approver | `resolvePermission`, `resolveScheduleProposal`, `runWidgetCommand`, `discardFileChanges`, `commit`, `merge`, `mergeNow`, `cancelMerge`, `updateThread`, `deleteArtifact` |
 | (any member of the host) | | `listJoinable` (§2.9): the caller's own view, never another project's contents |
 | `admin` | admin | `delete`, `resolveMcpServerProposal`, `createInvite`, `listInvites`, `revokeInvite`, `admit`, `deny`, `setRole`, `removeMember`, `disconnectMember`, `revokeDevice` (others'), `setProjectPolicy`, `setBudget`, `auditLog`, `usage` (everyone's), `setProjectContext`, `saveMemory`, `removeMemory` |
 | `shell` | owner | `openTerminal`, `writeProcessInput`, `resizeProcess` |
@@ -448,6 +448,8 @@ Each command has one **action**, and each role allows a set of actions. The host
 † **Configure.** A collaborator may change the model and effort, and may make the permission mode stricter. Making it looser needs `approve`. The project's multiplayer floor applies on top in every case (§8.5).
 
 ‡ **Questions.** An agent's question addressed to particular people (§8.4) may be answered by them or by an approver; an unaddressed question by any collaborator.
+
+**Merging goes through the agent.** `merge` and `updateThread` send the thread's agent a message from the approver who clicked, which counts against their message rate and budget like `sendMessage`. After `merge`, the host merges the branch into its checkout when that turn ends cleanly (`mergeRequested`, `mergeRequestEnded`), and only while the approver recorded in `mergeRequested.by` still has the role. `mergeNow` ("Merge anyway") merges at once, refusing conflicts; `cancelMerge` drops the pending merge.
 
 ° **Turn commands** (`members` mode) also need the turn's lease (§9.4). Passing this table is only the first check for a `toolCall`: the call itself then goes through the permission rules and the floor, every time (§9.5). In `members`-mode threads, a collaborator's `configure` of the model and effort sets them for their own turns only.
 

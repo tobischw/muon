@@ -1,9 +1,12 @@
-import { Check } from "lucide-react";
+import { Check, Pencil, Plus } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import type { ReactNode } from "react";
 import { openPreferencesAt } from "@/features/preferences/host";
 import { PROVIDERS } from "./model";
+import { draftFrom, ownProfileOf } from "./profile-builder";
+import { openProfileBuilder } from "./profile-builder-store";
 import { needsKeyText, type ProfileOption } from "./profiles";
+import { useOwnProfiles } from "./use-own-profiles";
 
 interface ModelProfileMenuProps {
   options: ProfileOption[];
@@ -14,8 +17,14 @@ interface ModelProfileMenuProps {
   children: ReactNode;
 }
 
-/** Picks a model profile. One that needs a key can't be picked; it opens Settings → Providers instead. */
+const ACTION_ITEM = "relative flex cursor-default items-center gap-2 rounded-md py-1.5 pr-2 pl-8 text-sm outline-hidden select-none focus:bg-accent";
+
+/**
+ * Picks a model profile. One that needs a key can't be picked; it opens Settings → Providers instead.
+ * The menu also opens the builder, for a new profile or the chosen one when it's the user's own.
+ */
 export function ModelProfileMenu({ options, value, onChange, align = "end", children }: ModelProfileMenuProps) {
+  const chosenOwn = ownProfileOf(useOwnProfiles().profiles, value);
   return (
     <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger asChild>{children}</DropdownMenu.Trigger>
@@ -51,6 +60,17 @@ export function ModelProfileMenu({ options, value, onChange, align = "end", chil
               ),
             )}
           </DropdownMenu.RadioGroup>
+          <DropdownMenu.Separator className="-mx-1 my-1 h-px bg-border" />
+          {chosenOwn && (
+            <DropdownMenu.Item className={ACTION_ITEM} onSelect={() => openProfileBuilder(draftFrom(chosenOwn))}>
+              <Pencil className="absolute left-2.5 size-3.5 text-muted-foreground" />
+              Edit {chosenOwn.title}…
+            </DropdownMenu.Item>
+          )}
+          <DropdownMenu.Item className={ACTION_ITEM} onSelect={() => openProfileBuilder(draftFrom(), { select: true })}>
+            <Plus className="absolute left-2.5 size-3.5 text-muted-foreground" />
+            New profile…
+          </DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>

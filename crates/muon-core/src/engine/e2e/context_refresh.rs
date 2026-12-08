@@ -230,7 +230,7 @@ fn context_agents(events: &[Envelope], updating: bool) -> Vec<String> {
 async fn a_merge_updates_the_document_from_the_previous_one_and_the_log() {
     let setup = Setup::new(json!({})).await;
     let (thread, branch) = setup.thread_with_web_app("web").await;
-    setup.engine.merge(&thread).await.unwrap();
+    setup.engine.merge_now(&thread).await.unwrap();
 
     let update = setup
         .recorder
@@ -282,8 +282,8 @@ async fn merges_close_together_make_one_update() {
     // the same, so one counts as running until both are waiting.
     let (refresh, project) = (&setup.engine.inner.context_refresh, &setup.project.id);
     refresh.build_started(project);
-    setup.engine.merge(&first).await.unwrap();
-    setup.engine.merge(&second).await.unwrap();
+    setup.engine.merge_now(&first).await.unwrap();
+    setup.engine.merge_now(&second).await.unwrap();
     let deadline = tokio::time::Instant::now() + super::PATIENCE;
     while refresh.waiting(project) < 2 {
         assert!(
@@ -329,7 +329,7 @@ async fn a_running_thread_hears_about_the_update_at_its_next_step() {
     let slow = setup.thread("Take it slow").await;
     setup.model.entered.notified().await;
 
-    setup.engine.merge(&merged).await.unwrap();
+    setup.engine.merge_now(&merged).await.unwrap();
     let update = setup
         .recorder
         .wait_for(
@@ -367,7 +367,7 @@ async fn turned_off_nothing_runs_and_no_one_is_told() {
         .recorder
         .wait_for("other thread idle", |e| is_idle(e, &idle))
         .await;
-    setup.engine.merge(&first).await.unwrap();
+    setup.engine.merge_now(&first).await.unwrap();
     tokio::time::sleep(Duration::from_millis(1200)).await;
 
     assert_eq!(setup.context_agents().len(), 1, "only the build");
@@ -388,7 +388,7 @@ async fn turned_off_nothing_runs_and_no_one_is_told() {
         json!({ "context.buildAutomatically": false, "context.autoRefresh": true }),
     );
     let (second, _) = setup.thread_with_web_app("docs-site").await;
-    setup.engine.merge(&second).await.unwrap();
+    setup.engine.merge_now(&second).await.unwrap();
     tokio::time::sleep(Duration::from_millis(1200)).await;
     assert_eq!(setup.context_agents().len(), 1);
     assert!(setup.engine.inner.notes.waiting().is_empty());

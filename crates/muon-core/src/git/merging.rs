@@ -1,15 +1,12 @@
-//! A thread's branch against the branch it merges into, and bringing that
-//! branch's new commits into the thread's worktree. Comparing only reads:
-//! conflicts are predicted with `git merge-tree`, which merges in the object
-//! database and never in a checkout.
+//! A thread's branch against the branch it merges into. Comparing only
+//! reads: conflicts are predicted with `git merge-tree`, which merges in the
+//! object database and never in a checkout.
 
 use std::path::Path;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 
-use super::{
-    Conflicts, conflicted_files, current_branch, git, git_output, has_uncommitted_changes, head,
-};
+use super::{current_branch, git, git_output, head};
 
 /// The branch a project's checkout is on, which merges go into, and its commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,52 +63,6 @@ pub async fn predict_conflicts(repo: &Path, target: &str, branch: &str) -> Resul
             Ok(None)
         }
     }
-}
-
-/// How a thread's branch takes in the project branch's new commits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UpdateWith {
-    /// A merge commit (or a fast-forward): the thread's commits and its
-    /// checkpoints keep their ids.
-    Merge,
-    /// The thread's commits replayed on top: a straight line, new ids.
-    Rebase,
-}
-
-/// Bring `target`'s commits into the branch checked out at `worktree`. Only
-/// for a thread's own worktree, and without hooks: it's Muon's bookkeeping on
-/// a `muon/` branch, like its automatic commits. Refuses uncommitted changes,
-/// and a merge or rebase that stops on a conflict is undone, leaving the
-/// worktree as it was ([`Conflicts`]). Returns the branch's new commit.
-pub async fn update(worktree: &Path, target: &str, how: UpdateWith) -> Result<String> {
-    if has_uncommitted_changes(worktree).await? {
-        bail!("The thread has uncommitted changes. Commit them, then update again.");
-    }
-    let result = match how {
-        UpdateWith::Merge => {
-            let message = format!("Merge {target}");
-            git(worktree, &["merge", "--no-edit", "-m", &message, target]).await
-        }
-        UpdateWith::Rebase => git(worktree, &["rebase", target]).await,
-    };
-    if let Err(error) = result {
-        let conflicts = conflicted_files(worktree).await;
-        let abort = match how {
-            UpdateWith::Merge => ["merge", "--abort"],
-            UpdateWith::Rebase => ["rebase", "--abort"],
-        };
-        // Nothing to abort when git refused before starting.
-        let _ = git(worktree, &abort).await;
-        if conflicts.is_empty() {
-            return Err(error);
-        }
-        let message = format!(
-            "Bringing in {target} conflicts in {}. It was undone, leaving the thread's branch as it was.",
-            conflicts.join(", ")
-        );
-        return Err(Conflicts::new(conflicts, message).into());
-    }
-    head(worktree).await
 }
 
 /// The newest commit both `a` and `b` have.
@@ -183,49 +134,6 @@ mod tests {
         assert_ne!(head(&repo).await.unwrap(), sha);
         assert_eq!(current_branch(&repo).await.as_deref(), Some("main"));
         assert!(super::super::is_clean(&repo).await.unwrap());
-    }
-
-    #[tokio::test]
-    async fn updating_fast_forwards_merges_and_undoes_conflicts() {
-        let (dir, tree) = repo_with_thread().await;
-        let repo = dir.path().join("repo");
-
-        // Nothing of its own yet: a fast-forward, no merge commit.
-        commit(&repo, "a.txt", "main\n").await;
-        update(&tree, "main", UpdateWith::Merge).await.unwrap();
-        assert_eq!(ahead_behind(&repo, "main", "muon/t").await.unwrap(), (0, 0));
-
-        // Its own work and main's: a merge commit, which isn't counted as work.
-        commit(&tree, "b.txt", "thread\n").await;
-        commit(&repo, "a.txt", "main again\n").await;
-        update(&tree, "main", UpdateWith::Merge).await.unwrap();
-        assert_eq!(ahead_behind(&repo, "main", "muon/t").await.unwrap(), (1, 0));
-        let parents = git(&tree, &["rev-list", "--parents", "-1", "HEAD"])
-            .await
-            .unwrap();
-        assert_eq!(parents.split_whitespace().count(), 3, "a merge commit");
-
-        // A rebase keeps a straight line.
-        commit(&repo, "a.txt", "main a third time\n").await;
-        update(&tree, "main", UpdateWith::Rebase).await.unwrap();
-        assert_eq!(ahead_behind(&repo, "main", "muon/t").await.unwrap(), (1, 0));
-
-        // A conflict is undone, whichever way.
-        commit(&tree, "a.txt", "thread\n").await;
-        commit(&repo, "a.txt", "main once more\n").await;
-        let before = head(&tree).await.unwrap();
-        for how in [UpdateWith::Merge, UpdateWith::Rebase] {
-            let error = update(&tree, "main", how).await.unwrap_err();
-            assert!(error.to_string().contains("conflicts in a.txt"), "{error}");
-            let conflicts = error.downcast_ref::<Conflicts>().expect("typed conflicts");
-            assert_eq!(conflicts.files, ["a.txt"]);
-            assert_eq!(head(&tree).await.unwrap(), before);
-            assert!(super::super::is_clean(&tree).await.unwrap());
-        }
-
-        std::fs::write(tree.join("b.txt"), "dirty\n").unwrap();
-        let error = update(&tree, "main", UpdateWith::Merge).await.unwrap_err();
-        assert!(error.to_string().contains("uncommitted"), "{error}");
     }
 
     #[tokio::test]

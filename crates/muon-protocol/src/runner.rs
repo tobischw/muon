@@ -288,17 +288,23 @@ pub enum Command {
         agent_id: AgentId,
         message: String,
     },
+    /// Ask the thread's agent to get its branch ready to merge; Muon merges
+    /// it into the project's checkout once that turn ends cleanly.
     Merge {
         agent_id: AgentId,
     },
-    /// Bring the project branch's new commits into the thread's branch, in
-    /// its own worktree; the project's checkout isn't touched.
-    UpdateThread {
+    /// "Merge anyway": merge the thread's branch into the project's
+    /// checkout now, without its agent. Refused when it would conflict.
+    MergeNow {
         agent_id: AgentId,
     },
-    /// "Ask the agent to fix": ask the thread's agent to merge the project's
-    /// branch into its own, in its worktree, and resolve the conflicts.
-    ResolveConflicts {
+    /// Drop the thread's pending merge request.
+    CancelMerge {
+        agent_id: AgentId,
+    },
+    /// Ask the thread's agent to bring the project branch's new commits into
+    /// its branch, in its own worktree, resolving any conflicts.
+    UpdateThread {
         agent_id: AgentId,
     },
     ListProcesses {
@@ -565,8 +571,9 @@ impl Command {
             | DeleteArtifact { agent_id, .. }
             | Commit { agent_id, .. }
             | Merge { agent_id }
-            | UpdateThread { agent_id }
-            | ResolveConflicts { agent_id } => Subject::Agent(agent_id),
+            | MergeNow { agent_id }
+            | CancelMerge { agent_id }
+            | UpdateThread { agent_id } => Subject::Agent(agent_id),
             UpdateSchedule { thread_id, .. }
             | CancelSchedule { thread_id }
             | CancelReminder { thread_id, .. }
@@ -680,6 +687,8 @@ impl Command {
             | DiscardFileChanges { .. }
             | Commit { .. }
             | Merge { .. }
+            | MergeNow { .. }
+            | CancelMerge { .. }
             | UpdateThread { .. }
             | DeleteArtifact { .. }
             | MoveQueuedToEnd { .. } => Action::Approve,

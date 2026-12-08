@@ -38,7 +38,6 @@ A few things are kept per project rather than in settings: the model new threads
 | Separate worktrees | `threads.useWorktrees` | On |
 | Commit as they go | `threads.autoCommit` | On |
 | When a thread finishes | `threads.whenFinished` | Ask to merge |
-| Ask the agent to fix merge conflicts | `threads.fixConflicts` | On |
 | Remind about unmerged threads | `threads.mergeReminderHours` | 2 |
 | Move idle threads to Done | `threads.autoArchiveAfterHours` | 24 |
 | Projects folder | `projects.root` | `~/Projects` |

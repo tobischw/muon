@@ -1,7 +1,8 @@
 // What a thread's branch against the project's (`MergeState`) calls for, and how it's said. Pure.
-import type { MergeOutcome, MergeState, ProjectId, Role } from "@/lib/protocol";
+// Merge asks the thread's agent to get the branch ready; Muon merges once that turn ends cleanly.
+import type { MergeRequestEnd, MergeState, ProjectId, Role } from "@/lib/protocol";
 import { atLeast } from "@/features/multiplayer/people";
-import type { AgentState } from "@/store/agents";
+import type { AgentState, MergeRequestState } from "@/store/agents";
 
 /** `threads.whenFinished`: offer to merge, or don't ask. Merging is always the user's click. */
 export const WHEN_FINISHED_KEY = "threads.whenFinished";
@@ -18,11 +19,6 @@ export function readWhenFinished(value: unknown): WhenFinished {
 /** Whether you may merge (and update) in a project: always in your own, as an approver in a shared one. */
 export function canMergeAs(role: Role | null): boolean {
   return role === null || atLeast(role, "approver");
-}
-
-/** Whether you may ask a thread's agent something, conflicts included: as a collaborator or up. */
-export function canSendAs(role: Role | null): boolean {
-  return role === null || atLeast(role, "collaborator");
 }
 
 const isThread = (agent: AgentState) => agent.info.kind === "thread" || agent.info.kind === "fork";
@@ -48,16 +44,7 @@ export function unmergedLine(merge: MergeState): string {
 
 /** "Conflicts with main in 2 files". */
 export function conflictsLine(merge: MergeState): string {
-  return conflictsWith(merge.target, merge.conflicts ?? 0);
-}
-
-function conflictsWith(target: string, files: number): string {
-  return `Conflicts with ${target} in ${plural(files, "file")}`;
-}
-
-/** "The agent couldn't resolve conflicts with main in 2 files": it was asked and finished with them still there. */
-export function unresolvedLine(merge: MergeState): string {
-  return `The agent couldn't resolve conflicts with ${merge.target} in ${plural(merge.conflicts ?? 0, "file")}`;
+  return `Conflicts with ${merge.target} in ${plural(merge.conflicts ?? 0, "file")}`;
 }
 
 /** "main has 2 new commits". */
@@ -65,49 +52,95 @@ export function behindLine(merge: MergeState): string {
   return `${merge.target} has ${merge.behind === 1 ? "1 new commit" : `${merge.behind} new commits`}`;
 }
 
-/** What the bar above a finished thread's composer offers. */
+/** What the bar above a thread's composer offers. */
 export type MergePrompt =
-  /** Merge (or commit, then merge) and Review changes. */
+  /** Merge (or commit, then merge) and Review changes: the agent gets it ready, then Muon merges. */
   | { kind: "merge"; line: string; commitFirst: boolean }
+  /** A merge you asked for, while the agent prepares it. `cancel`: you may call it off. */
+  | { kind: "preparing"; line: string; cancel: boolean }
   /**
-   * Merging would conflict. Muon usually asked the agent already, and the thread worked on it; the bar
-   * shows when that's off, or when the agent couldn't. `ask`: you may ask it (again) yourself.
+   * The agent's turn ended and it wasn't ready, so nothing merged. `again`: ask the agent again;
+   * `anyway`: Muon can merge what's committed, which conflicts rule out.
    */
-  | { kind: "conflicts"; line: string; ask: boolean }
+  | { kind: "left"; line: string; again: boolean; anyway: boolean }
   /** A shared project where you can't merge: an approver will. */
   | { kind: "waiting"; line: string }
   /** Nothing to merge, but the project's branch moved on: Update. */
   | { kind: "update"; line: string };
 
+export const PREPARING_LINE = "Preparing the merge…";
+
 /**
- * The prompt for a thread, or null, for someone with `role` in its project (null: your own).
- * Unmerged work comes first (unless the user chose not to be asked); a thread with nothing to merge
- * is offered the project branch's new commits.
+ * The thread's merge request the bar is about: one being prepared, or one that ended unmerged, until
+ * the user writes to the thread again. Null otherwise.
+ */
+export function shownRequest(agent: AgentState): MergeRequestState | null {
+  const request = agent.mergeRequest;
+  if (!request || request.kind === "pending") return request;
+  if (request.end.kind !== "left") return null;
+  return lastUserSeq(agent) > request.seq ? null : request;
+}
+
+function lastUserSeq(agent: AgentState): number {
+  for (let i = agent.transcript.length - 1; i >= 0; i--) {
+    const item = agent.transcript[i];
+    if (item.kind === "user") return Number(item.key);
+  }
+  return 0;
+}
+
+/**
+ * The prompt for a thread, or null, for someone with `role` in its project (null: your own). A merge
+ * being prepared shows while the agent works; the rest only once it's finished. Unmerged work comes
+ * first (unless the user chose not to be asked); a thread with nothing to merge is offered the
+ * project branch's new commits.
  */
 export function mergePrompt(agent: AgentState, role: Role | null, whenFinished: WhenFinished): MergePrompt | null {
+  const canMerge = canMergeAs(role);
+  const request = shownRequest(agent);
+  if (request?.kind === "pending") return { kind: "preparing", line: PREPARING_LINE, cancel: canMerge };
   const merge = agent.merge;
   if (!merge || !isFinished(agent)) return null;
-  const canMerge = canMergeAs(role);
+  const left = request?.kind === "ended" ? leftPrompt(merge, request.end, canMerge) : null;
+  if (left) return left;
   const unmerged = merge.ahead > 0 || merge.uncommitted;
   if (unmerged && whenFinished !== "never") {
-    if ((merge.conflicts ?? 0) > 0) {
-      const line = merge.unresolved ? unresolvedLine(merge) : conflictsLine(merge);
-      return { kind: "conflicts", line, ask: canSendAs(role) };
-    }
     if (!canMerge) return { kind: "waiting", line: unmergedLine(merge) };
-    return { kind: "merge", line: unmergedLine(merge), commitFirst: merge.uncommitted };
+    const line = (merge.conflicts ?? 0) > 0 ? conflictsLine(merge) : unmergedLine(merge);
+    return { kind: "merge", line, commitFirst: merge.uncommitted };
   }
-  if (merge.behind > 0 && !merge.uncommitted && canMerge) return { kind: "update", line: behindLine(merge) };
+  if (merge.behind > 0 && canMerge) return { kind: "update", line: behindLine(merge) };
+  return null;
+}
+
+/** What's left after a merge request's turn ended unmerged, or null once nothing is (or nothing's left to merge). */
+function leftPrompt(merge: MergeState, end: MergeRequestEnd, canMerge: boolean): MergePrompt | null {
+  if (end.kind !== "left" || (merge.ahead === 0 && !merge.uncommitted)) return null;
+  const conflicts = merge.conflicts ?? 0;
+  const line = leftLine(merge, end);
+  if (line === null) return null;
+  return { kind: "left", line, again: canMerge, anyway: canMerge && conflicts === 0 && merge.ahead > 0 };
+}
+
+/** "Still conflicts with main in 2 files", "Not ready: the tests fail", "Uncommitted changes left", "Couldn't merge: …". */
+export function leftLine(merge: MergeState, end: Extract<MergeRequestEnd, { kind: "left" }>): string | null {
+  const conflicts = merge.conflicts ?? 0;
+  if (conflicts > 0) return `Still conflicts with ${merge.target} in ${plural(conflicts, "file")}`;
+  if (end.notReady !== undefined) return end.notReady ? `Not ready: ${end.notReady}` : "Not ready";
+  if (merge.uncommitted) return "Uncommitted changes left";
+  if (end.error !== undefined) return `Couldn't merge: ${end.error}`;
   return null;
 }
 
 /** A button on the bar. */
-export type BarAction = "merge" | "commitAndMerge" | "askAgent" | "update" | "review" | "notYet";
+export type BarAction = "merge" | "commitAndMerge" | "cancel" | "askAgain" | "mergeAnyway" | "update" | "review" | "notYet";
 
 export const BAR_LABELS: Record<BarAction, string> = {
   merge: "Merge",
   commitAndMerge: "Commit and merge",
-  askAgent: "Ask the agent to fix",
+  cancel: "Cancel",
+  askAgain: "Ask again",
+  mergeAnyway: "Merge anyway",
   update: "Update",
   review: "Review changes",
   notYet: "Not yet",
@@ -115,16 +148,17 @@ export const BAR_LABELS: Record<BarAction, string> = {
 
 /** The bar's buttons in order: what to do about it (if anything is yours to do), Review changes, Not yet. */
 export function barActions(prompt: MergePrompt): BarAction[] {
+  if (prompt.kind === "preparing") return prompt.cancel ? ["cancel"] : [];
   const review: BarAction[] = prompt.kind === "update" ? [] : ["review"];
-  return [...mainAction(prompt), ...review, "notYet"];
+  return [...mainActions(prompt), ...review, "notYet"];
 }
 
-function mainAction(prompt: MergePrompt): BarAction[] {
+function mainActions(prompt: Exclude<MergePrompt, { kind: "preparing" }>): BarAction[] {
   switch (prompt.kind) {
     case "merge":
       return [prompt.commitFirst ? "commitAndMerge" : "merge"];
-    case "conflicts":
-      return prompt.ask ? ["askAgent"] : [];
+    case "left":
+      return [...(prompt.again ? (["askAgain"] as const) : []), ...(prompt.anyway ? (["mergeAnyway"] as const) : [])];
     case "update":
       return ["update"];
     case "waiting":
@@ -132,20 +166,15 @@ function mainAction(prompt: MergePrompt): BarAction[] {
   }
 }
 
-type ConflictsOutcome = Extract<MergeOutcome, { kind: "conflicts" }>;
-
-/** What a Merge or Update that ran into conflicts says: they went to the agent, or they're there. */
-export function conflictsNotice({ target, conflicts, asked }: ConflictsOutcome): { title: string; description?: string } {
-  const title = conflictsWith(target, conflicts);
-  return asked ? { title, description: "Asked the agent to resolve them." } : { title };
+/** Whether a merge request that ended after `afterSeq` came to a merge: null while none has. */
+export function requestEndedAfter(agent: AgentState | undefined, afterSeq: number): boolean | null {
+  if (!agent) return false;
+  const request = agent.mergeRequest;
+  if (request?.kind !== "ended" || request.seq <= afterSeq) return null;
+  return request.end.kind === "merged";
 }
 
-/** "Update all threads" that ran into conflicts: "2 threads conflict with main". */
-export function conflictedThreadsLine(count: number, target: string): string {
-  return count === 1 ? `1 thread conflicts with ${target}` : `${count} threads conflict with ${target}`;
-}
-
-/** Which bar shows above the composer: unmerged work first, then "Done with this thread?", then Update. */
+/** Which bar shows above the composer: a merge (asked for or to offer) first, then "Done with this thread?", then Update. */
 export function shownBar(prompt: MergePrompt | null, asksIfDone: boolean): "merge" | "done" | "update" | null {
   if (prompt && prompt.kind !== "update") return "merge";
   if (asksIfDone) return "done";
@@ -157,9 +186,13 @@ export function promptKey(merge: MergeState): string {
   return [merge.target, merge.head, merge.ahead, merge.behind, merge.uncommitted, merge.conflicts ?? "?"].join(":");
 }
 
-/** Whether moving a thread to Done asks "Merge first?": it has commits to merge, you can merge, and it wasn't asked for them yet. */
+/**
+ * Whether moving a thread to Done asks "Merge first?": it has commits to merge, you can merge, no merge
+ * is being prepared, and it wasn't asked for them yet.
+ */
 export function asksMergeFirst(agent: AgentState, canMerge: boolean, whenFinished: WhenFinished, askedFor: string | undefined): boolean {
-  return whenFinished !== "never" && canMerge && isUnmerged(agent) && askedFor !== agent.merge?.head;
+  const preparing = agent.mergeRequest?.kind === "pending";
+  return whenFinished !== "never" && canMerge && isUnmerged(agent) && !preparing && askedFor !== agent.merge?.head;
 }
 
 /** What "Merge first?" says about a thread: what isn't merged, whether it would conflict, and that Done keeps it. */
@@ -174,7 +207,7 @@ export function mergeFirstText(title: string, merge: MergeState): string {
 export interface MergeAsk {
   heading: string;
   line: string;
-  /** Merge is offered: there's work to merge and it wouldn't conflict. */
+  /** Merge is offered: there's work to merge. */
   canMerge: boolean;
   commitFirst: boolean;
 }
@@ -184,10 +217,9 @@ export function mergeAsk(title: string, merge: MergeState | null): MergeAsk {
   if (!merge) return nothing(`“${title}” has no branch to merge.`);
   if (merge.ahead === 0 && !merge.uncommitted) return nothing(`Everything in “${title}” is on ${merge.target}.`);
   const heading = `Merge into ${merge.target}?`;
-  if ((merge.conflicts ?? 0) > 0) {
-    return { heading, line: `${conflictsLine(merge)}. Ask its agent to resolve them first.`, canMerge: false, commitFirst: false };
-  }
-  return { heading, line: `“${title}”: ${unmergedLine(merge)}.`, canMerge: true, commitFirst: merge.uncommitted };
+  const conflicts = (merge.conflicts ?? 0) > 0 ? ` ${conflictsLine(merge)}.` : "";
+  const line = `“${title}”: ${unmergedLine(merge)}.${conflicts} Its agent gets it ready first.`;
+  return { heading, line, canMerge: true, commitFirst: merge.uncommitted };
 }
 
 /** What deleting a thread with unmerged commits loses, said before it happens. */
@@ -230,10 +262,7 @@ export function projectThreads(agents: readonly AgentState[], projectId: Project
   return agents.filter((a) => a.info.projectId === projectId && a.info.id === a.info.rootId && isThread(a));
 }
 
-/** Threads Update can bring up to date without asking anyone: finished, behind, clean and conflict-free. */
+/** Threads Update can ask to catch up: finished and behind. Their agents resolve any conflicts. */
 export function updatable(threads: readonly AgentState[]): AgentState[] {
-  return threads.filter((t) => {
-    const merge = t.merge;
-    return merge !== null && isFinished(t) && merge.behind > 0 && !merge.uncommitted && (merge.conflicts ?? 1) === 0;
-  });
+  return threads.filter((t) => isFinished(t) && (t.merge?.behind ?? 0) > 0);
 }

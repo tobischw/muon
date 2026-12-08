@@ -384,6 +384,14 @@ export const agentEvents = [
     "summary": "Read the parser"
   },
   {
+    "type": "nextStepsSuggested",
+    "turn": 2,
+    "prompts": [
+      "Add tests for the parser"
+    ],
+    "testCommand": "pnpm test"
+  },
+  {
     "type": "hookRan",
     "extensionId": "acme.guard",
     "event": "PreToolUse",
@@ -832,13 +840,24 @@ export const agentEvents = [
       "ahead": 3,
       "behind": 2,
       "uncommitted": false,
-      "conflicts": 1,
-      "unresolved": true
+      "conflicts": 1
     }
   },
   {
     "type": "conflictsSentToAgent",
     "targetHead": "89abcdef0123456789abcdef0123456789abcdef",
     "message": "Conflicts with main in 1 file: asked the agent to resolve them"
+  },
+  {
+    "type": "mergeRequested",
+    "target": "main",
+    "by": "m_4kqzv7hx2w6pe3na"
+  },
+  {
+    "type": "mergeRequestEnded",
+    "end": {
+      "kind": "left",
+      "notReady": "the auth tests fail"
+    }
   }
 ] satisfies AgentEvent[];

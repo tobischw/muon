@@ -124,7 +124,17 @@ export const providerSummary = {
     }
   ],
   "extensionId": "muon.providers",
-  "local": false
+  "local": false,
+  "tiers": {
+    "frontier": [],
+    "standard": [
+      {
+        "entry": "anthropic:claude-sonnet-*",
+        "model": "anthropic:claude-sonnet-5-5"
+      }
+    ],
+    "fast": []
+  }
 } satisfies ProviderSummary;
 
 export const extensionSummary = {

@@ -1,6 +1,6 @@
 // Generated from crates/muon-protocol/src/protocol.rs by crates/muon-protocol/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: 784b3b744aab
+// Source hash: 93b9f5d7d8da
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -146,6 +146,7 @@ export type AgentEvent =
     }
   | { type: "tasksChanged"; tasks: Array<Task>; by: TaskEditor }
   | { type: "stepsCollapsed"; fromCallId: string; toCallId: string; summary: string }
+  | { type: "nextStepsSuggested"; turn: number; prompts?: Array<string>; testCommand?: string }
   | {
       type: "hookRan";
       /**
@@ -257,7 +258,9 @@ export type AgentEvent =
   | { type: "scheduleRunMissed"; due: number }
   | { type: "finished"; outcome: Outcome }
   | { type: "mergeChecked"; state: MergeState | null }
-  | { type: "conflictsSentToAgent"; targetHead: string; message: string };
+  | { type: "conflictsSentToAgent"; targetHead: string; message: string }
+  | { type: "mergeRequested"; target: string; by?: string }
+  | { type: "mergeRequestEnded"; end: MergeRequestEnd };
 
 export type AgentInfo = {
   id: string;
@@ -593,6 +596,36 @@ export type ProviderSummary = {
    * are local.
    */
   local: boolean;
+  /**
+   * The model families of each tier it lists now, for building model
+   * profiles.
+   */
+  tiers: ProviderTierModels;
+};
+
+/**
+ * A provider's model families per tier, best first, as its `tiers` order
+ * them. A family with no listed model is left out.
+ */
+export type ProviderTierModels = {
+  frontier: Array<TierModel>;
+  standard: Array<TierModel>;
+  fast: Array<TierModel>;
+};
+
+/**
+ * One model family of a provider's tier.
+ */
+export type TierModel = {
+  /**
+   * The model profile entry that names the family, `<providerId>:<glob>`,
+   * so a profile follows its new releases.
+   */
+  entry: string;
+  /**
+   * Qualified: the newest model of the family the provider lists now.
+   */
+  model: string;
 };
 
 /**
@@ -4069,19 +4102,25 @@ export type MergeState = {
    * too old to tell without merging (before 2.38).
    */
   conflicts?: number;
-  /**
-   * Its agent was asked to resolve these conflicts and finished with them
-   * still there. It's asked again only by the user, or once `target` moves.
-   */
-  unresolved?: boolean;
 };
 
 /**
- * What Merge or Update did (`mergeThread`, `updateThread`).
+ * What Merge or Update did (`mergeThread`, `mergeNow`, `updateThread`).
  */
-export type MergeOutcome =
-  | { kind: "done"; head: string }
-  | { kind: "conflicts"; target: string; conflicts: number; asked: boolean };
+export type MergeOutcome = { kind: "done"; head: string } | { kind: "asked" };
+
+/**
+ * How a merge request ended (`MergeRequestEnded`).
+ */
+export type MergeRequestEnd =
+  | { kind: "merged"; head: string }
+  | { kind: "left"; notReady?: string; error?: string }
+  | { kind: "dropped"; reason: MergeDropped };
+
+/**
+ * Why a pending merge was dropped.
+ */
+export type MergeDropped = "cancelled" | "newMessage" | "stopped";
 
 /**
  * One page of a branch's history, newest first (`git_log`).

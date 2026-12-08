@@ -231,7 +231,7 @@ impl Inner {
         if routing.thread_agent {
             message.ask_first = routing.externals;
             // Never steered: the agents answer before the thread's agent starts.
-            return self.deliver(thread, message, MessageMode::Queue);
+            return self.deliver(thread, message, MessageMode::Queue).map(drop);
         }
         let message_id = new_id("m");
         let to = routing.externals.iter().map(|a| a.id.clone()).collect();

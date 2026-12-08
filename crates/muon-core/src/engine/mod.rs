@@ -34,6 +34,7 @@ mod merging;
 mod model_profiles;
 mod multiplayer;
 mod new_project;
+mod next_steps;
 mod notes;
 mod processes;
 mod project_context;
@@ -728,10 +729,16 @@ impl Inner {
     }
 
     /// Hand a user message to a thread: a new turn when it's idle, otherwise
-    /// at its next step (`Steer`) or after this turn (`Queue`).
-    fn deliver(&self, agent: &Agent, message: UserMessage, mode: MessageMode) -> Result<()> {
+    /// at its next step (`Steer`) or after this turn (`Queue`). Returns the
+    /// id it waits under while the agent works.
+    fn deliver(
+        &self,
+        agent: &Agent,
+        message: UserMessage,
+        mode: MessageMode,
+    ) -> Result<Option<String>> {
         if !agent.is_busy() {
-            return agent.queue_message(message, None);
+            return agent.queue_message(message, None).map(|()| None);
         }
         let message_id = new_id("m");
         let event = AgentEvent::MessageQueued {
@@ -743,12 +750,10 @@ impl Inner {
         };
         multiplayer::as_author(message.by.as_ref(), || agent.emit(&self.emitter, event));
         match mode {
-            MessageMode::Steer => {
-                agent.steer(message_id, message);
-                Ok(())
-            }
-            MessageMode::Queue => agent.queue_message(message, Some(message_id)),
+            MessageMode::Steer => agent.steer(message_id.clone(), message),
+            MessageMode::Queue => agent.queue_message(message, Some(message_id.clone()))?,
         }
+        Ok(Some(message_id))
     }
 
     async fn save(&self, agent: &Agent) {
@@ -866,6 +871,7 @@ impl Engine {
         #[cfg(not(test))]
         managed_extensions::start(&inner);
         recovery::announce_interrupted(&inner.emitter, &interrupted, quit);
+        inner.resume_merge_requests(&interrupted);
         inner.mark_lost_processes();
         inner.close_interrupted_replies();
         Ok(Self { inner })
@@ -1125,9 +1131,11 @@ impl Engine {
                 .focus_message(&agent.info.id, &roots, has_base, path, &mut message)?;
             self.inner.announce_focus(&agent, path);
         }
+        // A message before a merge request's turn ends drops the request.
+        self.inner.merge_overtaken(&agent);
         match routing {
             Some(routing) => self.inner.dispatch_mentions(&agent, routing, message),
-            None => self.inner.deliver(&agent, message, mode),
+            None => self.inner.deliver(&agent, message, mode).map(drop),
         }
     }
 
