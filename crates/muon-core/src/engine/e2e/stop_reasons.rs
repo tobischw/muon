@@ -40,7 +40,7 @@ async fn a_reply_that_fills_the_context_window_runs_no_calls() {
         "Read it",
         &[("a.txt", b"secret".to_vec())],
         move |n| match n {
-            0 => stopped(&[call.clone()], "model_context_window_exceeded"),
+            0 => stopped(std::slice::from_ref(&call), "model_context_window_exceeded"),
             _ => Reply::Stream(anthropic_reply("Done.")),
         },
     )
@@ -60,7 +60,7 @@ async fn a_reply_that_fills_the_context_window_runs_no_calls() {
 async fn a_reply_that_fills_the_context_window_ends_with_a_notice() {
     let text = json!({"type": "text", "text": "Half an ans"});
     let run = run("Explain", &[], move |_| {
-        stopped(&[text.clone()], "model_context_window_exceeded")
+        stopped(std::slice::from_ref(&text), "model_context_window_exceeded")
     })
     .await;
     run.ended(AgentStatus::Idle).await;
