@@ -89,6 +89,7 @@ pub mod keys {
     pub const AUTO_TITLE: &str = "threads.autoTitle";
     pub const TITLE_MODEL: &str = "threads.titleModel";
     pub const AUTO_GROUP: &str = "threads.autoGroup";
+    pub const SUGGEST_NEXT_STEPS: &str = "threads.suggestNextSteps";
     pub const ALLOWED_COMMANDS: &str = "permissions.allowedCommands";
     pub const COMMAND_TIMEOUT: &str = "tools.commandTimeoutSeconds";
     pub const CUSTOM_INSTRUCTIONS: &str = "instructions.custom";
@@ -461,6 +462,15 @@ fn declarations() -> Vec<Spec> {
             category: "Threads",
             title: "Group threads automatically",
             description: "Place new threads into folders with a short model call (uses a few tokens per thread). Reuses existing folders and creates new ones when needed. Threads you move yourself stay where you put them.",
+            kind: SettingKind::Boolean,
+            default: json!(true),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::SUGGEST_NEXT_STEPS,
+            category: "Threads",
+            title: "Suggest next steps",
+            description: "When a thread finishes, a short model call suggests one or two follow-up requests to offer under its reply (uses a few tokens per turn). Off, only Muon's own actions are offered, like Review changes and Open preview.",
             kind: SettingKind::Boolean,
             default: json!(true),
             applies_to: Engine,

@@ -373,6 +373,14 @@ export const agentEvents = [
     "summary": "Read the parser"
   },
   {
+    "type": "nextStepsSuggested",
+    "turn": 2,
+    "prompts": [
+      "Add tests for the parser"
+    ],
+    "testCommand": "pnpm test"
+  },
+  {
     "type": "hookRan",
     "extensionId": "acme.guard",
     "event": "PreToolUse",

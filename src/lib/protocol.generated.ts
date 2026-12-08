@@ -1,6 +1,6 @@
 // Generated from crates/muon-protocol/src/protocol.rs by crates/muon-protocol/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: a049c5adc1af
+// Source hash: 50e458aa6617
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -126,6 +126,7 @@ export type AgentEvent =
   | { type: "contextUsed"; context: ContextUsage }
   | { type: "tasksChanged"; tasks: Array<Task>; by: TaskEditor }
   | { type: "stepsCollapsed"; fromCallId: string; toCallId: string; summary: string }
+  | { type: "nextStepsSuggested"; turn: number; prompts?: Array<string>; testCommand?: string }
   | {
       type: "hookRan";
       /**

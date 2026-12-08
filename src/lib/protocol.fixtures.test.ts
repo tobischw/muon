@@ -70,6 +70,7 @@ const AGENT_EVENT_TAGS: Record<AgentEvent["type"], true> = {
   contextUsed: true,
   tasksChanged: true,
   stepsCollapsed: true,
+  nextStepsSuggested: true,
   hookRan: true,
   processUpdated: true,
   terminalShared: true,

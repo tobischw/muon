@@ -299,6 +299,18 @@ pub enum AgentEvent {
         to_call_id: String,
         summary: String,
     },
+    /// What the user might do after the thread's turn `turn`: up to two
+    /// short follow-up requests a cheap model suggested, in the user's voice,
+    /// and the project's test command when it has an obvious one. Display
+    /// only: the model never sees them.
+    NextStepsSuggested {
+        turn: u32,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        prompts: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        test_command: Option<String>,
+    },
     /// A hook ran for this agent. The transcript shows a line when it
     /// blocked, denied, allowed, rewrote or added context.
     HookRan {

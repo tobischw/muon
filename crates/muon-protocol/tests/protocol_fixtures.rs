@@ -223,6 +223,7 @@ fn agent_event_tag(event: &AgentEvent) -> &'static str {
         AgentEvent::ContextUsed { .. } => "contextUsed",
         AgentEvent::TasksChanged { .. } => "tasksChanged",
         AgentEvent::StepsCollapsed { .. } => "stepsCollapsed",
+        AgentEvent::NextStepsSuggested { .. } => "nextStepsSuggested",
         AgentEvent::HookRan { .. } => "hookRan",
         AgentEvent::ProcessUpdated { .. } => "processUpdated",
         AgentEvent::TerminalShared { .. } => "terminalShared",
@@ -497,6 +498,11 @@ fn agent_event_samples() -> Vec<AgentEvent> {
             from_call_id: "call-1".into(),
             to_call_id: "call-4".into(),
             summary: "Read the parser".into(),
+        },
+        AgentEvent::NextStepsSuggested {
+            turn: 2,
+            prompts: vec!["Add tests for the parser".into()],
+            test_command: Some("pnpm test".into()),
         },
         AgentEvent::HookRan {
             extension_id: Some("acme.guard".into()),

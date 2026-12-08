@@ -34,6 +34,7 @@ mod merging;
 mod model_profiles;
 mod multiplayer;
 mod new_project;
+mod next_steps;
 mod notes;
 mod processes;
 mod project_context;

@@ -109,6 +109,7 @@ async fn complete_turn(
                 inner.review_title(agent, turn);
             }
             agent.set_status(&inner.emitter, AgentStatus::Idle, None);
+            inner.suggest_next_steps(agent, turn, remote.is_none());
             let message = format!("{} finished", agent.title());
             inner.notify_hooks(agent, NotificationKind::Finished, &message);
         }
