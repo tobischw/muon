@@ -1,6 +1,7 @@
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { linkClick } from "@site/router";
+import { docsTitle } from "@site/seo";
 import { markdownFor } from "./content";
 import { DocsHeader } from "./DocsHeader";
 import { DocsMarkdown } from "./DocsMarkdown";
@@ -20,7 +21,7 @@ export function Docs({ slug }: { slug: string }) {
   const title = markdown ? titleOf(markdown) : "Page not found";
 
   useEffect(() => {
-    document.title = slug && title ? `${title} · Muon docs` : "Muon docs";
+    document.title = docsTitle(slug, title);
     setMenuOpen(false);
   }, [slug, title]);
 

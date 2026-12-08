@@ -1,12 +1,27 @@
-// The macOS app icon: a near-black squircle tile on Apple's 1024 grid, with the dithered muon orb.
+// The app icon: a near-black squircle tile on Apple's 1024 grid, with the dithered muon orb. The
+// site's favicons use the same art in frames of their own (generate-site.ts).
 import { ditherField, type Field } from "../../src/features/brand/dither.ts";
 import { BRAND_RAMPS, hexToRgb, ICON_TILE, type Rgb } from "../../src/features/brand/palette.ts";
 import { orbScene } from "../../src/features/brand/scenes.ts";
 import { roundRectDistance, smoothstep } from "../../src/features/brand/shapes.ts";
 import { createImage, type Image } from "./png.ts";
 
-/** Apple's macOS icon grid, in 1024ths: the tile is inset 100 and 824 wide, with ~185 corners. */
-const GRID = { inset: 100, tile: 824, radius: 185, canvas: 1024 } as const;
+/** The canvas side, in the units frames are measured in. */
+const CANVAS = 1024;
+
+/** Where the tile sits on the canvas, centered, in 1024ths. */
+export interface Frame {
+  tile: number;
+  radius: number;
+  shadow: boolean;
+}
+
+/** Apple's macOS icon grid: the tile is inset 100 and 824 wide, with ~185 corners, over a soft shadow. */
+export const MACOS_FRAME: Frame = { tile: 824, radius: 185, shadow: true };
+/** Edge to edge with the same rounding, for favicons and web app icons, which nothing masks. */
+export const ROUNDED_FRAME: Frame = { tile: 1024, radius: 230, shadow: false };
+/** Square, for iOS home screens, which round the corners themselves. */
+export const SQUARE_FRAME: Frame = { tile: 1024, radius: 0, shadow: false };
 
 /** Dither cells across the whole canvas. Fixed, so each size ≥ 128 gets whole-pixel cells. */
 const CELLS = 128;
@@ -34,29 +49,32 @@ const glowField: Field = (x, y) => ({ tone: 0.6 * smoothstep(0.78, 0.1, Math.hyp
 
 /**
  * Renders the icon at `size` pixels. Multiples of 128 get crisp, whole-pixel dither cells; other sizes
- * are averaged down from 1024, where the dither blends into smooth shading.
+ * are rendered at 1024 or more and averaged down, where the dither blends into smooth shading.
  */
-export function renderIcon(size: number): Image {
-  if (size <= SMALL_SIZE) return downsample(renderTile(GRID.canvas, ART_SCALE.small, false), size);
-  if (size % CELLS !== 0) return downsample(renderTile(GRID.canvas, ART_SCALE.large, true), size);
-  return renderTile(size, ART_SCALE.large, true);
+export function renderIcon(size: number, frame: Frame = MACOS_FRAME): Image {
+  const small = size <= SMALL_SIZE;
+  if (!small && size % CELLS === 0) return renderTile(size, frame, ART_SCALE.large, true);
+  const factor = Math.ceil(CANVAS / size);
+  return downsample(renderTile(size * factor, frame, small ? ART_SCALE.small : ART_SCALE.large, !small), size);
 }
 
-function renderTile(size: number, artScale: number, glowing: boolean): Image {
+function renderTile(size: number, frame: Frame, artScale: number, glowing: boolean): Image {
   const cell = size / CELLS;
+  // The art keeps its place on the tile, so a larger tile gets larger art.
+  const grow = frame.tile / MACOS_FRAME.tile;
   const grid = { width: CELLS, height: CELLS, levels: RAMP.ink.length };
-  const art = ditherField(artField(artScale), grid);
-  const glow = glowing ? ditherField(glowField, { ...grid, levels: 1 }) : null;
-  const unit = size / GRID.canvas;
-  const half = (GRID.tile / 2) * unit;
+  const art = ditherField(artField(artScale * grow), grid);
+  const glow = glowing ? ditherField((x, y) => glowField(x / grow, y / grow), { ...grid, levels: 1 }) : null;
+  const unit = size / CANVAS;
+  const half = (frame.tile / 2) * unit;
   const center = size / 2;
-  const radius = GRID.radius * unit;
+  const radius = frame.radius * unit;
   const image = createImage(size, size);
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const coverage = tileCoverage(x, y, center, half, radius);
-      const shadow = coverage < 1 ? shadowAlpha(x, y, center, half, radius, unit) : 0;
+      const shadow = frame.shadow && coverage < 1 ? shadowAlpha(x, y, center, half, radius, unit) : 0;
       const at = Math.floor(y / cell) * CELLS + Math.floor(x / cell);
       const color =
         art[at] > 0 ? COLORS[art[at] - 1] : glow?.[at] ? GLOW : mix(TILE_TOP, TILE_BOTTOM, (y - center + half) / (half * 2));
@@ -96,7 +114,7 @@ function mix(a: Rgb, b: Rgb, t: number): Rgb {
   return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
 }
 
-/** Box-filters `src` down to `size`, averaging in premultiplied alpha. */
+/** Box-filters `src` down to `size` (a whole fraction of its width), averaging in premultiplied alpha. */
 function downsample(src: Image, size: number): Image {
   const factor = src.width / size;
   const out = createImage(size, size);

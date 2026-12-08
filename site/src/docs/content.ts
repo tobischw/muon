@@ -1,11 +1,13 @@
 // The docs' markdown and screenshots, bundled at build time.
+import { markdownFiles } from "./routes";
 
 const pages = import.meta.glob("./pages/**/*.md", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 
-/** The markdown of the page at `slug`: pages/<slug>.md, or pages/<slug>/index.md. */
+/** The markdown of the page at `slug`. */
 export function markdownFor(slug: string): string | undefined {
-  if (!slug) return pages["./pages/index.md"];
-  return pages[`./pages/${slug}.md`] ?? pages[`./pages/${slug}/index.md`];
+  return markdownFiles(slug)
+    .map((file) => pages[`./${file}`])
+    .find((markdown) => markdown !== undefined);
 }
 
 // The README's screenshots (docs/images), most in a light and a dark version.

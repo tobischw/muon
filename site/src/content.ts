@@ -18,11 +18,12 @@ import {
   SquareTerminal,
   Workflow,
 } from "lucide-react";
+import { downloadUrl } from "./urls";
 
 export const VERSION = __MUON_VERSION__;
 
-/** Where the download buttons point: that version's disk image on its GitHub release. */
-export const DOWNLOAD_URL = `https://github.com/tobischw/muon/releases/download/v${VERSION}/Muon_${VERSION}_aarch64.dmg`;
+/** Where the download buttons point. */
+export const DOWNLOAD_URL = downloadUrl(VERSION);
 
 export interface Detail {
   icon: LucideIcon;

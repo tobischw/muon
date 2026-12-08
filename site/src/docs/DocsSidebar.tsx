@@ -22,8 +22,9 @@ export function DocsSidebar({ slug, open }: { slug: string; open: boolean }) {
       className={`${open ? "max-lg:block" : "max-lg:hidden"} overscroll-contain bg-background max-lg:fixed max-lg:inset-x-0 max-lg:top-14 max-lg:bottom-0 max-lg:z-20 max-lg:overflow-y-auto max-lg:px-5 max-lg:pt-6 max-lg:pb-16 sm:max-lg:px-8 lg:sticky lg:top-14 lg:h-[calc(100dvh-3.5rem)] lg:overflow-y-auto lg:border-r lg:py-10 lg:pr-6 lg:pl-8`}
     >
       {DOCS.map((group) => (
-        <section key={group.title} className="mb-7">
-          <h2 className="mb-2 text-sm font-semibold tracking-tight">{group.title}</h2>
+        // Labels, not headings, so every page's outline starts with its own title.
+        <div key={group.title} className="mb-7">
+          <p className="mb-2 text-sm font-semibold tracking-tight">{group.title}</p>
           <ul className="flex flex-col gap-px">
             {group.pages.map((page) => {
               const current = page.slug === slug;
@@ -43,7 +44,7 @@ export function DocsSidebar({ slug, open }: { slug: string; open: boolean }) {
               );
             })}
           </ul>
-        </section>
+        </div>
       ))}
     </nav>
   );

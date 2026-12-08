@@ -17,6 +17,11 @@ export function slugOf(path: string): string | null {
   return trimmed.slice(DOCS_BASE.length + 1);
 }
 
+/** Where the page at `slug` may be, relative to this folder: pages/<slug>.md or pages/<slug>/index.md. */
+export function markdownFiles(slug: string): string[] {
+  return slug ? [`pages/${slug}.md`, `pages/${slug}/index.md`] : ["pages/index.md"];
+}
+
 export function pageFor(slug: string): DocPage | undefined {
   return PAGES.find((page) => page.slug === slug);
 }

@@ -18,6 +18,7 @@
     "marketplace:publish": "node tools/marketplace/cli.mjs publish",
     "brand:icon": "node tools/brand/generate-icon.ts",
     "brand:dmg": "node tools/brand/generate-dmg.ts",
+    "brand:site": "node tools/brand/generate-site.ts",
     "ui-harness": "vite -c tools/ui-harness/vite.config.ts",
     "ui-harness:shoot": "node tools/ui-harness/shoot.mjs",
     "mika": "pnpm --dir tools/mika install --silent --frozen-lockfile && node tools/mika/server.ts",

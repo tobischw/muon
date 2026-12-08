@@ -7,15 +7,14 @@ import { Footer } from "./sections/Footer";
 import { Hero } from "./sections/Hero";
 import { Nav } from "./sections/Nav";
 import { Pillars } from "./sections/Pillars";
+import { LANDING_TITLE } from "./seo";
 
 // The docs bring markdown rendering, which the landing page doesn't need to load.
 const Docs = lazy(() => import("./docs/Docs").then((module) => ({ default: module.Docs })));
 
-/** The landing page's title, as index.html sets it; the docs set their own. */
-const LANDING_TITLE = "Muon: a desktop app for working with coding agents";
-
 export function App() {
   const slug = slugOf(usePath());
+  // The static HTML has the right title; this restores it on the way back from the docs.
   useEffect(() => {
     if (slug === null) document.title = LANDING_TITLE;
   }, [slug]);

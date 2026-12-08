@@ -53,6 +53,31 @@ export function titleOf(markdown: string): string | undefined {
   return match ? plainText(match[1]) : undefined;
 }
 
+/** Lines that open something other than a paragraph: headings, images, tables, quotes, lists, fences, HTML. */
+const NOT_PROSE = /^\s*(#|!\[|\||>|[-*+]\s|\d+\.\s|```|~~~|<)/;
+
+/**
+ * The page's first paragraph as plain text, for search results and link previews: whole when it
+ * fits in `max` characters, else cut after a sentence or, failing that, between words.
+ */
+export function descriptionOf(markdown: string, max = 160): string | undefined {
+  const lines = markdown.split("\n");
+  const start = lines.findIndex((line) => line.trim() && !NOT_PROSE.test(line));
+  if (start < 0) return undefined;
+  const end = lines.findIndex((line, i) => i > start && !line.trim());
+  const text = plainText(lines.slice(start, end < 0 ? undefined : end).join(" ")).replace(/\s+/g, " ");
+  return clip(text, max);
+}
+
+function clip(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const sentenceEnd = Math.max(...[...text.slice(0, max + 1).matchAll(/[.!?](?=\s)/g)].map((match) => match.index + 1));
+  // A sentence that ends past halfway reads better than a cut, if shorter.
+  if (sentenceEnd > max / 2) return text.slice(0, sentenceEnd);
+  const space = text.lastIndexOf(" ", max - 1);
+  return `${text.slice(0, space).replace(/[\s,;:–—-]+$/, "")}…`;
+}
+
 export type Status = "done" | "working" | "idle";
 
 /** Roadmap table cells that are exactly one of these words show as a status. */
