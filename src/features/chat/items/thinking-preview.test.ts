@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { thinkingPreview } from "./thinking-preview";
+import { previewIsWhole, thinkingPreview } from "./thinking-preview";
 
 describe("thinkingPreview", () => {
   it("falls back to Thinking when the text is blank", () => {
@@ -78,5 +78,12 @@ describe("thinkingPreview", () => {
       "I'll run … to see where things stand.",
     );
     expect(thinkingPreview("The `ls -a` output lists `package.json`.", false)).toBe("The ls -a output lists package.json.");
+  });
+
+  it("knows when the line already says it all", () => {
+    expect(previewIsWhole("Confirmed the retry path never refreshes the token.")).toBe(true);
+    expect(previewIsWhole("Confirmed the bug. Editing auth.py to add the refresh call.")).toBe(false);
+    expect(previewIsWhole("**Checking the renderer**")).toBe(false);
+    expect(previewIsWhole("")).toBe(false);
   });
 });

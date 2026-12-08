@@ -260,6 +260,10 @@ pub struct ModelHint {
     pub fallbacks: Option<bool>,
     /// Anthropic only: server-side context compaction.
     pub compaction: Option<bool>,
+    /// Anthropic only: writes short progress updates between tool calls,
+    /// which are shown instead of reasoning summaries
+    /// (`display: "updates"`).
+    pub progress_updates: Option<bool>,
     pub pricing: Option<ModelPricing>,
     /// Changes to the provider's `serverTools` for these models; `null`
     /// removes one they don't offer.
@@ -283,6 +287,7 @@ pub struct ModelDef {
     pub pdfs: bool,
     pub fallbacks: bool,
     pub compaction: bool,
+    pub progress_updates: bool,
     pub pricing: Option<ModelPricing>,
     /// Unix seconds.
     pub created: Option<i64>,
@@ -310,6 +315,7 @@ impl ModelDef {
             pdfs: media,
             fallbacks: false,
             compaction: false,
+            progress_updates: false,
             pricing: None,
             created: None,
             server_tools: BTreeMap::new(),
@@ -350,6 +356,7 @@ impl ModelDef {
             pdfs,
             fallbacks,
             compaction,
+            progress_updates,
             pricing,
             server_tools,
         } = hint.clone();
@@ -364,6 +371,7 @@ impl ModelDef {
         self.pdfs = pdfs.unwrap_or(self.pdfs);
         self.fallbacks = fallbacks.unwrap_or(self.fallbacks);
         self.compaction = compaction.unwrap_or(self.compaction);
+        self.progress_updates = progress_updates.unwrap_or(self.progress_updates);
         self.pricing = pricing.or(self.pricing.take());
         for (name, over) in server_tools.unwrap_or_default() {
             match over {

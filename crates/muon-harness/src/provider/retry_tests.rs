@@ -30,6 +30,7 @@ async fn call(
         cache_key: None,
         max_tokens: None,
         server_tools: Vec::new(),
+        show_reasoning: false,
     };
     let mut events = Vec::new();
     let result = provider

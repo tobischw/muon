@@ -71,6 +71,7 @@ async fn ask(provider: &dyn Provider) -> Result<String, ProviderError> {
         cache_key: None,
         max_tokens: None,
         server_tools: Vec::new(),
+        show_reasoning: false,
     };
     let cancel = CancellationToken::new();
     let response = provider.stream(&request, &mut |_| {}, &cancel).await?;

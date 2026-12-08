@@ -101,6 +101,7 @@ async fn ask(
         cache_key: None,
         max_tokens: Some(MAX_SUMMARY_TOKENS),
         server_tools: Vec::new(),
+        show_reasoning: false,
     };
     let mut ignore_stream = |_| {};
     let response = provider

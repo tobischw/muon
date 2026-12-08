@@ -72,6 +72,7 @@ pub mod keys {
     pub const MODEL_PROFILE: &str = "agent.modelProfile";
     pub const MODEL_PROFILES: &str = "agent.modelProfiles";
     pub const EFFICIENT_READS: &str = "agent.efficientReads";
+    pub const SHOW_REASONING: &str = "agent.showReasoning";
     pub const AUTH_COMMAND: &str = "auth.command";
     pub const AUTH_COMMANDS: &str = "auth.commands";
     pub const AUTH_COMMAND_TTL: &str = "auth.commandTtlSeconds";
@@ -270,6 +271,15 @@ fn declarations() -> Vec<Spec> {
             description: "Agents read large files as an outline first, then only the parts they need, and skip re-reading what they already have. With smart models on, they can send a fast scout to find the relevant code. Off reads whole files.",
             kind: SettingKind::Boolean,
             default: json!(true),
+            applies_to: Engine,
+        },
+        Spec {
+            key: keys::SHOW_REASONING,
+            category: "Agents + Models",
+            title: "Show the agent's reasoning",
+            description: "Show summaries of the model's reasoning. Off: models that write them show short progress updates instead, which keeps threads shorter.",
+            kind: SettingKind::Boolean,
+            default: json!(false),
             applies_to: Engine,
         },
         Spec {

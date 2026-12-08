@@ -55,6 +55,7 @@ Every field of a hint is optional:
 | `defaultEffort` | The effort the model is tuned for. New threads use it unless the user chose a default effort; without it they use `high`. |
 | `images`, `pdfs` | It reads images and PDFs. Otherwise they're replaced by a short note. |
 | `fallbacks`, `compaction` | Claude only: server-side refusal fallbacks (not on Bedrock) and context compaction. |
+| `progressUpdates` | Claude only: the model writes short progress updates between tool calls. Threads show those instead of reasoning summaries (`display: "updates"`) unless "Show the agent's reasoning" is on. |
 | `pricing` | USD per million tokens: `input`, `output`, `cacheRead`, `cacheWrite`. Each is optional. |
 | `serverTools` | Changes to the provider's `serverTools` for these models: fields set here replace the provider's, and `null` removes a tool the models don't offer. |
 

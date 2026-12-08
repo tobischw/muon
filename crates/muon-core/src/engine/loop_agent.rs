@@ -43,6 +43,7 @@ impl LoopAgent for EngineLoopAgent<'_> {
             compact_at_tokens: prefs.u64(keys::COMPACT_AT_TOKENS),
             smart_compaction: prefs.bool(keys::SMART_COMPACTION),
             smart_models: prefs.bool(keys::SMART_MODELS),
+            show_reasoning: prefs.bool(keys::SHOW_REASONING),
         }
     }
 

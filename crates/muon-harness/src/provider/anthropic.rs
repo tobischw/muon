@@ -25,6 +25,8 @@ const COMPACTION_BETA: &str = "compact-2026-01-12";
 /// Context editing, for clearing old tool outputs (`clear_tool_uses_20250919`).
 const CONTEXT_EDITING_BETA: &str = "context-management-2025-06-27";
 const CLEAR_TOOL_USES: &str = "clear_tool_uses_20250919";
+/// Progress updates in place of reasoning summaries (`display: "updates"`).
+const THINKING_UPDATES_BETA: &str = "thinking-display-updates-2026-08-18";
 /// What a server-side compaction summary must keep.
 fn compaction_instructions() -> String {
     format!(
@@ -91,7 +93,14 @@ pub(super) fn request_body(model: &ModelDef, request: &ModelRequest, messages: &
     // Older models reject adaptive thinking and effort; the model list says
     // which models take them.
     if model.reasoning {
-        body["thinking"] = json!({ "type": "adaptive", "display": "summarized" });
+        // Short progress updates instead of reasoning summaries, unless the
+        // user wants the reasoning. Signatures are the same either way, so
+        // switching mid-thread keeps preserved thinking valid.
+        let display = match model.progress_updates && !request.show_reasoning {
+            true => "updates",
+            false => "summarized",
+        };
+        body["thinking"] = json!({ "type": "adaptive", "display": display });
         body["output_config"] = json!({ "effort": model.effort(request.effort) });
     }
     if model.fallbacks {
@@ -137,6 +146,9 @@ pub(super) fn betas(body: &Value) -> Vec<&'static str> {
     }
     if uses(CLEAR_TOOL_USES) {
         betas.push(CONTEXT_EDITING_BETA);
+    }
+    if body["thinking"]["display"] == "updates" {
+        betas.push(THINKING_UPDATES_BETA);
     }
     betas
 }
@@ -396,7 +408,10 @@ impl StreamDecoder for Assembler {
                         let t = text("thinking");
                         partial.thinking.push_str(&t);
                         self.emitted = true;
-                        on_event(StreamEvent::ThinkingDelta(t));
+                        // Reasoning under `display: "updates"` comes back empty: nothing to show.
+                        if !t.is_empty() {
+                            on_event(StreamEvent::ThinkingDelta(t));
+                        }
                     }
                     "signature_delta" => partial.signature.push_str(&text("signature")),
                     "input_json_delta" => partial.input_json.push_str(&text("partial_json")),
@@ -623,6 +638,7 @@ mod tests {
             cache_key: None,
             max_tokens: None,
             server_tools: Vec::new(),
+            show_reasoning: false,
         }
     }
 
@@ -692,11 +708,115 @@ mod tests {
     }
 
     #[test]
+    fn models_that_write_progress_updates_show_them_instead_of_reasoning() {
+        let body = |id: &str, show_reasoning: bool| {
+            let request = ModelRequest {
+                show_reasoning,
+                ..request(false)
+            };
+            request_body(&known_model(id), &request, &[])
+        };
+        let updates = body("claude-opus-5-5", false);
+        assert_eq!(
+            updates["thinking"],
+            json!({ "type": "adaptive", "display": "updates" })
+        );
+        assert!(betas(&updates).contains(&THINKING_UPDATES_BETA));
+        assert_eq!(
+            body("claude-sonnet-5-5-20261001", false)["thinking"]["display"],
+            "updates"
+        );
+        // The user asked for the reasoning, or the model writes no updates.
+        for (id, show_reasoning) in [
+            ("claude-opus-5-5", true),
+            ("claude-haiku-5-5", false),
+            ("claude-opus-5", false),
+        ] {
+            let summarized = body(id, show_reasoning);
+            assert_eq!(summarized["thinking"]["display"], "summarized", "{id}");
+            assert!(!betas(&summarized).contains(&THINKING_UPDATES_BETA), "{id}");
+        }
+    }
+
+    #[test]
+    fn progress_updates_and_empty_reasoning_round_trip_unchanged() {
+        let mut assembler = Assembler::default();
+        let mut thinking = Vec::new();
+        let mut on_event = |e: StreamEvent| {
+            if let StreamEvent::ThinkingDelta(t) = e {
+                thinking.push(t)
+            }
+        };
+        let block = |index: u32, kind: &str| json!({"type":"content_block_start","index":index,"content_block":{"type":kind,"thinking":"","signature":""}});
+        let delta = |index: u32, delta: Value| json!({"type":"content_block_delta","index":index,"delta":delta});
+        let events = [
+            json!({"type":"message_start","message":{"usage":{"input_tokens":10}}}),
+            // Reasoning: empty under "updates", but signed.
+            block(0, "thinking"),
+            delta(0, json!({"type":"thinking_delta","thinking":""})),
+            delta(
+                0,
+                json!({"type":"signature_delta","signature":"sig-reasoning"}),
+            ),
+            json!({"type":"content_block_stop","index":0}),
+            // The progress update before the call it introduces.
+            block(1, "thinking"),
+            delta(
+                1,
+                json!({"type":"thinking_delta","thinking":"Editing auth.py to refresh the token."}),
+            ),
+            delta(
+                1,
+                json!({"type":"signature_delta","signature":"sig-update"}),
+            ),
+            json!({"type":"content_block_stop","index":1}),
+            json!({"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_1","name":"read_file","input":{}}}),
+            delta(
+                2,
+                json!({"type":"input_json_delta","partial_json":"{\"path\":\"auth.py\"}"}),
+            ),
+            json!({"type":"content_block_stop","index":2}),
+            json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":5}}),
+        ];
+        for event in events {
+            assembler.handle(&message(event), &mut on_event).unwrap();
+        }
+        let response = assembler.finish().unwrap();
+        // Only the update streams; empty reasoning shows nothing.
+        assert_eq!(thinking, ["Editing auth.py to refresh the token."]);
+        assert_eq!(
+            response.content[..2],
+            [
+                json!({"type":"thinking","thinking":"","signature":"sig-reasoning"}),
+                json!({"type":"thinking","thinking":"Editing auth.py to refresh the token.","signature":"sig-update"}),
+            ]
+        );
+        // Sent back exactly as they came, whatever the display now.
+        let history = vec![
+            json!({"role":"user","content":[{"type":"text","text":"Fix auth"}]}),
+            json!({"role":"assistant","content":response.content}),
+            json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}),
+        ];
+        for show_reasoning in [false, true] {
+            let request = ModelRequest {
+                show_reasoning,
+                ..request(false)
+            };
+            let sent = for_anthropic(&history);
+            let body = request_body(&known_model("claude-opus-5-5"), &request, &sent);
+            assert_eq!(body["messages"][1], history[1]);
+        }
+    }
+
+    #[test]
     fn only_capable_models_get_thinking_effort_fallbacks_and_compaction() {
         let known = request_body(&known_model("claude-opus-5-5"), &request(false), &[]);
         assert_eq!(known["output_config"]["effort"], "high");
         assert_eq!(known["thinking"]["type"], "adaptive");
-        assert_eq!(betas(&known), [FALLBACK_BETA, COMPACTION_BETA]);
+        assert_eq!(
+            betas(&known),
+            [FALLBACK_BETA, COMPACTION_BETA, THINKING_UPDATES_BETA]
+        );
         let haiku = request_body(&known_model("claude-haiku-5-5"), &request(false), &[]);
         assert!(haiku.get("fallbacks").is_none());
 
@@ -792,7 +912,12 @@ mod tests {
         );
         assert_eq!(
             betas(&body),
-            [FALLBACK_BETA, COMPACTION_BETA, CONTEXT_EDITING_BETA]
+            [
+                FALLBACK_BETA,
+                COMPACTION_BETA,
+                CONTEXT_EDITING_BETA,
+                THINKING_UPDATES_BETA
+            ]
         );
         let old = request_body(&known_model("claude-3-opus"), &request, &[]);
         assert!(old.get("context_management").is_none());
@@ -859,8 +984,8 @@ mod tests {
         assert_eq!(body["tools"][2]["type"], "web_fetch_20260318");
         assert_eq!(
             betas(&body),
-            [FALLBACK_BETA, COMPACTION_BETA],
-            "no beta needed"
+            [FALLBACK_BETA, COMPACTION_BETA, THINKING_UPDATES_BETA],
+            "no beta needed for the tools"
         );
         let older = request_body(&known_model("claude-haiku-4-5"), &request, &[]);
         assert_eq!(older["tools"][1]["type"], "web_search_20250305");

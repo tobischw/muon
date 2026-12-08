@@ -33,6 +33,16 @@ export function thinkingPreview(text: string, live: boolean): string {
   return live ? newest(sentences) : opening(sentences, lines[0]);
 }
 
+/**
+ * Whether the settled line already shows the whole of `text`, so opening the row would only repeat
+ * it. Progress updates (a sentence or two of plain text, which models write between tool calls in
+ * place of reasoning summaries) often are.
+ */
+export function previewIsWhole(text: string): boolean {
+  const plain = text.trim();
+  return plain !== "" && thinkingPreview(text, false) === plain;
+}
+
 /** The opening sentence, as written: a heading or first line keeps its own end. */
 function opening(sentences: string[], firstLine: string): string {
   let picked = "";

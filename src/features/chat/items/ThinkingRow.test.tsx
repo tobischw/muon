@@ -39,4 +39,14 @@ describe("ThinkingRow", () => {
     expect(markdown?.querySelector("code")?.textContent).toBe("ThinkingRow.tsx");
     expect(markdown?.querySelector("table")).not.toBeNull();
   });
+
+  it("shows a short progress update as a plain line, and nothing for empty reasoning", () => {
+    const update = "Editing auth.py to add the refresh call.";
+    const { container } = render(<ThinkingRow text={update} />);
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(container.textContent).toContain(update);
+    cleanup();
+    const empty = render(<ThinkingRow text="" />);
+    expect(empty.container.textContent).toBe("");
+  });
 });

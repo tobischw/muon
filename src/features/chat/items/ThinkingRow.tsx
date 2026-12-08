@@ -5,9 +5,11 @@ import { cn } from "@/lib/utils";
 import { timeLabel } from "../sent-at";
 import { Expandable } from "./Expandable";
 import { Markdown } from "./Markdown";
-import { thinkingPreview } from "./thinking-preview";
+import { previewIsWhole, thinkingPreview } from "./thinking-preview";
 
 export function ThinkingRow({ text, at, live = false }: { text: string; at?: number; live?: boolean }) {
+  // Reasoning a model keeps to itself (progress updates shown instead) comes back empty.
+  if (!text.trim()) return null;
   const preview = thinkingPreview(text, live);
   const menu = () => [
     [at !== undefined && { label: timeLabel("Thought", at), icon: Clock, disabled: true }],
@@ -25,9 +27,11 @@ export function ThinkingRow({ text, at, live = false }: { text: string; at?: num
             </>
           }
           body={
-            <div className="min-w-0 text-muted-foreground [&_.markdown]:text-sm">
-              <Markdown text={text} />
-            </div>
+            previewIsWhole(text) ? undefined : (
+              <div className="min-w-0 text-muted-foreground [&_.markdown]:text-sm">
+                <Markdown text={text} />
+              </div>
+            )
           }
         />
       </div>

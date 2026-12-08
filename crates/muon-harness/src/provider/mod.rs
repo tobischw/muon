@@ -85,6 +85,9 @@ pub struct ModelRequest {
     /// Tools the provider runs itself (web search), where its definition
     /// maps them; see `server_tools`.
     pub server_tools: Vec<ServerToolRequest>,
+    /// Reasoning summaries rather than short progress updates, on models
+    /// that write those (`progressUpdates`).
+    pub show_reasoning: bool,
 }
 
 /// The headings a compaction summary is written under, server-side or by

@@ -54,6 +54,7 @@ impl Inner {
             cache_key: None,
             max_tokens: Some(question.max_tokens),
             server_tools: Vec::new(),
+            show_reasoning: false,
         };
         let cancel = CancellationToken::new();
         let mut ignore_stream = |_| {};

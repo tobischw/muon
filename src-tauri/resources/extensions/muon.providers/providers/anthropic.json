@@ -49,6 +49,8 @@
       }
     },
     { "match": "claude-{opus,haiku}-5-5*", "defaultEffort": "medium" },
+    { "match": "claude-{opus,sonnet}-5-5*", "progressUpdates": true },
+    { "match": "claude-{fable,mythos}-5*", "progressUpdates": true },
     { "match": "claude-opus-5*", "fallbacks": true },
     { "match": "claude-sonnet-5-5*", "fallbacks": true },
     { "match": "claude-fable-5-[12]*", "fallbacks": true },

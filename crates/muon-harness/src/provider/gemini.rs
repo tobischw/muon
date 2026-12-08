@@ -524,6 +524,7 @@ mod tests {
             cache_key: None,
             max_tokens: None,
             server_tools: Vec::new(),
+            show_reasoning: false,
         }
     }
 

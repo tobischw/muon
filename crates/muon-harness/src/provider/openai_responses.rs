@@ -418,6 +418,7 @@ mod tests {
             cache_key: Some("thread-1".into()),
             max_tokens: None,
             server_tools: Vec::new(),
+            show_reasoning: false,
         }
     }
 

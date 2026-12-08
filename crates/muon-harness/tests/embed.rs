@@ -192,6 +192,7 @@ impl LoopAgent for Recorder {
             compact_at_tokens: 100_000,
             smart_compaction: true,
             smart_models: false,
+            show_reasoning: false,
         }
     }
 

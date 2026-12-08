@@ -376,6 +376,7 @@ mod tests {
             cache_key: Some("t".into()),
             max_tokens: None,
             server_tools: Vec::new(),
+            show_reasoning: false,
         }
     }
 

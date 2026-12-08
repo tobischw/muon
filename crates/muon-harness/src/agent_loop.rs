@@ -65,6 +65,9 @@ pub struct LoopSettings {
     pub smart_compaction: bool,
     /// Summaries come from the provider's fast model.
     pub smart_models: bool,
+    /// Reasoning summaries rather than progress updates, on models that
+    /// write progress updates.
+    pub show_reasoning: bool,
 }
 
 /// Why a loop ended early.
@@ -198,6 +201,7 @@ async fn drive(
         .await?;
         turn_start = false;
         let options = agent.options();
+        let settings = agent.settings();
         let registry = agent.providers();
         let (provider, model) = registry.route(&options.model)?;
         let provider_id = registry.provider_id(&options.model);
@@ -209,10 +213,11 @@ async fn drive(
             effort: options.effort,
             compact_at_tokens: plan.compact_at_tokens,
             clear_tool_outputs: plan.clear_tool_outputs.clone(),
-            long_cache: agent.settings().cache_duration == "1h",
+            long_cache: settings.cache_duration == "1h",
             cache_key: Some(agent.id().to_owned()),
             max_tokens: None,
             server_tools: agent.server_tools(),
+            show_reasoning: settings.show_reasoning,
         };
         let mut server_cleared = None;
         let mut step = StepStream::new(agent, host);
