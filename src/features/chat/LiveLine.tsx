@@ -1,6 +1,6 @@
 import type { AgentState } from "@/store/agents";
 import { cn } from "@/lib/utils";
-import { Elapsed } from "@/features/agents/Elapsed";
+import { ActivityElapsed } from "@/features/agents/Elapsed";
 import { StatusGlyph } from "@/features/agents/StatusGlyph";
 import { activityLine } from "@/features/agents/activity";
 import { isRunning } from "@/features/agents/status";
@@ -14,7 +14,7 @@ export function LiveLine({ agent }: { agent: AgentState }) {
       <StatusGlyph status={agent.status} className="size-4" />
       <span className={cn("min-w-0 truncate", running ? "shimmer-text" : "text-foreground/80")}>{activityLine(agent)}</span>
       <span aria-hidden>·</span>
-      <Elapsed agent={agent} />
+      <ActivityElapsed agent={agent} />
       <span className="ml-auto shrink-0 text-xs">
         <kbd className="font-mono">Esc</kbd> to stop
       </span>

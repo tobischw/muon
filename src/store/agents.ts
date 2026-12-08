@@ -185,6 +185,8 @@ export interface AgentState {
   startedAt: number;
   /** Start of the current active stretch, or null while inactive. */
   activeSince: number | null;
+  /** When the current status and activity began ("Thinking", "Running tests"); null before any. */
+  activitySince: number | null;
   /** Active time accumulated over finished stretches. */
   activeMs: number;
   /** When the agent last stopped being active. */
@@ -332,6 +334,7 @@ function spawn(info: AgentInfo, seq: number, at: number): AgentState {
     spawnSeq: seq,
     startedAt: at,
     activeSince: null,
+    activitySince: null,
     activeMs: 0,
     endedAt: null,
     archived: false,
@@ -370,7 +373,9 @@ function reduceAgent(agent: AgentState, { event, seq, at, by }: Envelope): Agent
       return notable ? push(agent, { kind: "hook", ...run, ...meta }) : agent;
     }
     case "status": {
-      const next = { ...transition(agent, event.status, at), activity: event.activity };
+      // The live line times what's happening now, so a new status or activity starts its clock again.
+      const changed = event.status !== agent.status || event.activity !== agent.activity;
+      const next = { ...transition(agent, event.status, at), activity: event.activity, activitySince: changed ? at : agent.activitySince };
       const turnEnded = agent.info.kind !== "subagent" && agent.activeSince !== null && event.status === "idle";
       return turnEnded ? push(next, { kind: "turnEnd", turn: agent.turn, ms: at - agent.activeSince!, ...meta }) : next;
     }
