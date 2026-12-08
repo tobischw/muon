@@ -32,19 +32,17 @@ pub(crate) const TOOL_NAME: &str = "tasks";
 pub(crate) fn definition() -> Value {
     tools::definition(
         TOOL_NAME,
-        "Your task list: plan multi-step work as tasks, then keep them current as you go. The \
-         user watches the list live and can edit it too; their changes reach you as notes. Use it \
-         when the work takes three or more steps or the user asks for several things; skip it \
-         for quick, single-step requests. Before you start, lay out the plan with `set`. Tasks are \
-         work you do with tools; don't add one for your final reply or report, which can't be \
-         marked done before you write it. While waiting on the user (a question), mark that task \
-         `blocked`. Keep \
-         exactly one task `in_progress`: mark it `done` as soon as it is (not in a batch at the \
-         end) and start the next in the same call. If you get stuck, mark the task `blocked` with \
-         a `note` saying why. When the plan changes, add, move, remove or mark tasks `cancelled`. \
-         Never end your turn with a task left `in_progress`. A `note` on a finished task records \
-         its outcome. Ops in one call apply in order, all or nothing. Every call returns the \
-         current list; call it with no ops to just see it.",
+        "Your task list: the plan for multi-step work, which the user watches live as your \
+         progress and can edit too; their changes reach you as notes. Use it when the work has \
+         several steps or the user asks for several things; quick requests don't need one. Lay \
+         out the plan with `set`, then keep it current as you work. The user reads the \
+         `in_progress` task as what you're doing now, so keep one at a time, mark it `done` when \
+         it is, and end your turn with none in progress. Tasks are work you do with tools; your \
+         final reply isn't one, since it can't be marked done before you write it. Mark a task \
+         `blocked` with a `note` when you're stuck or waiting on the user, and add, move, remove \
+         or cancel tasks as the plan changes. A `note` on a finished task records its outcome. \
+         Ops in one call apply in order, all or nothing. Every call returns the current list; \
+         call it with no ops to just see it.",
         json!({
             "type": "object",
             "properties": {

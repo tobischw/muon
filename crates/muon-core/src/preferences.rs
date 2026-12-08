@@ -287,7 +287,7 @@ fn declarations() -> Vec<Spec> {
             key: keys::VISUAL_PROGRESS,
             category: "Agents + Models",
             title: "Visual progress",
-            description: "Agents screenshot what they build at milestones and when they finish, and look at the screenshots to check their work. Saved as artifacts. Uses Chrome, Chromium, Brave or Edge in the background.",
+            description: "Agents screenshot what they build once it's finished, and look at the screenshots to check it. Saved as artifacts. Uses Chrome, Chromium, Brave or Edge in the background.",
             kind: SettingKind::Boolean,
             default: json!(true),
             applies_to: Engine,
