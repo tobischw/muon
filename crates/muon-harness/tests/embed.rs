@@ -56,6 +56,7 @@ impl Provider for Scripted {
             usage: Usage::default(),
             invalid_tool_inputs: Default::default(),
             rate_limits: Vec::new(),
+            duration_ms: 0,
         })
     }
 }
