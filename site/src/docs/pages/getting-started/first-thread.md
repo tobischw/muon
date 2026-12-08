@@ -28,7 +28,7 @@ A thread that's waiting moves to **Waiting on you** at the top of the sidebar. I
 ## When it's done
 
 1. Open the **Changes** panel to review what the thread changed, file by file.
-2. Click **Merge** to merge the thread's branch into the branch your checkout has checked out, or keep talking to the agent to change things.
+2. Click **Merge** to merge the thread's branch into the branch your checkout has checked out: the agent gets it ready, then Muon merges it. Or keep talking to the agent to change things.
 3. Answer "Done with this thread?" with **Move to Done** once you're finished with it.
 
 Every turn ends with a checkpoint. If you'd like to try another approach, **Fork** from any of them. See [Checkpoints and forks](/docs/concepts/checkpoints).
