@@ -6,6 +6,7 @@ import { Download } from "./sections/Download";
 import { Footer } from "./sections/Footer";
 import { Hero } from "./sections/Hero";
 import { Nav } from "./sections/Nav";
+import { NoEditor } from "./sections/NoEditor";
 import { Pillars } from "./sections/Pillars";
 import { LANDING_TITLE } from "./seo";
 
@@ -30,6 +31,7 @@ export function App() {
       <Nav />
       <main>
         <Hero />
+        <NoEditor />
         <Pillars />
         <Details />
         <Download />
