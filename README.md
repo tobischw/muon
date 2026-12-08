@@ -16,6 +16,7 @@
   <img alt="Built with Rust, Tauri 2 and React 19" src="https://img.shields.io/badge/built%20with-Rust%20%C2%B7%20Tauri%202%20%C2%B7%20React%2019-2a2a2a?style=flat-square&labelColor=161616" />
   <a href="https://github.com/tobischw/muon/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/tobischw/muon/ci.yml?branch=main&style=flat-square&label=CI&labelColor=161616" /></a>
   <a href="https://github.com/tobischw/muon/actions/workflows/release.yml"><img alt="Release build" src="https://img.shields.io/github/actions/workflow/status/tobischw/muon/release.yml?style=flat-square&label=release%20build&labelColor=161616" /></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-2a2a2a?style=flat-square&labelColor=161616" /></a>
 </p>
 
 <p align="center">
@@ -214,4 +215,9 @@ tools/                  Brand generators, UI harness, and marketplace servers.
 | [`docs/external-agents.md`](docs/external-agents.md) | External agents over A2A |
 | [`docs/remote-runners.md`](docs/remote-runners.md) | Local and remote runners |
 | [`docs/releasing.md`](docs/releasing.md) | Releases and auto-updates |
+| [`docs/site.md`](docs/site.md) | The landing page and docs site on GitHub Pages |
 | [`SECURITY.md`](SECURITY.md) | Reporting a vulnerability |
+
+## License
+
+MIT. See [LICENSE](LICENSE).

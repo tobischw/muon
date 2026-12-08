@@ -3,6 +3,7 @@ name = "muon-relay"
 description = "Lets people reach a Chamber host that can't accept connections; it joins encrypted streams it can't read (docs/multiplayer/relay.md)."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 anyhow = "1"

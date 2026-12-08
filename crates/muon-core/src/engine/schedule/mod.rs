@@ -7,7 +7,10 @@
 //! way, but only notify the user when they fire.
 
 mod clock;
+mod cron;
 mod fire;
+mod recurrence;
+mod recurring;
 mod reminder;
 mod tools;
 mod trigger;
@@ -34,8 +37,9 @@ use crate::git;
 use crate::pending::Pending;
 use crate::protocol::{
     AgentEvent, AgentId, AgentInfo, AgentKind, AgentOptions, AgentStatus, EngineEvent, Envelope,
-    MemberId, Millis, Project, ProjectId, Schedule, ScheduleBase, ScheduleCondition, ScheduleEdit,
-    ScheduleProposal, ScheduleRequest, ScheduleState, now_ms,
+    MemberId, Millis, Project, ProjectId, RecurringRequest, RecurringSchedule, Schedule,
+    ScheduleBase, ScheduleCondition, ScheduleEdit, ScheduleProposal, ScheduleRequest,
+    ScheduleState, now_ms,
 };
 
 /// How often pending schedules are looked at even without news: a safety net
@@ -55,8 +59,8 @@ pub(crate) struct Scheduler {
     held: Mutex<HashSet<String>>,
     /// Agents' `schedule_thread` proposals waiting for the user.
     proposals: Mutex<HashMap<String, Proposal>>,
-    /// The thread each proposal created, or `None` when the user cancelled it.
-    answers: Pending<Option<AgentId>>,
+    /// What each proposal created, or `None` when the user cancelled it.
+    answers: Pending<Option<Confirmed>>,
     /// When pending schedules were last looked at; 0 until the first look.
     last_check: AtomicU64,
     /// Muon is closing: nothing fires any more.
@@ -64,6 +68,12 @@ pub(crate) struct Scheduler {
     /// How far tests moved the scheduler's clock on, to play out a wait without waiting.
     #[cfg(test)]
     skipped: AtomicU64,
+}
+
+/// What confirming a proposal created.
+pub(crate) enum Confirmed {
+    Thread(AgentId),
+    Recurring(Box<RecurringSchedule>),
 }
 
 /// A proposal and the agent that made it.
@@ -152,6 +162,15 @@ impl Scheduler {
         self.skipped.fetch_add(by, Ordering::Relaxed);
         self.wake();
     }
+
+    /// Move the clock on to `at` (if it's ahead) and look again.
+    #[cfg(test)]
+    pub(crate) fn skip_to(&self, at: Millis) {
+        let now = self.now();
+        if at > now {
+            self.skip(Duration::from_millis(at - now));
+        }
+    }
 }
 
 /// Forwards every event and wakes the scheduler on the ones that can meet a trigger.
@@ -199,6 +218,7 @@ pub(super) fn start(inner: Weak<Inner>) {
                 break;
             };
             let next = engine.check_schedules().await;
+            let next = engine.check_recurring().await.map_or(next, |r| next.min(r));
             drop(engine);
             tokio::select! {
                 _ = wake.notified() => {}
@@ -327,10 +347,10 @@ impl Engine {
         else {
             bail!("This schedule is no longer waiting for an answer");
         };
-        let thread = match edit {
+        let confirmed = match edit {
             None => None,
-            Some(edit) => match self.inner.create_from_proposal(&proposal, &by, edit).await {
-                Ok(thread) => Some(thread),
+            Some(edit) => match self.inner.confirm(&proposal, &by, edit).await {
+                Ok(confirmed) => Some(confirmed),
                 Err(e) => {
                     // Still unanswered: the user can fix it and confirm again.
                     let entry = Proposal { proposal, by };
@@ -340,15 +360,18 @@ impl Engine {
                 }
             },
         };
+        let (thread, recurring_id) = match &confirmed {
+            Some(Confirmed::Thread(thread)) => (Some(thread.clone()), None),
+            Some(Confirmed::Recurring(schedule)) => (None, Some(schedule.id.clone())),
+            None => (None, None),
+        };
         let event = AgentEvent::ScheduleProposalResolved {
             proposal_id: proposal_id.to_owned(),
             thread_id: thread.clone(),
+            recurring_id,
         };
         by.emit(&self.inner.emitter, event);
-        self.inner
-            .schedules
-            .answers
-            .resolve(proposal_id, thread.clone());
+        self.inner.schedules.answers.resolve(proposal_id, confirmed);
         Ok(thread)
     }
 }
@@ -655,6 +678,34 @@ impl Inner {
         }
     }
 
+    /// A proposal the user confirmed, with their edits applied: a
+    /// scheduled thread, or a recurring schedule.
+    async fn confirm(
+        self: &Arc<Self>,
+        proposal: &ScheduleProposal,
+        by: &Agent,
+        edit: ScheduleEdit,
+    ) -> Result<Confirmed> {
+        let Some(plan) = &proposal.recurring else {
+            let thread = self.create_from_proposal(proposal, by, edit).await?;
+            return Ok(Confirmed::Thread(thread));
+        };
+        let request = RecurringRequest {
+            title: edit.title.unwrap_or_else(|| proposal.title.clone()),
+            prompt: edit.prompt.unwrap_or_else(|| proposal.prompt.clone()),
+            recurrence: plan.recurrence.clone(),
+            time_zone: Some(plan.time_zone.clone()),
+            base: plan.base.clone(),
+            fetch_first: plan.fetch_first,
+            options: by.options(),
+            folder_id: None,
+        };
+        let project = self.project(&by.info.project_id)?;
+        let template = self.template(&project.id, request)?;
+        let schedule = self.add_recurring(&project.id, template)?;
+        Ok(Confirmed::Recurring(Box::new(schedule)))
+    }
+
     /// A proposal the user confirmed, with their edits applied.
     async fn create_from_proposal(
         self: &Arc<Self>,
@@ -703,6 +754,7 @@ impl Inner {
             blocked_reason: None,
             scheduled_by: new.scheduled_by,
             payer: acting_member(),
+            recurring: None,
         };
         let info = AgentInfo {
             id: id.clone(),
@@ -749,7 +801,7 @@ impl Inner {
         proposal: impl FnOnce(String) -> ScheduleProposal,
     ) -> (
         ScheduleProposal,
-        tokio::sync::oneshot::Receiver<Option<AgentId>>,
+        tokio::sync::oneshot::Receiver<Option<Confirmed>>,
     ) {
         let (id, answer) = self.schedules.answers.register();
         let proposal = proposal(id.clone());
@@ -772,6 +824,7 @@ impl Inner {
         let event = AgentEvent::ScheduleProposalResolved {
             proposal_id: id.to_owned(),
             thread_id: None,
+            recurring_id: None,
         };
         by.emit(&self.emitter, event);
         true

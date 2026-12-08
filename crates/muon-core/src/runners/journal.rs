@@ -7,10 +7,10 @@
 //! Each subscriber sees the stream through its own filter: a shared host's
 //! member gets only their projects' frames (protocol §3.6).
 //!
-//! A shared project's sidebar folders are project items too. The engine
-//! announces a change only as live news, which a member who's away would
-//! miss, so the journal records the whole list for the projects its host
-//! shares ([`Journal::keep_folders_of`]).
+//! A shared project's sidebar folders and recurring schedules are project
+//! items too. The engine announces a change only as live news, which a
+//! member who's away would miss, so the journal records the whole list for
+//! the projects its host shares ([`Journal::keep_folders_of`]).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
@@ -26,7 +26,7 @@ use super::wire::Frame;
 use crate::engine::EventSink;
 use crate::protocol::{
     AgentEvent, AgentId, EngineEvent, Envelope, MemberId, ProcessId, ProjectEnvelope, ProjectEvent,
-    ProjectId, ThreadFolder, now_ms,
+    ProjectId, RecurringSchedule, ThreadFolder, now_ms,
 };
 
 /// Live frames a slow client may fall behind by before it's dropped (it
@@ -65,6 +65,8 @@ struct Learned {
     projects: HashMap<AgentId, ProjectId>,
     /// Each project's folders as last recorded, so a list is never recorded twice.
     folders: HashMap<ProjectId, Vec<ThreadFolder>>,
+    /// The same for its recurring schedules.
+    recurring: HashMap<ProjectId, Vec<RecurringSchedule>>,
     /// Who opened each terminal (`None`: the host's own user), so a
     /// member's filter keeps other people's from them, output included.
     terminals: HashMap<ProcessId, Option<MemberId>>,
@@ -178,6 +180,19 @@ impl Journal {
         Ok(())
     }
 
+    /// Record `project`'s recurring schedules as a project item, unless
+    /// they're what was recorded last (none, for a project never recorded).
+    pub fn record_recurring(&self, project: &str, schedules: Vec<RecurringSchedule>) -> Result<()> {
+        let mut state = self.state.lock().expect("journal lock");
+        let last = state.learned.recurring.get(project).map(Vec::as_slice);
+        if last.unwrap_or_default() == schedules.as_slice() {
+            return Ok(());
+        }
+        let event = ProjectEvent::RecurringSchedulesChanged { schedules };
+        self.record_in(&mut state, project, None, event)?;
+        Ok(())
+    }
+
     /// What was recorded after `after`, then live frames, through `filter`.
     pub fn subscribe(&self, after: u64, filter: Filter) -> Result<Feed> {
         let live = {
@@ -279,21 +294,27 @@ impl Learned {
                 }
                 _ => {}
             },
-            Frame::Project { envelope, .. } => {
-                if let ProjectEvent::FoldersChanged { folders } = &envelope.event {
+            Frame::Project { envelope, .. } => match &envelope.event {
+                ProjectEvent::FoldersChanged { folders } => {
                     self.folders
                         .insert(envelope.project_id.clone(), folders.clone());
                 }
-            }
+                ProjectEvent::RecurringSchedulesChanged { schedules } => {
+                    self.recurring
+                        .insert(envelope.project_id.clone(), schedules.clone());
+                }
+                _ => {}
+            },
             Frame::Engine { .. } => {}
         }
     }
 }
 
-/// The project items among `frames`, but of each project's folders only
-/// the latest, which replaces the ones before.
+/// The project items among `frames`, but of each project's folders and
+/// recurring schedules only the latest, which replaces the ones before.
 fn worth_carrying(frames: Vec<Frame>) -> Vec<ProjectEnvelope> {
     let mut folders_seen = HashSet::new();
+    let mut recurring_seen = HashSet::new();
     let mut kept: Vec<ProjectEnvelope> = frames
         .into_iter()
         .rev()
@@ -301,9 +322,12 @@ fn worth_carrying(frames: Vec<Frame>) -> Vec<ProjectEnvelope> {
             Frame::Project { envelope, .. } => Some(envelope),
             _ => None,
         })
-        .filter(|envelope| {
-            !matches!(envelope.event, ProjectEvent::FoldersChanged { .. })
-                || folders_seen.insert(envelope.project_id.clone())
+        .filter(|envelope| match envelope.event {
+            ProjectEvent::FoldersChanged { .. } => folders_seen.insert(envelope.project_id.clone()),
+            ProjectEvent::RecurringSchedulesChanged { .. } => {
+                recurring_seen.insert(envelope.project_id.clone())
+            }
+            _ => true,
         })
         .collect();
     kept.reverse();
@@ -318,17 +342,20 @@ impl EventSink for Journal {
     }
 
     fn engine_event(&self, event: &EngineEvent) {
-        if let EngineEvent::FoldersChanged {
-            project_id,
-            folders,
-        } = event
-            && self
-                .keeps_folders
-                .get()
-                .is_some_and(|keeps| keeps(project_id))
-            && let Err(e) = self.record_folders(project_id, folders.clone())
-        {
-            tracing::error!("couldn't record {project_id}'s folders: {e:#}");
+        let keeps = |project: &str| self.keeps_folders.get().is_some_and(|keeps| keeps(project));
+        let recorded = match event {
+            EngineEvent::FoldersChanged {
+                project_id,
+                folders,
+            } if keeps(project_id) => self.record_folders(project_id, folders.clone()),
+            EngineEvent::RecurringSchedulesChanged {
+                project_id,
+                schedules,
+            } if keeps(project_id) => self.record_recurring(project_id, schedules.clone()),
+            _ => Ok(()),
+        };
+        if let Err(e) = recorded {
+            tracing::error!("couldn't record a shared project's item: {e:#}");
         }
         self.broadcast(event.clone());
     }

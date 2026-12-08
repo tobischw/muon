@@ -122,6 +122,7 @@ const ENGINE_EVENT_TAGS: Record<EngineEvent["type"], true> = {
   marketplacesChanged: true,
   processOutput: true,
   foldersChanged: true,
+  recurringSchedulesChanged: true,
   filesChanged: true,
   extensionHookCall: true,
   externalDelta: true,
@@ -150,6 +151,7 @@ const PROJECT_EVENT_TAGS: Record<ProjectEvent["type"], true> = {
   hostRenamed: true,
   avatarChanged: true,
   foldersChanged: true,
+  recurringSchedulesChanged: true,
 };
 
 function tagsOf(events: readonly { type: string }[]): string[] {

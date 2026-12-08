@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import type { ProcessId } from "@/lib/protocol";
 import { fitChunk, logText, type OutputChunk } from "./chunks";
@@ -7,11 +7,14 @@ import type { TerminalHandle } from "./terminal/Terminal";
 
 /**
  * Feeds a process's output into a terminal: everything so far, then live chunks. Chunks that
- * arrive while the log loads wait for it; a gap (missed chunks) reloads from scratch.
+ * arrive while the log loads wait for it; a gap (missed chunks) reloads from scratch. Answers
+ * whether anything has been written yet (null while the log first loads), so the view can say so.
  */
-export function useProcessFeed(processId: ProcessId, terminal: TerminalHandle | null): void {
+export function useProcessFeed(processId: ProcessId, terminal: TerminalHandle | null): boolean | null {
+  const [hasOutput, setHasOutput] = useState<boolean | null>(null);
   useEffect(() => {
     if (!terminal) return;
+    setHasOutput(null);
     /** Byte offset shown so far; null while (re)loading. */
     let have: number | null = null;
     let waiting: OutputChunk[] = [];
@@ -27,6 +30,7 @@ export function useProcessFeed(processId: ProcessId, terminal: TerminalHandle | 
       if (fit === "append") {
         terminal.write(chunk.text);
         have = chunk.end;
+        if (chunk.text.length > 0) setHasOutput(true);
       } else if (fit === "gap") {
         void load();
       }
@@ -40,8 +44,10 @@ export function useProcessFeed(processId: ProcessId, terminal: TerminalHandle | 
         const log = await api.processOutput(processId);
         if (current !== generation) return;
         terminal.reset();
-        terminal.write(logText(log));
+        const text = logText(log);
+        terminal.write(text);
         have = log.end;
+        setHasOutput(text.length > 0);
       } catch (err) {
         if (current !== generation) return;
         terminal.write(`\x1b[2mOutput isn't available: ${String(err)}\x1b[22m\r\n`);
@@ -59,4 +65,5 @@ export function useProcessFeed(processId: ProcessId, terminal: TerminalHandle | 
       unsubscribe();
     };
   }, [processId, terminal]);
+  return hasOutput;
 }

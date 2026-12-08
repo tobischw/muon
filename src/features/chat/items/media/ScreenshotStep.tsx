@@ -9,7 +9,7 @@ import { artifactLabel } from "@/features/artifacts/kind";
 import { RelativeTime } from "@/components/RelativeTime";
 import { LazyImage } from "./LazyImage";
 import { ScreenshotLightbox } from "./ScreenshotLightbox";
-import { formatTarget, parseSize, screenshotsOf, screenshotTarget } from "./screenshots";
+import { blankNote, formatTarget, parseSize, screenshotsOf, screenshotTarget } from "./screenshots";
 import "./screenshot.css";
 
 /** The tallest a preview gets in the transcript; wider shots crop from the top, taller ones fit. */
@@ -22,14 +22,26 @@ interface ScreenshotStepProps {
   result: ToolResult | null;
 }
 
-/** A screenshot step as a picture: a placeholder while capturing, then each saved image. */
+/**
+ * A screenshot step as a picture: a placeholder while capturing, then each saved image. A capture
+ * that came out blank shows the tool's note instead of a flat white box.
+ */
 export function ScreenshotStep({ agentId, call, result }: ScreenshotStepProps) {
   const target = screenshotTarget(call);
   if (!result) return <Capturing agentId={agentId} target={target} />;
+  const note = blankNote(result);
   return (
     <div className="flex flex-col gap-2">
       {result.images.map((path) => (
-        <ScreenshotCard key={path} agentId={agentId} call={call} path={path} size={result.summary} target={target} />
+        <ScreenshotCard
+          key={path}
+          agentId={agentId}
+          call={call}
+          path={path}
+          size={result.summary}
+          target={target}
+          note={note}
+        />
       ))}
     </div>
   );
@@ -48,9 +60,11 @@ interface CardProps {
   path: string;
   size: string;
   target: string;
+  /** Set when the capture came out blank. */
+  note: string | null;
 }
 
-function ScreenshotCard({ agentId, call, path, size, target }: CardProps) {
+function ScreenshotCard({ agentId, call, path, size, target, note }: CardProps) {
   const [open, setOpen] = useState(false);
   const at = useAgents(
     (s) => screenshotsOf(agentId, s.agents[agentId]?.transcript ?? NO_ITEMS).find((shot) => shot.callId === call.id)?.at ?? null,
@@ -60,21 +74,32 @@ function ScreenshotCard({ agentId, call, path, size, target }: CardProps) {
 
   return (
     <figure className="overflow-hidden rounded-lg border border-dashed">
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        title={`${artifactLabel(path)} · ${ARTIFACT_HINT}`}
-        className="block w-full cursor-zoom-in bg-muted/40 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-        style={style}
-      >
-        <LazyImage
-          agentId={agentId}
-          path={path}
-          alt={`Screenshot of ${caption}`}
-          className="size-full bg-transparent"
-          imgClassName={portrait ? "object-contain object-center" : undefined}
-        />
-      </button>
+      {note ? (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          title={`${artifactLabel(path)} · ${ARTIFACT_HINT}`}
+          className="block w-full cursor-zoom-in px-3 py-3 text-left text-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        >
+          {note}
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          title={`${artifactLabel(path)} · ${ARTIFACT_HINT}`}
+          className="block w-full cursor-zoom-in bg-muted/40 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          style={style}
+        >
+          <LazyImage
+            agentId={agentId}
+            path={path}
+            alt={`Screenshot of ${caption}`}
+            className="size-full bg-transparent"
+            imgClassName={portrait ? "object-contain object-center" : undefined}
+          />
+        </button>
+      )}
       <figcaption className="flex h-8 items-center gap-2 border-t border-dashed px-3 text-xs text-muted-foreground">
         <Camera className="size-3.5 shrink-0" />
         <span className="min-w-0 flex-1 truncate font-mono text-foreground/80" title={target}>

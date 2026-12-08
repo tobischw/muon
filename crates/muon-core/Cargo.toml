@@ -3,6 +3,7 @@ name = "muon-core"
 description = "Muon's agent engine: the agent loop, tools, subagents, permissions and git worktrees. No UI code."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
@@ -19,6 +20,7 @@ hyper.workspace = true
 hyper-util.workspace = true
 ignore.workspace = true
 image.workspace = true
+jiff.workspace = true
 libc.workspace = true
 muon-chamber = { path = "../muon-chamber" }
 muon-extensions = { path = "../muon-extensions" }

@@ -1,7 +1,7 @@
 import { orbScene } from "@brand/scenes.ts";
 import { DitherCanvas } from "@site/components/DitherCanvas";
 import { DownloadButton } from "@site/components/DownloadButton";
-import { linkClick } from "@site/router";
+import { linkTo } from "@site/router";
 
 export function Nav() {
   return (
@@ -18,7 +18,7 @@ export function Nav() {
           <a href="#details" className="hover:text-foreground max-sm:hidden">
             Features
           </a>
-          <a href="/docs" onClick={linkClick("/docs")} className="hover:text-foreground">
+          <a {...linkTo("/docs")} className="hover:text-foreground">
             Docs
           </a>
         </div>

@@ -17,7 +17,7 @@ export async function listen(): Promise<() => void> {
   return () => {};
 }
 
-// Popped-out windows talk to the main one with this; the harness has only one window.
+// Popout windows send their requests with this; the harness has no other windows.
 export async function emitTo(): Promise<void> {}
 
 export type UnlistenFn = () => void;

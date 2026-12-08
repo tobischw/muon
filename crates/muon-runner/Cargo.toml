@@ -3,6 +3,7 @@ name = "muon-runner"
 description = "Runs Muon threads on an always-on machine and serves them to the desktop app (docs/remote-runners.md)."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 anyhow = "1"

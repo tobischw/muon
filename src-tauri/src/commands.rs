@@ -12,8 +12,8 @@ use muon_core::protocol::{
     MarketplaceSourceSummary, McpServerStatus, MemoryScope, MessageMode, ModelInfo,
     ModelProfileSummary, NewProject, PermissionDecision, Preferences, Project, ProjectContext,
     ProjectHookFileStatus, ProjectMemory, ProviderLimits, ProviderSummary, QuestionAnswer,
-    RunnerSummary, SearchOptions, Settings, SkillDisabled, SkillInfo, SkillList, SkillOrigin,
-    Snapshot, StorageOp, TaskOp, ThreadFolder, UiContributions,
+    RecurringRequest, RecurringSchedule, RunnerSummary, SearchOptions, Settings, SkillDisabled,
+    SkillInfo, SkillList, SkillOrigin, Snapshot, StorageOp, TaskOp, ThreadFolder, UiContributions,
 };
 use muon_core::protocol::{
     AwayRuns, CreatedInvite, InvitePreview, InviteSummary, JoinStatus, MemberEntry, PermissionMode,
@@ -148,6 +148,13 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         cancel_reminder,
         run_now,
         resolve_schedule_proposal,
+        recurring_schedules,
+        create_recurring_schedule,
+        update_recurring_schedule,
+        set_recurring_schedule_enabled,
+        delete_recurring_schedule,
+        run_recurring_now,
+        skip_next_recurring_run,
         submit_widget,
         edit_tasks,
         run_widget_command,
@@ -1448,6 +1455,151 @@ async fn resolve_schedule_proposal(
     edit: Option<muon_core::protocol::ScheduleEdit>,
 ) -> Result<Value> {
     on_runner(&hub, Command::ResolveScheduleProposal { proposal_id, edit }).await
+}
+
+// ---- Recurring schedules (docs/scheduled-threads.md §9) -------------------
+
+/// A project's recurring schedules: this Mac's own, or a joined project's
+/// as its host last said them.
+#[tauri::command]
+async fn recurring_schedules(
+    hub: State<'_, Hub>,
+    engine: State<'_, Engine>,
+    project_id: String,
+) -> Result<Vec<RecurringSchedule>> {
+    if let Some(schedules) = hub.joined_recurring(&project_id) {
+        return Ok(schedules);
+    }
+    off_main(&engine, move |engine| {
+        engine.recurring_schedules(&project_id)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn create_recurring_schedule(
+    hub: State<'_, Hub>,
+    engine: State<'_, Engine>,
+    project_id: String,
+    request: RecurringRequest,
+) -> Result<RecurringSchedule> {
+    let command = Command::CreateRecurring {
+        project: project_id.clone(),
+        request: request.clone(),
+    };
+    if let Some(answer) = on_joined(&hub, command).await {
+        return answer;
+    }
+    off_main(&engine, move |engine| {
+        engine.create_recurring(&project_id, request)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn update_recurring_schedule(
+    hub: State<'_, Hub>,
+    engine: State<'_, Engine>,
+    project_id: String,
+    schedule_id: String,
+    request: RecurringRequest,
+) -> Result<RecurringSchedule> {
+    let command = Command::UpdateRecurring {
+        project: project_id.clone(),
+        schedule_id: schedule_id.clone(),
+        request: request.clone(),
+    };
+    if let Some(answer) = on_joined(&hub, command).await {
+        return answer;
+    }
+    off_main(&engine, move |engine| {
+        engine.update_recurring(&project_id, &schedule_id, request)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_recurring_schedule_enabled(
+    hub: State<'_, Hub>,
+    engine: State<'_, Engine>,
+    project_id: String,
+    schedule_id: String,
+    enabled: bool,
+) -> Result<()> {
+    let command = Command::SetRecurringEnabled {
+        project: project_id.clone(),
+        schedule_id: schedule_id.clone(),
+        enabled,
+    };
+    if let Some(answer) = on_joined(&hub, command).await {
+        return answer;
+    }
+    off_main(&engine, move |engine| {
+        engine.set_recurring_enabled(&project_id, &schedule_id, enabled)
+    })
+    .await
+}
+
+/// The threads it started stay.
+#[tauri::command]
+async fn delete_recurring_schedule(
+    hub: State<'_, Hub>,
+    engine: State<'_, Engine>,
+    project_id: String,
+    schedule_id: String,
+) -> Result<()> {
+    let command = Command::DeleteRecurring {
+        project: project_id.clone(),
+        schedule_id: schedule_id.clone(),
+    };
+    if let Some(answer) = on_joined(&hub, command).await {
+        return answer;
+    }
+    off_main(&engine, move |engine| {
+        engine.delete_recurring(&project_id, &schedule_id)
+    })
+    .await
+}
+
+/// Starts a run now; the next one stays when it was. Returns the thread.
+#[tauri::command]
+async fn run_recurring_now(
+    hub: State<'_, Hub>,
+    engine: State<'_, Engine>,
+    project_id: String,
+    schedule_id: String,
+) -> Result<AgentId> {
+    let command = Command::RunRecurringNow {
+        project: project_id.clone(),
+        schedule_id: schedule_id.clone(),
+    };
+    if let Some(answer) = on_joined(&hub, command).await {
+        return answer;
+    }
+    engine
+        .run_recurring_now(&project_id, &schedule_id)
+        .await
+        .map_err(ui_error)
+}
+
+#[tauri::command]
+async fn skip_next_recurring_run(
+    hub: State<'_, Hub>,
+    engine: State<'_, Engine>,
+    project_id: String,
+    schedule_id: String,
+) -> Result<()> {
+    let command = Command::SkipNextRecurring {
+        project: project_id.clone(),
+        schedule_id: schedule_id.clone(),
+    };
+    if let Some(answer) = on_joined(&hub, command).await {
+        return answer;
+    }
+    off_main(&engine, move |engine| {
+        engine.skip_next_recurring(&project_id, &schedule_id)
+    })
+    .await
 }
 
 /// The user edited an agent's task list; the agent hears about it at its next step.

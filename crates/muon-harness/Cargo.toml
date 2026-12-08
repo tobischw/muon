@@ -3,6 +3,7 @@ name = "muon-harness"
 description = "Muon's agent harness: the agent loop, model providers, tools, permissions, MCP and hooks, with no UI, store or git."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [features]
 # Helpers muon-core's tests share: image samples, a fake model API, a registry of the bundled

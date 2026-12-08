@@ -27,8 +27,8 @@ use crate::chamber::stored_keys;
 use crate::chamber::{ChamberError, PublicKey};
 use crate::engine::turns::StreamDelta;
 use crate::protocol::{
-    MemberId, MemberInfo, ProjectEnvelope, ProjectEvent, ProjectId, ProjectPolicy, Role,
-    TeamDirectory, TeamSso, ThreadFolder,
+    MemberId, MemberInfo, ProjectEnvelope, ProjectEvent, ProjectId, ProjectPolicy,
+    RecurringSchedule, Role, TeamDirectory, TeamSso, ThreadFolder,
 };
 use crate::store::Store;
 
@@ -152,6 +152,8 @@ pub struct SharedProject {
     pub members: BTreeMap<MemberId, MemberInfo>,
     /// Its sidebar folders, as the host last said them.
     pub folders: Vec<ThreadFolder>,
+    /// Its recurring schedules, as the host last said them.
+    pub recurring: Vec<RecurringSchedule>,
 }
 
 /// What a host's project items say, folded: the projects it shares with
@@ -177,6 +179,7 @@ impl HostDirectory {
                         policy: policy.clone(),
                         members: BTreeMap::new(),
                         folders: Vec::new(),
+                        recurring: Vec::new(),
                     });
                 project.name = name.clone();
                 project.policy = policy.clone();
@@ -225,6 +228,11 @@ impl HostDirectory {
             ProjectEvent::FoldersChanged { folders } => {
                 if let Some(project) = self.projects.get_mut(id) {
                     project.folders = folders.clone();
+                }
+            }
+            ProjectEvent::RecurringSchedulesChanged { schedules } => {
+                if let Some(project) = self.projects.get_mut(id) {
+                    project.recurring = schedules.clone();
                 }
             }
             ProjectEvent::DeviceAdded { .. }

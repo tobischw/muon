@@ -1,6 +1,6 @@
 // Generated from crates/muon-protocol/src/protocol.rs by crates/muon-protocol/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: b9aeb3f27796
+// Source hash: a049c5adc1af
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -212,7 +212,12 @@ export type AgentEvent =
   | { type: "scheduleBlocked"; reason: string }
   | { type: "scheduleFired"; reason: string }
   | { type: "scheduleProposed"; proposal: ScheduleProposal }
-  | { type: "scheduleProposalResolved"; proposalId: string; threadId: string | null }
+  | {
+      type: "scheduleProposalResolved";
+      proposalId: string;
+      threadId: string | null;
+      recurringId?: string;
+    }
   | { type: "reminderSet"; reminder: Reminder }
   | { type: "reminderFired"; reminderId: string; message: string; reason: string }
   | { type: "reminderCancelled"; reminderId: string }
@@ -704,6 +709,7 @@ export type EngineEvent =
       text: string;
     }
   | { type: "foldersChanged"; projectId: string; folders: Array<ThreadFolder> }
+  | { type: "recurringSchedulesChanged"; projectId: string; schedules: Array<RecurringSchedule> }
   | {
       type: "filesChanged";
       threadId?: string;
@@ -3048,7 +3054,16 @@ export type Schedule = {
    * confirmed or last changed it (docs/multiplayer/protocol.md §9.9).
    */
   payer?: string;
+  /**
+   * The recurring schedule that started this thread as one of its runs.
+   */
+  recurring?: RecurringOrigin;
 };
+
+/**
+ * Which recurring schedule a thread is a run of, as it was named then.
+ */
+export type RecurringOrigin = { scheduleId: string; title: string };
 
 export type ScheduleCondition =
   { type: "afterThreads"; threadIds: Array<string>; when: WaitFor } | { type: "at"; time: number };
@@ -3081,6 +3096,25 @@ export type ScheduleProposal = {
   prompt: string;
   trigger: Array<ScheduleCondition>;
   base: ScheduleBase;
+  /**
+   * Work that repeats: confirming creates a recurring schedule, and
+   * `trigger` is empty.
+   */
+  recurring?: RecurringPlan;
+};
+
+/**
+ * How an agent's proposed recurring schedule repeats.
+ */
+export type RecurringPlan = {
+  recurrence: Recurrence;
+  timeZone: string;
+  base?: string;
+  fetchFirst: boolean;
+  /**
+   * Its first run, if confirmed now.
+   */
+  nextRun?: number;
 };
 
 /**
@@ -3126,6 +3160,91 @@ export type Reminder = {
    * (docs/multiplayer/protocol.md §9.9). `None` outside shared projects.
    */
   setBy?: string;
+};
+
+/**
+ * A template that starts a new thread in its project each time it comes
+ * round: "every Monday at 9:00, update the dependencies".
+ */
+export type RecurringSchedule = {
+  id: string;
+  projectId: string;
+  title: string;
+  prompt: string;
+  recurrence: Recurrence;
+  /**
+   * The IANA time zone its times are read in, e.g. `Europe/Berlin`:
+   * its author's, wherever it fires.
+   */
+  timeZone: string;
+  /**
+   * The branch or ref each run's worktree starts from, e.g. `origin/main`;
+   * `None` for the project's main branch as it is then.
+   */
+  base?: string;
+  /**
+   * Run `git fetch` before each run, which updates only remote-tracking branches.
+   */
+  fetchFirst: boolean;
+  options: AgentOptions;
+  /**
+   * The sidebar folder its runs go in; `None` for the top level.
+   */
+  folderId?: string;
+  enabled: boolean;
+  /**
+   * Whose account runs it, in a shared project: whoever created or last
+   * changed it (docs/multiplayer/protocol.md §9.9).
+   */
+  payer?: string;
+  lastRun?: RecurringRun;
+  /**
+   * When it runs next; `None` while it's off.
+   */
+  nextRun?: number;
+  /**
+   * The runner it lives and fires on; `None` for this machine. Set by
+   * the desktop's hub, never by an engine.
+   */
+  runner?: string;
+  createdAt: number;
+};
+
+/**
+ * When a recurring schedule comes round. Times of day are in its time zone.
+ */
+export type Recurrence =
+  | { type: "daily"; at: TimeOfDay }
+  | { type: "weekly"; days: Array<number>; at: TimeOfDay }
+  | { type: "everyHours"; hours: number; from: number }
+  | { type: "monthly"; day: number; at: TimeOfDay }
+  | { type: "cron"; expression: string };
+
+export type TimeOfDay = { hour: number; minute: number };
+
+/**
+ * How a recurring schedule's last run went.
+ */
+export type RecurringRun =
+  | { type: "started"; due: number; threadId: string }
+  | { type: "missed"; due: number }
+  | { type: "failed"; due: number; error: string };
+
+/**
+ * A new recurring schedule, or the whole of an edited one.
+ */
+export type RecurringRequest = {
+  title: string;
+  prompt: string;
+  recurrence: Recurrence;
+  /**
+   * `None` for the engine's own time zone.
+   */
+  timeZone?: string | null;
+  base?: string | null;
+  fetchFirst: boolean;
+  options: AgentOptions;
+  folderId?: string | null;
 };
 
 /**
@@ -3333,7 +3452,8 @@ export type ProjectEvent =
   | { type: "policyChanged"; policy: ProjectPolicy }
   | { type: "hostRenamed"; name: string }
   | { type: "avatarChanged"; member: string; avatar?: string }
-  | { type: "foldersChanged"; folders: Array<ThreadFolder> };
+  | { type: "foldersChanged"; folders: Array<ThreadFolder> }
+  | { type: "recurringSchedulesChanged"; schedules: Array<RecurringSchedule> };
 
 /**
  * An invite's terms, as admins see them (§2.3). Never its secret.

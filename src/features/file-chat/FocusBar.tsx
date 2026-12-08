@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import type { AgentId } from "@/lib/protocol";
 import { useAgents } from "@/store/agents-store";
 import { StatusGlyph } from "@/features/agents/StatusGlyph";
+import { PathBreadcrumbs } from "@/features/breadcrumbs/PathBreadcrumbs";
 import { Segmented } from "@/components/Segmented";
 import { requestDiscardFile } from "./actions";
 
@@ -29,9 +30,7 @@ export function FocusBar({ threadId, path, view, onViewChange, children }: Focus
           <StatusGlyph status={thread.status} />
         </span>
       )}
-      <span className="min-w-0 truncate font-mono text-[13px]" title={path}>
-        {path}
-      </span>
+      <PathBreadcrumbs path={path} threadId={threadId} />
       <span className="flex-1" />
       {children}
       <Segmented options={VIEWS} value={view} onChange={onViewChange} />

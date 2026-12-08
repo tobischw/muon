@@ -3,6 +3,7 @@ name = "muon-io"
 description = "The network and file helpers Muon's crates share: retries, guarded HTTP clients and atomic writes."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [features]
 # Retries that wait milliseconds, for the tests of the crates that depend on this one.

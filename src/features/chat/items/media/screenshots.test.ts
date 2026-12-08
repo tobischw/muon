@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentEvent, AgentInfo, Envelope, ToolCall, ToolResult } from "@/lib/protocol";
 import { applyEvents, initialAgentsState } from "@/store/agents";
 import {
+  blankNote,
   formatTarget,
   parseSize,
   screenshotTarget,
@@ -102,5 +103,16 @@ describe("parseSize", () => {
     expect(parseSize("390 x 844 @2x")).toEqual({ width: 390, height: 844 });
     expect(parseSize("saved")).toBeNull();
     expect(parseSize("0×800")).toBeNull();
+  });
+});
+
+describe("blankNote", () => {
+  it("reads the note of a blank capture", () => {
+    const note = "The page rendered blank: nothing had drawn after 9 s (the image is all #ffffff).";
+    const blank = { ...result("c1", ["artifact:screenshots/x.png"]), summary: "1280×800 · blank" };
+    expect(blankNote({ ...blank, output: `${note}\nSaved artifact:screenshots/x.png` })).toBe(note);
+    expect(blankNote({ ...blank, output: "" })).toBe("The page rendered blank.");
+    expect(parseSize(blank.summary)).toEqual({ width: 1280, height: 800 });
+    expect(blankNote(result("c1", ["artifact:screenshots/x.png"]))).toBeNull();
   });
 });

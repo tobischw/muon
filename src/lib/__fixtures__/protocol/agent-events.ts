@@ -572,7 +572,11 @@ export const agentEvents = [
         "branch": "muon/ui-refactor-1"
       },
       "scheduledBy": "agent-1",
-      "payer": "m_4kqzv7hx2w6pe3na"
+      "payer": "m_4kqzv7hx2w6pe3na",
+      "recurring": {
+        "scheduleId": "r_1",
+        "title": "Weekly dependency check"
+      }
     }
   },
   {
@@ -605,13 +609,24 @@ export const agentEvents = [
       "base": {
         "threadId": "agent-1",
         "branch": "muon/ui-refactor-1"
+      },
+      "recurring": {
+        "recurrence": {
+          "type": "cron",
+          "expression": "0 9 * * 1-5"
+        },
+        "timeZone": "Europe/Berlin",
+        "base": "origin/main",
+        "fetchFirst": true,
+        "nextRun": 1796634000000
       }
     }
   },
   {
     "type": "scheduleProposalResolved",
     "proposalId": "proposal-1",
-    "threadId": "agent-3"
+    "threadId": "agent-3",
+    "recurringId": "r_1"
   },
   {
     "type": "reminderSet",

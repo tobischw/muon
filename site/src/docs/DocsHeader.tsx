@@ -2,7 +2,7 @@ import { Menu, X } from "lucide-react";
 import { orbScene } from "@brand/scenes.ts";
 import { DitherCanvas } from "@site/components/DitherCanvas";
 import { DownloadButton } from "@site/components/DownloadButton";
-import { linkClick } from "@site/router";
+import { linkTo } from "@site/router";
 import { DOCS_BASE } from "./routes";
 
 export function DocsHeader({ menuOpen, onMenu }: { menuOpen: boolean; onMenu: () => void }) {
@@ -19,11 +19,11 @@ export function DocsHeader({ menuOpen, onMenu }: { menuOpen: boolean; onMenu: ()
         >
           {menuOpen ? <X className="size-5" strokeWidth={1.75} /> : <Menu className="size-5" strokeWidth={1.75} />}
         </button>
-        <a href="/" onClick={linkClick("/")} className="flex items-center gap-2 font-semibold tracking-tight">
+        <a {...linkTo("/")} className="flex items-center gap-2 font-semibold tracking-tight">
           <DitherCanvas scene={orbScene} width={64} scale={0.5} still />
           Muon
         </a>
-        <a href={DOCS_BASE} onClick={linkClick(DOCS_BASE)} className="text-muted-foreground hover:text-foreground">
+        <a {...linkTo(DOCS_BASE)} className="text-muted-foreground hover:text-foreground">
           Docs
         </a>
         <div className="ml-auto flex items-center gap-5">

@@ -36,6 +36,11 @@ jobs:
       # a rebuild from source must reproduce them exactly.
       - run: git diff --exit-code -- src-tauri/extension-sdk
       - run: pnpm site:build
+      # Again as pages.yml publishes it, under a subpath, so a break shows up before a deploy.
+      - run: pnpm site:build
+        env:
+          MUON_SITE_BASE: /muon/
+          MUON_SITE_URL: https://tobischw.github.io/muon
       - run: pnpm test:marketplace
       # The runner install script, against a fake release: OS and architecture detection, checksums.
       - run: sh scripts/install-runner.test.sh

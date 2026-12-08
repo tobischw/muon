@@ -225,7 +225,7 @@ impl ChamberHost {
             window,
         });
         host.owner_avatar_from_profile();
-        // Folders changed while nothing served them, or before folders were shared.
+        // Folders and schedules changed while nothing served them, or before they were shared.
         for project in host.shared.ids() {
             host.record_folders(&project);
         }
@@ -822,14 +822,19 @@ impl ChamberHost {
         }
     }
 
-    /// Record `project`'s folders as they are now, unless the stream has
-    /// them already; later changes the journal records as they happen.
+    /// Record `project`'s folders and recurring schedules as they are now,
+    /// unless the stream has them already; later changes the journal
+    /// records as they happen.
     fn record_folders(&self, project: &str) {
-        let Ok(folders) = self.engine.folders(project) else {
-            return;
-        };
-        if let Err(e) = self.journal.record_folders(project, folders) {
+        if let Ok(folders) = self.engine.folders(project)
+            && let Err(e) = self.journal.record_folders(project, folders)
+        {
             tracing::error!("couldn't record {project}'s folders: {e:#}");
+        }
+        if let Ok(schedules) = self.engine.recurring_schedules(project)
+            && let Err(e) = self.journal.record_recurring(project, schedules)
+        {
+            tracing::error!("couldn't record {project}'s recurring schedules: {e:#}");
         }
     }
 

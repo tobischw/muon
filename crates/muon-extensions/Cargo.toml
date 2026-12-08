@@ -3,6 +3,7 @@ name = "muon-extensions"
 description = "Muon's extension packages: manifests, validation, installing, and what the extensions active in a project contribute."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 anyhow.workspace = true

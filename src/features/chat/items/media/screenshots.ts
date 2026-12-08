@@ -78,6 +78,15 @@ export function formatTarget(target: string): string {
   }
 }
 
+/**
+ * The tool's note when a capture came out one flat color (its summary then ends in "blank", and
+ * the note is the output's first line), else null.
+ */
+export function blankNote(result: ToolResult): string | null {
+  if (!/\bblank$/.test(result.summary)) return null;
+  return result.output.split("\n", 1)[0].trim() || "The page rendered blank.";
+}
+
 /** Pixel dimensions from a summary like "1280×800" (or "1280x800"), if it holds them. */
 export function parseSize(summary: string): { width: number; height: number } | null {
   const match = summary.match(/(\d+)\s*[×x]\s*(\d+)/);

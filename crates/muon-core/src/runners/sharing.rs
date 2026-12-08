@@ -26,8 +26,8 @@ use crate::engine::turns::TurnOffer;
 use crate::protocol::{
     AgentEvent, AgentId, EngineEvent, Envelope, InvitePreview, InviteProblem, JoinStatus,
     LOCAL_RUNNER, MemberId, Millis, Project, ProjectEnvelope, ProjectEvent, ProjectPolicy,
-    RunnerKind, RunnerState, RunnerSummary, TeamDirectory, TeamPolicy, TeamServer, TeamSso,
-    ThreadFolder, TurnOfferReason, now_ms,
+    RecurringSchedule, RunnerId, RunnerKind, RunnerState, RunnerSummary, TeamDirectory, TeamPolicy,
+    TeamServer, TeamSso, ThreadFolder, TurnOfferReason, now_ms,
 };
 use crate::store::is_plain_id;
 
@@ -415,6 +415,16 @@ impl Hub {
         Some(people.directory.projects.get(project)?.folders.clone())
     }
 
+    /// The recurring schedules of a project someone shares with this Mac,
+    /// as its host last said them, marked with the runner they fire on;
+    /// `None` for this Mac's own projects.
+    pub fn joined_recurring(&self, project: &str) -> Option<Vec<RecurringSchedule>> {
+        let link = self.inner.shared_link_of(project)?;
+        let people = link.people.lock().expect("people lock");
+        let schedules = &people.directory.projects.get(project)?.recurring;
+        Some(on_runner(schedules, &link.id))
+    }
+
     /// A shared project's policy as its host last announced it.
     pub fn project_policy(&self, project: &str) -> Result<ProjectPolicy> {
         let links = self.inner.links.read().expect("links lock");
@@ -622,14 +632,22 @@ impl HubInner {
         if removes_you || matches!(item.event, ProjectEvent::Unshared) {
             self.drop_project_threads(link, &project);
         }
-        if link.is_shared()
-            && let ProjectEvent::FoldersChanged { folders } = &item.event
-        {
-            // The sidebar hears a joined project's folders as it hears its own.
-            self.emitter.engine_event(EngineEvent::FoldersChanged {
-                project_id: project.clone(),
-                folders: folders.clone(),
-            });
+        // The sidebar hears a joined project's folders and schedules as it hears its own.
+        match &item.event {
+            ProjectEvent::FoldersChanged { folders } if link.is_shared() => {
+                self.emitter.engine_event(EngineEvent::FoldersChanged {
+                    project_id: project.clone(),
+                    folders: folders.clone(),
+                });
+            }
+            ProjectEvent::RecurringSchedulesChanged { schedules } if link.is_shared() => {
+                self.emitter
+                    .engine_event(EngineEvent::RecurringSchedulesChanged {
+                        project_id: project.clone(),
+                        schedules: on_runner(schedules, &link.id),
+                    });
+            }
+            _ => {}
         }
         self.emitter.engine_event(EngineEvent::ProjectEvent {
             runner: link.id.clone(),
@@ -974,6 +992,17 @@ impl HubInner {
         };
         self.emitter.relay(&thread, envelope);
     }
+}
+
+/// `schedules` as they fire on `runner`.
+fn on_runner(schedules: &[RecurringSchedule], runner: &RunnerId) -> Vec<RecurringSchedule> {
+    schedules
+        .iter()
+        .map(|s| RecurringSchedule {
+            runner: Some(runner.clone()),
+            ..s.clone()
+        })
+        .collect()
 }
 
 #[cfg(test)]

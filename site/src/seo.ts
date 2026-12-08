@@ -134,6 +134,10 @@ export function sitemap(pages: PageMeta[]): string {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join("\n")}\n</urlset>\n`;
 }
 
+/**
+ * Crawlers read robots.txt only at a domain root, so under a base path (a GitHub project page) this
+ * one is ignored; it costs nothing and takes effect once the site moves to its own domain.
+ */
 export function robotsTxt(): string {
   return `User-agent: *\nAllow: /\n\nSitemap: ${fileUrl("/sitemap.xml")}\n`;
 }

@@ -1,6 +1,6 @@
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { linkClick } from "@site/router";
+import { linkTo } from "@site/router";
 import { docsTitle } from "@site/seo";
 import { markdownFor } from "./content";
 import { DocsHeader } from "./DocsHeader";
@@ -53,7 +53,7 @@ function Pager({ slug }: { slug: string }) {
   return (
     <nav aria-label="Pages" className="mt-16 grid gap-3 border-t pt-8 sm:grid-cols-2">
       {previous ? (
-        <a href={pathOf(previous.slug)} onClick={linkClick(pathOf(previous.slug))} className="group rounded-lg border px-4 py-3 hover:bg-accent">
+        <a {...linkTo(pathOf(previous.slug))} className="group rounded-lg border px-4 py-3 hover:bg-accent">
           <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
             <ArrowLeft className="size-3.5" strokeWidth={2} /> Previous
           </span>
@@ -63,7 +63,7 @@ function Pager({ slug }: { slug: string }) {
         <span className="max-sm:hidden" />
       )}
       {next && (
-        <a href={pathOf(next.slug)} onClick={linkClick(pathOf(next.slug))} className="group rounded-lg border px-4 py-3 text-right hover:bg-accent">
+        <a {...linkTo(pathOf(next.slug))} className="group rounded-lg border px-4 py-3 text-right hover:bg-accent">
           <span className="flex items-center justify-end gap-1.5 text-sm text-muted-foreground">
             Next <ArrowRight className="size-3.5" strokeWidth={2} />
           </span>
@@ -80,7 +80,7 @@ function NotFound() {
       <h1>Page not found</h1>
       <p>
         There's no docs page at this address.{" "}
-        <a href={DOCS_BASE} onClick={linkClick(DOCS_BASE)}>
+        <a {...linkTo(DOCS_BASE)}>
           Start from the introduction
         </a>
         .
