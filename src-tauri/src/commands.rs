@@ -182,8 +182,9 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         delete_artifact,
         commit_thread,
         merge_thread,
+        merge_now,
+        cancel_merge,
         update_thread,
-        resolve_conflicts,
         models,
         settings,
         set_defaults,
@@ -1784,20 +1785,27 @@ async fn commit_thread(hub: State<'_, Hub>, agent_id: String, message: String) -
     on_runner(&hub, Command::Commit { agent_id, message }).await
 }
 
+/// Merge: the thread's agent gets the branch ready, then Muon merges it.
 #[tauri::command]
 async fn merge_thread(hub: State<'_, Hub>, agent_id: String) -> Result<Value> {
     on_runner(&hub, Command::Merge { agent_id }).await
 }
 
+/// "Merge anyway": merges now, without the agent.
+#[tauri::command]
+async fn merge_now(hub: State<'_, Hub>, agent_id: String) -> Result<Value> {
+    on_runner(&hub, Command::MergeNow { agent_id }).await
+}
+
+#[tauri::command]
+async fn cancel_merge(hub: State<'_, Hub>, agent_id: String) -> Result<Value> {
+    on_runner(&hub, Command::CancelMerge { agent_id }).await
+}
+
+/// Update: the thread's agent brings the project branch's new commits in.
 #[tauri::command]
 async fn update_thread(hub: State<'_, Hub>, agent_id: String) -> Result<Value> {
     on_runner(&hub, Command::UpdateThread { agent_id }).await
-}
-
-/// "Ask the agent to fix": the thread's agent resolves conflicts with the project's branch.
-#[tauri::command]
-async fn resolve_conflicts(hub: State<'_, Hub>, agent_id: String) -> Result<Value> {
-    on_runner(&hub, Command::ResolveConflicts { agent_id }).await
 }
 
 #[tauri::command]

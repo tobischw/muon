@@ -26,6 +26,7 @@ import { MessageAuthor, SharedNotice, TurnLoopAvatar } from "@/features/multipla
 import { TranscriptPresence } from "@/features/multiplayer/TranscriptPresence";
 import { TypingLine } from "@/features/multiplayer/TypingLine";
 import { useWrittenByOthers } from "@/features/multiplayer/use-people";
+import { NextSteps } from "@/features/next-steps/NextSteps";
 import { forkAt, resumeTurn, retryTurn, stopAgent } from "./actions";
 import { timeLabel } from "./sent-at";
 import { COLUMN, COLUMN_INSET } from "./column";
@@ -44,6 +45,7 @@ import { QuestionCard } from "./items/QuestionCard";
 import { isScheduleCall } from "@/features/schedule/schedule";
 import { ScheduleFiredRow } from "@/features/schedule/ScheduleFiredRow";
 import { ReminderFiredRow } from "@/features/schedule/ReminderFiredRow";
+import { ProblemRow } from "@/features/problems/ProblemRow";
 import { TerminalSharedRow } from "@/features/processes/terminal/TerminalSharedRow";
 import { ScheduleProposalCard } from "@/features/schedule/ScheduleProposalCard";
 import { McpServerProposalCard } from "@/features/mcp-add/McpServerProposalCard";
@@ -120,6 +122,7 @@ export function Transcript({ agent }: { agent: AgentState }) {
         <div className={COLUMN}>
           <div className={cn(COLUMN_INSET, "flex flex-col gap-7 py-8")}>
             <EntryRuns entries={shown} renderEntry={renderEntry} />
+            <NextSteps agent={agent} />
             {isActive(agent.status) && <LiveLine agent={agent} />}
             <PendingMessages agent={agent} />
             <TypingLine projectId={agent.info.projectId} threadId={agent.info.rootId} />
@@ -321,13 +324,17 @@ const Item = memo(function Item({ item, info, everJoined, isFirst, ...facts }: I
     case "outcome":
       return <OutcomeRow outcome={item.outcome} />;
     case "scheduleProposal":
-      return <ScheduleProposalCard projectId={info.projectId} proposal={item.proposal} state={item.state} threadId={item.threadId} />;
+      return (
+        <ScheduleProposalCard projectId={info.projectId} proposal={item.proposal} state={item.state} threadId={item.threadId} recurringId={item.recurringId} />
+      );
     case "mcpServerProposal":
       return <McpServerProposalCard projectId={info.projectId} proposal={item.proposal} state={item.state} addedAs={item.addedAs} />;
     case "scheduleFired":
-      return <ScheduleFiredRow reason={item.reason} />;
+      return <ScheduleFiredRow reason={item.reason} origin={item.origin} />;
     case "reminder":
       return <ReminderFiredRow message={item.message} />;
+    case "problem":
+      return <ProblemRow report={item.report} />;
     case "memory":
       return <MemoryRow projectId={info.projectId} change={item} />;
     case "terminalShared":

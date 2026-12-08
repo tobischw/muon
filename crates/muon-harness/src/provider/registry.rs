@@ -20,7 +20,9 @@ use super::http::Credential;
 use super::key_command::KeyCommand;
 use super::profile;
 use super::{ListedModel, Provider, ProviderError, connect};
-use crate::protocol::{KeyStatus, ModelInfo, ModelPricing, ProviderApi, ProviderSummary};
+use crate::protocol::{
+    KeyStatus, ModelInfo, ModelPricing, ProviderApi, ProviderSummary, ProviderTierModels, TierModel,
+};
 
 #[derive(Clone)]
 pub struct Registry {
@@ -552,6 +554,31 @@ impl Entry {
             error: self.error.clone(),
             models: self.model_infos(),
             extension_id: self.extension_id.clone(),
+            tiers: self.tier_models(),
+        }
+    }
+
+    /// Each tier's globs that match a listed model, with the newest match.
+    fn tier_models(&self) -> ProviderTierModels {
+        let Some(def) = self.def.as_deref() else {
+            return ProviderTierModels::default();
+        };
+        let families = |tier| -> Vec<TierModel> {
+            def.tier_globs(tier)
+                .iter()
+                .filter_map(|glob| {
+                    let id = self.newest(|id| definition::matches(glob, id).then_some(0))?;
+                    Some(TierModel {
+                        entry: format!("{}:{glob}", self.id),
+                        model: format!("{}:{id}", self.id),
+                    })
+                })
+                .collect()
+        };
+        ProviderTierModels {
+            frontier: families(Tier::Frontier),
+            standard: families(Tier::Standard),
+            fast: families(Tier::Fast),
         }
     }
 
@@ -854,6 +881,40 @@ mod tests {
                 .pricing("anthropic:claude-haiku-5-5")
                 .and_then(|p| p.input),
             Some(0.1)
+        );
+
+        // Summaries name each tier's families with a listed model, best first.
+        let families = |id: &str, tier: fn(&ProviderTierModels) -> &Vec<TierModel>| {
+            let summary = registry.summary(id).unwrap();
+            tier(&summary.tiers)
+                .iter()
+                .map(|f| (f.entry.clone(), f.model.clone()))
+                .collect::<Vec<_>>()
+        };
+        let pair = |entry: &str, model: &str| (entry.to_owned(), model.to_owned());
+        assert_eq!(
+            families("anthropic", |t| &t.frontier),
+            [pair("anthropic:claude-opus-*", "anthropic:claude-opus-5-5")]
+        );
+        assert_eq!(
+            families("openai", |t| &t.fast),
+            [
+                pair("openai:gpt-*-luna", "openai:gpt-6-luna"),
+                pair("openai:gpt-*-terra", "openai:gpt-6.1-terra"),
+            ]
+        );
+        assert_eq!(
+            families("openrouter", |t| &t.fast),
+            [
+                pair(
+                    "openrouter:anthropic/claude-haiku-*",
+                    "openrouter:anthropic/claude-haiku-5-5"
+                ),
+                pair(
+                    "openrouter:openai/gpt-*-luna",
+                    "openrouter:openai/gpt-6-luna"
+                ),
+            ]
         );
     }
 

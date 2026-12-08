@@ -299,6 +299,18 @@ pub enum AgentEvent {
         to_call_id: String,
         summary: String,
     },
+    /// What the user might do after the thread's turn `turn`: up to two
+    /// short follow-up requests a cheap model suggested, in the user's voice,
+    /// and the project's test command when it has an obvious one. Display
+    /// only: the model never sees them.
+    NextStepsSuggested {
+        turn: u32,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        prompts: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        test_command: Option<String>,
+    },
     /// A hook ran for this agent. The transcript shows a line when it
     /// blocked, denied, allowed, rewrote or added context.
     HookRan {
@@ -452,6 +464,12 @@ pub enum AgentEvent {
     ReminderCancelled {
         reminder_id: String,
     },
+    /// The agent reported a problem with its task or its environment
+    /// (`report_problem`, offered in unattended runs): a missing file, a
+    /// credential that doesn't work, a tool that failed silently.
+    ProblemReported {
+        report: ProblemReport,
+    },
     /// The agent proposed adding an MCP server (`add_mcp_server`); the user
     /// adds it, edits it first, or cancels.
     McpServerProposed {
@@ -548,14 +566,27 @@ pub enum AgentEvent {
     MergeChecked {
         state: Option<MergeState>,
     },
-    /// Muon asked the thread's agent to resolve the conflicts merging its
-    /// branch would have: at the end of a turn, when Merge or Update ran
-    /// into them, or because the user asked. `target_head` is the commit of
-    /// the project's branch they're with; Muon doesn't ask again on its own
-    /// until that branch moves. `message` is the line the thread shows.
+    /// Only in older logs: Muon asked the thread's agent to resolve conflicts
+    /// on its own. Conflicts are now part of a merge request
+    /// (`MergeRequested`). `message` is the line the thread shows.
     ConflictsSentToAgent {
         target_head: String,
         message: String,
+    },
+    /// The user clicked Merge: the thread's agent was asked to get its branch
+    /// ready to merge into `target`, and Muon merges it once that turn ends
+    /// with the branch ahead, nothing conflicting and nothing uncommitted.
+    /// Pending until `MergeRequestEnded`. `by`: who clicked, in a shared
+    /// project; Muon merges only while they may still merge there.
+    MergeRequested {
+        target: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        by: Option<MemberId>,
+    },
+    /// The pending merge request is over: merged, left unmerged, or dropped.
+    MergeRequestEnded {
+        end: MergeRequestEnd,
     },
 }
 
@@ -799,6 +830,34 @@ pub enum PermissionDecision {
     Deny,
 }
 
+/// A problem an agent reported with its task or its environment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProblemReport {
+    /// One line: what's wrong.
+    pub summary: String,
+    /// What it tried and what it saw.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub details: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kind: Option<ProblemKind>,
+}
+
+/// What a reported problem is with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ProblemKind {
+    /// The task is unclear, contradictory or can't be done as asked.
+    Task,
+    /// Something the task needs is missing or broken: a file, a dependency,
+    /// a service, a credential.
+    Environment,
+    /// A tool failed or gave wrong results without saying so.
+    Tool,
+}
+
 /// Why earlier context was compacted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -983,6 +1042,31 @@ pub struct ProviderSummary {
     /// The extension that contributes this provider; `None` for core and
     /// user providers.
     pub extension_id: Option<String>,
+    /// The model families of each tier it lists now, for building model
+    /// profiles.
+    #[serde(default)]
+    pub tiers: ProviderTierModels,
+}
+
+/// A provider's model families per tier, best first, as its `tiers` order
+/// them. A family with no listed model is left out.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderTierModels {
+    pub frontier: Vec<TierModel>,
+    pub standard: Vec<TierModel>,
+    pub fast: Vec<TierModel>,
+}
+
+/// One model family of a provider's tier.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TierModel {
+    /// The model profile entry that names the family, `<providerId>:<glob>`,
+    /// so a profile follows its new releases.
+    pub entry: String,
+    /// Qualified: the newest model of the family the provider lists now.
+    pub model: String,
 }
 
 /// A model profile for the picker, with the model each tier resolves to now
@@ -3254,6 +3338,8 @@ pub enum NotificationKind {
     /// Waiting on a permission prompt, a question or a widget.
     Waiting,
     Finished,
+    /// The agent reported a problem with its task or environment (`report_problem`).
+    Problem,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -4967,13 +5053,9 @@ pub struct MergeState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub conflicts: Option<u32>,
-    /// Its agent was asked to resolve these conflicts and finished with them
-    /// still there. It's asked again only by the user, or once `target` moves.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub unresolved: bool,
 }
 
-/// What Merge or Update did (`mergeThread`, `updateThread`).
+/// What Merge or Update did (`mergeThread`, `mergeNow`, `updateThread`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(
     tag = "kind",
@@ -4981,16 +5063,49 @@ pub struct MergeState {
     rename_all_fields = "camelCase"
 )]
 pub enum MergeOutcome {
-    /// Merged, or brought in; `head` is the new commit.
+    /// Merged, or nothing to bring in; `head` is the branch's commit now.
     Done { head: String },
-    /// It would conflict with `target` in `conflicts` files, so nothing
-    /// changed. `asked`: the thread's agent was asked to resolve them now;
-    /// otherwise it was asked already, or the user turned that off.
-    Conflicts {
-        target: String,
-        conflicts: u32,
-        asked: bool,
+    /// The thread's agent was asked to do it; Merge then waits for its turn
+    /// to end (`MergeRequested`).
+    Asked,
+}
+
+/// How a merge request ended (`MergeRequestEnded`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum MergeRequestEnd {
+    /// Muon merged the branch; `head` is the target's new commit.
+    Merged { head: String },
+    /// The agent's turn ended and the branch wasn't ready, so nothing was
+    /// merged. What's in the way is in the thread's latest `MergeState`,
+    /// and here: what the agent said is left (`not_ready`), or why Muon's
+    /// own merge didn't happen (`error`).
+    Left {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        not_ready: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        error: Option<String>,
     },
+    /// Dropped before the turn ended well; nothing was merged.
+    Dropped { reason: MergeDropped },
+}
+
+/// Why a pending merge was dropped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum MergeDropped {
+    /// The user clicked Cancel.
+    Cancelled,
+    /// Someone sent the thread a message before the turn ended.
+    NewMessage,
+    /// The agent stopped, failed, or was cut off when Muon closed.
+    Stopped,
 }
 
 /// One page of a branch's history, newest first (`git_log`).

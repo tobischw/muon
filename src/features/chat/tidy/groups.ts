@@ -153,6 +153,7 @@ function agentMayHide(item: TranscriptItem): boolean {
     case "scheduleProposal":
     case "scheduleFired":
     case "reminder":
+    case "problem":
     case "memory":
     case "terminalShared":
     case "layout":

@@ -1,6 +1,6 @@
 // Generated from crates/muon-protocol/src/protocol.rs by crates/muon-protocol/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: f849e3d42b35
+// Source hash: 47ab0f83865d
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -126,6 +126,7 @@ export type AgentEvent =
   | { type: "contextUsed"; context: ContextUsage }
   | { type: "tasksChanged"; tasks: Array<Task>; by: TaskEditor }
   | { type: "stepsCollapsed"; fromCallId: string; toCallId: string; summary: string }
+  | { type: "nextStepsSuggested"; turn: number; prompts?: Array<string>; testCommand?: string }
   | {
       type: "hookRan";
       /**
@@ -221,6 +222,7 @@ export type AgentEvent =
   | { type: "reminderSet"; reminder: Reminder }
   | { type: "reminderFired"; reminderId: string; message: string; reason: string }
   | { type: "reminderCancelled"; reminderId: string }
+  | { type: "problemReported"; report: ProblemReport }
   | { type: "mcpServerProposed"; proposal: McpServerProposal }
   | { type: "mcpServerProposalResolved"; proposalId: string; addedAs: string | null }
   | { type: "layoutSuggested"; suggestion: LayoutSuggestion }
@@ -237,7 +239,9 @@ export type AgentEvent =
   | { type: "scheduleRunMissed"; due: number }
   | { type: "finished"; outcome: Outcome }
   | { type: "mergeChecked"; state: MergeState | null }
-  | { type: "conflictsSentToAgent"; targetHead: string; message: string };
+  | { type: "conflictsSentToAgent"; targetHead: string; message: string }
+  | { type: "mergeRequested"; target: string; by?: string }
+  | { type: "mergeRequestEnded"; end: MergeRequestEnd };
 
 export type AgentInfo = {
   id: string;
@@ -416,6 +420,26 @@ export type QuestionAnswer = {
 export type PermissionDecision = "allowOnce" | "allowAlways" | "deny";
 
 /**
+ * A problem an agent reported with its task or its environment.
+ */
+export type ProblemReport = {
+  /**
+   * One line: what's wrong.
+   */
+  summary: string;
+  /**
+   * What it tried and what it saw.
+   */
+  details?: string;
+  kind?: ProblemKind;
+};
+
+/**
+ * What a reported problem is with.
+ */
+export type ProblemKind = "task" | "environment" | "tool";
+
+/**
  * Why earlier context was compacted.
  */
 export type CompactionReason = "threshold" | "turnStart" | "idle" | "phaseDone";
@@ -568,6 +592,36 @@ export type ProviderSummary = {
    * user providers.
    */
   extensionId: string | null;
+  /**
+   * The model families of each tier it lists now, for building model
+   * profiles.
+   */
+  tiers: ProviderTierModels;
+};
+
+/**
+ * A provider's model families per tier, best first, as its `tiers` order
+ * them. A family with no listed model is left out.
+ */
+export type ProviderTierModels = {
+  frontier: Array<TierModel>;
+  standard: Array<TierModel>;
+  fast: Array<TierModel>;
+};
+
+/**
+ * One model family of a provider's tier.
+ */
+export type TierModel = {
+  /**
+   * The model profile entry that names the family, `<providerId>:<glob>`,
+   * so a profile follows its new releases.
+   */
+  entry: string;
+  /**
+   * Qualified: the newest model of the family the provider lists now.
+   */
+  model: string;
 };
 
 /**
@@ -2470,7 +2524,7 @@ export type HookEventInput =
 
 export type SessionSource = "startup" | "resume";
 
-export type NotificationKind = "waiting" | "finished";
+export type NotificationKind = "waiting" | "finished" | "problem";
 
 export type HookToolResponse = {
   is_error: boolean;
@@ -4044,19 +4098,25 @@ export type MergeState = {
    * too old to tell without merging (before 2.38).
    */
   conflicts?: number;
-  /**
-   * Its agent was asked to resolve these conflicts and finished with them
-   * still there. It's asked again only by the user, or once `target` moves.
-   */
-  unresolved?: boolean;
 };
 
 /**
- * What Merge or Update did (`mergeThread`, `updateThread`).
+ * What Merge or Update did (`mergeThread`, `mergeNow`, `updateThread`).
  */
-export type MergeOutcome =
-  | { kind: "done"; head: string }
-  | { kind: "conflicts"; target: string; conflicts: number; asked: boolean };
+export type MergeOutcome = { kind: "done"; head: string } | { kind: "asked" };
+
+/**
+ * How a merge request ended (`MergeRequestEnded`).
+ */
+export type MergeRequestEnd =
+  | { kind: "merged"; head: string }
+  | { kind: "left"; notReady?: string; error?: string }
+  | { kind: "dropped"; reason: MergeDropped };
+
+/**
+ * Why a pending merge was dropped.
+ */
+export type MergeDropped = "cancelled" | "newMessage" | "stopped";
 
 /**
  * One page of a branch's history, newest first (`git_log`).

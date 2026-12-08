@@ -18,7 +18,7 @@ use jiff::tz::TimeZone;
 use super::recurrence::{self, describe};
 use super::{acting_member, capitalized};
 use crate::engine::agent::{Conversation, UserMessage};
-use crate::engine::{Engine, Inner, new_id, title_from};
+use crate::engine::{Engine, Inner, new_id, problems, title_from};
 use crate::git::{self, browse};
 use crate::preferences::keys;
 use crate::protocol::{
@@ -552,6 +552,7 @@ fn note(
             "Your worktree starts from `{name}` at {short}{fetched}."
         ));
     }
+    lines.push(problems::UNATTENDED_NOTE.to_owned());
     lines.join("\n")
 }
 
@@ -595,5 +596,6 @@ mod tests {
         ));
         assert!(note.contains("due Mon Dec 7, 9:00"));
         assert!(note.contains("starts from `origin/main` at 0123456, fetched just now."));
+        assert!(note.ends_with(problems::UNATTENDED_NOTE));
     }
 }

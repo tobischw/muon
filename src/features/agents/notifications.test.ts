@@ -36,6 +36,7 @@ interface AgentFields {
   status?: AgentState["status"];
   archived?: boolean;
   updatesContext?: boolean;
+  scheduled?: boolean;
 }
 
 function state(...agents: [string, AgentFields][]): AgentsState {
@@ -45,6 +46,7 @@ function state(...agents: [string, AgentFields][]): AgentsState {
       info: { id, rootId: id, projectId: `proj-${id}`, title: `Task ${id}`, kind: f.kind ?? "thread", updatesContext: f.updatesContext },
       status: f.status ?? "working",
       archived: f.archived ?? false,
+      schedule: f.scheduled ? { state: "fired" } : null,
     },
   ]);
   return { agents: Object.fromEntries(entries), lastSeq: 0 } as unknown as AgentsState;
@@ -95,6 +97,16 @@ describe("in-app notifications", () => {
     options.action.onClick();
     expect(mocks.openAgent).toHaveBeenCalledWith("a");
     expect(seenAt()).toBe(1234);
+  });
+
+  it("warns about a problem a scheduled run reported, and only then", () => {
+    const report = { type: "problemReported", report: { summary: "The deploy key is rejected" } } as AgentEvent;
+    notifyOnEvent(env("a", report), state(["a", { scheduled: true }]));
+    expect(shown("warning")).toMatchObject({ headline: "Task a reported a problem", description: "The deploy key is rejected", action: { label: "Open" } });
+
+    vi.clearAllMocks();
+    notifyOnEvent(env("b", report), state(["b", {}]));
+    nothingShown();
   });
 
   it("ignores events of agents it doesn't know", () => {

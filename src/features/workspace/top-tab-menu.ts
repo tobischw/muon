@@ -1,11 +1,12 @@
 // Right-click menu of a top-level tab.
-import { FolderOpen, Pin, PinOff, SquareArrowOutUpRight } from "lucide-react";
+import { FolderOpen, Pin, PinOff, Repeat, SquareArrowOutUpRight } from "lucide-react";
 import type { MenuGroup } from "@/lib/menu";
 import { copyText, revealInFinder } from "@/lib/os";
 import { useWorkspace } from "@/store/workspace";
 import { openProjectOverview } from "@/features/project/actions";
 import { projectSharingItems } from "@/features/multiplayer/menu";
 import { popOutTab } from "@/features/popout/main-window";
+import { openRecurringDialog } from "@/features/schedule/recurring-store";
 import { canPopOut } from "@/features/popout/popouts";
 import { resetLayout } from "./open";
 import { isPinnedTab, useTabs, type TopTab } from "./tabs-store";
@@ -37,6 +38,7 @@ export function topTabMenu(tab: TopTab): MenuGroup[] {
     ],
     [
       project && { label: "Project overview", onSelect: () => openProjectOverview(project.id) },
+      project && { label: "New recurring schedule…", icon: Repeat, onSelect: () => openRecurringDialog({ kind: "new", projectId: project.id }) },
       project && {
         label: "Reset layout",
         onSelect: () => {

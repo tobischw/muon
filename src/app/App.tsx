@@ -9,8 +9,9 @@ import { OnboardingGate } from "@/features/onboarding/OnboardingGate";
 import { followProcessOutput } from "@/features/processes/output-store";
 import { followExternalAgents } from "@/features/external/store";
 import { announceLayoutSuggestion } from "@/features/layouts/announce";
-import { followModelChanges } from "@/features/providers";
+import { followModelChanges, ProfileBuilderDialog } from "@/features/providers";
 import { MultiplayerDialogs } from "@/features/multiplayer/MultiplayerDialogs";
+import { RecurringDialogs } from "@/features/schedule/RecurringDialogs";
 import { followJoinRequests } from "@/features/multiplayer/join-announcements";
 import { followMultiplayer } from "@/features/multiplayer/store";
 import { usePresenceReport } from "@/features/multiplayer/use-presence-report";
@@ -134,7 +135,9 @@ export function App() {
         <DiscardFileDialog />
         <GitDialogs />
         <MultiplayerDialogs />
+        <RecurringDialogs />
         <AddRunnerDialog />
+        <ProfileBuilderDialog />
       </OnboardingGate>
       <Toaster position="bottom-right" />
     </TooltipProvider>

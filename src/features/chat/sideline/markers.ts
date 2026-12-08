@@ -9,6 +9,7 @@ import { answerText, firstQuestion, isAskUserCall } from "../items/questions";
 import { callTitle } from "../items/tool-title";
 import { isCollapseCall, type StepGroup, type TranscriptEntry } from "../tidy/groups";
 import { isScheduleCall } from "@/features/schedule/schedule";
+import { problemLine } from "@/features/problems/problems";
 
 export type MarkerKind =
   | "turn"
@@ -23,6 +24,8 @@ export type MarkerKind =
   | "folded"
   | "checkpoint"
   | "compaction"
+  /** A problem the agent reported with its task or environment. */
+  | "problem"
   | "end";
 
 /** `running` and `waiting` pulse; `failed` and `done` color the mark; `neutral` stays muted. */
@@ -180,6 +183,8 @@ function fieldsOf(item: TranscriptItem, ctx: MarkerContext): Fields | null {
       const detail = waiting ? "Waiting for you" : item.state === "confirmed" ? "Scheduled" : "Cancelled";
       return { kind: "question", title: `Schedule: ${item.proposal.title}`, detail, tone: waiting ? "waiting" : "neutral" };
     }
+    case "problem":
+      return { kind: "problem", title: problemLine(item.report) };
     case "mcpServerProposal": {
       const waiting = item.state === "pending" && ctx.active;
       const detail = waiting ? "Waiting for you" : item.state === "added" ? "Added" : "Cancelled";

@@ -8,7 +8,7 @@ It only reads, except for what you ask for: **Fetch**, **Create branch…** and 
 
 The header shows your checkout: its branch and whether it has uncommitted changes. Beside it, **Fetch** runs `git fetch` so remote branches are current.
 
-Under it, a line counts finished threads whose work isn't merged into your branch yet. When your branch has moved on, **Update all threads** brings its new commits into every finished thread that can take them without conflicts, each in its own worktree ([Merging work](/docs/concepts/worktrees#merging-work)).
+Under it, a line counts finished threads whose work isn't merged into your branch yet. When your branch has moved on, **Update all threads** asks every finished thread that's behind to bring its new commits in, each agent in its own worktree ([Merging work](/docs/concepts/worktrees#merging-work)).
 
 Below, branches are grouped as **Threads**, **Local** and **Remote**, the default branch first, then the most recently committed. Each row has its last commit, when it was made, and how far it's ahead (↑) or behind (↓) the default branch. A thread's branch shows the thread's title and status; double-click it to open the thread.
 

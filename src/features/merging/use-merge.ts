@@ -26,11 +26,12 @@ export function whenFinishedNow(): WhenFinished {
   return readWhenFinished(settingValue<string>(WHEN_FINISHED_KEY, "ask"));
 }
 
-/** The thread's merge prompt, unless the user said "Not yet" to this very situation. */
+/** The thread's merge prompt, unless the user said "Not yet" to this very situation. A merge being prepared always shows. */
 export function useMergePrompt(agent: AgentState): MergePrompt | null {
   const role = useRole(agent.info.projectId);
   const whenFinished = useWhenFinished();
   const notYet = useMergeStore((s) => s.notYet[agent.info.id]);
   const prompt = mergePrompt(agent, role, whenFinished);
-  return prompt && agent.merge && notYet === promptKey(agent.merge) ? null : prompt;
+  const answered = prompt?.kind !== "preparing" && agent.merge && notYet === promptKey(agent.merge);
+  return answered ? null : prompt;
 }

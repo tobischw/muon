@@ -12,6 +12,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use super::compaction::ContextState;
+use super::elapsed::TurnClock;
 use super::emitter::Emitter;
 use crate::attachments::Attached;
 use crate::extensions::external_agents::ExternalAgentSpec;
@@ -239,6 +240,8 @@ pub(crate) struct Agent {
     pub reads: Arc<ReadLedger>,
     /// How full its context is, for compaction (see `compaction`).
     pub context: Mutex<ContextState>,
+    /// How long its current turn has run (see `elapsed`).
+    pub clock: Mutex<TurnClock>,
     /// It works with its own tools alone: no subagents, questions, widgets
     /// or task list. Scouts run like this.
     pub own_tools_only: bool,
@@ -281,6 +284,7 @@ impl Agent {
             worker: Mutex::new(None),
             reads: Arc::default(),
             context: Mutex::default(),
+            clock: Mutex::default(),
             own_tools_only: false,
         }
     }

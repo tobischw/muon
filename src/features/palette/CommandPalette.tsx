@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Archive, ArchiveRestore, FileSearch, FolderOpen, FolderPlus, FolderSync, LayoutPanelLeft, Maximize2, MessageSquarePlus, MessagesSquare, Minimize2, Palette, Pin, PinOff, Plus, RotateCw, Search, Server, Settings, SquareArrowDownLeft, SquareArrowOutUpRight, UserPlus } from "lucide-react";
+import { Archive, ArchiveRestore, FileSearch, FolderOpen, FolderPlus, FolderSync, LayoutPanelLeft, Maximize2, MessageSquarePlus, MessagesSquare, Minimize2, Palette, Pin, PinOff, Plus, Repeat, RotateCw, Search, Server, Settings, SquareArrowDownLeft, SquareArrowOutUpRight, UserPlus } from "lucide-react";
 import { NO_MATCHES } from "@/components/search/search";
 import {
   CommandDialog,
@@ -25,6 +25,7 @@ import { MOVE_BACK, moveBackToMain } from "@/features/popout/popout-window";
 import { isMainWindow } from "@/features/popout/window-mode";
 import { openPreferences } from "@/features/preferences";
 import { openAddRunner } from "@/features/runners/add-runner-store";
+import { openRecurringDialog } from "@/features/schedule/recurring-store";
 import { openFolder } from "@/features/projects/open-folder";
 import { ThemePicker } from "@/features/themes/ThemePicker";
 import { useThemePicker } from "@/features/themes/use-theme-picker";
@@ -152,6 +153,12 @@ function Commands({ close, openPage }: { close: () => void; openPage: (page: Pal
             <FolderPlus />
             New project from prompt…
           </CommandItem>
+          {projectId && (
+            <CommandItem onSelect={run(() => openRecurringDialog({ kind: "new", projectId }))}>
+              <Repeat />
+              New recurring schedule…
+            </CommandItem>
+          )}
           <CommandItem onSelect={run(() => void openFolder())}>
             <FolderOpen />
             Open folder…

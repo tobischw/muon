@@ -13,6 +13,7 @@ function provider(overrides: Partial<ProviderSummary> = {}): ProviderSummary {
     keyEnv: "OPENAI_API_KEY",
     error: null,
     models: [],
+    tiers: { frontier: [], standard: [], fast: [] },
     extensionId: "muon.providers",
     ...overrides,
   };

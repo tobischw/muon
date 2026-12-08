@@ -417,15 +417,20 @@ export const api = {
     invoke<SearchHit[]>("search_code", { agentId, query, options }),
   commitThread: (agentId: AgentId, message: string) =>
     invoke<string>("commit_thread", { agentId, message }),
-  /** Merges into the project's checkout, or hands the conflicts it would have to the agent. */
-  mergeThread: (agentId: AgentId) => invoke<MergeOutcome>("merge_thread", { agentId }),
   /**
-   * Brings the project branch's new commits into the thread's branch, in its own worktree (merging
-   * or rebasing per `threads.updateWith`), or hands the conflicts that brings to the agent.
+   * Asks the thread's agent to get its branch ready to merge (`mergeRequested`); Muon merges it into
+   * the project's checkout once that turn ends cleanly. A remote runner's thread merges at once.
+   */
+  mergeThread: (agentId: AgentId) => invoke<MergeOutcome>("merge_thread", { agentId }),
+  /** "Merge anyway": merges into the project's checkout now, without the agent; refused on conflicts. */
+  mergeNow: (agentId: AgentId) => invoke<MergeOutcome>("merge_now", { agentId }),
+  /** Drops the thread's pending merge request. */
+  cancelMerge: (agentId: AgentId) => invoke<void>("cancel_merge", { agentId }),
+  /**
+   * Asks the thread's agent to bring the project branch's new commits into its branch, in its own
+   * worktree (merging or rebasing per `threads.updateWith`), resolving any conflicts.
    */
   updateThread: (agentId: AgentId) => invoke<MergeOutcome>("update_thread", { agentId }),
-  /** "Ask the agent to fix": it merges the project's branch into its own and resolves the conflicts. */
-  resolveConflicts: (agentId: AgentId) => invoke<void>("resolve_conflicts", { agentId }),
 
   // Git panel: the project's repository on this machine. Everything but `gitFetch` and
   // `createBranch` only reads what's already fetched.

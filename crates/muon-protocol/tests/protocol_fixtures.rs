@@ -223,6 +223,7 @@ fn agent_event_tag(event: &AgentEvent) -> &'static str {
         AgentEvent::ContextUsed { .. } => "contextUsed",
         AgentEvent::TasksChanged { .. } => "tasksChanged",
         AgentEvent::StepsCollapsed { .. } => "stepsCollapsed",
+        AgentEvent::NextStepsSuggested { .. } => "nextStepsSuggested",
         AgentEvent::HookRan { .. } => "hookRan",
         AgentEvent::ProcessUpdated { .. } => "processUpdated",
         AgentEvent::TerminalShared { .. } => "terminalShared",
@@ -243,6 +244,7 @@ fn agent_event_tag(event: &AgentEvent) -> &'static str {
         AgentEvent::ReminderSet { .. } => "reminderSet",
         AgentEvent::ReminderFired { .. } => "reminderFired",
         AgentEvent::ReminderCancelled { .. } => "reminderCancelled",
+        AgentEvent::ProblemReported { .. } => "problemReported",
         AgentEvent::McpServerProposed { .. } => "mcpServerProposed",
         AgentEvent::McpServerProposalResolved { .. } => "mcpServerProposalResolved",
         AgentEvent::LayoutSuggested { .. } => "layoutSuggested",
@@ -260,6 +262,8 @@ fn agent_event_tag(event: &AgentEvent) -> &'static str {
         AgentEvent::Finished { .. } => "finished",
         AgentEvent::MergeChecked { .. } => "mergeChecked",
         AgentEvent::ConflictsSentToAgent { .. } => "conflictsSentToAgent",
+        AgentEvent::MergeRequested { .. } => "mergeRequested",
+        AgentEvent::MergeRequestEnded { .. } => "mergeRequestEnded",
     }
 }
 
@@ -498,6 +502,11 @@ fn agent_event_samples() -> Vec<AgentEvent> {
             to_call_id: "call-4".into(),
             summary: "Read the parser".into(),
         },
+        AgentEvent::NextStepsSuggested {
+            turn: 2,
+            prompts: vec!["Add tests for the parser".into()],
+            test_command: Some("pnpm test".into()),
+        },
         AgentEvent::HookRan {
             extension_id: Some("acme.guard".into()),
             event: HookEvent::PreToolUse,
@@ -651,6 +660,13 @@ fn agent_event_samples() -> Vec<AgentEvent> {
         AgentEvent::ReminderCancelled {
             reminder_id: "r_1".into(),
         },
+        AgentEvent::ProblemReported {
+            report: ProblemReport {
+                summary: "The staging API key is rejected".into(),
+                details: Some("curl returned 401 for every request.".into()),
+                kind: Some(ProblemKind::Environment),
+            },
+        },
         AgentEvent::McpServerProposed {
             proposal: McpServerProposal {
                 id: "mcp-1".into(),
@@ -787,12 +803,21 @@ fn agent_event_samples() -> Vec<AgentEvent> {
                 behind: 2,
                 uncommitted: false,
                 conflicts: Some(1),
-                unresolved: true,
             }),
         },
         AgentEvent::ConflictsSentToAgent {
             target_head: "89abcdef0123456789abcdef0123456789abcdef".into(),
             message: "Conflicts with main in 1 file: asked the agent to resolve them".into(),
+        },
+        AgentEvent::MergeRequested {
+            target: "main".into(),
+            by: Some(MEMBER.into()),
+        },
+        AgentEvent::MergeRequestEnded {
+            end: MergeRequestEnd::Left {
+                not_ready: Some("the auth tests fail".into()),
+                error: None,
+            },
         },
     ]
 }
@@ -1708,6 +1733,13 @@ fn provider_summary() -> ProviderSummary {
         error: Some("bad override".into()),
         models: vec![model_info()],
         extension_id: Some("muon.providers".into()),
+        tiers: ProviderTierModels {
+            standard: vec![TierModel {
+                entry: "anthropic:claude-sonnet-*".into(),
+                model: "anthropic:claude-sonnet-5-5".into(),
+            }],
+            ..ProviderTierModels::default()
+        },
     }
 }
 

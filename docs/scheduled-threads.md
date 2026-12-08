@@ -1,6 +1,6 @@
 # Scheduled threads
 
-A user can ask "after the UI refactor finishes, run a linter audit". Muon turns that into a **scheduled thread**: a real thread in the sidebar that hasn't started yet. It waits for its trigger, then runs its prompt like any other thread. Until then it makes no model calls. When nothing needs to run ("in 10 minutes, remind me to stretch"), the same scheduler holds a **reminder** instead (§8).
+A user can ask "after the UI refactor finishes, run a linter audit". Muon turns that into a **scheduled thread**: a real thread in the sidebar that hasn't started yet. It waits for its trigger, then runs its prompt like any other thread. Until then it makes no model calls. When nothing needs to run ("in 10 minutes, remind me to stretch"), the same scheduler holds a **reminder** instead (§8). Work that repeats ("every Monday morning, pull main and check the dependencies") is a **recurring schedule**, which starts a fresh thread each time (§9).
 
 Code: `crates/muon-core/src/engine/schedule/` (engine), `src/features/schedule/` (UI).
 
@@ -97,7 +97,7 @@ The scheduler wraps the event sink. Any `status`, `archived`, `deleted`, `finish
 
 ## 7. Wire
 
-- Events: `scheduled`, `scheduleChanged`, `scheduleBlocked { reason }`, `scheduleFired { reason }`, `scheduleProposed { proposal }`, `scheduleProposalResolved { proposalId, threadId }`; for reminders, on the thread that set them: `reminderSet { reminder }`, `reminderFired { reminderId, message, reason }`, `reminderCancelled { reminderId }`.
+- Events: `scheduled`, `scheduleChanged`, `scheduleBlocked { reason }`, `scheduleFired { reason }`, `scheduleProposed { proposal }`, `scheduleProposalResolved { proposalId, threadId }`, `problemReported { report }`; for reminders, on the thread that set them: `reminderSet { reminder }`, `reminderFired { reminderId, message, reason }`, `reminderCancelled { reminderId }`.
 - Commands: `schedule_thread { projectId, request }`, `update_schedule { threadId, edit }`, `cancel_schedule { threadId }`, `run_now { threadId }`, `resolve_schedule_proposal { proposalId, edit | null }`, `cancel_reminder { threadId, reminderId }`.
 
 ## 8. Reminders
@@ -108,3 +108,99 @@ The scheduler wraps the event sink. Any `status`, `archived`, `deleted`, `finish
 - **No confirmation card.** The user asked for it in plain words and nothing runs, so it's set at once. The tool's result tells the agent when it fires.
 - **Sidebar:** in the Scheduled group, after scheduled threads, with a bell, the message and "At 18:10" or "Waiting for UI refactor". Blocked ones show amber "Needs you" and the reason. Hovering shows Cancel; clicking opens the thread that set it.
 - **When it fires:** the reminder is removed and `reminderFired` is emitted. The UI shows a notification with the message as its title and "Reminder" below (natively too, when Muon isn't focused), and the thread's transcript gets a quiet "Reminder: Hi" line. No model is called. A reminder that fired before the window connected (on launch) is announced when it does, once.
+
+## 9. Recurring schedules
+
+"Every Monday morning, pull this and spin up this thread" is a **recurring schedule**: a template, not a thread. Each time it comes round it starts a fresh thread with its prompt, so runs never share a conversation or a worktree.
+
+Code: `schedule/recurring.rs` (store, firing), `schedule/recurrence.rs` and `schedule/cron.rs` (the time math, pure), `src/features/schedule/recurring*.ts` and `Recurring*.tsx` (UI).
+
+### The model
+
+`RecurringSchedule { id, projectId, title, prompt, recurrence, timeZone, base?, fetchFirst, options, folderId?, enabled, payer?, lastRun?, nextRun?, runner?, createdAt }`.
+
+- `recurrence`, read in `timeZone`:
+  - `daily { at }`
+  - `weekly { days, at }`, with days 0 (Sunday) to 6 (Saturday)
+  - `everyHours { hours, from }`: every N hours of real time from a first run
+  - `monthly { day, at }`: on the last day in months shorter than `day`
+  - `cron { expression }`: 5 fields (minute, hour, day of month, month, day of week) with `*`, ranges, steps, lists and names. When both day fields are set, either one matches, as in Vixie cron. The parser is our own (`cron.rs`, about 100 lines). A crate would bring its own time types, and DST is handled once, for every kind, by the code around it.
+
+  Runs can't come closer together than every 15 minutes.
+- `timeZone`: its author's IANA zone, so "9:00" stays 9:00 for them on a runner in UTC. Times come from the system's time zone database through `jiff`, which was already in the tree. A time that a DST change skips runs just after the gap (2:30 becomes 3:30). A time that happens twice runs once, the first time. `everyHours` counts real hours, so it keeps its rhythm across a change.
+- `base`: what each run's worktree starts from, e.g. `origin/main`. Without one it's the project's main branch as it is at that moment (`origin/HEAD`'s branch, else `main` or `master`). With `fetchFirst` and no base, it's the remote's copy of that branch.
+- `fetchFirst`: run `git fetch --all` in the project before the worktree is made. That updates only remote-tracking refs. The user's checkout, branches and files aren't touched.
+- `options` (model, effort, mode) and `folderId` apply to every run.
+- `enabled`, `nextRun` (absent while off) and `lastRun`: `started { due, threadId }`, `missed { due }` or `failed { due, error }`.
+- `payer`: whoever created it, last changed it or turned it on (multiplayer, below).
+- `runner`: set by the desktop's hub for a schedule that lives on a runner, like `AgentInfo.runner`.
+
+It's project state, in `projects/<id>/schedules.json`, and the UI hears the whole list as `recurringSchedulesChanged { projectId, schedules }` (an engine event, like `foldersChanged`). Each run's thread records which schedule started it in its `Schedule.recurring { scheduleId, title }`, so its past runs are found from the threads themselves, and deleting a schedule leaves them be.
+
+### A run
+
+When `nextRun` comes, the scheduler (the same loop as §6, which also wakes at the next run) **claims** it first. It moves `nextRun` past now and saves it before anything starts, so a run never starts twice. Then it:
+
+1. fetches, if asked;
+2. resolves the base and makes a worktree on a new branch from it;
+3. creates the thread, titled "Weekly dependency check · Mon Dec 7", in the schedule's folder. It carries a fired `Schedule` (with `recurring` and the payer), announced with `scheduled` then `scheduleFired { reason }`;
+4. leaves it a note: which schedule, how it repeats, when this run was due, and where the worktree starts (`origin/main` at a commit, fetched just now);
+5. queues the prompt as the payer's message, and records `lastRun`.
+
+The thread opens with a quiet "From the weekly dependency check" line. If the fetch or the base fails, nothing starts and `lastRun` is `failed` with the error. A project whose folder is gone turns its schedules off.
+
+### Missed runs
+
+Schedules fire only while their engine runs: Muon for this Mac's projects, the runner for its own. Each look compares `nextRun` with now, so closing Muon, quitting it or putting the Mac to sleep all come down to the same case:
+
+- **Within the grace window** (`threads.missedRunGraceHours`, 12 by default): it runs once, for the latest run that came round, with "Due Mon Dec 7, 9:00, while Muon was closed or asleep" as its reason.
+- **Beyond it:** nothing starts. `lastRun` is `missed`, which shows as "Missed Mon 9:00", and it waits for the next one.
+
+Several missed runs never start several threads. The next run is the first one after now.
+
+### Run now, Skip next, off
+
+- **Run now** starts a run at once. The next run stays when it was.
+- **Skip next** moves `nextRun` on by one run.
+- **Off** clears `nextRun`. On again counts from now, so runs that came round while it was off don't start.
+- **Delete** removes the schedule. The threads it started stay.
+
+### Where it runs
+
+- **This Mac's projects:** the desktop's engine fires them while Muon is open.
+- **A project on a runner, or a shared project:** the schedule lives on the host and fires there, so a runner fires it with no desktop open (`muon-runner up` runs the scheduler while serving). The host's journal records the list as a `recurringSchedulesChanged` project item for the projects it shares, so members who were away see it. Clients change it through the host with `createRecurring`, `updateRecurring`, `setRecurringEnabled`, `deleteRecurring`, `runRecurringNow` and `skipNextRecurring`. Creating one takes `send`. Changing someone else's takes `approve`, because it runs on their account.
+- **HTTP v1 runners**, which take threads of this Mac's projects, don't hold recurring schedules. Those schedules stay on this Mac.
+
+### Multiplayer
+
+A recurring schedule has a **payer**, as a one-shot schedule does (multiplayer/protocol.md §9.9): whoever created it, last changed it or turned it on, or, for an agent's proposal, whoever confirmed it. Each run's first message is the payer's, and the run's thread carries a fired schedule. So its turn is offered to the payer's Muon, waits up to 12 hours if they're away (then `scheduleRunMissed`), and runs on the host's keys under `awayRuns: host`, as §9.9 describes.
+
+**Keep-awake** (`multiplayer.keepAwake`) counts only running work. A schedule that's waiting keeps no laptop up. Its run keeps the Mac awake only while the run works, like any agent.
+
+### From natural language
+
+`schedule_thread` takes `repeat`: a cron expression in the user's local time ("0 9 * * 1" for every Monday at 9:00), with `base` and `fetch_first`. Leave out `after_threads`, `at` and `in_minutes` with it. A plain cron expression becomes a plain recurrence: "0 9 * * 1" is weekly, so it reads and edits like one. The proposal card says "Repeats: Dependency check · Every Monday at 9:00, first Mon 9:00" and offers **Confirm** and **Cancel**. Once confirmed, it's edited like any schedule. The tool result gives the schedule's id and first run. THREAD_GUIDANCE has a line on it, and still tells agents never to schedule with `cron`, `at` or `sleep`.
+
+### UI
+
+- **Sidebar:** the Scheduled group lists recurring schedules after scheduled threads, each with a repeat icon, its name, its next run ("Mon 9:00", "Today 18:30", "Off"), a missed or failed last run after that, and an on/off switch.
+- **Details:** clicking one shows how it repeats, its time zone, the prompt, what runs start from, and its runs (the threads it started, with live status, newest first). It has **Run now**, **Skip next**, **Edit** and **Delete**.
+- **New recurring schedule:** from the project tab's menu and ⌘K. It asks for a name, the repeat picker (Every day, Weekdays, Weekly with days, Every few hours, Monthly, Custom (cron)), the time, **Starts from** (a branch, the main branch by default), **Fetch first**, and a folder. The prompt is the thread composer, with `/` skills, model and effort, and its button saves.
+
+### Wire
+
+- Engine event: `recurringSchedulesChanged { projectId, schedules }`. Project item: `recurringSchedulesChanged { schedules }`.
+- Agent events: `Schedule.recurring`, `ScheduleProposal.recurring` (a `RecurringPlan`), and `scheduleProposalResolved.recurringId`.
+- Commands: `recurring_schedules`, `create_recurring_schedule`, `update_recurring_schedule`, `set_recurring_schedule_enabled`, `delete_recurring_schedule`, `run_recurring_now`, `skip_next_recurring_run`, with `RecurringRequest { title, prompt, recurrence, timeZone?, base?, fetchFirst, options, folderId? }`.
+
+## 10. Problems a run reports
+
+A run nobody watches can't tell anyone what's wrong in a reply they'll read in time, so scheduled and recurring threads (and every subagent) get one more tool, `report_problem { summary, details?, kind?: task | environment | tool }`. The note a run starts with (§4, and §9's run note) ends with a line saying so: no one watches it as it works, and a missing file, a credential that doesn't work or a tool that fails silently is reported with `report_problem`, then the work carries on where it can.
+
+- It records `problemReported { report }` on the reporting agent: the summary (one line, at most 200 characters) and trimmed details. Like any event it's replayed on launch, so a run keeps its reports.
+- It doesn't end the turn. The agent goes on, or stops if it can't go further.
+- The transcript shows "Environment problem: …" with the details below it, and the sideline marks it. The sidebar marks the thread (its own and its subagents' reports count), a recurring schedule whose latest run reported one, and each such run in its runs list. The mark is amber, the color of "Needs you".
+- The UI notifies when the report comes from a scheduled thread or a subagent of one. `Notification` hooks hear it as `problem`, which is how a runner with no window reaches someone.
+- Plain threads don't get the tool: the user is there, and the agent tells them in its reply. The tool list never changes during a thread, so the prompt cache holds.
+
+It's core, not an extension: the report is agent state (an event, a sidebar mark, a notification), which the extension API doesn't reach.

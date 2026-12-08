@@ -1,4 +1,4 @@
-import { Camera, Check } from "lucide-react";
+import { Camera, Check, TriangleAlert } from "lucide-react";
 import type { CSSProperties } from "react";
 import { cn } from "@/lib/utils";
 import { LINE_X } from "./layout";
@@ -129,6 +129,12 @@ export function MarkerGlyph({ marker }: { marker: SidelineMarker }) {
       return (
         <span className="absolute h-4 w-[6px] bg-background" style={centered()}>
           <span className="mx-auto block h-full w-0 border-l border-dashed border-muted-foreground/60" />
+        </span>
+      );
+    case "problem":
+      return (
+        <span className="absolute grid size-[14px] place-items-center rounded-[2px] bg-background" style={centered()}>
+          <TriangleAlert className="size-[11px] text-status-waiting" strokeWidth={2.25} />
         </span>
       );
     case "end":

@@ -58,10 +58,10 @@ pub(crate) fn definition() -> Value {
         TOOL_NAME,
         "Send a fast, cheap scout to find where something is in the code. It searches with \
          read-only tools and returns a short answer plus the most relevant line ranges, ranked \
-         (`path:start-end — why it matters`). Prefer it for where/what/how questions across code \
-         you don't know yet (\"where is tab pinning saved, and what reads it?\"), then read only \
-         the ranges you need. Several scouts in one reply run in parallel. Skip it when you \
-         already know the file, or one grep will do.",
+         (`path:start-end — why it matters`). It's worth it when finding the answer in code you \
+         don't know would take several searches (\"where is tab pinning saved, and what reads \
+         it?\"); then read only the ranges you need. Several scouts in one reply run in \
+         parallel. When you already know the file, or one grep will do, search yourself.",
         json!({
             "type": "object",
             "properties": {

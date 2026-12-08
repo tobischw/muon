@@ -1,5 +1,5 @@
 // "Merge into main?": the confirmation an extension opens with `muon.mergeThread`. Nothing merges
-// until the user clicks Merge in it.
+// until the user clicks Merge in it, and then only once the thread's agent has the branch ready.
 import { create } from "zustand";
 import type { AgentId } from "@/lib/protocol";
 
@@ -18,7 +18,12 @@ export function askMergeThread(threadId: AgentId): Promise<boolean | null> {
 }
 
 export function closeMergeDialog(merged: boolean | null): void {
+  takeMergeDialog()?.resolve(merged);
+}
+
+/** Closes the dialog, leaving its answer to the caller: a merge ends after its agent's turn. */
+export function takeMergeDialog(): MergeRequest | null {
   const request = useMergeDialog.getState().request;
   useMergeDialog.setState({ request: null });
-  request?.resolve(merged);
+  return request;
 }

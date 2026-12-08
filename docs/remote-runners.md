@@ -172,7 +172,7 @@ The local runner works on the user's repo as today. A remote runner doesn't shar
   - `refs/muon/<thread>/*` (checkpoints) are fetched under the same names.
   - The branch `muon/<slug>-<id>` is fetched as a fast-forward under the same name. If the local branch moved on its own or is checked out, it's left alone and the runner's tip goes to `refs/muon/<thread>/remote` instead, with a notice.
   - Only refs under `refs/heads/muon/` and `refs/muon/` are ever written, branch names from the runner are checked, and the user's checkout is never touched.
-- **Merge** of a remote thread syncs first, then merges the branch into the user's checkout as for a local thread, but with the repository's hooks off: the branch was written on another machine and can change hook scripts kept in the tree.
+- **Merge** of a remote thread syncs first, then merges the branch into the user's checkout straight away, with the repository's hooks off: the branch was written on another machine and can change hook scripts kept in the tree. A local thread's Merge asks its agent to get the branch ready first (merging the checkout's branch in, resolving conflicts, running checks), but a remote agent can't see that branch as it is here, so remote threads keep the direct merge. **Update** still goes to the remote agent, which brings in its own copy of the project's branch.
 - **Fork** of a remote thread happens on its runner, from the runner's checkpoint.
 
 ## 8. Failure modes
@@ -192,6 +192,8 @@ The local runner works on the user's repo as today. A remote runner doesn't shar
 ## 9. Scheduling
 
 A scheduled thread created with a remote `target` is created by the runner's scheduler (`scheduleThread` command) and fired there; schedule edits, Run now and cancel are routed to it like any thread command. Dependencies must be threads on the same runner. Waiting for a thread on another machine (local ↔ remote, or two runners) is out of scope for this slice: the runner's scheduler can't see them, and `schedule_thread` refuses dependencies on other runners.
+
+**Recurring schedules** (scheduled-threads.md §9) of a runner's own projects live on the runner, in its data dir, and fire there: `muon-runner up` (and `serve`) runs the scheduler while serving, so "every Monday at 9:00" runs with no desktop open. Each keeps its author's time zone, so 9:00 is their 9:00 on a runner set to UTC. Fetch first fetches in the runner's clone, from the remote it can reach. Members see the list as a project item and change it through the runner (`createRecurring`, `updateRecurring`, …). Runs missed while the runner was down follow the runner's own `threads.missedRunGraceHours`. HTTP v1 runners don't hold recurring schedules; a schedule for this Mac's project fires on this Mac.
 
 ## 10. Auth, pairing and identities
 

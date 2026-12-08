@@ -28,6 +28,7 @@ import {
   type FileShareRequest,
   type Participant,
   type ReceivedFile,
+  type ProblemReport,
   type Reminder,
   type Schedule,
   type Snapshot,
@@ -37,6 +38,7 @@ import {
   type SharedFile,
   type SkippedFile,
   type MemberId,
+  type MergeRequestEnd,
   type MergeState,
   type PauseReason,
   type ProjectEnvelope,
@@ -102,11 +104,21 @@ type ItemBody =
   /** A thread finished a turn and is ready for the next message. */
   | { kind: "turnEnd"; turn: number; ms: number }
   /** The agent proposed a scheduled thread; `threadId` is the one it created once confirmed. */
-  | { kind: "scheduleProposal"; proposal: ScheduleProposal; state: ScheduleProposalState; threadId: AgentId | null }
+  | {
+      kind: "scheduleProposal";
+      proposal: ScheduleProposal;
+      state: ScheduleProposalState;
+      threadId: AgentId | null;
+      /** The recurring schedule confirming it made. */
+      recurringId?: string;
+    }
   /** This scheduled thread's trigger was met (or it was run now) and it started. */
-  | { kind: "scheduleFired"; reason: string }
+  /** `origin`: the recurring schedule it's a run of, by name. */
+  | { kind: "scheduleFired"; reason: string; origin?: string }
   /** A reminder this thread's agent set went off; `setBy`: whose turn set it, in a shared project. */
   | { kind: "reminder"; message: string; setBy?: MemberId }
+  /** The agent reported a problem with its task or environment. */
+  | { kind: "problem"; report: ProblemReport }
   /** The agent saved, updated or removed a project memory entry (`remember`, `forget`). */
   | ({ kind: "memory" } & Omit<Extract<AgentEvent, { type: "memoryChanged" }>, "type">)
   /** The user shared one of their terminals with the thread's agents, or stopped. */
@@ -164,6 +176,13 @@ export type TranscriptItem = ItemBody & { key: string; at: number };
 export type TranscriptItemKind = TranscriptItem["kind"];
 export type LayoutItem = Extract<TranscriptItem, { kind: "layout" }>;
 
+/** Follow-up requests suggested after a turn, and the project's test command if it has an obvious one. */
+export interface NextStepsSuggested {
+  turn: number;
+  prompts: string[];
+  testCommand: string | null;
+}
+
 export interface AgentState {
   info: AgentInfo;
   status: AgentStatus;
@@ -215,8 +234,12 @@ export interface AgentState {
   schedule: Schedule | null;
   /** Reminders its agent set that haven't gone off. */
   reminders: Reminder[];
+  /** Problems its agent reported with its task or environment (`report_problem`), oldest first. */
+  problems: ProblemReport[];
   /** The last layout suggested in it, by its agent or a person, whether or not the user took it. */
   layoutSuggestion: LayoutItem | null;
+  /** What the user might do after the turn `turn` (`nextStepsSuggested`): the latest suggestions. */
+  nextSteps: NextStepsSuggested | null;
   /** Shared projects: whose Muon ran each turn, by turn; turns the host ran itself aren't here. */
   loops: Record<number, MemberId>;
   /** Its paused turn, until someone resumes, takes over or stops it. */
@@ -225,7 +248,12 @@ export interface AgentState {
   waitingFor: { turn: number; member: MemberId } | null;
   /** A thread's branch against the project's (`mergeChecked`); null until there's something to say. */
   merge: MergeState | null;
+  /** The last merge the user asked for: pending while its agent prepares it, then how it ended. */
+  mergeRequest: MergeRequestState | null;
 }
+
+/** A merge request (`mergeRequested`, `mergeRequestEnded`); `seq` is its latest event's. */
+export type MergeRequestState = { kind: "pending"; seq: number } | { kind: "ended"; end: MergeRequestEnd; seq: number };
 
 /** Muon asking before sending files to an external agent; `decision` is null while unanswered. */
 export interface ExternalFileRequest {
@@ -349,11 +377,14 @@ function spawn(info: AgentInfo, seq: number, at: number): AgentState {
     everJoined: {},
     schedule: null,
     reminders: [],
+    problems: [],
     layoutSuggestion: null,
+    nextSteps: null,
     loops: {},
     paused: null,
     waitingFor: null,
     merge: null,
+    mergeRequest: null,
   };
 }
 
@@ -446,6 +477,8 @@ function reduceAgent(agent: AgentState, { event, seq, at, by }: Envelope): Agent
     }
     case "tasksChanged":
       return { ...agent, tasks: trackTasks(agent.tasks, event.tasks, agent.transcript.at(-1)?.key ?? null) };
+    case "nextStepsSuggested":
+      return { ...agent, nextSteps: { turn: event.turn, prompts: event.prompts ?? [], testCommand: event.testCommand ?? null } };
     case "stepsCollapsed":
       return { ...agent, collapses: [...agent.collapses, { key: meta.key, fromCallId: event.fromCallId, toCallId: event.toCallId, summary: event.summary }] };
     case "pinned":
@@ -546,14 +579,20 @@ function reduceAgent(agent: AgentState, { event, seq, at, by }: Envelope): Agent
       return agent.schedule ? { ...agent, schedule: { ...agent.schedule, state: "blocked", blockedReason: event.reason } } : agent;
     case "scheduleFired": {
       const schedule = agent.schedule && { ...agent.schedule, state: "fired" as const, blockedReason: undefined };
-      return push({ ...agent, schedule }, { kind: "scheduleFired", reason: event.reason, ...meta });
+      const origin = agent.schedule?.recurring?.title;
+      return push({ ...agent, schedule }, { kind: "scheduleFired", reason: event.reason, ...(origin && { origin }), ...meta });
     }
     case "scheduleProposed":
       return push(agent, { kind: "scheduleProposal", proposal: event.proposal, state: "pending", threadId: null, ...meta });
     case "scheduleProposalResolved":
       return updateItem(agent, (item) =>
         item.kind === "scheduleProposal" && item.proposal.id === event.proposalId
-          ? { ...item, state: event.threadId ? "confirmed" : "cancelled", threadId: event.threadId }
+          ? {
+              ...item,
+              state: event.threadId || event.recurringId ? "confirmed" : "cancelled",
+              threadId: event.threadId,
+              ...(event.recurringId && { recurringId: event.recurringId }),
+            }
           : null,
       );
     case "reminderSet": {
@@ -569,6 +608,8 @@ function reduceAgent(agent: AgentState, { event, seq, at, by }: Envelope): Agent
     }
     case "reminderCancelled":
       return { ...agent, reminders: agent.reminders.filter((r) => r.id !== event.reminderId) };
+    case "problemReported":
+      return push({ ...agent, problems: [...agent.problems, event.report] }, { kind: "problem", report: event.report, ...meta });
     case "mcpServerProposed":
       return push(agent, { kind: "mcpServerProposal", proposal: event.proposal, state: "pending", addedAs: null, ...meta });
     case "mcpServerProposalResolved":
@@ -620,6 +661,10 @@ function reduceAgent(agent: AgentState, { event, seq, at, by }: Envelope): Agent
       );
     case "mergeChecked":
       return { ...agent, merge: event.state };
+    case "mergeRequested":
+      return { ...agent, mergeRequest: { kind: "pending", seq } };
+    case "mergeRequestEnded":
+      return { ...agent, mergeRequest: { kind: "ended", end: event.end, seq } };
     case "conflictsSentToAgent":
       return push(agent, { kind: "notice", message: event.message, ...meta });
   }
