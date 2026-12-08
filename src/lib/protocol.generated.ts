@@ -1,6 +1,6 @@
 // Generated from crates/muon-protocol/src/protocol.rs by crates/muon-protocol/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: 50e458aa6617
+// Source hash: 4d3651b3fe60
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -238,7 +238,9 @@ export type AgentEvent =
   | { type: "scheduleRunMissed"; due: number }
   | { type: "finished"; outcome: Outcome }
   | { type: "mergeChecked"; state: MergeState | null }
-  | { type: "conflictsSentToAgent"; targetHead: string; message: string };
+  | { type: "conflictsSentToAgent"; targetHead: string; message: string }
+  | { type: "mergeRequested"; target: string; by?: string }
+  | { type: "mergeRequestEnded"; end: MergeRequestEnd };
 
 export type AgentInfo = {
   id: string;
@@ -4075,19 +4077,25 @@ export type MergeState = {
    * too old to tell without merging (before 2.38).
    */
   conflicts?: number;
-  /**
-   * Its agent was asked to resolve these conflicts and finished with them
-   * still there. It's asked again only by the user, or once `target` moves.
-   */
-  unresolved?: boolean;
 };
 
 /**
- * What Merge or Update did (`mergeThread`, `updateThread`).
+ * What Merge or Update did (`mergeThread`, `mergeNow`, `updateThread`).
  */
-export type MergeOutcome =
-  | { kind: "done"; head: string }
-  | { kind: "conflicts"; target: string; conflicts: number; asked: boolean };
+export type MergeOutcome = { kind: "done"; head: string } | { kind: "asked" };
+
+/**
+ * How a merge request ended (`MergeRequestEnded`).
+ */
+export type MergeRequestEnd =
+  | { kind: "merged"; head: string }
+  | { kind: "left"; notReady?: string; error?: string }
+  | { kind: "dropped"; reason: MergeDropped };
+
+/**
+ * Why a pending merge was dropped.
+ */
+export type MergeDropped = "cancelled" | "newMessage" | "stopped";
 
 /**
  * One page of a branch's history, newest first (`git_log`).

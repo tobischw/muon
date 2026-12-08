@@ -37,6 +37,7 @@ import {
   type SharedFile,
   type SkippedFile,
   type MemberId,
+  type MergeRequestEnd,
   type MergeState,
   type PauseReason,
   type ProjectEnvelope,
@@ -242,7 +243,12 @@ export interface AgentState {
   waitingFor: { turn: number; member: MemberId } | null;
   /** A thread's branch against the project's (`mergeChecked`); null until there's something to say. */
   merge: MergeState | null;
+  /** The last merge the user asked for: pending while its agent prepares it, then how it ended. */
+  mergeRequest: MergeRequestState | null;
 }
+
+/** A merge request (`mergeRequested`, `mergeRequestEnded`); `seq` is its latest event's. */
+export type MergeRequestState = { kind: "pending"; seq: number } | { kind: "ended"; end: MergeRequestEnd; seq: number };
 
 /** Muon asking before sending files to an external agent; `decision` is null while unanswered. */
 export interface ExternalFileRequest {
@@ -372,6 +378,7 @@ function spawn(info: AgentInfo, seq: number, at: number): AgentState {
     paused: null,
     waitingFor: null,
     merge: null,
+    mergeRequest: null,
   };
 }
 
@@ -646,6 +653,10 @@ function reduceAgent(agent: AgentState, { event, seq, at, by }: Envelope): Agent
       );
     case "mergeChecked":
       return { ...agent, merge: event.state };
+    case "mergeRequested":
+      return { ...agent, mergeRequest: { kind: "pending", seq } };
+    case "mergeRequestEnded":
+      return { ...agent, mergeRequest: { kind: "ended", end: event.end, seq } };
     case "conflictsSentToAgent":
       return push(agent, { kind: "notice", message: event.message, ...meta });
   }

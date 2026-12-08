@@ -261,6 +261,8 @@ fn agent_event_tag(event: &AgentEvent) -> &'static str {
         AgentEvent::Finished { .. } => "finished",
         AgentEvent::MergeChecked { .. } => "mergeChecked",
         AgentEvent::ConflictsSentToAgent { .. } => "conflictsSentToAgent",
+        AgentEvent::MergeRequested { .. } => "mergeRequested",
+        AgentEvent::MergeRequestEnded { .. } => "mergeRequestEnded",
     }
 }
 
@@ -793,12 +795,21 @@ fn agent_event_samples() -> Vec<AgentEvent> {
                 behind: 2,
                 uncommitted: false,
                 conflicts: Some(1),
-                unresolved: true,
             }),
         },
         AgentEvent::ConflictsSentToAgent {
             target_head: "89abcdef0123456789abcdef0123456789abcdef".into(),
             message: "Conflicts with main in 1 file: asked the agent to resolve them".into(),
+        },
+        AgentEvent::MergeRequested {
+            target: "main".into(),
+            by: Some(MEMBER.into()),
+        },
+        AgentEvent::MergeRequestEnded {
+            end: MergeRequestEnd::Left {
+                not_ready: Some("the auth tests fail".into()),
+                error: None,
+            },
         },
     ]
 }

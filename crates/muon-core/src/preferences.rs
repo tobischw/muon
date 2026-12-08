@@ -82,7 +82,6 @@ pub mod keys {
     pub const AUTO_ARCHIVE_HOURS: &str = "threads.autoArchiveAfterHours";
     pub const REMOVE_WORKTREE_ON_ARCHIVE: &str = "threads.removeWorktreeOnArchive";
     pub const WHEN_FINISHED: &str = "threads.whenFinished";
-    pub const FIX_CONFLICTS: &str = "threads.fixConflicts";
     pub const UPDATE_WITH: &str = "threads.updateWith";
     pub const MERGE_REMINDER_HOURS: &str = "threads.mergeReminderHours";
     pub const MISSED_RUN_GRACE_HOURS: &str = "threads.missedRunGraceHours";
@@ -371,7 +370,7 @@ fn declarations() -> Vec<Spec> {
             key: keys::WHEN_FINISHED,
             category: "Threads",
             title: "When a thread finishes",
-            description: "Whether a finished thread with commits that aren't on your checkout's branch offers to merge them. Muon never merges on its own: a merge is always your click.",
+            description: "Whether a finished thread with commits that aren't on your checkout's branch offers to merge them. Muon never merges on its own: a merge is always your click, and the thread's agent gets the branch ready first.",
             kind: SettingKind::Enum {
                 options: vec![
                     option("ask", "Ask to merge", "Offer Merge above the composer"),
@@ -380,22 +379,13 @@ fn declarations() -> Vec<Spec> {
                 open: false,
             },
             default: json!("ask"),
-            applies_to: Engine,
-        },
-        Spec {
-            key: keys::FIX_CONFLICTS,
-            category: "Threads",
-            title: "Ask the agent to fix merge conflicts",
-            description: "When a thread's work would conflict with your checkout's branch, at the end of a turn or when Merge or Update runs into it, ask its agent to merge your branch in and resolve the conflicts in its own worktree. It's asked once for each state of your branch, and merging stays your click. Off, the bar offers Ask the agent to fix.",
-            kind: SettingKind::Boolean,
-            default: json!(true),
-            applies_to: Engine,
+            applies_to: Ui,
         },
         Spec {
             key: keys::UPDATE_WITH,
             category: "Threads",
             title: "Update threads by",
-            description: "How Update brings new commits from your checkout's branch into a thread's branch, in the thread's own worktree.",
+            description: "How the thread's agent brings new commits from your checkout's branch into its branch when you click Update, in its own worktree.",
             kind: SettingKind::Enum {
                 options: vec![
                     option(
@@ -1113,6 +1103,11 @@ pub fn load(text: &str, additions: &Additions) -> Loaded {
     load_managed(text, additions, &Managed::default())
 }
 
+/// Settings Muon no longer has. A saved one is passed over quietly: what it
+/// turned off is now simply how Muon works, so there's nothing to fix.
+/// `threads.fixConflicts`: conflicts are always the agent's, as part of Merge.
+const RETIRED: &[&str] = &["threads.fixConflicts"];
+
 /// [`load`], with the organization's managed settings: their values
 /// replace the defaults, the user's file overrides those that aren't
 /// locked, and a locked key always takes the organization's value (or the
@@ -1159,6 +1154,7 @@ pub fn load_managed(text: &str, additions: &Additions, managed: &Managed) -> Loa
             (None, Some((_, name))) => {
                 problems.push(format!("\"{key}\" belongs to {name}, which is disabled"))
             }
+            (None, None) if RETIRED.contains(&key.as_str()) => {}
             (None, None) => problems.push(format!("Unknown setting \"{key}\" (ignored)")),
             (Some(spec), _) => match check_setting(spec, &value) {
                 Ok(()) => {
@@ -1318,6 +1314,17 @@ mod tests {
         );
         assert_eq!(loaded.explicit, vec![keys::CHECKPOINTS]);
         assert_eq!(loaded.problems.len(), 2);
+    }
+
+    #[test]
+    fn a_retired_setting_is_passed_over_quietly() {
+        let loaded = load(
+            r#"{ "threads.fixConflicts": false, "threads.checkpoints": false }"#,
+            &Additions::default(),
+        );
+        assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
+        assert_eq!(loaded.explicit, vec![keys::CHECKPOINTS]);
+        assert!(!loaded.prefs.values.contains_key("threads.fixConflicts"));
     }
 
     #[test]

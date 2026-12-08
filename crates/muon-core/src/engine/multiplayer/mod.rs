@@ -332,6 +332,17 @@ impl Inner {
             .is_some_and(|role| role >= Role::Admin)
     }
 
+    /// Whether `member` may merge (and update) threads in `project`: anyone
+    /// in a project that isn't shared, an approver or up in one that is.
+    pub(crate) fn may_merge(&self, project: &str, member: Option<&MemberId>) -> bool {
+        let Some(shared) = self.shared_project(project) else {
+            return true;
+        };
+        member
+            .and_then(|m| shared.role(m))
+            .is_some_and(|role| role >= Role::Approver)
+    }
+
     // ---- Budgets --------------------------------------------------------------
 
     /// Count a step's `usage` towards whoever pays for it on the host's keys:

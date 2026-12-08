@@ -6,13 +6,14 @@ import { openPanel } from "@/features/workspace/open";
 import type { AgentId } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
 import { finishedTurn, type AgentState } from "@/store/agents";
-import { askAgentToFix, commitAndMerge, mergeThread, updateThread } from "./actions";
+import { cancelMerge, mergeAnyway, mergeThread, updateThread } from "./actions";
 import { BAR_LABELS, barActions, promptKey, type BarAction, type MergePrompt } from "./merge-state";
 import { remember } from "./merge-store";
 
 /**
- * Above a finished thread's composer, in the place and style of "Done with this thread?": its work
- * that isn't on the project's branch yet, or that branch's new commits, with what to do about it.
+ * Above a thread's composer, in the place and style of "Done with this thread?": a merge being
+ * prepared, or, once it's finished, its work that isn't on the project's branch yet (or that
+ * branch's new commits), with what to do about it.
  */
 export function MergeBar({ agent, prompt }: { agent: AgentState; prompt: MergePrompt }) {
   const id = agent.info.id;
@@ -31,10 +32,13 @@ export function MergeBar({ agent, prompt }: { agent: AgentState; prompt: MergePr
     const turn = finishedTurn(agent);
     if (turn !== null) useDone.getState().dismiss(id, turn);
   };
+  const merge = run((thread) => mergeThread(thread, { quiet: true }));
   const onClick: Record<BarAction, () => void> = {
-    merge: run(mergeThread),
-    commitAndMerge: run(commitAndMerge),
-    askAgent: run(askAgentToFix),
+    merge,
+    commitAndMerge: merge,
+    cancel: run(cancelMerge),
+    askAgain: merge,
+    mergeAnyway: run(mergeAnyway),
     update: run(updateThread),
     review: () => openPanel({ kind: "changes", rootId: id }),
     notYet,

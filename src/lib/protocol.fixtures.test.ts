@@ -108,6 +108,8 @@ const AGENT_EVENT_TAGS: Record<AgentEvent["type"], true> = {
   finished: true,
   mergeChecked: true,
   conflictsSentToAgent: true,
+  mergeRequested: true,
+  mergeRequestEnded: true,
 };
 
 const ENGINE_EVENT_TAGS: Record<EngineEvent["type"], true> = {

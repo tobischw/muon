@@ -555,8 +555,10 @@ impl ChamberHost {
     /// Refuse a message or a new thread over `member`'s rate (§10.5).
     fn within_limits(&self, member: &MemberId, command: &Command) -> Result<()> {
         let limiter = match command {
-            // Asking the agent to resolve conflicts starts a turn like a message.
-            Command::SendMessage { .. } | Command::ResolveConflicts { .. } => &self.messages,
+            // Merge and Update ask the agent, which starts a turn like a message.
+            Command::SendMessage { .. } | Command::Merge { .. } | Command::UpdateThread { .. } => {
+                &self.messages
+            }
             Command::CreateThread { .. } | Command::ScheduleThread { .. } => &self.threads,
             _ => return Ok(()),
         };

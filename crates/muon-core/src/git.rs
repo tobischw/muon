@@ -564,9 +564,8 @@ pub async fn merge(repo: &Path, branch: &str, hooks: Hooks) -> Result<String> {
     head(repo).await
 }
 
-/// A merge or rebase that stopped on conflicts and was undone, leaving
-/// everything as it was. Callers find it with `downcast_ref` to hand the
-/// conflicts on, rather than just failing.
+/// A merge that stopped on conflicts and was undone, leaving everything as
+/// it was. Callers find it with `downcast_ref` to say what conflicted.
 #[derive(Debug)]
 pub struct Conflicts {
     pub files: Vec<String>,
