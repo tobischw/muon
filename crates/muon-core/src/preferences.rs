@@ -143,6 +143,9 @@ fn option(value: &str, label: &str, description: &str) -> EnumOption {
     }
 }
 
+/// The default effort setting's value for "each model's own default".
+pub const MODEL_EFFORT: &str = "model";
+
 /// The default model setting's empty value: the best model available.
 pub fn automatic_model() -> EnumOption {
     option(
@@ -183,15 +186,20 @@ fn declarations() -> Vec<Spec> {
             description: "How hard the model thinks. Higher is slower and costs more.",
             kind: SettingKind::Enum {
                 options: vec![
+                    option(
+                        MODEL_EFFORT,
+                        "Model's default",
+                        "What each model is tuned for, such as Medium on Opus 5.5",
+                    ),
                     option("low", "Low", "Quick, for simple tasks"),
-                    option("medium", "Medium", "Balanced"),
-                    option("high", "High", "Thorough; good for most coding"),
+                    option("medium", "Medium", "Balanced; a good start for most coding"),
+                    option("high", "High", "Thorough, for harder tasks"),
                     option("xhigh", "Extra high", "For hard problems"),
                     option("max", "Max", "When correctness matters more than cost"),
                 ],
                 open: false,
             },
-            default: json!("high"),
+            default: json!(MODEL_EFFORT),
             applies_to: Engine,
         },
         Spec {

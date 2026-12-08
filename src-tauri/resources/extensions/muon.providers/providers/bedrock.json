@@ -25,6 +25,7 @@
     { "match": "*anthropic.claude-{opus,sonnet}-4-[6-9]*", "reasoning": true, "compaction": true, "contextWindow": 1000000, "maxOutputTokens": 128000 },
     { "match": "*anthropic.claude-{opus,sonnet}-4-6*", "efforts": ["low", "medium", "high", "max"] },
     { "match": "*anthropic.claude-{opus,sonnet,haiku,fable,mythos}-[5-9]*", "reasoning": true, "compaction": true, "contextWindow": 1000000, "maxOutputTokens": 128000 },
+    { "match": "*anthropic.claude-{opus,haiku}-5-5*", "defaultEffort": "medium" },
     { "match": "*anthropic.claude-opus-*", "note": "Best" },
     { "match": "*anthropic.claude-sonnet-*", "note": "Fast" },
     { "match": "*anthropic.claude-haiku-*", "note": "Cheapest" },

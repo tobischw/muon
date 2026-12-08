@@ -52,6 +52,7 @@ Every field of a hint is optional:
 | `contextWindow`, `maxOutputTokens` | In tokens. |
 | `reasoning` | The model takes a reasoning effort, and its reasoning summaries are shown. |
 | `efforts` | The efforts it accepts (`low`, `medium`, `high`, `xhigh`, `max`). Other efforts are clamped to the nearest one. |
+| `defaultEffort` | The effort the model is tuned for. New threads use it unless the user chose a default effort; without it they use `high`. |
 | `images`, `pdfs` | It reads images and PDFs. Otherwise they're replaced by a short note. |
 | `fallbacks`, `compaction` | Claude only: server-side refusal fallbacks (not on Bedrock) and context compaction. |
 | `pricing` | USD per million tokens: `input`, `output`, `cacheRead`, `cacheWrite`. Each is optional. |

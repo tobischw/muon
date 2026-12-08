@@ -48,6 +48,7 @@
         "webFetch": { "tool": { "type": "web_fetch_20260318", "name": "web_fetch" } }
       }
     },
+    { "match": "claude-{opus,haiku}-5-5*", "defaultEffort": "medium" },
     { "match": "claude-opus-5*", "fallbacks": true },
     { "match": "claude-sonnet-5-5*", "fallbacks": true },
     { "match": "claude-fable-5-[12]*", "fallbacks": true },

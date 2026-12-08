@@ -251,6 +251,9 @@ pub struct ModelHint {
     pub reasoning: Option<bool>,
     /// Efforts the model accepts; others are clamped to the nearest one.
     pub efforts: Option<Vec<Effort>>,
+    /// The effort the model is tuned for, which new threads use unless the
+    /// user chose a default effort.
+    pub default_effort: Option<Effort>,
     pub images: Option<bool>,
     pub pdfs: Option<bool>,
     /// Anthropic only: server-side refusal fallbacks.
@@ -274,6 +277,8 @@ pub struct ModelDef {
     pub reasoning: bool,
     /// All efforts when `None`.
     pub efforts: Option<Vec<Effort>>,
+    /// Its own default effort, when its provider says.
+    pub default_effort: Option<Effort>,
     pub images: bool,
     pub pdfs: bool,
     pub fallbacks: bool,
@@ -300,6 +305,7 @@ impl ModelDef {
             max_output_tokens: None,
             reasoning: false,
             efforts: None,
+            default_effort: None,
             images: media,
             pdfs: media,
             fallbacks: false,
@@ -339,6 +345,7 @@ impl ModelDef {
             max_output_tokens,
             reasoning,
             efforts,
+            default_effort,
             images,
             pdfs,
             fallbacks,
@@ -352,6 +359,7 @@ impl ModelDef {
         self.max_output_tokens = max_output_tokens.or(self.max_output_tokens);
         self.reasoning = reasoning.unwrap_or(self.reasoning);
         self.efforts = efforts.or(self.efforts.take());
+        self.default_effort = default_effort.or(self.default_effort);
         self.images = images.unwrap_or(self.images);
         self.pdfs = pdfs.unwrap_or(self.pdfs);
         self.fallbacks = fallbacks.unwrap_or(self.fallbacks);

@@ -27,6 +27,7 @@ mod command_descriptions;
 mod commands;
 mod compaction;
 mod context_refresh;
+mod default_effort;
 mod deletion;
 mod efficient_reads;
 mod extensions;

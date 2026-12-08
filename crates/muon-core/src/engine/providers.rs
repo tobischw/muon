@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::{Engine, Inner, settings};
 use crate::key_commands::{self, KeyCommands};
-use crate::preferences::{Additions, keys};
+use crate::preferences::{Additions, Prefs, keys};
 use crate::protocol::{
     AgentOptions, EngineEvent, KeyCommandInfo, KeyStatus, Project, ProviderSummary,
 };
@@ -102,26 +102,39 @@ impl Inner {
     /// Options for new threads. The default model setting is used when a
     /// provider lists it; otherwise (empty, or a model no list has) the
     /// first usable provider's preferred model.
+    /// The effort is the user's default effort, or else the model's own.
     pub(super) fn default_options(&self) -> AgentOptions {
-        let mut options = settings::defaults(&self.prefs());
+        let prefs = self.prefs();
+        let mut options = settings::defaults(&prefs);
         let registry = self.providers();
         options.model = registry
             .qualify(&options.model)
             .or_else(|| registry.default_model())
             .unwrap_or(options.model);
+        self.follow_model_effort(&mut options, &prefs);
         options
     }
 
     /// Options for new threads in `project`: the global defaults, with the
-    /// project's default model while its provider can be used.
+    /// project's default model while its provider can be used (and, unless
+    /// the user chose a default effort, that model's own effort).
     pub(super) fn project_options(&self, project: &Project) -> AgentOptions {
         let mut options = self.default_options();
         if let Some(model) = &project.default_model
             && self.providers().usable(model)
         {
             options.model = model.clone();
+            self.follow_model_effort(&mut options, &self.prefs());
         }
         options
+    }
+
+    /// Unless the user chose a default effort, the model's own.
+    fn follow_model_effort(&self, options: &mut AgentOptions, prefs: &Prefs) {
+        if settings::chosen_effort(prefs).is_none() {
+            let model = self.providers().model_def(&options.model);
+            options.effort = settings::model_effort(model.as_ref());
+        }
     }
 }
 

@@ -30,11 +30,16 @@ impl Engine {
     }
 
     pub fn set_defaults(&self, options: AgentOptions) -> Result<()> {
-        let entries = [
+        // An effort left as shown keeps following the model's own default
+        // (or the effort the user chose before); only a change is saved.
+        let effort_changed = options.effort != self.inner.default_options().effort;
+        let mut entries = vec![
             (keys::DEFAULT_MODEL, Value::String(options.model)),
-            (keys::DEFAULT_EFFORT, serde_json::to_value(options.effort)?),
             (keys::DEFAULT_MODE, serde_json::to_value(options.mode)?),
         ];
+        if effort_changed {
+            entries.push((keys::DEFAULT_EFFORT, serde_json::to_value(options.effort)?));
+        }
         let extensions = self.inner.extensions();
         let mut text = self.inner.store.settings_text();
         for (key, value) in entries {
@@ -156,12 +161,27 @@ impl Engine {
     }
 }
 
+/// The default options as the settings have them. Without a chosen effort,
+/// the effort is `high` until the model's own replaces it
+/// (`Inner::default_options`).
 pub(super) fn defaults(prefs: &Prefs) -> AgentOptions {
     AgentOptions {
         model: prefs.str(keys::DEFAULT_MODEL).to_owned(),
-        effort: prefs.get(keys::DEFAULT_EFFORT).unwrap_or(Effort::High),
+        effort: chosen_effort(prefs).unwrap_or(Effort::High),
         mode: prefs
             .get(keys::DEFAULT_MODE)
             .unwrap_or(PermissionMode::FullAuto),
     }
+}
+
+/// The default effort the user chose, if they chose one rather than each
+/// model's own.
+pub(super) fn chosen_effort(prefs: &Prefs) -> Option<Effort> {
+    prefs.get(keys::DEFAULT_EFFORT)
+}
+
+/// A model's own default effort: what its provider says, else `high`, what
+/// most models default to.
+pub(super) fn model_effort(model: Option<&crate::provider::ModelDef>) -> Effort {
+    model.and_then(|m| m.default_effort).unwrap_or(Effort::High)
 }

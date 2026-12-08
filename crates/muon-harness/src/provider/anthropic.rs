@@ -648,6 +648,27 @@ mod tests {
     }
 
     #[test]
+    fn models_say_which_effort_they_default_to() {
+        use crate::protocol::Effort;
+        assert_eq!(
+            known_model("claude-opus-5-5").default_effort,
+            Some(Effort::Medium)
+        );
+        assert_eq!(
+            known_model("claude-haiku-5-5-20261001").default_effort,
+            Some(Effort::Medium)
+        );
+        assert_eq!(known_model("claude-sonnet-5-5").default_effort, None);
+        assert_eq!(known_model("claude-opus-5").default_effort, None);
+        let bedrock =
+            super::super::definition::builtin("bedrock").describe(&super::super::ListedModel {
+                id: "us.anthropic.claude-opus-5-5-v1:0".into(),
+                ..Default::default()
+            });
+        assert_eq!(bedrock.default_effort, Some(Effort::Medium));
+    }
+
+    #[test]
     fn replies_may_use_the_models_whole_output_limit() {
         let listed = |max_output_tokens| {
             super::super::definition::builtin("anthropic").describe(&super::super::ListedModel {
