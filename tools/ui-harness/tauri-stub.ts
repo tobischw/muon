@@ -17,6 +17,9 @@ export async function listen(): Promise<() => void> {
   return () => {};
 }
 
+// Popout windows send their requests with this; the harness has no other windows.
+export async function emitTo(): Promise<void> {}
+
 export type UnlistenFn = () => void;
 
 // The updater plugin imports these; nothing here calls them.

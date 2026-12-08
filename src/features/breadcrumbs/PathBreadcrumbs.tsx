@@ -35,10 +35,10 @@ export function PathBreadcrumbs({ path, threadId = null }: PathBreadcrumbsProps)
     <nav aria-label="File path" title={path} className="flex min-w-0 items-center font-mono text-[13px]">
       {list.map((crumb, i) => {
         const last = i === list.length - 1;
-        // Folders give up their width first; the file name truncates only when it alone is too wide.
+        // Folders give up their width; the file name keeps all of it, up to the width of the bar.
         const className = cn(
           "truncate rounded px-1 py-0.5",
-          last ? "min-w-0 shrink text-foreground" : "min-w-[3ch] shrink-[100] text-muted-foreground",
+          last ? "max-w-full shrink-0 text-foreground" : "min-w-[3ch] text-muted-foreground",
         );
         return (
           <Fragment key={crumb.path}>
@@ -75,10 +75,11 @@ function FolderItems({ threadId, folder, current }: { threadId: AgentId; folder:
   const version = useWorktreeVersion(threadId);
   const ensure = useFileIndex((s) => s.ensure);
   const files = useFileIndex((s) => s.byThread[threadId]?.files);
+  const failed = useFileIndex((s) => s.errors[threadId] !== undefined);
   useEffect(() => ensure(threadId, version), [threadId, version, ensure]);
   const entries = useMemo(() => folderEntries(files ?? [], folder), [files, folder]);
 
-  if (!files) return <DropdownMenuItem disabled>Loading…</DropdownMenuItem>;
+  if (!files) return <DropdownMenuItem disabled>{failed ? "Could not list files" : "Loading…"}</DropdownMenuItem>;
   if (entries.length === 0) return <DropdownMenuItem disabled>No files</DropdownMenuItem>;
   return entries.map((entry) => {
     const here = entry.path === current;
