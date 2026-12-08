@@ -67,6 +67,8 @@ interface ComposerProps {
   accessory?: ReactNode;
   /** The agent is working: offer steering, queueing after this turn, or stopping first. */
   steering?: boolean;
+  /** Esc in the box while the agent works stops it, as Esc elsewhere does. The draft stays. */
+  onStop?: () => void;
   /** Takes focus whenever this changes, e.g. after text is put back into it. */
   focusKey?: number;
   /** External agents to offer after `@`, and asking before a thread is first shared with one. */
@@ -98,6 +100,7 @@ export function Composer({
   onDraftChange,
   accessory,
   steering,
+  onStop,
   focusKey,
   attachKey,
   mentions,
@@ -162,6 +165,11 @@ export function Composer({
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (slashMenu.onKeyDown(e) || mentionMenu.onKeyDown(e)) return;
+    // Typing doesn't stop Esc from stopping the agent: after sending, the focus is usually here.
+    if (e.key === "Escape" && steering && onStop && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      return onStop();
+    }
     if (onSchedule && !e.nativeEvent.isComposing && isScheduleShortcut(e)) {
       e.preventDefault();
       return onSchedule();

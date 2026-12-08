@@ -15,7 +15,7 @@ import { useOfferedSkills } from "@/features/skills/use-slash-menu";
 import { api } from "@/lib/api";
 import type { AgentOptions } from "@/lib/protocol";
 import { finishedTurn, isActive, type AgentState } from "@/store/agents";
-import { sendFromComposer } from "./actions";
+import { sendFromComposer, stopAgent } from "./actions";
 import { Composer } from "./Composer";
 import { useDrafts } from "./drafts-store";
 
@@ -66,6 +66,7 @@ export function ThreadComposer({ agent, onSent }: { agent: AgentState; onSent?: 
         noteTyping(id, text);
       }}
       steering={isActive(agent.status)}
+      onStop={() => void stopAgent(id)}
       focusKey={restored}
       runner={
         <>
