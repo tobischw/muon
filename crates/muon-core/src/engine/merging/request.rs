@@ -411,9 +411,15 @@ fn shell_word(word: &str) -> String {
 }
 
 /// What the agent is asked on Update.
+/// Rebasing rewrites the thread's commits, which the system prompt otherwise
+/// rules out, so that message says it's the user's choice and for which branch.
 fn update_request(target: &str, rebase: bool) -> String {
     let how = match rebase {
-        true => format!("rebase your branch onto `{target}`"),
+        true => format!(
+            "the user chose rebasing for this branch, so rebase your branch onto `{target}` \
+             (only your branch, never `{target}` or any other); rewriting its history this once is \
+             what they asked for. Do it"
+        ),
         false => format!("merge `{target}` into your branch"),
     };
     format!(
@@ -493,7 +499,12 @@ mod tests {
         let update = update_request("main", false);
         assert!(update.contains("merge `main` into your branch here in your worktree"));
         assert!(update.contains("resolve any conflicts"));
-        assert!(update_request("main", true).contains("rebase your branch onto `main`"));
+        let rebase = update_request("main", true);
+        assert!(rebase.starts_with(
+            "Bring in `main`'s new commits: the user chose rebasing for this branch, so rebase your \
+             branch onto `main` (only your branch, never `main` or any other); rewriting its history \
+             this once is what they asked for. Do it here in your worktree"
+        ));
     }
 
     #[test]
