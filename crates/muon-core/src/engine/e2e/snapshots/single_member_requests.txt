@@ -75,7 +75,7 @@ tools: #0
 [
   {
     "name": "read_file",
-    "description": "Read a text file (numbered lines) or an image (png, jpg, gif, webp). Files over 400 lines open as their outline (definitions with line ranges) plus their first lines; then read only what you need: `symbol` for one definition (e.g. `parse_config`, `Config::load`, or `path#symbol`), `offset` and `limit` for a range, `mode: \"outline\"` for structure alone, or `full: true` when you really need the whole file. Re-reading a range you already have from an unchanged file returns \"unchanged\" instead of the text; pass `force: true` to get it again.",
+    "description": "Read a text file (numbered lines) or an image (png, jpg, gif, webp). Files over 400 lines open as their outline (definitions with line ranges) plus their first lines; then read only what you need: `symbol` for one definition (e.g. `parse_config`, `Config::load`, or `path#symbol`), `offset` and `limit` for a range, `mode: \"outline\"` for structure alone, or `full: true` when you really need the whole file. Re-reading a range you already have from an unchanged file returns \"unchanged\" instead of the text; pass `force: true` to get it again. One read returns at most about 25K tokens; past that it says where to continue.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -1527,7 +1527,7 @@ tools: #1
 [
   {
     "name": "read_file",
-    "description": "Read a text file (numbered lines) or an image (png, jpg, gif, webp). Files over 400 lines open as their outline (definitions with line ranges) plus their first lines; then read only what you need: `symbol` for one definition (e.g. `parse_config`, `Config::load`, or `path#symbol`), `offset` and `limit` for a range, `mode: \"outline\"` for structure alone, or `full: true` when you really need the whole file. Re-reading a range you already have from an unchanged file returns \"unchanged\" instead of the text; pass `force: true` to get it again.",
+    "description": "Read a text file (numbered lines) or an image (png, jpg, gif, webp). Files over 400 lines open as their outline (definitions with line ranges) plus their first lines; then read only what you need: `symbol` for one definition (e.g. `parse_config`, `Config::load`, or `path#symbol`), `offset` and `limit` for a range, `mode: \"outline\"` for structure alone, or `full: true` when you really need the whole file. Re-reading a range you already have from an unchanged file returns \"unchanged\" instead of the text; pass `force: true` to get it again. One read returns at most about 25K tokens; past that it says where to continue.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -3156,7 +3156,7 @@ tools: #0
 [
   {
     "name": "read_file",
-    "description": "Read a text file (numbered lines) or an image (png, jpg, gif, webp). Files over 400 lines open as their outline (definitions with line ranges) plus their first lines; then read only what you need: `symbol` for one definition (e.g. `parse_config`, `Config::load`, or `path#symbol`), `offset` and `limit` for a range, `mode: \"outline\"` for structure alone, or `full: true` when you really need the whole file. Re-reading a range you already have from an unchanged file returns \"unchanged\" instead of the text; pass `force: true` to get it again.",
+    "description": "Read a text file (numbered lines) or an image (png, jpg, gif, webp). Files over 400 lines open as their outline (definitions with line ranges) plus their first lines; then read only what you need: `symbol` for one definition (e.g. `parse_config`, `Config::load`, or `path#symbol`), `offset` and `limit` for a range, `mode: \"outline\"` for structure alone, or `full: true` when you really need the whole file. Re-reading a range you already have from an unchanged file returns \"unchanged\" instead of the text; pass `force: true` to get it again. One read returns at most about 25K tokens; past that it says where to continue.",
     "input_schema": {
       "type": "object",
       "properties": {

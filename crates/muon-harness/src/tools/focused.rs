@@ -8,6 +8,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
+use super::fs::{MAX_LINE_CHARS, MAX_READ_CHARS};
 use super::outline::{self, Symbol};
 use super::reads::{EarlierRead, ReadLedger, content_hash};
 use super::{ToolOutput, count};
@@ -74,14 +75,49 @@ pub fn read(reading: &Reading, request: &Request, default_limit: usize) -> ToolO
     opening(reading, request.force, total)
 }
 
-/// `lines[start..=end]` (1-based) numbered like `cat -n`, long lines clipped.
-fn numbered(lines: &[&str], start: usize, end: usize, max_chars: usize) -> String {
-    let mut out = String::new();
+/// Lines numbered for the model, and the last one they reach.
+pub(super) struct Page {
+    pub text: String,
+    /// The last line shown (1-based); `start - 1` when none was.
+    pub end: usize,
+}
+
+/// `lines[start..=end]` (1-based) numbered like `cat -n`, long lines
+/// clipped, stopping early once the text reaches [`MAX_READ_CHARS`]. At
+/// least one line is always shown, so a read always moves on.
+pub(super) fn numbered(lines: &[&str], start: usize, end: usize) -> Page {
+    let mut page = Page {
+        text: String::new(),
+        end: start.saturating_sub(1),
+    };
     for (i, line) in lines.iter().enumerate().take(end).skip(start - 1) {
-        let line: String = line.chars().take(max_chars).collect();
-        out.push_str(&format!("{:>6}\t{line}\n", i + 1));
+        let line: String = line.chars().take(MAX_LINE_CHARS).collect();
+        let numbered = format!("{:>6}\t{line}\n", i + 1);
+        if page.end >= start && page.text.len() + numbered.len() > MAX_READ_CHARS {
+            break;
+        }
+        page.text.push_str(&numbered);
+        page.end = i + 1;
     }
-    out
+    page
+}
+
+/// What follows a page that was asked to reach `end` of `total` lines: a
+/// partial-view notice when the size cap stopped it early, else how many
+/// lines are left.
+pub(super) fn continuation(page: &Page, end: usize, total: usize) -> String {
+    if page.end < end {
+        return format!(
+            "… Partial view: this read stops at line {} of {total} to stay within about 25K \
+             tokens. Continue with offset {}.\n",
+            page.end,
+            page.end + 1
+        );
+    }
+    if end < total {
+        return format!("… {} more lines. Use offset to continue.\n", total - end);
+    }
+    String::new()
 }
 
 /// The note for a read the model already has.
@@ -115,18 +151,14 @@ fn range(reading: &Reading, start: usize, limit: usize, force: bool) -> ToolOutp
             "past the end",
         );
     }
-    let end = total.min(start - 1 + limit);
+    let end = total.min((start - 1).saturating_add(limit));
     let hash = reading.hash();
     if !force && let Some(earlier) = reading.ledger.already_sent(reading.path, hash, start, end) {
         return unchanged(&format!("lines {start}-{end}"), reading.shown, earlier);
     }
-    let mut out = numbered(&lines, start, end, super::fs::MAX_LINE_CHARS);
-    if end < total {
-        out.push_str(&format!(
-            "… {} more lines. Use offset to continue.\n",
-            total - end
-        ));
-    }
+    let page = numbered(&lines, start, end);
+    let out = format!("{}{}", page.text, continuation(&page, end, total));
+    let end = page.end;
     reading.ledger.record_read(reading.path, hash, start, end);
     let summary = if start == 1 && end == total {
         count(total, "line", "lines")
@@ -153,6 +185,9 @@ fn opening(reading: &Reading, force: bool, total: usize) -> ToolOutput {
         };
         return unchanged(&what, reading.shown, earlier);
     }
+    let lines = reading.lines();
+    let page = numbered(&lines, 1, head);
+    let head = page.end;
     let shown = reading.shown;
     let mut out = format!(
         "{shown} has {total} lines, so this is its outline and lines 1-{head}. Read what you need \
@@ -166,16 +201,8 @@ fn opening(reading: &Reading, force: bool, total: usize) -> ToolOutput {
         }
         None => out.push_str("(No outline for this kind of file: grep it, or read ranges.)\n\n"),
     }
-    out.push_str(&numbered(
-        &reading.lines(),
-        1,
-        head,
-        super::fs::MAX_LINE_CHARS,
-    ));
-    out.push_str(&format!(
-        "… {} more lines. Use offset to continue.\n",
-        total - head
-    ));
+    out.push_str(&page.text);
+    out.push_str(&continuation(&page, head, total));
     ledger.record_read(reading.path, hash, 1, head);
     let summary = if symbols.is_some() {
         format!("outline · lines 1–{head}")
@@ -261,7 +288,8 @@ fn symbol_read(reading: &Reading, name: &str, force: bool) -> ToolOutput {
                 ..s.clone()
             })
             .collect();
-        let head_end = start + HEAD_LINES - 1;
+        let page = numbered(&lines, start, start + HEAD_LINES - 1);
+        let head_end = page.end;
         let mut out = format!(
             "{} spans {} lines, so this is its outline and lines {start}-{head_end}. Read a \
              member with `symbol` (e.g. `{}::member`) or a range with `offset` and `limit`.{also}\n\n",
@@ -272,12 +300,8 @@ fn symbol_read(reading: &Reading, name: &str, force: bool) -> ToolOutput {
         if !members.is_empty() {
             out.push_str(&format!("Members:\n{}\n", outline::render(&members)));
         }
-        out.push_str(&numbered(
-            &lines,
-            start,
-            head_end,
-            super::fs::MAX_LINE_CHARS,
-        ));
+        out.push_str(&page.text);
+        out.push_str(&continuation(&page, head_end, total));
         reading
             .ledger
             .record_read(reading.path, reading.hash(), start, head_end);
@@ -296,7 +320,10 @@ fn symbol_read(reading: &Reading, name: &str, force: bool) -> ToolOutput {
         "{} in {shown}, lines {start}-{end}:{also}\n",
         describe(target)
     );
-    out.push_str(&numbered(&lines, start, end, super::fs::MAX_LINE_CHARS));
+    let page = numbered(&lines, start, end);
+    out.push_str(&page.text);
+    out.push_str(&continuation(&page, end, total));
+    let end = page.end;
     reading.ledger.record_read(reading.path, hash, start, end);
     ToolOutput::ok(out, format!("lines {start}–{end}"))
 }

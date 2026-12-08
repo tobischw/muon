@@ -21,6 +21,9 @@ use crate::protocol::Patch;
 
 const DEFAULT_LINE_LIMIT: usize = 2000;
 pub(super) const MAX_LINE_CHARS: usize = 2000;
+/// The most text one read returns, about 25K tokens: past it, a partial
+/// view with the offset to continue from.
+pub(super) const MAX_READ_CHARS: usize = 100_000;
 /// Patches shown in the UI are clipped to keep the event log small.
 const MAX_PATCH_CHARS: usize = 100_000;
 
@@ -207,8 +210,9 @@ impl ReadInput {
 }
 
 const READ_DESCRIPTION: &str = "Read a text file (numbered lines) or an image (png, jpg, gif, \
-     webp), e.g. a screenshot you took. Use offset (1-based line) and limit for large files. Read \
-     a file before editing it.";
+     webp), e.g. a screenshot you took. Use offset (1-based line) and limit for large files. One \
+     read returns at most about 25K tokens; past that it says where to continue. Read a file \
+     before editing it.";
 
 #[async_trait]
 impl Tool for ReadFile {
@@ -237,7 +241,8 @@ impl Tool for ReadFile {
              `parse_config`, `Config::load`, or `path#symbol`), `offset` and `limit` for a range, \
              `mode: \"outline\"` for structure alone, or `full: true` when you really need the \
              whole file. Re-reading a range you already have from an unchanged file returns \
-             \"unchanged\" instead of the text; pass `force: true` to get it again."
+             \"unchanged\" instead of the text; pass `force: true` to get it again. One read \
+             returns at most about 25K tokens; past that it says where to continue."
         );
         Some(definition(
             self.name(),
@@ -338,22 +343,15 @@ async fn read_resolved(input: &ReadInput, path: &Path, ctx: &ToolContext) -> Too
     }
     let start = input.offset.unwrap_or(1).max(1);
     let limit = input.limit.unwrap_or(DEFAULT_LINE_LIMIT);
-    let total = text.lines().count();
-    let mut out = String::new();
-    for (i, line) in text.lines().enumerate().skip(start - 1).take(limit) {
-        let line: String = line.chars().take(MAX_LINE_CHARS).collect();
-        out.push_str(&format!("{:>6}\t{line}\n", i + 1));
-    }
-    let shown = total.saturating_sub(start - 1).min(limit);
-    if start - 1 + shown < total {
-        out.push_str(&format!(
-            "… {} more lines. Use offset to continue.\n",
-            total - (start - 1 + shown)
-        ));
-    }
+    let lines: Vec<&str> = text.lines().collect();
+    let total = lines.len();
+    let end = total.min((start - 1).saturating_add(limit));
+    let page = focused::numbered(&lines, start, end);
+    let mut out = format!("{}{}", page.text, focused::continuation(&page, end, total));
     if total == 0 {
         out.push_str("(empty file)");
     }
+    let shown = page.end.saturating_sub(start - 1);
     ToolOutput::ok(out, count(shown, "line", "lines"))
 }
 
@@ -714,6 +712,46 @@ mod tests {
             .await;
         assert!(!out.ok);
         assert!(out.content.contains("larger than 16 MB"), "{}", out.content);
+    }
+
+    #[tokio::test]
+    async fn long_reads_stop_at_about_25k_tokens_with_the_offset_to_go_on() {
+        let dir = tempfile::tempdir().unwrap();
+        // 1,000 lines of 1,000 characters: about a megabyte, in range of the line limit.
+        let line = "x".repeat(1000);
+        let text: String = (0..1000).map(|_| format!("{line}\n")).collect();
+        std::fs::write(dir.path().join("wide.txt"), &text).unwrap();
+        for ctx in [ctx(dir.path()), efficient(dir.path())] {
+            let out = ReadFile
+                .run(json!({"path": "wide.txt", "full": true}), &ctx)
+                .await;
+            assert!(out.ok);
+            assert!(
+                out.content.len() <= MAX_READ_CHARS + 200,
+                "{}",
+                out.content.len()
+            );
+            // 1,008 characters a numbered line: 99 of them fit.
+            assert!(out.content.contains("    99\t"));
+            assert!(!out.content.contains("   100\t"));
+            assert!(
+                out.content.contains("stops at line 99 of 1000")
+                    && out.content.contains("Continue with offset 100."),
+                "{}",
+                &out.content[out.content.len() - 200..]
+            );
+            let next = ReadFile
+                .run(
+                    json!({"path": "wide.txt", "offset": 100, "limit": 10}),
+                    &ctx,
+                )
+                .await;
+            assert!(next.content.contains("   100\t") && next.content.contains("   109\t"));
+            assert!(
+                next.content
+                    .ends_with("… 891 more lines. Use offset to continue.\n")
+            );
+        }
     }
 
     #[tokio::test]
