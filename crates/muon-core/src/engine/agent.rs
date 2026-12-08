@@ -205,6 +205,10 @@ struct Turns {
     started: u64,
     /// Turns up to this number were stopped before they started.
     stopped_through: u64,
+    /// A turn has started and its status hasn't said it ended. Its status
+    /// only turns active once its hooks have run, and a message sent in
+    /// between must still wait for it, as one that can be withdrawn.
+    running: bool,
     /// Stops so far, and how many there had been when the worker took the
     /// promoted message whose turn is about to start (see [`Agent::start_turn`]).
     stops: u64,
@@ -271,6 +275,7 @@ impl Agent {
                 queued: 0,
                 started: 0,
                 stopped_through: 0,
+                running: false,
                 stops: 0,
                 promoted: None,
             }),
@@ -372,6 +377,7 @@ impl Agent {
     pub fn is_busy(&self) -> bool {
         let turns = self.turns.lock().expect("turns lock");
         self.status().is_active()
+            || turns.running
             || turns.queued > turns.started
             || turns.promoted.is_some()
             || self.has_promoted()
@@ -563,6 +569,7 @@ impl Agent {
                 turns.started += 1;
                 turns.started <= turns.stopped_through
             }
+        turns.running = true;
         };
         if stopped {
             turns.token.cancel();
@@ -628,6 +635,9 @@ impl Agent {
     pub fn add_usage(&self, emitter: &Emitter, delta: &Usage) {
         // Published under the lock, so totals from concurrent calls (a title
         // call beside a turn) go out in order.
+        if !status.is_active() {
+            self.turns.lock().expect("turns lock").running = false;
+        }
         let mut usage = self.usage.lock().expect("usage lock");
         usage.add(delta);
         self.emit(emitter, AgentEvent::Usage { usage: *usage });
@@ -799,6 +809,32 @@ pub(crate) mod tests {
             String::new(),
             ToolSet::read_only(),
             Conversation::default(),
+    struct Nowhere;
+
+    impl crate::engine::EventSink for Nowhere {
+        fn emit(&self, _envelope: &crate::protocol::Envelope) {}
+    }
+
+    /// The current turn ends, as its status says.
+    fn end_turn(agent: &Agent) {
+        let emitter = Emitter::for_hub(std::sync::Arc::new(Nowhere));
+        agent.set_status(&emitter, crate::protocol::AgentStatus::Idle, None);
+    }
+
+    #[tokio::test]
+    async fn a_turn_is_busy_from_its_start_until_its_status_ends_it() {
+        let (agent, mut inbox) = thread_agent();
+        agent.queue_message("one", None).unwrap();
+        assert!(agent.is_busy(), "waiting in the inbox");
+        next_message(&agent, &mut inbox).await;
+        agent.start_turn();
+        // Its hooks run before its status turns active: a message sent now
+        // still waits behind it, where it can be withdrawn.
+        assert!(agent.is_busy(), "started, status still idle");
+        end_turn(&agent);
+        assert!(!agent.is_busy());
+    }
+
             CancellationToken::new(),
             Some(inbox),
         );
@@ -874,6 +910,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn interrupting_with_steering_promotes_it() {
         let (agent, mut inbox) = thread_agent();
+        end_turn(&agent);
         agent.queue_message("current", None).unwrap();
         next_message(&agent, &mut inbox).await;
         let current = agent.start_turn();
