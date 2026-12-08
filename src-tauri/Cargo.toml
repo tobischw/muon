@@ -3,6 +3,7 @@ name = "muon"
 description = "Muon: a desktop harness for coding agents"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [lib]
 # The `_lib` suffix keeps the lib name distinct from the bin name (a Windows quirk).

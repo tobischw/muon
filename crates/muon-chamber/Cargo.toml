@@ -3,6 +3,7 @@ name = "muon-chamber"
 description = "Chamber, the protocol for shared projects: keys, invites, members, encrypted sessions, and the client that joins a shared host."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [features]
 # Helpers muon-core's tests share: a fake company sign-in provider.

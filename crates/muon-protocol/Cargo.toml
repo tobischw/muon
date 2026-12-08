@@ -3,6 +3,7 @@ name = "muon-protocol"
 description = "Muon's wire types: what the engine and the UI say to each other, and the turn and runner protocols between Muons."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 serde.workspace = true

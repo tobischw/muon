@@ -3,6 +3,7 @@ name = "muon-core"
 description = "Muon's agent engine: the agent loop, tools, subagents, permissions and git worktrees. No UI code."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
