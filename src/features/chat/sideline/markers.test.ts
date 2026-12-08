@@ -23,7 +23,7 @@ function info(id: string, parentId: string | null, color = 0): AgentInfo {
 
 const tool = (id: string, title: string, child: string | null = null): AgentEvent => ({
   type: "toolStarted",
-  call: { id, name: "bash", title, detail: "detail", childAgentId: child },
+  call: { id, name: "some_tool", title, detail: "detail", childAgentId: child },
 });
 const finished = (id: string, ok: boolean, summary: string): AgentEvent => ({
   type: "toolFinished",
@@ -71,6 +71,16 @@ describe("deriveMarkers", () => {
       ["tool", "Run tests", "failed", null],
     ]);
     expect(markers[1]).toMatchObject({ detail: "40 lines", durationMs: 1000 });
+  });
+
+  it("names a command by what it's for", () => {
+    const command = (id: string, line: string, description?: string): AgentEvent => ({
+      type: "toolStarted",
+      call: { id, name: "bash", title: `Run ${line}`, detail: line, childAgentId: null, description },
+    });
+    const agents = run([...base, ["t1", command("c3", "git status --short; git log -3", "Check repo status")], ["t1", command("c4", "pnpm test")]]);
+    const titles = deriveMarkers(agents.t1.transcript, contextOf(agents, "t1")).map((m) => m.title);
+    expect(titles.slice(-2)).toEqual(["Check repo status", "Run tests"]);
   });
 
   it("shows unanswered tool calls running only while the agent is active", () => {

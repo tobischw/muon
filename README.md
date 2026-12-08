@@ -110,7 +110,7 @@ Run threads on a machine you control with `muon-runner`, and follow them from th
 ### Following agents
 
 - **Sidebar and activity bar.** Threads, files, search, and other views share one floating sidebar, switched from an activity bar. Every view is a dock panel you can drag anywhere. Turn the bar off under Settings → Appearance.
-- **Quiet transcripts.** Runs of repeated tool calls fold into one line, like "Read 4 files", that opens to the original calls.
+- **Quiet transcripts.** Commands read as what they're for ("Check repo status"), in the agent's words or Muon's, with the command a hover away. Runs of calls that look around fold into one line, like "Ran 4 commands, read 2 files", that opens to the original calls, and thinking shows its first sentence until opened.
 - **Live tasks.** Watch and edit an agent's plan while it works.
 - **Steering.** Send guidance while an agent works, or pick a waiting message and choose **Interrupt now** to run it next.
 - **Resume.** A turn cut off by Muon quitting or crashing says so and offers **Resume**.

@@ -1,4 +1,5 @@
 // Summaries of what agents did, for cards, headers and progress lines.
+import { callTitle } from "@/features/chat/items/tool-title";
 import type { AgentId, Outcome } from "@/lib/protocol";
 import { activeDuration, isActive, type AgentNode, type AgentState, type TranscriptItem } from "@/store/agents";
 
@@ -15,7 +16,7 @@ export function recentSteps(agent: AgentState, count: number): Step[] {
   for (let i = agent.transcript.length - 1; i >= 0 && steps.length < count; i--) {
     const item = agent.transcript[i];
     if (item.kind === "tool" && item.result) {
-      steps.unshift({ key: item.key, title: item.call.title, summary: item.result.summary, ok: item.result.ok });
+      steps.unshift({ key: item.key, title: callTitle(item.call), summary: item.result.summary, ok: item.result.ok });
     }
   }
   return steps;

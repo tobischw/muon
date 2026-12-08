@@ -1,12 +1,14 @@
-// Folds a run of the same kind of tool call into one line ("Ran 6 commands"), so an agent looking
-// around reads as one step instead of a column of rows. Display only. Pure.
+// Folds a run of tool calls into one line ("Ran 6 commands"), so an agent looking around reads as
+// one step instead of a column of rows. Display only. Pure.
 //
-// A run is two or more calls of one family: reads; finds and searches; commands; or any other tool
-// with itself. Thinking between them folds in with them, and so do failed calls (the line counts
-// them). Anything else ends the run: another family of tool, prose, a card, a subagent, an edit or
-// a write. Calls that change something (edits, writes) or show something (images, widgets,
-// subagents) are never folded. When the turn ended on a failed call, that call stays its own row
-// below the line, so the error the agent stopped on shows.
+// A run is two or more calls of one family: reads; finds and searches; commands; web searches; page
+// reads; or any other tool with itself. Families that only look around (all of those but the last)
+// also run together, from three calls ("Ran 4 commands, read 2 files"): that's one phase of work.
+// Thinking between them folds in with them, and so do failed calls (the line counts them). Anything
+// else ends the run: another tool, prose, a card, a subagent, an edit or a write. Calls that change
+// something (edits, writes) or show something (images, widgets, subagents) are never folded. When
+// the turn ended on a failed call, that call stays its own row below the line, so the error the
+// agent stopped on shows.
 //
 // While the agent works, a run it may still be adding to (only thinking follows it, or a call in it
 // still runs) folds all but its newest calls, as "+N earlier". It folds fully once something else
@@ -20,9 +22,15 @@ import { fileName } from "@/lib/path";
 import type { ToolCall } from "@/lib/protocol";
 import type { TranscriptItem } from "@/store/agents";
 import { isAskUserCall } from "../items/questions";
+import { callTitle, startsInBackground } from "../items/tool-title";
+import { hostOf } from "../items/web-sources";
 import { isCollapseCall } from "./collapse-call";
 
 const MIN_RUN = 2;
+/** A run of several families says less about each call, so it takes more of them to fold. */
+const MIN_MIXED_RUN = 3;
+/** Families that only look around: adjacent calls of any of them are one phase of work. */
+const LOOKING = new Set(["read", "search", "run", "web_search", "web_fetch"]);
 /** While a run grows, how many of its newest calls stay open below its line. */
 const OPEN_TAIL = 2;
 
@@ -54,48 +62,62 @@ export function repeatRuns(items: readonly TranscriptItem[], from: number, to: n
       i++;
       continue;
     }
-    const calls = callsOfRun(items, i, to, family, working);
-    const run = foldOf(items, calls, family, working);
+    const calls = callsOfRun(items, i, to, phaseOf(family), working);
+    const run = foldOf(items, calls, working);
     if (run) runs.push(run);
     i = calls[calls.length - 1] + 1;
   }
   return runs;
 }
 
-/** The indexes of the calls in the run starting at `start`: its family's calls, with only thinking between. */
-function callsOfRun(items: readonly TranscriptItem[], start: number, to: number, family: string, working: boolean): number[] {
+/** The indexes of the calls in the run starting at `start`: calls of its phase, with only thinking between. */
+function callsOfRun(items: readonly TranscriptItem[], start: number, to: number, phase: string, working: boolean): number[] {
   const calls = [start];
   for (let j = start + 1; j <= to; j++) {
     if (items[j].kind === "thinking") continue;
-    if (familyOf(items[j], working) !== family) break;
+    const family = familyOf(items[j], working);
+    if (family === null || phaseOf(family) !== phase) break;
     calls.push(j);
   }
   return calls;
 }
 
+/** Which runs a family's calls join: looking-around families share one. */
+function phaseOf(family: string): string {
+  return LOOKING.has(family) ? "looking" : family;
+}
+
 /** What of a run folds: all of it, its earlier calls while it grows, or none when too short. */
-function foldOf(items: readonly TranscriptItem[], calls: number[], family: string, working: boolean): RepeatRun | null {
+function foldOf(items: readonly TranscriptItem[], calls: number[], working: boolean): RepeatRun | null {
   const last = calls[calls.length - 1];
   const growing = working && (onlyThinkingAfter(items, last) || calls.some((i) => (items[i] as ToolItem).result === null));
   if (growing) {
     const running = calls.findIndex((i) => (items[i] as ToolItem).result === null);
     const open = Math.min(calls.length - OPEN_TAIL, running === -1 ? Infinity : running);
     const earlier = calls.slice(0, Math.max(0, open));
-    if (earlier.length < MIN_RUN) return null;
-    return { ...fold(items, earlier, family), label: `+${earlier.length} earlier` };
+    if (!longEnough(items, earlier)) return null;
+    return { ...fold(items, earlier), label: `+${earlier.length} earlier` };
   }
   const kept = endedTurnOnFailure(items, last, working) ? calls.slice(0, -1) : calls;
-  return kept.length >= MIN_RUN ? fold(items, kept, family) : null;
+  return longEnough(items, kept) ? fold(items, kept) : null;
 }
 
-function fold(items: readonly TranscriptItem[], calls: number[], family: string): RepeatRun {
+function longEnough(items: readonly TranscriptItem[], calls: number[]): boolean {
+  const families = new Set(calls.map((i) => callFamily((items[i] as ToolItem).call)));
+  return calls.length >= (families.size > 1 ? MIN_MIXED_RUN : MIN_RUN);
+}
+
+function fold(items: readonly TranscriptItem[], calls: number[]): RepeatRun {
   const run = calls.map((i) => items[i] as ToolItem);
   const failed = run.filter((item) => item.result?.ok === false).length;
+  const families = countFamilies(run);
+  const [family] = families.keys();
+  const line = families.size === 1 ? describe(family, run) : describeMixed(families);
   return {
     start: calls[0],
     end: calls[calls.length - 1],
-    tool: run[0].call.name,
-    ...describe(family, run),
+    tool: mostCalled(run),
+    ...line,
     ...(failed > 0 && { failed }),
   };
 }
@@ -139,6 +161,12 @@ function familyOf(item: TranscriptItem, working: boolean): string | null {
   const { call, result } = item;
   if (result === null ? !working : result.patch || result.images.length > 0) return null;
   if (call.childAgentId || ownsItsRow(call) || CHANGES.has(call.name)) return null;
+  // A started background process has its own status line under the row.
+  if (startsInBackground(call)) return null;
+  return callFamily(call);
+}
+
+function callFamily(call: ToolCall): string {
   switch (call.name) {
     case "read_file":
       return "read";
@@ -146,8 +174,7 @@ function familyOf(item: TranscriptItem, working: boolean): string | null {
     case "grep":
       return "search";
     case "bash":
-      // A started background process has its own status line under the row.
-      return verbOf(call) === "Run" ? "run" : null;
+      return "run";
     default:
       return call.name;
   }
@@ -171,17 +198,48 @@ function describe(family: string, run: ToolItem[]): Pick<RepeatRun, "label" | "d
     case "search":
       return { ...counted("Searched", distinct(run.map(target)), n, "patterns") };
     case "run":
-      return { label: `Ran ${n} commands`, detail: distinct(run.map(target)).join(", ") };
+      // What each command was for, as its own row says it, rather than the command lines.
+      return { label: `Ran ${n} commands`, detail: distinct(run.map((item) => callTitle(item.call))).join(", ") };
     case "web_search":
       return { label: `Searched the web ${n} times`, detail: distinct(run.map(target)).join(", ") };
     case "web_fetch":
-      return { label: `Fetched ${n} pages`, detail: distinct(run.map(target)).join(", ") };
+      return { label: `Fetched ${n} pages`, detail: distinct(run.map((item) => hostOf(target(item)))).join(", ") };
     default: {
-      const titles = distinct(run.map((item) => item.call.title));
+      const titles = distinct(run.map((item) => callTitle(item.call)));
       if (titles.length === 1) return { label: `${titles[0]} ${n} times` };
       return { label: titles[0], detail: `+${n - 1} more` };
     }
   }
+}
+
+/** How a mixed run counts each family, in its own words. */
+const COUNTED: Record<string, (n: number) => string> = {
+  run: (n) => (n === 1 ? "ran a command" : `ran ${n} commands`),
+  read: (n) => (n === 1 ? "read a file" : `read ${n} files`),
+  search: (n) => (n === 1 ? "searched the code" : `searched the code ${n} times`),
+  web_search: (n) => (n === 1 ? "searched the web" : `searched the web ${n} times`),
+  web_fetch: (n) => (n === 1 ? "fetched a page" : `fetched ${n} pages`),
+};
+
+/** "Ran 4 commands, read 2 files": each family's count, in the order the run first used it. */
+function describeMixed(families: Map<string, number>): Pick<RepeatRun, "label"> {
+  const parts = [...families].map(([family, n]) => COUNTED[family](n));
+  const label = parts.join(", ");
+  return { label: label.charAt(0).toUpperCase() + label.slice(1) };
+}
+
+/** How many calls of each family a run made, in the order it first made them. */
+function countFamilies(run: ToolItem[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const { call } of run) counts.set(callFamily(call), (counts.get(callFamily(call)) ?? 0) + 1);
+  return counts;
+}
+
+/** The tool a run called most, for its icon; the earliest on a tie. */
+function mostCalled(run: ToolItem[]): string {
+  const counts = new Map<string, number>();
+  for (const { call } of run) counts.set(call.name, (counts.get(call.name) ?? 0) + 1);
+  return [...counts].reduce((best, next) => (next[1] > best[1] ? next : best))[0];
 }
 
 /** "Read 4 files", or "Read panel.js 2 times" when it's the same one. */

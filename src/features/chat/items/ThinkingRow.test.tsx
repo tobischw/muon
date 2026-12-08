@@ -25,7 +25,7 @@ describe("ThinkingRow", () => {
 
     const { container } = render(<ThinkingRow text={note} />);
 
-    const toggle = screen.getByRole("button", { name: "Checking the renderer. Read ThinkingRow.tsx. Replace the <p> tag with Markdown" });
+    const toggle = screen.getByRole("button", { name: "Checking the renderer" });
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(container.querySelector(".markdown")).toBeNull();
 

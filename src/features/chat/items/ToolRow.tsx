@@ -20,6 +20,7 @@ import { ScreenshotStep } from "./media/ScreenshotStep";
 import { showsAsCard } from "./media/screenshots";
 import { useWorktreeAgent } from "./media/worktree";
 import { summaryShows } from "./tool-summary";
+import { callTitle, commandOf } from "./tool-title";
 import { hostOf } from "./web-sources";
 
 export function ToolRow({ call, result }: { call: ToolCall; result: ToolResult | null }) {
@@ -41,8 +42,9 @@ export function ToolRow({ call, result }: { call: ToolCall; result: ToolResult |
             header={
               <>
                 <Icon className="size-4 shrink-0" />
-                <span className="min-w-0 truncate">
-                  <LinkedText text={call.title} quiet />
+                {/* A command shows as what it's for; hovering shows the command itself. */}
+                <span className="min-w-0 truncate" title={commandOf(call) ?? undefined}>
+                  <LinkedText text={callTitle(call)} quiet />
                 </span>
               </>
             }

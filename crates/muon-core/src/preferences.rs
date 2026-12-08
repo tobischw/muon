@@ -450,7 +450,7 @@ fn declarations() -> Vec<Spec> {
             key: "chat.groupRepeatedTools",
             category: "Threads",
             title: "Group repeated tool calls",
-            description: "Show consecutive calls of the same kind, like several reads or searches, as one line you can expand.",
+            description: "Show calls in a row that look around, like several commands, reads or searches, as one line you can expand.",
             kind: SettingKind::Boolean,
             default: json!(true),
             applies_to: Ui,

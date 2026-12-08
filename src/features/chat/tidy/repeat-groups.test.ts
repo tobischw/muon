@@ -11,6 +11,8 @@ const thinking = (): TranscriptItem => ({ kind: "thinking", text: "Hmm.", ...met
 const turnEnd = (): TranscriptItem => ({ kind: "turnEnd", turn: 1, ms: 1000, ...meta() });
 
 interface ToolOptions {
+  detail?: string;
+  description?: string;
   summary?: string;
   ok?: boolean;
   running?: boolean;
@@ -23,7 +25,7 @@ function tool(name: string, title: string, opts: ToolOptions = {}): TranscriptIt
   const id = `c${m.key}`;
   return {
     kind: "tool",
-    call: { id, name, title, detail: null, childAgentId: opts.child ?? null },
+    call: { id, name, title, detail: opts.detail ?? null, childAgentId: opts.child ?? null, description: opts.description },
     result: opts.running
       ? null
       : { callId: id, ok: opts.ok ?? true, summary: opts.summary ?? "", output: "", patch: null, images: opts.images ?? [] },
@@ -35,7 +37,7 @@ function tool(name: string, title: string, opts: ToolOptions = {}): TranscriptIt
 const read = (path: string, summary = "10 lines", opts: ToolOptions = {}) => tool("read_file", `Read ${path}`, { summary, ...opts });
 const find = (pattern: string) => tool("glob", `Find ${pattern}`, { summary: "3 files" });
 const grep = (pattern: string) => tool("grep", `Search ${pattern}`, { summary: "1 match in 1 file" });
-const run = (command: string, opts: ToolOptions = {}) => tool("bash", `Run ${command}`, opts);
+const run = (command: string, opts: ToolOptions = {}) => tool("bash", `Run ${command}`, { detail: command, ...opts });
 const fetch = (url: string, opts: ToolOptions = {}) => tool("web_fetch", `Read: ${url}`, opts);
 const webSearch = (query: string) => tool("web_search", `Searched: ${query}`, { summary: "9 results" });
 const failed = { ok: false, summary: "exit 1" };
@@ -89,16 +91,47 @@ describe("repeated tool calls", () => {
     expect(group.count).toBeUndefined();
   });
 
-  it("splits where the kind of call changes", () => {
-    const items = [find("**/*"), find("src/**"), read("a.json"), read("panel.js"), read("README.md"), text()];
-    expect(groups(tidy(items)).map((g) => g.label)).toEqual(["Searched 2 patterns", "Read 3 files"]);
+  it("folds looking around in several ways into one line, counting each", () => {
+    const items = [find("**/*"), find("src/**"), read("a.json"), run("ls"), read("panel.js"), text()];
+    const [group, ...rest] = groups(tidy(items));
+    expect(rest).toEqual([]);
+    expect(group).toMatchObject({ label: "Searched the code 2 times, read 2 files, ran a command", tool: "glob", steps: 5 });
+    expect(group.detail).toBeUndefined();
+  });
+
+  it("takes three calls to fold kinds together", () => {
+    expect(groups(tidy([read("a.ts"), grep("x"), text()]))).toEqual([]);
+    expect(groups(tidy([read("a.ts"), grep("x"), run("ls"), text()])).map((g) => g.label)).toEqual(["Read a file, searched the code, ran a command"]);
+  });
+
+  it("splits where another kind of tool comes in", () => {
+    const poll = () => tool("process_output", "Read process output");
+    const items = [read("a.json"), read("panel.js"), poll(), poll(), read("README.md"), text()];
+    expect(groups(tidy(items)).map((g) => g.label)).toEqual(["Read 2 files", "Read process output 2 times"]);
   });
 
   it("folds commands, but not a started background process", () => {
     const items = [run("cargo test"), run("pnpm build"), tool("bash", "Start pnpm dev"), run("ls"), text()];
     const [group, ...rest] = groups(tidy(items));
     expect(rest).toEqual([]);
-    expect(group).toMatchObject({ label: "Ran 2 commands", detail: "cargo test, pnpm build" });
+    expect(group).toMatchObject({ label: "Ran 2 commands", detail: "Run tests, Build the project" });
+  });
+
+  it("lists what each command was for, in the agent's words when it gave them", () => {
+    const items = [
+      run("git status --short; git log --oneline -3", { description: "Check repo status" }),
+      run("rm -rf .git node_modules && cp -R . /tmp/app", { description: "Copy the scaffold in" }),
+      run("pnpm install"),
+      run("pnpm install"),
+      text(),
+    ];
+    const [group] = groups(tidy(items));
+    expect(group).toMatchObject({ label: "Ran 4 commands", detail: "Check repo status, Copy the scaffold in, Install dependencies" });
+  });
+
+  it("names the sites of fetched pages", () => {
+    const items = [fetch("https://elevenlabs.io/docs/api-reference/music"), fetch("https://www.elevenlabs.io/docs/x"), fetch("https://docs.anthropic.com/a"), text()];
+    expect(groups(tidy(items))[0]).toMatchObject({ label: "Fetched 3 pages", detail: "elevenlabs.io, docs.anthropic.com" });
   });
 
   it("folds any other tool with itself", () => {
@@ -177,7 +210,7 @@ describe("repeated tool calls", () => {
       const items = [user(), run("ls"), thinking(), run("cat a"), run("cat b", failed), run("cat c"), thinking()];
       const [group, ...rest] = groups(tidy(items, { auto: false, ...working }));
       expect(rest).toEqual([]);
-      expect(group).toMatchObject({ label: "+2 earlier", detail: "ls, cat a", key: `steps:${items[1].key}` });
+      expect(group).toMatchObject({ label: "+2 earlier", detail: "List files, Read a", key: `steps:${items[1].key}` });
       expect(group.items).toEqual(items.slice(1, 4));
       // Once the agent is done, the whole run folds under the same key, so an opened line stays open.
       const [whole] = groups(tidy(items, { auto: false, ...done }));
@@ -191,7 +224,7 @@ describe("repeated tool calls", () => {
     });
 
     it("folds a run once something else follows it", () => {
-      const items = [read("a.ts"), read("b.ts"), grep("x")];
+      const items = [read("a.ts"), read("b.ts"), tool("process_output", "Read process output")];
       expect(groups(tidy(items, { auto: false, ...working })).map((g) => g.label)).toEqual(["Read 2 files"]);
     });
 
@@ -222,25 +255,30 @@ describe("repeated tool calls", () => {
       thinking(),
     ];
 
-    it("folds the commands into one line and leaves the web steps apart", () => {
+    it("folds the commands and web steps as one phase, keeping the newest open", () => {
       const items = stretch();
       const entries = tidy(items, { auto: false, ...working });
       const [group, ...rest] = groups(entries);
       expect(rest).toEqual([]);
-      expect(group).toMatchObject({ label: "Ran 6 commands", failed: 2, steps: 6 });
-      expect(group.items).toEqual(items.slice(2, 10));
+      expect(group).toMatchObject({ label: "+7 earlier", failed: 3, steps: 7 });
+      expect(group.items).toEqual(items.slice(2, 12));
       const shown = entries.map((e) => (e.kind === "group" ? e.group.label : e.item.kind === "tool" ? e.item.call.title : e.item.kind));
       expect(shown).toEqual([
         "user",
         "thinking",
-        "Ran 6 commands",
-        "thinking",
-        "Read: https://raw.githubusercontent.com/a",
+        "+7 earlier",
         "Searched: tauri v2 bundle macOS dmg background",
         "thinking",
         "Read: https://github.com/b",
         "thinking",
       ]);
+    });
+
+    it("says what the phase did once the agent stops, leaving out the call it stopped on", () => {
+      const items = stretch();
+      const [group] = groups(tidy(items, { auto: false, ...done }));
+      expect(group).toMatchObject({ label: "Ran 6 commands, fetched a page, searched the web", failed: 3, tool: "bash" });
+      expect(group.items).toEqual(items.slice(2, 13));
     });
 
     it("folds the earlier commands while they're still the newest steps", () => {

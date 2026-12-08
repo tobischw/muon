@@ -6,6 +6,7 @@ import { TASKS_TOOL } from "@/features/tasks/tasks";
 import { isShownAsWidget } from "@/features/widgets/item";
 import { compactionLabel } from "../items/compaction";
 import { answerText, firstQuestion, isAskUserCall } from "../items/questions";
+import { callTitle } from "../items/tool-title";
 import { isCollapseCall, type StepGroup, type TranscriptEntry } from "../tidy/groups";
 import { isScheduleCall } from "@/features/schedule/schedule";
 
@@ -135,7 +136,7 @@ function fieldsOf(item: TranscriptItem, ctx: MarkerContext): Fields | null {
         const detail = item.result?.summary || screenshotTarget(item.call);
         return { kind: "screenshot", title: item.call.title, detail, tone, durationMs, image };
       }
-      return { kind: "tool", title: item.call.title, detail: item.result?.summary || item.call.detail, tone, durationMs };
+      return { kind: "tool", title: callTitle(item.call), detail: item.result?.summary || item.call.detail, tone, durationMs };
     }
     case "permission": {
       const waiting = item.decision === null && ctx.pendingPermissionId === item.request.id;
