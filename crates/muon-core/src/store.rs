@@ -43,7 +43,7 @@ use self::config::ConfigFile;
 use crate::history::EventHistory;
 use crate::managed::{self, Managed};
 use crate::permissions::ProjectRules;
-use crate::preferences::{self, Additions, Loaded};
+use crate::preferences::{self, Additions, Loaded, keys};
 use crate::protocol::{
     AgentEvent, AgentId, AgentInfo, AgentStatus, Envelope, Project, ProjectContext, ProjectId,
     ThreadFolder,
@@ -125,7 +125,7 @@ impl Store {
         let (managed_file, owner) = managed::location();
         #[cfg(test)]
         let (managed_file, owner) = (root.join("managed.json"), managed::Owner::RootOrCurrentUser);
-        Ok(Self {
+        let store = Self {
             managed: managed::read(&managed_file, owner),
             config: ConfigFile::new(root.join("config.json")),
             root,
@@ -133,7 +133,47 @@ impl Store {
             deleted: RwLock::default(),
             rules_lock: Mutex::new(()),
             folders_lock: Mutex::new(()),
-        })
+        };
+        store.forget_saved_high_effort();
+        Ok(store)
+    }
+
+    /// Once per data folder: onboarding used to save the effort it showed
+    /// ("high") for everyone, which can't be told from a choice. Effort now
+    /// follows each model's own default, so that saved "high" goes back to it;
+    /// a "high" chosen after this stays. A marker file records that it ran.
+    fn forget_saved_high_effort(&self) {
+        let marker = self.root.join(".effort-default-reset");
+        if marker.exists() {
+            return;
+        }
+        let text = self.settings_text();
+        let saved_high = preferences::parse_object(&text)
+            .ok()
+            .and_then(|file| file.get(keys::DEFAULT_EFFORT).cloned())
+            .is_some_and(|value| value == "high");
+        if saved_high {
+            match preferences::with_setting(
+                &text,
+                keys::DEFAULT_EFFORT,
+                None,
+                &Additions::default(),
+            ) {
+                Ok(updated) => {
+                    if let Err(e) = self.save_settings_text(&updated) {
+                        tracing::warn!("couldn't reset the saved default effort: {e:#}");
+                        return;
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!("couldn't reset the saved default effort: {e}");
+                    return;
+                }
+            }
+        }
+        if let Err(e) = fs::write(&marker, b"") {
+            tracing::warn!("couldn't record the effort reset: {e}");
+        }
     }
 
     /// What the organization's managed.json sets.
@@ -656,6 +696,46 @@ fn restrict_to_owner(dir: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_saved_high_effort_goes_back_to_the_models_default_once() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("settings.json"),
+            r#"{ "agent.defaultEffort": "high", "agent.defaultModel": "anthropic:claude-opus-5-5" }"#,
+        )
+        .unwrap();
+        let store = Store::open(dir.path().to_path_buf()).unwrap();
+        let file = preferences::parse_object(&store.settings_text()).unwrap();
+        assert!(file.get(keys::DEFAULT_EFFORT).is_none());
+        assert_eq!(
+            file.get(keys::DEFAULT_MODEL).unwrap(),
+            "anthropic:claude-opus-5-5"
+        );
+
+        // Chosen again afterwards, "high" stays.
+        fs::write(
+            dir.path().join("settings.json"),
+            r#"{ "agent.defaultEffort": "high" }"#,
+        )
+        .unwrap();
+        let store = Store::open(dir.path().to_path_buf()).unwrap();
+        let file = preferences::parse_object(&store.settings_text()).unwrap();
+        assert_eq!(file.get(keys::DEFAULT_EFFORT).unwrap(), "high");
+    }
+
+    #[test]
+    fn other_saved_efforts_are_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("settings.json"),
+            r#"{ "agent.defaultEffort": "low" }"#,
+        )
+        .unwrap();
+        let store = Store::open(dir.path().to_path_buf()).unwrap();
+        let file = preferences::parse_object(&store.settings_text()).unwrap();
+        assert_eq!(file.get(keys::DEFAULT_EFFORT).unwrap(), "low");
+    }
     use super::*;
     use crate::protocol::AgentEvent;
 
