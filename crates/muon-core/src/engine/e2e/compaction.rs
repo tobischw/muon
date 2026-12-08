@@ -255,13 +255,18 @@ async fn compacts_with_the_fast_model(api: &str) -> Run {
     let last = &requests[2];
     let visible = &last[visible_start(last)..];
     assert_eq!(visible.len(), 2, "{visible:#?}");
-    assert_eq!(visible[0]["content"][0]["content"], SUMMARY);
+    // The user's own words follow the summary as they were.
+    let summary = format!(
+        "{SUMMARY}\n\n## Latest user messages\nThe user's last messages before this summary, \
+         verbatim, oldest first:\n<message>\nBuild the parser\n</message>"
+    );
+    assert_eq!(visible[0]["content"][0]["content"], summary);
     assert_eq!(visible[0]["content"][1]["id"], "w2");
     assert_eq!(visible[1]["content"][0]["tool_use_id"], "w2");
     let sent = serde_json::to_string(visible).unwrap();
-    assert!(!sent.contains("Build the parser") && !sent.contains("old_state"));
+    assert!(!sent.contains("old_state"));
 
-    assert_eq!(compactions(&run), [Some(SUMMARY.to_owned())]);
+    assert_eq!(compactions(&run), [Some(summary)]);
 
     // Storage still has everything, the marker and kept round appended.
     let stored = stored_messages(&run).await;
@@ -373,13 +378,12 @@ async fn a_compacted_thread_can_switch_to_claude() {
         .map(|m| m["role"].as_str().unwrap())
         .collect();
     assert_eq!(roles, ["user", "assistant", "user", "assistant", "user"]);
+    let summary = messages[0]["content"][0]["text"].as_str().unwrap();
     assert!(
-        messages[0]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .ends_with(SUMMARY)
+        summary.contains(SUMMARY) && summary.ends_with("<message>\nBuild the parser\n</message>"),
+        "{summary}"
     );
-    let text = serde_json::to_string(messages).unwrap();
+    let text = serde_json::to_string(&messages[1..]).unwrap();
     for gone in ["\"compaction\"", "muon_provider_state", "Build the parser"] {
         assert!(!text.contains(gone), "{gone} isn't sent to Claude");
     }

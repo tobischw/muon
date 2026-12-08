@@ -227,7 +227,8 @@ async fn compact_locally(
     let options = agent.options();
     let (summary, usage) = summary::write(agent, &options, &summarized, cancel).await?;
     let mut text = match summary {
-        Some(summary) => summary,
+        // The user's own words, which a summary can blur, follow it as they were.
+        Some(summary) => summary + &history::recent_user_messages(&summarized),
         None => {
             let message = "Couldn't summarize the earlier context, so the oldest turns were \
                            dropped to stay within the context window."

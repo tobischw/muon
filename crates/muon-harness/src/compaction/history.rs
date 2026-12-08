@@ -24,6 +24,12 @@ const TOOL_OUTPUT_CHARS: usize = 3_000;
 const QUOTED_USER_CHARS: usize = 300;
 /// How many earlier user messages a trimming notice quotes.
 const QUOTED_USER_MESSAGES: usize = 20;
+/// The user's latest messages kept verbatim after a summary: about 4K tokens.
+const RECENT_USER_CHARS: usize = 16_000;
+/// How the notes Muon adds to user messages start.
+const NOTE_TAGS: [&str; 3] = ["[Muon]", "[Web search]", "[Scheduled thread]"];
+/// Less room than this left for another message isn't worth quoting it.
+const MIN_QUOTED_CHARS: usize = 200;
 
 /// The prompt size to compact at: the `context.compactAtTokens` setting,
 /// lowered to 80% of the model's context window when that's smaller, so
@@ -225,6 +231,49 @@ fn describe_block(block: &Value) -> Option<String> {
     }
 }
 
+/// The user's latest messages of `messages`, verbatim, to follow a summary
+/// of them (as Codex keeps them): a summary can lose the user's exact
+/// words, which matter most. Newest first until about 4K tokens; empty
+/// when there are none.
+pub(crate) fn recent_user_messages(messages: &[Value]) -> String {
+    let mut left = RECENT_USER_CHARS;
+    let mut quoted = Vec::new();
+    // Muon's own notes join user messages too; they aren't the user's words.
+    let texts = user_texts(messages);
+    let by_user = |t: &&String| !NOTE_TAGS.iter().any(|tag| t.starts_with(tag));
+    for text in texts.iter().rev().filter(by_user) {
+        if left < MIN_QUOTED_CHARS {
+            break;
+        }
+        let text = truncate_middle(text, left);
+        left = left.saturating_sub(text.chars().count());
+        quoted.push(text);
+    }
+    if quoted.is_empty() {
+        return String::new();
+    }
+    let mut section = String::from(
+        "\n\n## Latest user messages\nThe user's last messages before this summary, verbatim, \
+         oldest first:",
+    );
+    for text in quoted.iter().rev() {
+        section.push_str(&format!("\n<message>\n{text}\n</message>"));
+    }
+    section
+}
+
+/// The text the user's messages of `messages` hold, oldest first.
+fn user_texts(messages: &[Value]) -> Vec<String> {
+    messages
+        .iter()
+        .filter(|m| m["role"] == "user")
+        .flat_map(content_blocks)
+        .filter(|b| b["type"] == "text")
+        .filter_map(|b| b["text"].as_str().map(str::trim).map(str::to_owned))
+        .filter(|t| !t.is_empty())
+        .collect()
+}
+
 /// What replaces the dropped messages when they couldn't be summarized:
 /// a plain notice, the earlier summary if there was one, and what the user
 /// asked for, so their instructions survive.
@@ -243,14 +292,7 @@ pub(crate) fn trimmed_notice(messages: &[Value]) -> String {
     {
         notice.push_str(&format!("\n\nThe summary before that:\n{summary}"));
     }
-    let asked: Vec<String> = messages
-        .iter()
-        .filter(|m| m["role"] == "user")
-        .flat_map(content_blocks)
-        .filter(|b| b["type"] == "text")
-        .filter_map(|b| b["text"].as_str().map(str::trim).map(str::to_owned))
-        .filter(|t| !t.is_empty())
-        .collect();
+    let asked = user_texts(messages);
     if !asked.is_empty() {
         notice.push_str("\n\nWhat the user wrote in the dropped part, oldest first:");
         let skip = asked.len().saturating_sub(QUOTED_USER_MESSAGES);
@@ -431,5 +473,32 @@ mod tests {
         assert!(notice.contains("Old plan"));
         assert!(notice.contains("- Build the parser\n- Now add tests"));
         assert!(!notice.contains("xxxx"), "tool output isn't quoted");
+    }
+
+    #[test]
+    fn the_users_latest_messages_follow_a_summary_verbatim() {
+        let mut messages = history();
+        messages.push(user(
+            "[Muon] You haven't updated your task list in 8 steps.",
+        ));
+        let quoted = recent_user_messages(&messages);
+        assert!(
+            quoted.starts_with("\n\n## Latest user messages\n"),
+            "{quoted}"
+        );
+        assert!(quoted.contains(
+            "oldest first:\n<message>\nBuild the parser\n</message>\n<message>\nNow add tests\n</message>"
+        ));
+        assert!(!quoted.contains("[Muon]"), "Muon's notes aren't the user's");
+        assert!(recent_user_messages(&[call("a")]).is_empty());
+
+        // About 4K tokens: the newest messages first, the rest left out.
+        let long: Vec<Value> = (0..10)
+            .map(|i| user(&format!("{i}{}", "w".repeat(5_000))))
+            .collect();
+        let quoted = recent_user_messages(&long);
+        assert!(quoted.chars().count() < RECENT_USER_CHARS + 400);
+        assert!(quoted.contains("\n9www") && quoted.contains("\n7www"));
+        assert!(!quoted.contains("\n5www"));
     }
 }
