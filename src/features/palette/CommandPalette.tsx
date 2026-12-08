@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Archive, ArchiveRestore, FileSearch, FolderOpen, FolderPlus, FolderSync, LayoutPanelLeft, MessageSquarePlus, MessagesSquare, Palette, Pin, PinOff, Plus, RotateCw, Search, Server, Settings, SquareArrowDownLeft, SquareArrowOutUpRight, UserPlus } from "lucide-react";
+import { Archive, ArchiveRestore, FileSearch, FolderOpen, FolderPlus, FolderSync, LayoutPanelLeft, Maximize2, MessageSquarePlus, MessagesSquare, Minimize2, Palette, Pin, PinOff, Plus, RotateCw, Search, Server, Settings, SquareArrowDownLeft, SquareArrowOutUpRight, UserPlus } from "lucide-react";
 import { NO_MATCHES } from "@/components/search/search";
 import {
   CommandDialog,
@@ -30,7 +30,8 @@ import { ThemePicker } from "@/features/themes/ThemePicker";
 import { useThemePicker } from "@/features/themes/use-theme-picker";
 import { useAgents } from "@/store/agents-store";
 import { useUi, type PalettePage } from "@/store/ui";
-import { findFile, openNewProject, openNewThread, openPanel, resetLayout, searchCode } from "@/features/workspace/open";
+import { activeFocusMode, findFile, openNewProject, openNewThread, openPanel, resetLayout, searchCode, toggleActiveFocusMode } from "@/features/workspace/open";
+import { resetPanelPlaces, usePanelPlaces } from "@/features/workspace/panel-places";
 import { paletteLabel, usePanelEntries, type PanelEntry } from "@/features/workspace/panel-entries";
 import { PanelEntryIcon } from "@/features/workspace/PanelEntryIcon";
 import { useActiveProject, useTabs } from "@/features/workspace/tabs-store";
@@ -127,6 +128,8 @@ function Commands({ close, openPage }: { close: () => void; openPage: (page: Pal
   // Read once per opening: the palette covers the dock, so the front tab can't change meanwhile.
   const file = frontFile();
   const popOut = isMainWindow() && canPopOutActivePanel();
+  const focusMode = activeFocusMode();
+  const placesRemembered = usePanelPlaces((s) => Object.keys(s.places).length > 0);
 
   const run = (action: () => void) => () => {
     close();
@@ -236,6 +239,18 @@ function Commands({ close, openPage }: { close: () => void; openPage: (page: Pal
             <LayoutPanelLeft />
             Reset layout
           </CommandItem>
+          {placesRemembered && (
+            <CommandItem onSelect={run(resetPanelPlaces)}>
+              <LayoutPanelLeft />
+              Reset panel places
+            </CommandItem>
+          )}
+          {focusMode !== undefined && (
+            <CommandItem value={`${focusMode ? "exit " : ""}focus mode maximize panel`} onSelect={run(toggleActiveFocusMode)}>
+              {focusMode ? <Minimize2 /> : <Maximize2 />}
+              {focusMode ? "Exit focus mode" : "Focus mode"}
+            </CommandItem>
+          )}
           {popOut && (
             <CommandItem onSelect={run(popOutActivePanel)}>
               <SquareArrowOutUpRight />

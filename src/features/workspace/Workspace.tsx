@@ -13,6 +13,8 @@ import "./dock-theme.css";
 import { applyDetachedLayout, applyProjectLayout } from "./default-layout";
 import { registerDock, unregisterDock } from "./dock-registry";
 import { DockShownContext } from "./dock-shown";
+import { rememberDraggedPlaces } from "./drag-places";
+import { escapeLeavesFocus, exitFocusMode } from "./focus-mode";
 import { hasPanelDrag, isOverReferenceDrop, readPanelDrag } from "./drag";
 import { GroupNewThread } from "./GroupNewThread";
 import { GroupPanelsMenu } from "./GroupPanelsMenu";
@@ -71,6 +73,7 @@ export function Workspace({ tab, shown }: WorkspaceProps) {
         const drag = e.nativeEvent;
         if (drag instanceof DragEvent && hasPanelDrag(drag.dataTransfer) && !isOverReferenceDrop(drag)) e.accept();
       }),
+      rememberDraggedPlaces(dock),
     ];
     registerDock(tab.id, dock);
     return () => {
@@ -91,6 +94,16 @@ export function Workspace({ tab, shown }: WorkspaceProps) {
     const subscriptions = [dock.onDidLayoutChange(() => syncSidebarChrome(dock, true)), dock.onDidActivePanelChange((e) => followFocus(e.panel))];
     return () => subscriptions.forEach((s) => s.dispose());
   }, [dock, activityBar]);
+
+  // Esc leaves focus mode, unless something else on screen took it.
+  useEffect(() => {
+    if (!dock || !shown) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (escapeLeavesFocus(e) && exitFocusMode(dock)) e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [dock, shown]);
 
   // Hidden, the dock skips resizes. Catch up before it shows, not a frame later; a no-op when the
   // size is unchanged.

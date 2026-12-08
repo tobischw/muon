@@ -8,6 +8,7 @@ import { useAgents } from "@/store/agents-store";
 import { useFocus } from "@/store/focus";
 import { applyProjectLayout } from "./default-layout";
 import { activeDock, mountedDocks, withDock } from "./dock-registry";
+import { toggleFocusMode } from "./focus-mode";
 import { layoutHasPanel } from "./layout-storage";
 import { panelTitle, type FileTarget, type PanelParams, type PanelSpec } from "./panels";
 import { paramsOf, placePanel, type OpenOptions } from "./placement";
@@ -138,6 +139,18 @@ export function resetLayout(): void {
   const tab = tabs.tabs.find((t) => t.id === tabs.activeTabId);
   if (tab?.kind !== "project") return;
   withDock(tab.id, (api) => applyProjectLayout(api, tabs.activeAgent[tab.id] ?? null));
+}
+
+/** Focus mode for the panel in front of the dock on screen: the dock filled with it, or back. */
+export function toggleActiveFocusMode(): void {
+  const panel = activeDock()?.api.activePanel;
+  if (panel) toggleFocusMode(panel.api);
+}
+
+/** Whether the dock on screen is in focus mode; undefined without a panel to focus. */
+export function activeFocusMode(): boolean | undefined {
+  const api = activeDock()?.api;
+  return api?.activePanel ? api.hasMaximizedGroup() : undefined;
 }
 
 /** Moves a panel of the dock on screen into a top-level tab of its own. */

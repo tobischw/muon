@@ -2,13 +2,13 @@
 // views in and hides. Its panels stay normal dock panels, free to be dragged out, split off or
 // detached, and the group itself is saved with the rest of the layout.
 import { getPanelData, type DockviewApi, type DockviewGroupPanel, type IDockviewPanel, type Position } from "dockview-react";
+import { SIDEBAR_GROUP_ID } from "../dock-groups";
 import { hasPanelDrag, readPanelDrag } from "../drag";
 import { panelKey, panelTitle, type PanelSpec } from "../panels";
 import { findPanel, paramsOf, placePanel, placePanelInGroup } from "../placement";
 import { clickAction, openElsewhere, type SidebarState } from "./click";
 import type { DockPanel } from "./views";
 
-export const SIDEBAR_GROUP_ID = "muon-sidebar";
 /** Marks the group's element, so its tab strip can be quieted (see dock-theme.css). */
 const SIDEBAR_CLASS = "muon-sidebar";
 const SIDEBAR_WIDTH = 280;

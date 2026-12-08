@@ -1,7 +1,11 @@
-import { describe, expect, it } from "vitest";
-import type { AddPanelOptions, DockviewApi, DockviewGroupPanel, IDockviewPanel } from "dockview-react";
+import { beforeEach, describe, expect, it } from "vitest";
+import type { AddGroupOptions, AddPanelOptions, DockviewApi, DockviewGroupPanel, IDockviewPanel } from "dockview-react";
+import { BOTTOM_GROUP_ID, SIDEBAR_GROUP_ID } from "./dock-groups";
+import { rememberPlace, resetPanelPlaces } from "./panel-places";
 import type { PanelParams, PanelSpec } from "./panels";
-import { findPanel, isMainKind, paramsOf, placePanel, placePanelInGroup } from "./placement";
+import { findPanel, groupArea, isMainKind, paramsOf, placePanel, placePanelInGroup } from "./placement";
+
+beforeEach(() => resetPanelPlaces());
 
 interface FakePanel {
   id: string;
@@ -13,22 +17,27 @@ interface FakePanel {
     setActive: () => void;
     setTitle: (title: string) => void;
     moveTo: (options: { group: FakeGroup }) => void;
+    isMaximized: () => boolean;
   };
 }
 
 interface FakeGroup {
   id: string;
   panels: FakePanel[];
+  api: { setSize: (size: { width?: number; height?: number }) => void };
+  size?: { width?: number; height?: number };
 }
 
-/** Just enough of dockview: groups of panels, the active panel, and every addPanel call. */
+/** Just enough of dockview: groups of panels, the active panel, maximizing, and every add call. */
 function fakeDock() {
   const groups: FakeGroup[] = [];
   const added: AddPanelOptions[] = [];
+  const groupsAdded: AddGroupOptions[] = [];
   let active: FakePanel | null = null;
+  let maximized: FakeGroup | null = null;
 
-  const newGroup = () => {
-    const group: FakeGroup = { id: `g${groups.length}`, panels: [] };
+  const newGroup = (id = `g${groups.length}`) => {
+    const group: FakeGroup = { id, panels: [], api: { setSize: (size) => (group.size = size) } };
     groups.push(group);
     return group;
   };
@@ -48,6 +57,7 @@ function fakeDock() {
           to.panels.push(p);
           p.group = to;
         },
+        isMaximized: () => maximized === p.group,
       },
     };
     group.panels.push(p);
@@ -63,6 +73,13 @@ function fakeDock() {
     },
     get activeGroup() {
       return active?.group;
+    },
+    height: 1000,
+    hasMaximizedGroup: () => maximized !== null,
+    exitMaximizedGroup: () => (maximized = null),
+    addGroup(options: AddGroupOptions) {
+      groupsAdded.push(options);
+      return newGroup(options.id);
     },
     addPanel(options: AddPanelOptions) {
       added.push(options);
@@ -80,8 +97,12 @@ function fakeDock() {
   return {
     api: api as unknown as DockviewApi,
     added,
+    groupsAdded,
     seed,
+    newGroup,
     active: () => active,
+    maximize: (group: FakeGroup) => (maximized = group),
+    maximized: () => maximized,
     paramsIn: (group: FakeGroup) => group.panels.map((p) => p.params as PanelParams),
   };
 }
@@ -90,10 +111,23 @@ const asPanel = (p: FakePanel) => p as unknown as IDockviewPanel;
 const asGroup = (g: FakeGroup) => g as unknown as DockviewGroupPanel;
 const file = (path: string): PanelSpec => ({ kind: "file", agentId: "t", path });
 
+/** The default layout with the activity bar: the sidebar on Threads, then the thread, in front. */
+function sidebarAndThread() {
+  const dock = fakeDock();
+  const sidebar = dock.seed({ kind: "threads" }, dock.newGroup(SIDEBAR_GROUP_ID)).group;
+  const thread = dock.seed({ kind: "agent", agentId: "a", preview: false });
+  thread.api.setActive();
+  return { dock, sidebar, main: thread.group };
+}
+
 describe("isMainKind and paramsOf", () => {
   it("tells main content from the views around it", () => {
-    expect(["agent", "newThread", "file", "diff", "artifact", "process"].every((k) => isMainKind(k as PanelParams["kind"]))).toBe(true);
-    expect(["threads", "fileTree", "project", "changes", "search", "artifacts", "processes"].some((k) => isMainKind(k as PanelParams["kind"]))).toBe(false);
+    expect(["agent", "newThread", "file", "diff", "artifact", "browser"].every((k) => isMainKind(k as PanelParams["kind"]))).toBe(true);
+    expect(
+      ["threads", "fileTree", "project", "changes", "search", "artifacts", "processes", "terminal", "process", "extension"].some((k) =>
+        isMainKind(k as PanelParams["kind"]),
+      ),
+    ).toBe(false);
   });
 
   it("reads only panel params it knows", () => {
@@ -114,6 +148,14 @@ describe("placePanel", () => {
     expect(dock.active()).toBe(existing);
     // Opened again without `keep`, a preview stays a preview.
     expect(existing.params).toEqual({ kind: "agent", agentId: "a", preview: true });
+  });
+
+  it("focuses an open panel where it is, even outside its home", () => {
+    const { dock, main } = sidebarAndThread();
+    const shell = dock.seed({ kind: "terminal", processId: "p", preview: false }, main);
+    expect(placePanel(dock.api, { kind: "terminal", processId: "p" })).toBe(shell);
+    expect(shell.group).toBe(main);
+    expect(dock.groupsAdded).toEqual([]);
   });
 
   it("keeps a focused preview when asked, and never turns a kept panel back into a preview", () => {
@@ -172,60 +214,128 @@ describe("placePanel", () => {
     ]);
   });
 
-  describe("default position", () => {
+  describe("home areas", () => {
     it("lets the dock decide in an empty dock", () => {
       const dock = fakeDock();
-      placePanel(dock.api, { kind: "threads" });
+      placePanel(dock.api, { kind: "terminal" });
       expect(dock.added[0].position).toBeUndefined();
+      expect(dock.groupsAdded).toEqual([]);
     });
 
-    it("joins the group already holding the panel's family", () => {
+    it("tells the sidebar and the bottom strip by id, other groups by what most of their panels are", () => {
+      const { dock, sidebar, main } = sidebarAndThread();
+      const bottom = dock.seed({ kind: "agent", agentId: "b", preview: false }, dock.newGroup(BOTTOM_GROUP_ID)).group;
+      const shells = dock.seed({ kind: "terminal", processId: "p" }).group;
+      dock.seed({ kind: "process", processId: "q", preview: false }, shells);
+      dock.seed({ ...file("a.ts"), preview: false }, shells);
+      const views = dock.seed({ kind: "changes" }).group;
+      expect([sidebar, main, bottom, shells, views].map((g) => groupArea(asGroup(g)))).toEqual(["sidebar", "center", "bottom", "bottom", "sidebar"]);
+    });
+
+    it("adds a terminal to the bottom group as a tab", () => {
+      const { dock } = sidebarAndThread();
+      const bottom = dock.seed({ kind: "terminal", processId: "p" }, dock.newGroup(BOTTOM_GROUP_ID)).group;
+      placePanel(dock.api, { kind: "terminal" }, { keep: true });
+      expect(dock.added[0].position).toEqual({ referenceGroup: bottom, direction: "within" });
+    });
+
+    it("makes a bottom strip under the main content, at 30% of the height, when there is none", () => {
+      const { dock, main } = sidebarAndThread();
+      placePanel(dock.api, { kind: "terminal" }, { keep: true });
+      expect(dock.groupsAdded).toEqual([{ id: BOTTOM_GROUP_ID, referenceGroup: main, direction: "below" }]);
+      const bottom = dock.active()!.group;
+      expect(bottom.id).toBe(BOTTOM_GROUP_ID);
+      expect(bottom.size).toEqual({ height: 300 });
+      // Process output joins it.
+      placePanel(dock.api, { kind: "process", processId: "p" });
+      expect(dock.added[1].position).toEqual({ referenceGroup: bottom, direction: "within" });
+    });
+
+    it("puts main content in the main group, never the sidebar", () => {
+      const { dock, sidebar, main } = sidebarAndThread();
+      sidebar.panels[0].api.setActive();
+      placePanel(dock.api, file("a.ts"));
+      expect(dock.added[0].position).toEqual({ referenceGroup: main, direction: "within" });
+    });
+
+    it("makes a center group beside the sidebar, or above the bottom strip, when there is none", () => {
       const dock = fakeDock();
-      const main = dock.seed({ kind: "agent", agentId: "a", preview: false });
-      const side = dock.seed({ kind: "changes" });
-      const nav = dock.seed({ kind: "threads" });
-      placePanel(dock.api, file("a.ts"), { keep: true });
-      placePanel(dock.api, { kind: "search" });
-      placePanel(dock.api, { kind: "fileTree" });
+      const sidebar = dock.seed({ kind: "threads" }, dock.newGroup(SIDEBAR_GROUP_ID)).group;
+      placePanel(dock.api, file("a.ts"));
+      expect(dock.added[0].position).toEqual({ referenceGroup: sidebar, direction: "right" });
+
+      const other = fakeDock();
+      const bottom = other.seed({ kind: "terminal", processId: "p" }, other.newGroup(BOTTOM_GROUP_ID)).group;
+      placePanel(other.api, file("a.ts"));
+      expect(other.added[0].position).toEqual({ referenceGroup: bottom, direction: "above" });
+    });
+
+    it("joins a group already holding the same kind before the active one", () => {
+      const { dock, main } = sidebarAndThread();
+      const files = dock.seed({ ...file("a.ts"), preview: false }).group;
+      placePanel(dock.api, file("b.ts"), { keep: true });
+      placePanel(dock.api, { kind: "agent", agentId: "b" }, { keep: true });
       expect(dock.added.map((a) => a.position)).toEqual([
-        { referenceGroup: main.group, direction: "within" },
-        { referenceGroup: side.group, direction: "within" },
-        { referenceGroup: nav.group, direction: "within" },
+        { referenceGroup: files, direction: "within" },
+        { referenceGroup: main, direction: "within" },
       ]);
     });
 
-    it("splits navigation off to the left and the rest to the right", () => {
-      const dock = fakeDock();
-      dock.seed({ kind: "agent", agentId: "a", preview: false });
-      placePanel(dock.api, { kind: "threads" });
-      expect(dock.added[0].position).toEqual({ direction: "left" });
+    it("puts side views in the sidebar, or splits them off to the left without one", () => {
+      const { dock, sidebar } = sidebarAndThread();
+      placePanel(dock.api, { kind: "changes" });
+      expect(dock.added[0].position).toEqual({ referenceGroup: sidebar, direction: "within" });
 
       const other = fakeDock();
-      other.seed({ kind: "threads" });
-      placePanel(other.api, { kind: "project" });
-      placePanel(other.api, { kind: "diff", agentId: "t", path: "a.ts" });
-      expect(other.added.map((a) => a.position)).toEqual([{ direction: "right" }, { direction: "right" }]);
+      other.seed({ kind: "agent", agentId: "a", preview: false });
+      placePanel(other.api, { kind: "search" });
+      expect(other.added[0].position).toEqual({ direction: "left" });
     });
 
-    it("puts artifacts and processes below the side views, or with each other", () => {
-      const dock = fakeDock();
-      const project = dock.seed({ kind: "changes" });
-      placePanel(dock.api, { kind: "artifacts" });
-      expect(dock.added[0].position).toEqual({ referenceGroup: project.group, direction: "below" });
-      const shelf = dock.active()!.group;
-      placePanel(dock.api, { kind: "processes" });
-      expect(dock.added[1].position).toEqual({ referenceGroup: shelf, direction: "within" });
+    it("opens a web page beside the thread, then with the other pages", () => {
+      const { dock, main } = sidebarAndThread();
+      placePanel(dock.api, { kind: "browser", url: "http://a" });
+      expect(dock.added[0].position).toEqual({ referenceGroup: main, direction: "right" });
+      const pages = dock.active()!.group;
+      main.panels[0].api.setActive();
+      placePanel(dock.api, { kind: "browser", url: "http://b" });
+      expect(dock.added[1].position).toEqual({ referenceGroup: pages, direction: "within" });
     });
 
-    it("splits the shelf to the right without side views", () => {
-      const dock = fakeDock();
-      dock.seed({ kind: "agent", agentId: "a", preview: false });
-      placePanel(dock.api, { kind: "artifacts" });
-      expect(dock.added[0].position).toEqual({ direction: "right" });
+    it("reuses a preview only within the area it opens in", () => {
+      const { dock, main } = sidebarAndThread();
+      // A process preview dragged into the main content is left there.
+      const moved = dock.seed({ kind: "process", processId: "p", preview: true }, main);
+      const placed = placePanel(dock.api, { kind: "process", processId: "q" });
+      expect(placed).not.toBe(moved);
+      expect(moved.params).toMatchObject({ processId: "p" });
+      // The one in the bottom strip is the preview from now on.
+      expect(placePanel(dock.api, { kind: "process", processId: "r" })).toBe(placed);
+      expect(dock.added).toHaveLength(1);
+    });
+
+    it("opens a kind where the user last dragged one, until the places are reset", () => {
+      const { dock, main } = sidebarAndThread();
+      rememberPlace({ kind: "terminal" }, "center", "bottom");
+      placePanel(dock.api, { kind: "terminal", processId: "p" }, { keep: true });
+      expect(dock.added[0].position).toEqual({ referenceGroup: main, direction: "within" });
+
+      resetPanelPlaces();
+      placePanel(dock.api, { kind: "terminal", processId: "q" }, { keep: true });
+      expect(dock.active()!.group.id).toBe(BOTTOM_GROUP_ID);
+    });
+
+    it("ends focus mode to show a panel outside the focused group, not one inside it", () => {
+      const { dock, main } = sidebarAndThread();
+      dock.maximize(main);
+      placePanel(dock.api, file("a.ts"));
+      expect(dock.maximized()).toBe(main);
+      placePanel(dock.api, { kind: "terminal" }, { keep: true });
+      expect(dock.maximized()).toBeNull();
     });
   });
 
-  it("opens beside its family's group, else beside the active group", () => {
+  it("opens beside the group it would join, else beside the active group", () => {
     const dock = fakeDock();
     const main = dock.seed({ kind: "agent", agentId: "a", preview: false });
     placePanel(dock.api, file("a.ts"), { beside: true });

@@ -1,6 +1,6 @@
 // Right-click menu of a dock tab.
 import type { IDockviewPanelHeaderProps } from "dockview-react";
-import { AppWindow, Columns2, Pin, PinOff, Rows2, SquareArrowDownLeft, SquareArrowOutUpRight, Trash2 } from "lucide-react";
+import { AppWindow, Columns2, Maximize2, Minimize2, Pin, PinOff, Rows2, SquareArrowDownLeft, SquareArrowOutUpRight, Trash2 } from "lucide-react";
 import { requestDeleteArtifact } from "@/features/artifacts/delete";
 import { pinThread } from "@/features/chat/actions";
 import { discardItem, fileChatItems } from "@/features/file-chat/menu";
@@ -10,6 +10,7 @@ import { canPopOut } from "@/features/popout/popouts";
 import { isMainWindow } from "@/features/popout/window-mode";
 import type { MenuGroup } from "@/lib/menu";
 import { useAgents } from "@/store/agents-store";
+import { toggleFocusMode } from "./focus-mode";
 import { detachDockPanel } from "./open";
 import type { PanelParams } from "./panels";
 import { isPinnedPanel, setTabPinned } from "./pinned-tabs";
@@ -42,6 +43,9 @@ export function panelTabMenu(panel: IDockviewPanelHeaderProps["api"], params: Pa
         : { label: "Pin tab", icon: Pin, onSelect: () => pinTab(panel, params, true) },
     ],
     [
+      panel.isMaximized()
+        ? { label: "Exit focus mode", icon: Minimize2, onSelect: () => toggleFocusMode(panel) }
+        : { label: "Focus mode", icon: Maximize2, onSelect: () => toggleFocusMode(panel) },
       { label: "Split right", icon: Columns2, disabled: alone, onSelect: () => panel.moveTo({ group: panel.group, position: "right" }) },
       { label: "Split down", icon: Rows2, disabled: alone, onSelect: () => panel.moveTo({ group: panel.group, position: "bottom" }) },
       { label: "Move to new tab", icon: AppWindow, onSelect: () => detachDockPanel(panel.id) },

@@ -55,3 +55,25 @@ export function layoutHasPanel(tabId: string, test: (params: PanelParams) => boo
   const layout = loadLayout(tabId);
   return Object.values(layout?.panels ?? {}).some((panel) => isPanelParams(panel.params) && test(panel.params));
 }
+
+/** Where the user last dragged each kind of panel, when that isn't its home (see `panel-places`). */
+const PLACES_KEY = "muon.panelPlaces";
+
+export function loadPanelPlaces(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(PLACES_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function savePanelPlaces(places: Record<string, string>): void {
+  try {
+    if (Object.keys(places).length === 0) localStorage.removeItem(PLACES_KEY);
+    else localStorage.setItem(PLACES_KEY, JSON.stringify(places));
+  } catch {
+    // Forgetting a place only means the panel opens at its home next time.
+  }
+}
