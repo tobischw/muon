@@ -2,7 +2,7 @@ import { Check, Copy, Link as LinkIcon } from "lucide-react";
 import { Children, isValidElement, useRef, useState, type ReactNode } from "react";
 import Markdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { linkClick } from "@site/router";
+import { addressOf, linkTo } from "@site/router";
 import { shotFor } from "./content";
 import { slugify, statusOf, type Status } from "./markdown";
 
@@ -33,7 +33,7 @@ const COMPONENTS: Components = {
   a: ({ href, children }) => {
     const external = !!href && /^https?:/.test(href);
     return (
-      <a href={href} onClick={linkClick(href)} {...(external ? { target: "_blank", rel: "noreferrer" } : {})}>
+      <a {...linkTo(href)} {...(external ? { target: "_blank", rel: "noreferrer" } : {})}>
         {children}
       </a>
     );
@@ -118,7 +118,7 @@ function StatusLabel({ status, children }: { status: Status; children: ReactNode
 /** `![alt](shot:name "caption")`: the app's screenshot in the page's theme. */
 function Screenshot({ src, alt, caption }: { src?: string; alt: string; caption?: string }) {
   const shot = shotFor(src);
-  if (!shot) return <img src={src} alt={alt} loading="lazy" />;
+  if (!shot) return <img src={addressOf(src)} alt={alt} loading="lazy" />;
   return (
     <figure className="docs-shot">
       <img src={shot.light} alt={alt} loading="lazy" className="dark:hidden" />

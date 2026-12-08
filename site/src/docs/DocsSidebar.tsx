@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { linkClick } from "@site/router";
+import { linkTo } from "@site/router";
 import { DOCS } from "./nav";
 import { pathOf } from "./routes";
 
@@ -31,8 +31,7 @@ export function DocsSidebar({ slug, open }: { slug: string; open: boolean }) {
               return (
                 <li key={page.slug}>
                   <a
-                    href={pathOf(page.slug)}
-                    onClick={linkClick(pathOf(page.slug))}
+                    {...linkTo(pathOf(page.slug))}
                     aria-current={current ? "page" : undefined}
                     className={`-mx-2.5 block rounded-md px-2.5 py-1.5 text-[15px] leading-snug ${
                       current ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:text-foreground"
