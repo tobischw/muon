@@ -2580,6 +2580,10 @@ pub enum PanelScope {
 pub enum PanelPlacement {
     /// One of the activity bar's views, shown in the primary sidebar.
     Sidebar,
+    /// In the strip under the main content, with terminals.
+    Bottom,
+    /// In the main content, beside or in place of the thread. Where panels open without a placement.
+    Center,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

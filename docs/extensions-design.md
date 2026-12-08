@@ -539,7 +539,7 @@ A small button next to an agent's task list, above its composer (`TaskDock`), ru
 
 - `entry` is an HTML file.
 - `scope` controls what the panel follows: `"global"` (nothing), `"project"` (the tab's project) or `"thread"` (the workspace's active thread, like Files and Changes do today).
-- `placement: "sidebar"` adds the panel to the activity bar (the `workspace.activityBar` setting) beside Threads, Files and Search, with its own icon.
+- `placement` is where the panel opens: `"sidebar"` also adds it to the activity bar (the `workspace.activityBar` setting) beside Threads, Files and Search, with its own icon; `"bottom"` opens it in the strip under the main content, with terminals; `"center"`, the default, in the main content beside the thread. Where the user drags it wins from then on.
 - Panels become a new dock `PanelSpec`: `{ kind: "extension"; extensionId; panelId; threadId?; projectId? }`. They are standalone, so they can be opened from ⌘K "Show <title>", from a group's + menu and from the empty dock.
 
 #### `previews` (code form): `{id, title, extensions, entry, priority}[]`

@@ -1809,7 +1809,7 @@ export type PanelScope = "global" | "project" | "thread";
 /**
  * Where a panel belongs in the workspace, besides wherever the user drags it.
  */
-export type PanelPlacement = "sidebar";
+export type PanelPlacement = "sidebar" | "bottom" | "center";
 
 export type PanelContribution = {
   extensionId: string;

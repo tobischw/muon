@@ -678,7 +678,7 @@
               "icon": { "$ref": "#/$defs/lucideIcon" },
               "entry": { "$ref": "#/$defs/htmlPath" },
               "scope": { "enum": ["global", "project", "thread"] },
-              "placement": { "description": "\"sidebar\" adds the panel to the activity bar's views.", "enum": ["sidebar"] }
+              "placement": { "description": "Where the panel opens: \"sidebar\" also adds it to the activity bar's views; \"bottom\" opens it under the main content, with terminals; \"center\" (the default) in the main content.", "enum": ["sidebar", "bottom", "center"] }
             }
           }
         },

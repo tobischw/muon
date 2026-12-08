@@ -2151,6 +2151,29 @@ mod tests {
     }
 
     #[test]
+    fn panels_ask_for_the_sidebar_the_bottom_or_the_center() {
+        let with_placement = |placement: Value| {
+            problems(move |m: &mut Value, root: &Path| {
+                std::fs::write(root.join("board.html"), "<p>Board</p>").unwrap();
+                m["contributes"]["panels"] = json!([{ "id": "board", "title": "Board",
+                    "entry": "board.html", "scope": "thread", "placement": placement }]);
+            })
+        };
+        for placement in ["sidebar", "bottom", "center"] {
+            assert_eq!(
+                with_placement(json!(placement)),
+                Vec::<String>::new(),
+                "{placement}"
+            );
+        }
+        let top = with_placement(json!("top"));
+        assert!(
+            top.iter().any(|p| p.contains("unknown variant `top`")),
+            "{top:?}"
+        );
+    }
+
+    #[test]
     fn the_bundled_extensions_are_valid() {
         let bundled =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/resources/extensions");
