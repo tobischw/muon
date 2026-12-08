@@ -1,0 +1,40 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Local models</title>
+<script type="module" src="../../_sdk/ui.js"></script>
+<script type="module" src="panel.js"></script>
+<style>
+  body { padding: 12px; overflow-y: auto; height: 100vh; }
+  /* One strip of totals, ruled apart, instead of heavy tiles. */
+  .totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--border); border-radius: 8px; }
+  .totals > div { padding: 8px 10px; min-width: 0; }
+  .totals > div + div { border-left: 1px solid var(--border); }
+  .total { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+  .models { display: flex; flex-direction: column; }
+  .model { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; row-gap: 2px; align-items: center; padding: 8px 2px; }
+  .model + .model { border-top: 1px solid var(--border); }
+  .model .stats { grid-column: 1 / 3; }
+  /* Share of this project's calls, as a hairline. */
+  .bar { grid-column: 1 / 3; height: 2px; border-radius: 1px; background: var(--muted); overflow: hidden; }
+  .bar > span { display: block; height: 100%; background: var(--muted-foreground); }
+  .memory { display: flex; flex-direction: column; }
+  .mem-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; padding: 6px 2px; }
+  .mem-row + .mem-row { border-top: 1px solid var(--border); }
+</style>
+<main class="m-stack m-gap-3">
+  <section class="totals">
+    <div><div class="m-muted m-text-xs">Calls</div><div id="calls" class="total m-tabular">–</div></div>
+    <div><div class="m-muted m-text-xs">Avg time</div><div id="avg" class="total m-tabular">–</div></div>
+    <div><div class="m-muted m-text-xs">Tokens</div><div id="tokens" class="total m-tabular">–</div></div>
+  </section>
+  <p id="message" class="m-muted m-text-xs" hidden></p>
+  <div id="empty" class="m-empty" hidden><div class="m-empty-title">No local model calls yet</div></div>
+  <section id="list" class="m-stack m-gap-1">
+    <h2 class="m-muted m-text-xs">By model</h2>
+    <div id="rows" class="models"></div>
+  </section>
+  <section id="memory-section" class="m-stack m-gap-1" hidden>
+    <h2 class="m-muted m-text-xs">In memory now</h2>
+    <div id="memory" class="memory"></div>
+  </section>
+</main>

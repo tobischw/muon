@@ -1,0 +1,65 @@
+{
+  "$schema": "../../../../docs/schemas/muon-extension.schema.json",
+  "manifestVersion": 1,
+  "id": "muon.local-models",
+  "version": "1.0.0",
+  "engines": {
+    "muon": ">=0.1.0"
+  },
+  "displayName": "Local models",
+  "description": "Memory and call statistics for the models that run on your own machine: what each call took, what it used, and what Ollama is holding in memory.",
+  "icon": "lucide:cpu",
+  "categories": [
+    "panels"
+  ],
+  "keywords": [
+    "ollama",
+    "local",
+    "memory",
+    "statistics",
+    "performance"
+  ],
+  "publisher": {
+    "displayName": "Muon"
+  },
+  "license": "MIT",
+  "readme": "README.md",
+  "supersedes": [
+    "muon-samples.local-models"
+  ],
+  "main": "main.html",
+  "activation": "startup",
+  "permissions": [
+    "agents:read",
+    "network:http://localhost:11434"
+  ],
+  "contributes": {
+    "panels": [
+      {
+        "id": "stats",
+        "title": "Local models",
+        "icon": "lucide:cpu",
+        "entry": "panel.html",
+        "scope": "project"
+      }
+    ],
+    "commands": [
+      {
+        "id": "showStats",
+        "title": "Show local models",
+        "category": "Local models",
+        "icon": "lucide:cpu",
+        "panel": "stats"
+      }
+    ],
+    "settings": [
+      {
+        "key": "localModels.ollamaUrl",
+        "title": "Ollama URL",
+        "description": "Where Ollama listens, without /v1.",
+        "type": "string",
+        "default": "http://localhost:11434"
+      }
+    ]
+  }
+}
