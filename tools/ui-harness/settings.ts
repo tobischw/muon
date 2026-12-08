@@ -89,6 +89,7 @@ const builtIn = (id: string, name: string, api: ProviderSummary["api"], keyStatu
   keyEnv,
   error: null,
   models,
+  tiers: { frontier: [], standard: [], fast: [] },
   extensionId: "muon.providers",
 });
 
@@ -108,6 +109,7 @@ const PROVIDERS: ProviderSummary[] = [
     keyEnv: null,
     error: null,
     models: [],
+    tiers: { frontier: [], standard: [], fast: [] },
     extensionId: null,
   },
 ];
