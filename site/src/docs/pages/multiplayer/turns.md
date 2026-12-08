@@ -14,7 +14,7 @@ A queued message whose author is offline offers **Run on my account** to collabo
 
 ## Scheduled threads
 
-A scheduled thread runs on the account of whoever set it up, when it's due and their Mac is on (**Settings → Multiplayer → Run my scheduled threads**). If they're away, others can **Run on my account**. After 12 hours it gives up: "Missed the 14:00 run. Ana was offline." On the host's keys, schedules run on the host.
+A scheduled thread runs on the account of whoever set it up, when it's due and their Mac is on (**Settings → Multiplayer → Run my scheduled threads**). If they're away, others can **Run on my account**. After 12 hours it gives up: "Missed the 14:00 run. Ana was offline." Each run of a recurring schedule works the same way, on the account of whoever made it or last changed it. On the host's keys, schedules run on the host.
 
 ## Approvals
 
