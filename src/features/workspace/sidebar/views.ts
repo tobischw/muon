@@ -26,7 +26,7 @@ export interface DockPanel {
 }
 
 /** Muon's views, in their default order. */
-const BUILT_IN: readonly StandaloneKind[] = ["threads", "fileTree", "search", "changes", "git", "artifacts", "processes", "project", "skills", "people"];
+const BUILT_IN: readonly StandaloneKind[] = ["threads", "fileTree", "search", "sourceControl", "artifacts", "processes", "project", "skills", "people"];
 
 const SHORTCUTS: Partial<Record<StandaloneKind, string>> = { fileTree: "⌘⇧E", search: "⌘⇧F" };
 
@@ -156,7 +156,7 @@ export function viewBadges(counts: BadgeCounts): Record<string, ViewBadge> {
   const badges: Record<string, ViewBadge> = {};
   const threads = threadsBadge(counts);
   if (threads) badges[panelKey({ kind: "threads" })] = threads;
-  if (counts.changed > 0) badges[panelKey({ kind: "changes" })] = { count: counts.changed, tone: "idle", label: plural(counts.changed, "changed file", "changed files") };
+  if (counts.changed > 0) badges[panelKey({ kind: "sourceControl" })] = { count: counts.changed, tone: "idle", label: plural(counts.changed, "changed file", "changed files") };
   if (counts.running > 0) badges[panelKey({ kind: "processes" })] = { count: counts.running, tone: "working", label: plural(counts.running, "process running", "processes running") };
   if (counts.joining > 0) badges[panelKey({ kind: "people" })] = { count: counts.joining, tone: "waiting", label: requestsLabel(counts.joining) };
   return badges;

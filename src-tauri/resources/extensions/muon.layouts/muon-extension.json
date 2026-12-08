@@ -27,7 +27,7 @@
             "split": "row",
             "children": [
               { "panels": ["thread"], "size": 0.5 },
-              { "panels": ["browser", "changes", "artifacts"] }
+              { "panels": ["browser", "sourceControl", "artifacts"] }
             ]
           }
         },
@@ -63,7 +63,7 @@
                   { "panels": ["terminal", "processes"] }
                 ]
               },
-              { "panels": ["artifacts", "changes"] }
+              { "panels": ["artifacts", "sourceControl"] }
             ]
           }
         },
@@ -88,7 +88,7 @@
                   { "panels": ["terminal", "processes"] }
                 ]
               },
-              { "panels": ["changes", "project"] }
+              { "panels": ["sourceControl", "project"] }
             ]
           }
         },
@@ -106,7 +106,7 @@
             "split": "row",
             "children": [
               { "panels": ["thread"], "size": 0.4 },
-              { "panels": ["changes"] }
+              { "panels": ["sourceControl"] }
             ]
           }
         }
@@ -143,7 +143,7 @@
                 "size": 0.72,
                 "children": [{ "panels": ["thread"] }, { "panels": ["thread"] }]
               },
-              { "panels": ["processes", "changes"] }
+              { "panels": ["processes", "sourceControl"] }
             ]
           }
         }

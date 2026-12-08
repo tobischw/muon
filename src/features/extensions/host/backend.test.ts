@@ -99,8 +99,8 @@ describe("executeExtensionCommand", () => {
     expect(m.openNewThread).toHaveBeenCalledOnce();
     await executeExtensionCommand(EXT, "muon.openSettings");
     expect(m.openSettings).toHaveBeenCalledOnce();
-    await executeExtensionCommand(EXT, "muon.showPanel:changes");
-    expect(m.openPanel).toHaveBeenCalledWith({ kind: "changes" });
+    await executeExtensionCommand(EXT, "muon.showPanel:sourceControl");
+    expect(m.openPanel).toHaveBeenCalledWith({ kind: "sourceControl" });
   });
 
   it("refuses to show a panel that isn't standalone", async () => {

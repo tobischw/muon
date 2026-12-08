@@ -53,7 +53,7 @@ export function presenceView({ project, thread, panel, rootOf }: Looking): Prese
   switch (panel?.kind) {
     case "diff":
       return place("diff", { thread: rootOf(panel.agentId), path: panel.path });
-    case "changes":
+    case "sourceControl":
       return place("diff", { thread: panel.rootId ?? thread });
     case "file":
       return place(panel.view === "changes" ? "diff" : "file", { thread: rootOf(panel.agentId), path: panel.path });

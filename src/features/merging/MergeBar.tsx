@@ -36,7 +36,7 @@ export function MergeBar({ agent, prompt }: { agent: AgentState; prompt: MergePr
     commitAndMerge: run(commitAndMerge),
     askAgent: run(askAgentToFix),
     update: run(updateThread),
-    review: () => openPanel({ kind: "changes", rootId: id }),
+    review: () => openPanel({ kind: "sourceControl", rootId: id }),
     notYet,
   };
 

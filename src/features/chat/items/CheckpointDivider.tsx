@@ -15,7 +15,7 @@ export function CheckpointDivider({ agentId, turn, sha }: { agentId: string; tur
       <button
         type="button"
         title="View changes in this turn"
-        onClick={() => openPanel({ kind: "changes", rootId: agentId, turn })}
+        onClick={() => openPanel({ kind: "sourceControl", rootId: agentId, turn })}
         className={ACTION}
       >
         <GitCompare className="size-3" />

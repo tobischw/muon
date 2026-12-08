@@ -80,7 +80,7 @@ export function placeTarget(view: PresencePlace | null): PlaceTarget {
   if (!view || !thread) return { thread, panel: null };
   switch (view.kind) {
     case "diff":
-      return { thread, panel: view.path ? { kind: "file", agentId: thread, path: view.path, view: "changes" } : { kind: "changes", rootId: thread } };
+      return { thread, panel: view.path ? { kind: "file", agentId: thread, path: view.path, view: "changes" } : { kind: "sourceControl", rootId: thread } };
     case "file":
       return { thread, panel: view.path ? { kind: "file", agentId: thread, path: view.path } : null };
     default:

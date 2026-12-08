@@ -106,7 +106,7 @@ class Resolver {
  * Kinds a bare string may name: the ones that need nothing to show. `file`, `diff` and the like
  * need parameters a layout doesn't have. Any other kind is one this build doesn't have.
  */
-const STANDALONE: ReadonlySet<string> = new Set(["fileTree", "changes", "artifacts", "processes", "search", "project", "terminal", "newThread"]);
+const STANDALONE: ReadonlySet<string> = new Set(["fileTree", "sourceControl", "artifacts", "processes", "search", "project", "terminal", "newThread"]);
 
 const browser = (url: string | null): PanelSpec => (url ? { kind: "browser", url } : { kind: "browser" });
 

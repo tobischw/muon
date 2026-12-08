@@ -416,7 +416,7 @@ A dock arrangement that suits a kind of work: a browser beside the thread for a 
 interface LayoutProfile {
   id: string;              // local id; offered as "<extId>/<id>"
   title: string;
-  description: string;     // one line on what changes: "Browser beside the thread, Changes behind it"
+  description: string;     // one line on what changes: "Browser beside the thread, Source control behind it"
   spec: LayoutSpec;        // docs/schemas/layout-spec.schema.json
   detect?: { files: string[] };   // any one existing in the project makes the profile a suggestion there
 }

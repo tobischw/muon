@@ -17,7 +17,7 @@ describe("presenceView", () => {
 
   it("names the panel in focus, in its thread", () => {
     expect(presenceView(looking({ panel: { kind: "diff", agentId: "t_1.sub", path: "a.ts" } }))).toMatchObject({ kind: "diff", thread: "t_1", path: "a.ts" });
-    expect(presenceView(looking({ panel: { kind: "changes" } }))).toMatchObject({ kind: "diff", thread: "t_1" });
+    expect(presenceView(looking({ panel: { kind: "sourceControl" } }))).toMatchObject({ kind: "diff", thread: "t_1" });
     expect(presenceView(looking({ panel: { kind: "file", agentId: "t_1", path: "b.ts" } }))).toMatchObject({ kind: "file", path: "b.ts" });
     expect(presenceView(looking({ panel: { kind: "file", agentId: "t_1", path: "b.ts", view: "changes" } }))?.kind).toBe("diff");
     expect(presenceView(looking({ panel: { kind: "agent", agentId: "t_1.sub" } }))).toMatchObject({ kind: "thread", thread: "t_1" });
@@ -63,7 +63,7 @@ describe("transcriptFocus", () => {
 
   it("says nothing of another thread's transcript, or while a diff is in view", () => {
     expect(transcriptFocus(thread, { agentId: "t_2", itemAt: 42 }, looking().rootOf)).toBeNull();
-    const diff = presenceView(looking({ panel: { kind: "changes" } }));
+    const diff = presenceView(looking({ panel: { kind: "sourceControl" } }));
     expect(transcriptFocus(diff, { agentId: "t_1", itemAt: 42 }, looking().rootOf)).toBeNull();
     expect(transcriptFocus(thread, null, looking().rootOf)).toBeNull();
   });

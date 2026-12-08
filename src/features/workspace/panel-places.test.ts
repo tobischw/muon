@@ -40,7 +40,7 @@ describe("remembering and resetting", () => {
 
   it("forgets everything on reset, in storage too", () => {
     rememberPlace({ kind: "terminal" }, "center", "bottom");
-    rememberPlace({ kind: "changes" }, "bottom", "sidebar");
+    rememberPlace({ kind: "sourceControl" }, "bottom", "sidebar");
     resetPanelPlaces();
     expect(usePanelPlaces.getState().places).toEqual({});
     expect(rememberedPlace({ kind: "terminal" })).toBeUndefined();

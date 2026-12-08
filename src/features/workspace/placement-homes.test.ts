@@ -16,7 +16,7 @@ describe("HOMES", () => {
   it("puts shells at the bottom, what threads are about in the center, and the activity bar's views in the sidebar", () => {
     expect(kindsIn("bottom")).toEqual(["process", "terminal"]);
     expect(kindsIn("center")).toEqual(["agent", "artifact", "browser", "diff", "file", "gitDiff", "newThread", "skill"]);
-    expect(kindsIn("sidebar")).toEqual(["artifacts", "changes", "fileTree", "git", "people", "processes", "project", "search", "skills", "team", "threads"]);
+    expect(kindsIn("sidebar")).toEqual(["artifacts", "fileTree", "people", "processes", "project", "search", "skills", "sourceControl", "team", "threads"]);
   });
 
   it("gives web pages a group of their own beside the thread", () => {

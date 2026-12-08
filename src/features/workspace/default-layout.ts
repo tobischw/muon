@@ -1,4 +1,4 @@
-// The layout a project tab starts with: [Threads, Files] | [agent] | [Project, Changes] over [Artifacts].
+// The layout a project tab starts with: [Threads, Files] | [agent] | [Project, Source control] over [Artifacts].
 // With the activity bar on, just the sidebar (on Threads) and the agent.
 import type { DockviewApi } from "dockview-react";
 import type { AgentId } from "@/lib/protocol";
@@ -22,10 +22,10 @@ export function applyProjectLayout(api: DockviewApi, agentId: AgentId | null): v
     position: { referencePanel: threads, direction: "right" },
   });
   const project = placePanel(api, { kind: "project" }, { position: { referencePanel: main, direction: "right" } });
-  const changes = placePanel(api, { kind: "changes" }, { position: { referencePanel: project, direction: "within" } });
+  const source = placePanel(api, { kind: "sourceControl" }, { position: { referencePanel: project, direction: "within" } });
   const artifacts = placePanel(api, { kind: "artifacts" }, { position: { referencePanel: project, direction: "below" } });
   // Without a thread, the project (and its context being built) is what there is to follow.
-  (agentId ? changes : project).api.setActive();
+  (agentId ? source : project).api.setActive();
 
   threads.group.api.setSize({ width: 280 });
   project.group.api.setSize({ width: 380 });

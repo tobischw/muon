@@ -61,12 +61,12 @@ const apply = (api: DockviewApi, layout: LayoutSpec) => applyLayout(api, resolve
 
 describe("applyLayout", () => {
   const expected: Record<string, unknown> = {
-    website: [["threads", "fileTree"], ["agent"], ["browser", "changes", "artifacts"]],
-    game: [["threads", "fileTree"], [["agent"], ["terminal", "processes"]], ["artifacts", "changes"]],
-    backend: [["threads", "fileTree", "search"], [["agent"], ["terminal", "processes"]], ["changes", "project"]],
-    review: [["threads", "fileTree", "search"], ["agent"], ["changes"]],
+    website: [["threads", "fileTree"], ["agent"], ["browser", "sourceControl", "artifacts"]],
+    game: [["threads", "fileTree"], [["agent"], ["terminal", "processes"]], ["artifacts", "sourceControl"]],
+    backend: [["threads", "fileTree", "search"], [["agent"], ["terminal", "processes"]], ["sourceControl", "project"]],
+    review: [["threads", "fileTree", "search"], ["agent"], ["sourceControl"]],
     writing: [["threads", "fileTree", "search"], ["agent"], ["artifacts", "project"]],
-    agents: [["threads", "fileTree"], [[["agent"], ["agent"]], ["processes", "changes"]]],
+    agents: [["threads", "fileTree"], [[["agent"], ["agent"]], ["processes", "sourceControl"]]],
   };
 
   it("ships the profiles it's tested with", () => {
@@ -89,20 +89,20 @@ describe("applyLayout", () => {
   it("skips kinds the dock doesn't have", async () => {
     const api = await dock();
     // A newer extension's profile may name a kind this build doesn't have.
-    apply(api, { sidebar: ["fileTree"], main: { split: "row", children: [{ panels: ["thread"] }, { panels: ["holodeck"] }, { panels: ["holodeck", "changes"] }] } });
-    expect(shape(api)).toEqual([["threads", "fileTree"], ["agent"], ["changes"]]);
+    apply(api, { sidebar: ["fileTree"], main: { split: "row", children: [{ panels: ["thread"] }, { panels: ["holodeck"] }, { panels: ["holodeck", "sourceControl"] }] } });
+    expect(shape(api)).toEqual([["threads", "fileTree"], ["agent"], ["sourceControl"]]);
   });
 
   it("keeps panels the layout doesn't mention, where they'd open by default", async () => {
     const api = await dock();
     placePanel(api, { kind: "diff", agentId: "t1", path: "src/a.ts" }, { keep: true });
     apply(api, spec("review"));
-    expect(shape(api)).toEqual([["threads", "fileTree", "search"], ["agent", "diff"], ["changes"]]);
+    expect(shape(api)).toEqual([["threads", "fileTree", "search"], ["agent", "diff"], ["sourceControl"]]);
   });
 
   it("goes back to the layout it replaced", async () => {
     const api = await dock();
-    placePanel(api, { kind: "changes" }, { keep: true });
+    placePanel(api, { kind: "sourceControl" }, { keep: true });
     const before = shape(api);
     saveLayoutBefore("project:undo", api.toJSON());
     apply(api, spec("agents"));
@@ -114,7 +114,7 @@ describe("applyLayout", () => {
   it("tells a tab nobody arranged from one somebody did", async () => {
     const api = await dock();
     expect(isUntouched(api)).toBe(true);
-    placePanel(api, { kind: "changes" });
+    placePanel(api, { kind: "sourceControl" });
     expect(isUntouched(api)).toBe(false);
   });
 });

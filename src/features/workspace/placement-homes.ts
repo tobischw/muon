@@ -16,8 +16,7 @@ export const HOMES: Readonly<Record<Exclude<PanelKind, "extension">, Area>> = {
   threads: "sidebar",
   fileTree: "sidebar",
   search: "sidebar",
-  changes: "sidebar",
-  git: "sidebar",
+  sourceControl: "sidebar",
   artifacts: "sidebar",
   // A list with a running badge on the activity bar, so it lives where the bar shows it.
   processes: "sidebar",
