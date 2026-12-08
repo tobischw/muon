@@ -8,13 +8,13 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use super::{Inner, clock, dependency_ids, pending_in, trigger::DepState};
+use super::{Confirmed, Inner, clock, dependency_ids, pending_in, recurrence, trigger::DepState};
 use crate::engine::agent::Agent;
 use crate::engine::runner::{PendingCall, finish_call};
 use crate::engine::title_from;
 use crate::protocol::{
-    AgentEvent, AgentStatus, NotificationKind, ScheduleCondition, ScheduleProposal, ToolCall,
-    WaitFor, now_ms,
+    AgentEvent, AgentStatus, NotificationKind, RecurringPlan, ScheduleBase, ScheduleCondition,
+    ScheduleProposal, ToolCall, WaitFor, now_ms,
 };
 use crate::tools::{self, ToolOutput};
 
@@ -31,17 +31,21 @@ pub(crate) fn definition() -> Value {
         "Schedule a new thread that starts later: after other threads finish, at a time, or \
          both. Use it when the user asks for work to happen after other work (\"after the UI \
          refactor finishes, run a linter audit\") or at a given time, instead of doing it now. \
-         For a plain reminder or notification, where nothing needs to run, use \
-         `schedule_reminder` instead. Find the threads with `list_threads` first; waiting for a \
-         thread includes its subagents. The user confirms before it's created. It makes no \
-         model calls until it starts; then it runs `prompt` in its own worktree, built on the \
-         branch of the thread it waited for when exactly one has unmerged work, with each one's \
-         final report.",
+         For work that repeats (\"every Monday at 9, update the dependencies\"), pass `repeat` \
+         instead: each run starts a fresh thread. For a plain reminder or notification, where \
+         nothing needs to run, use `schedule_reminder` instead. Find the threads with \
+         `list_threads` first; waiting for a thread includes its subagents. The user confirms \
+         before it's created. It makes no model calls until it starts; then it runs `prompt` in \
+         its own worktree, built on the branch of the thread it waited for when exactly one has \
+         unmerged work, with each one's final report.",
         json!({
             "type": "object",
             "properties": with_trigger(json!({
                 "prompt": {"type": "string", "description": "The whole task, as for a new thread: it won't see this conversation"},
-                "title": {"type": "string", "description": "A 2-5 word name, e.g. \"Linter audit\""}
+                "title": {"type": "string", "description": "A 2-5 word name, e.g. \"Linter audit\""},
+                "repeat": {"type": "string", "description": "For work that repeats: a 5-field cron expression in the user's local time, e.g. \"0 9 * * 1\" for every Monday at 9:00. Not with after_threads, at or in_minutes"},
+                "base": {"type": "string", "description": "With repeat: the branch each run starts from, e.g. \"origin/main\". Default: the project's main branch"},
+                "fetch_first": {"type": "boolean", "description": "With repeat: run `git fetch` before each run, so it starts from the latest pushed code (\"pull and …\")"}
             })),
             "required": ["prompt"]
         }),
@@ -77,8 +81,18 @@ pub(crate) fn list_definition() -> Value {
 struct ScheduleInput {
     prompt: String,
     title: Option<String>,
+    repeat: Option<String>,
+    base: Option<String>,
+    #[serde(default)]
+    fetch_first: bool,
     #[serde(flatten)]
     when: When,
+}
+
+/// What `schedule_thread` asks for: a thread that waits, or work that repeats.
+enum Asked {
+    Once(Vec<ScheduleCondition>),
+    Repeating(RecurringPlan),
 }
 
 /// When a scheduled thread starts or a reminder fires, as the agent writes it.
@@ -92,6 +106,10 @@ pub(super) struct When {
 }
 
 impl When {
+    fn is_empty(&self) -> bool {
+        self.after_threads.is_empty() && self.at.is_none() && self.in_minutes.is_none()
+    }
+
     /// The trigger it describes, checked against the project's threads and
     /// the time. The error is a ready-made tool result.
     #[allow(clippy::result_large_err)]
@@ -150,7 +168,7 @@ pub(crate) async fn run(
     call: &PendingCall,
     cancel: &CancellationToken,
 ) -> ToolOutput {
-    let (title, prompt, trigger) = match parse(inner, agent, call.input.clone()) {
+    let (title, prompt, asked) = match parse(inner, agent, call.input.clone()) {
         Ok(parsed) => parsed,
         Err(error) => return error,
     };
@@ -168,13 +186,24 @@ pub(crate) async fn run(
         Ok(project) => project,
         Err(e) => return ToolOutput::error(e.to_string()),
     };
-    let base = inner.planned_base(&project, &trigger).await;
+    let (trigger, recurring) = match asked {
+        Asked::Once(trigger) => (trigger, None),
+        Asked::Repeating(plan) => (Vec::new(), Some(plan)),
+    };
+    let base = match &recurring {
+        Some(plan) => ScheduleBase {
+            thread_id: None,
+            branch: plan.base.clone(),
+        },
+        None => inner.planned_base(&project, &trigger).await,
+    };
     let (proposal, answer) = inner.propose(agent, |id| ScheduleProposal {
         id,
         title: title.clone(),
         prompt,
         trigger,
         base,
+        recurring,
     });
     let proposal_id = proposal.id.clone();
     agent.emit(&inner.emitter, AgentEvent::ScheduleProposed { proposal });
@@ -191,7 +220,23 @@ pub(crate) async fn run(
     };
     let output = match (thread, cancel.is_cancelled()) {
         (_, true) => ToolOutput::error("Cancelled."),
-        (Some(thread), false) => {
+        (Some(Confirmed::Recurring(schedule)), false) => {
+            let first = schedule
+                .next_run
+                .map(|at| format!("; the first run is {}", clock::format_local(at)))
+                .unwrap_or_default();
+            ToolOutput::ok(
+                format!(
+                    "The user confirmed. Recurring schedule {} “{}” starts a new thread {}{first}. \
+                     Don't do its task yourself now.",
+                    schedule.id,
+                    schedule.title,
+                    recurrence::describe(&schedule.recurrence)
+                ),
+                "scheduled",
+            )
+        }
+        (Some(Confirmed::Thread(thread)), false) => {
             let title = inner.agent(&thread).map(|t| t.title()).unwrap_or(title);
             ToolOutput::ok(
                 format!(
@@ -213,23 +258,44 @@ pub(crate) async fn run(
     output
 }
 
-/// The proposal's title, prompt and trigger, checked. The error is a ready-made tool result.
+/// The proposal's title, prompt and when, checked. The error is a ready-made tool result.
 #[allow(clippy::result_large_err)]
 fn parse(
     inner: &Inner,
     agent: &Agent,
     input: Value,
-) -> Result<(String, String, Vec<ScheduleCondition>), ToolOutput> {
+) -> Result<(String, String, Asked), ToolOutput> {
     let input: ScheduleInput = tools::parse_input(input)?;
     if input.prompt.trim().is_empty() {
         return Err(ToolOutput::error("`prompt` is empty."));
     }
-    let trigger = input.when.trigger(inner, agent)?;
+    let asked = match input.repeat {
+        Some(repeat) => {
+            if !input.when.is_empty() {
+                return Err(ToolOutput::error(
+                    "With `repeat`, leave out `after_threads`, `at` and `in_minutes`.",
+                ));
+            }
+            let recurrence = recurrence::from_cron(&repeat).map_err(|e| {
+                ToolOutput::error(format!("{e} It's {} now.", clock::format_local(now_ms())))
+            })?;
+            let time_zone = recurrence::system_time_zone();
+            let zone = recurrence::time_zone(&time_zone).map_err(ToolOutput::error)?;
+            Asked::Repeating(RecurringPlan {
+                next_run: recurrence::next_after(&recurrence, &zone, now_ms()),
+                recurrence,
+                time_zone,
+                base: input.base.filter(|b| !b.trim().is_empty()),
+                fetch_first: input.fetch_first,
+            })
+        }
+        None => Asked::Once(input.when.trigger(inner, agent)?),
+    };
     let title = input
         .title
         .filter(|t| !t.trim().is_empty())
         .unwrap_or_else(|| title_from(&input.prompt));
-    Ok((title, input.prompt, trigger))
+    Ok((title, input.prompt, asked))
 }
 
 pub(crate) async fn list_threads(inner: &Inner, agent: &Agent, call: &PendingCall) -> ToolOutput {

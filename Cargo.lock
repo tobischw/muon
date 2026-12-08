@@ -3239,6 +3239,7 @@ dependencies = [
  "hyper-util",
  "ignore",
  "image",
+ "jiff 0.2.46",
  "libc",
  "muon-chamber",
  "muon-extensions",

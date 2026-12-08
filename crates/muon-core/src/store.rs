@@ -15,6 +15,7 @@
 //! projects/<project>/memory.md   the user's private memory for the project
 //! projects/<project>/extensions.json the project's extension overrides
 //! projects/<project>/folders.json  folders grouping its threads in the sidebar
+//! projects/<project>/schedules.json its recurring schedules
 //! install-id                     a random UUID, made on the first marketplace rating
 //! threads/<thread>/events.jsonl  every event of the thread and its subagents
 //! threads/<thread>/thread.json   conversation history needed to resume
@@ -46,7 +47,7 @@ use crate::permissions::ProjectRules;
 use crate::preferences::{self, Additions, Loaded, keys};
 use crate::protocol::{
     AgentEvent, AgentId, AgentInfo, AgentStatus, Envelope, Project, ProjectContext, ProjectId,
-    ThreadFolder,
+    RecurringSchedule, ThreadFolder,
 };
 
 /// Everything needed to continue or fork a thread after a restart.
@@ -105,6 +106,8 @@ pub struct Store {
     rules_lock: Mutex<()>,
     /// The same for folders files.
     folders_lock: Mutex<()>,
+    /// The same for recurring schedules files.
+    recurring_lock: Mutex<()>,
     /// Threads deleted this session. Late writes (a turn's last save, a
     /// process's final record, a delta still in flight) must not bring their
     /// folder back. Saves hold it for reading while they write, so a delete
@@ -133,6 +136,7 @@ impl Store {
             deleted: RwLock::default(),
             rules_lock: Mutex::new(()),
             folders_lock: Mutex::new(()),
+            recurring_lock: Mutex::new(()),
         };
         store.forget_saved_high_effort();
         Ok(store)
@@ -357,6 +361,35 @@ impl Store {
             .join("projects")
             .join(project)
             .join("folders.json")
+    }
+
+    /// A project's recurring schedules, in the order they were made.
+    pub fn recurring(&self, project: &ProjectId) -> Vec<RecurringSchedule> {
+        read_json(&self.recurring_path(project)).unwrap_or_default()
+    }
+
+    /// Change a project's recurring schedules in place and return the
+    /// result. `change` fails to leave the file as it was; concurrent
+    /// updates are serialized.
+    pub fn update_recurring<T>(
+        &self,
+        project: &ProjectId,
+        change: impl FnOnce(&mut Vec<RecurringSchedule>) -> Result<T>,
+    ) -> Result<(T, Vec<RecurringSchedule>)> {
+        let _guard = self.recurring_lock.lock().expect("recurring lock");
+        let mut schedules = self.recurring(project);
+        let out = change(&mut schedules)?;
+        let path = self.recurring_path(project);
+        fs::create_dir_all(path.parent().expect("schedules path has a parent"))?;
+        write_json(&path, &schedules)?;
+        Ok((out, schedules))
+    }
+
+    fn recurring_path(&self, project: &ProjectId) -> PathBuf {
+        self.root
+            .join("projects")
+            .join(project)
+            .join("schedules.json")
     }
 
     pub fn artifacts_dir(&self, thread: &AgentId) -> PathBuf {

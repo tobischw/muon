@@ -88,6 +88,8 @@ import type {
   TurnOfferReason,
   ProviderLimits,
   ProviderSummary,
+  RecurringRequest,
+  RecurringSchedule,
   ScheduleEdit,
   ScheduleRequest,
   SearchHit,
@@ -364,6 +366,20 @@ export const api = {
   /** Answers an agent's `schedule_thread` proposal: an edit (maybe `{}`) confirms, `null` cancels. Returns the new thread. */
   resolveScheduleProposal: (proposalId: string, edit: ScheduleEdit | null) =>
     invoke<AgentId | null>("resolve_schedule_proposal", { proposalId, edit }),
+
+  // Recurring schedules (docs/scheduled-threads.md §9), per project. Changes arrive as `recurringSchedulesChanged` engine events.
+  recurringSchedules: (projectId: ProjectId) => invoke<RecurringSchedule[]>("recurring_schedules", { projectId }),
+  createRecurringSchedule: (projectId: ProjectId, request: RecurringRequest) =>
+    invoke<RecurringSchedule>("create_recurring_schedule", { projectId, request }),
+  updateRecurringSchedule: (projectId: ProjectId, scheduleId: string, request: RecurringRequest) =>
+    invoke<RecurringSchedule>("update_recurring_schedule", { projectId, scheduleId, request }),
+  setRecurringScheduleEnabled: (projectId: ProjectId, scheduleId: string, enabled: boolean) =>
+    invoke<void>("set_recurring_schedule_enabled", { projectId, scheduleId, enabled }),
+  /** The threads it started stay. */
+  deleteRecurringSchedule: (projectId: ProjectId, scheduleId: string) => invoke<void>("delete_recurring_schedule", { projectId, scheduleId }),
+  /** Starts a run now; the next one stays when it was. Returns the new thread. */
+  runRecurringNow: (projectId: ProjectId, scheduleId: string) => invoke<AgentId>("run_recurring_now", { projectId, scheduleId }),
+  skipNextRecurringRun: (projectId: ProjectId, scheduleId: string) => invoke<void>("skip_next_recurring_run", { projectId, scheduleId }),
 
   // Processes: shell commands agents ran. Changes arrive as `processUpdated` events, output as `processOutput`.
   /** Tracked processes, of one thread or all, running first. */

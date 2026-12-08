@@ -211,5 +211,50 @@ export const projectEvents = [
         }
       ]
     }
+  },
+  {
+    "seq": 18240,
+    "projectId": "project-1",
+    "at": 1700000000000,
+    "by": "m_tobixq2w7hpe4nva",
+    "event": {
+      "type": "recurringSchedulesChanged",
+      "schedules": [
+        {
+          "id": "r_1",
+          "projectId": "project-1",
+          "title": "Weekly dependency check",
+          "prompt": "Update the dependencies and run the tests",
+          "recurrence": {
+            "type": "weekly",
+            "days": [
+              1
+            ],
+            "at": {
+              "hour": 9,
+              "minute": 0
+            }
+          },
+          "timeZone": "Europe/Berlin",
+          "base": "origin/main",
+          "fetchFirst": true,
+          "options": {
+            "model": "anthropic:claude",
+            "effort": "high",
+            "mode": "autoEdit"
+          },
+          "folderId": "folder-1",
+          "enabled": true,
+          "payer": "m_4kqzv7hx2w6pe3na",
+          "lastRun": {
+            "type": "started",
+            "due": 1796029200000,
+            "threadId": "agent-3"
+          },
+          "nextRun": 1796634000000,
+          "createdAt": 1795000000000
+        }
+      ]
+    }
   }
 ] satisfies ProjectEnvelope[];

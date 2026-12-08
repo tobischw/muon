@@ -597,6 +597,10 @@ fn agent_event_samples() -> Vec<AgentEvent> {
             schedule: Schedule {
                 state: ScheduleState::Blocked,
                 blocked_reason: Some("UI refactor failed".into()),
+                recurring: Some(RecurringOrigin {
+                    schedule_id: "r_1".into(),
+                    title: "Weekly dependency check".into(),
+                }),
                 ..schedule()
             },
         },
@@ -613,11 +617,21 @@ fn agent_event_samples() -> Vec<AgentEvent> {
                 prompt: "Update the docs".into(),
                 trigger: schedule_trigger(),
                 base: schedule_base(),
+                recurring: Some(RecurringPlan {
+                    recurrence: Recurrence::Cron {
+                        expression: "0 9 * * 1-5".into(),
+                    },
+                    time_zone: "Europe/Berlin".into(),
+                    base: Some("origin/main".into()),
+                    fetch_first: true,
+                    next_run: Some(1_796_634_000_000),
+                }),
             },
         },
         AgentEvent::ScheduleProposalResolved {
             proposal_id: "proposal-1".into(),
             thread_id: Some("agent-3".into()),
+            recurring_id: Some("r_1".into()),
         },
         AgentEvent::ReminderSet {
             reminder: Reminder {
@@ -800,6 +814,7 @@ fn engine_event_tag(event: &EngineEvent) -> &'static str {
         EngineEvent::MarketplacesChanged { .. } => "marketplacesChanged",
         EngineEvent::ProcessOutput { .. } => "processOutput",
         EngineEvent::FoldersChanged { .. } => "foldersChanged",
+        EngineEvent::RecurringSchedulesChanged { .. } => "recurringSchedulesChanged",
         EngineEvent::FilesChanged { .. } => "filesChanged",
         EngineEvent::ExtensionHookCall { .. } => "extensionHookCall",
         EngineEvent::ExternalDelta { .. } => "externalDelta",
@@ -881,6 +896,12 @@ fn engine_event_samples() -> Vec<EngineEvent> {
                 parent_id: Some("folder-0".into()),
                 order: 0,
             }],
+        },
+        EngineEvent::RecurringSchedulesChanged {
+            project_id: "project-1".into(),
+            schedules: std::iter::once(recurring_schedule())
+                .chain(other_recurring_schedules())
+                .collect(),
         },
         EngineEvent::FilesChanged {
             thread_id: Some("agent-1".into()),
@@ -1043,6 +1064,7 @@ fn project_event_tag(event: &ProjectEvent) -> &'static str {
         ProjectEvent::HostRenamed { .. } => "hostRenamed",
         ProjectEvent::AvatarChanged { .. } => "avatarChanged",
         ProjectEvent::FoldersChanged { .. } => "foldersChanged",
+        ProjectEvent::RecurringSchedulesChanged { .. } => "recurringSchedulesChanged",
     }
 }
 
@@ -1105,6 +1127,12 @@ fn project_event_samples() -> Vec<ProjectEvent> {
                 name: "Bugs".into(),
                 parent_id: None,
                 order: 0,
+            }],
+        },
+        ProjectEvent::RecurringSchedulesChanged {
+            schedules: vec![RecurringSchedule {
+                runner: None,
+                ..recurring_schedule()
             }],
         },
     ]
@@ -1559,7 +1587,82 @@ fn schedule() -> Schedule {
         base: schedule_base(),
         scheduled_by: Some("agent-1".into()),
         payer: Some(MEMBER.into()),
+        recurring: None,
     }
+}
+
+fn recurring_schedule() -> RecurringSchedule {
+    RecurringSchedule {
+        id: "r_1".into(),
+        project_id: "project-1".into(),
+        title: "Weekly dependency check".into(),
+        prompt: "Update the dependencies and run the tests".into(),
+        recurrence: Recurrence::Weekly {
+            days: vec![1],
+            at: TimeOfDay { hour: 9, minute: 0 },
+        },
+        time_zone: "Europe/Berlin".into(),
+        base: Some("origin/main".into()),
+        fetch_first: true,
+        options: agent_options(),
+        folder_id: Some("folder-1".into()),
+        enabled: true,
+        payer: Some(MEMBER.into()),
+        last_run: Some(RecurringRun::Started {
+            due: 1_796_029_200_000,
+            thread_id: "agent-3".into(),
+        }),
+        next_run: Some(1_796_634_000_000),
+        runner: Some("runner-1".into()),
+        created_at: 1_795_000_000_000,
+    }
+}
+
+/// The other recurrences and runs, so each shape is on the wire once.
+fn other_recurring_schedules() -> Vec<RecurringSchedule> {
+    let recurrences = [
+        Recurrence::Daily {
+            at: TimeOfDay {
+                hour: 18,
+                minute: 30,
+            },
+        },
+        Recurrence::EveryHours {
+            hours: 4,
+            from: 1_796_634_000_000,
+        },
+        Recurrence::Monthly {
+            day: 31,
+            at: TimeOfDay { hour: 9, minute: 0 },
+        },
+        Recurrence::Cron {
+            expression: "0 9 * * 1-5".into(),
+        },
+    ];
+    let runs = [
+        Some(RecurringRun::Missed {
+            due: 1_796_029_200_000,
+        }),
+        Some(RecurringRun::Failed {
+            due: 1_796_029_200_000,
+            error: "git fetch failed".into(),
+        }),
+        None,
+        None,
+    ];
+    recurrences
+        .into_iter()
+        .zip(runs)
+        .enumerate()
+        .map(|(i, (recurrence, last_run))| RecurringSchedule {
+            id: format!("r_{}", i + 2),
+            recurrence,
+            last_run,
+            enabled: i != 3,
+            next_run: None,
+            ..recurring_schedule()
+        })
+        .collect()
 }
 
 fn skipped_file() -> SkippedFile {

@@ -427,10 +427,14 @@ pub enum AgentEvent {
     ScheduleProposed {
         proposal: ScheduleProposal,
     },
-    /// The user answered a proposal: the thread it created, or `None` if cancelled.
+    /// The user answered a proposal: the thread it created, or `None` if
+    /// cancelled; for a recurring proposal, the schedule in `recurring_id`.
     ScheduleProposalResolved {
         proposal_id: String,
         thread_id: Option<AgentId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        recurring_id: Option<String>,
     },
     /// The thread's agent set a reminder (`schedule_reminder`), or it changed:
     /// blocked, unblocked, or a deleted thread dropped from it. The whole reminder.
@@ -630,7 +634,7 @@ impl AgentStatus {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentOptions {
     pub model: String,
@@ -1111,6 +1115,12 @@ pub enum EngineEvent {
     FoldersChanged {
         project_id: ProjectId,
         folders: Vec<ThreadFolder>,
+    },
+    /// A project's recurring schedules changed (created, edited, run,
+    /// skipped, missed or deleted): the whole list.
+    RecurringSchedulesChanged {
+        project_id: ProjectId,
+        schedules: Vec<RecurringSchedule>,
     },
     /// Files changed on disk in a folder the UI watches (`watch_files`), by
     /// anyone: an agent, another editor, git, a build. Exactly one of
@@ -3816,6 +3826,18 @@ pub struct Schedule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub payer: Option<MemberId>,
+    /// The recurring schedule that started this thread as one of its runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub recurring: Option<RecurringOrigin>,
+}
+
+/// Which recurring schedule a thread is a run of, as it was named then.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RecurringOrigin {
+    pub schedule_id: String,
+    pub title: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -3870,6 +3892,27 @@ pub struct ScheduleProposal {
     pub prompt: String,
     pub trigger: Vec<ScheduleCondition>,
     pub base: ScheduleBase,
+    /// Work that repeats: confirming creates a recurring schedule, and
+    /// `trigger` is empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub recurring: Option<RecurringPlan>,
+}
+
+/// How an agent's proposed recurring schedule repeats.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RecurringPlan {
+    pub recurrence: Recurrence,
+    pub time_zone: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub base: Option<String>,
+    pub fetch_first: bool,
+    /// Its first run, if confirmed now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub next_run: Option<Millis>,
 }
 
 /// A new scheduled thread, from the composer.
@@ -3917,6 +3960,132 @@ pub struct Reminder {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub set_by: Option<MemberId>,
+}
+
+// ---- Recurring schedules (docs/scheduled-threads.md §9) -------------------
+
+/// A template that starts a new thread in its project each time it comes
+/// round: "every Monday at 9:00, update the dependencies".
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RecurringSchedule {
+    pub id: String,
+    pub project_id: ProjectId,
+    pub title: String,
+    pub prompt: String,
+    pub recurrence: Recurrence,
+    /// The IANA time zone its times are read in, e.g. `Europe/Berlin`:
+    /// its author's, wherever it fires.
+    pub time_zone: String,
+    /// The branch or ref each run's worktree starts from, e.g. `origin/main`;
+    /// `None` for the project's main branch as it is then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub base: Option<String>,
+    /// Run `git fetch` before each run, which updates only remote-tracking branches.
+    #[serde(default)]
+    pub fetch_first: bool,
+    pub options: AgentOptions,
+    /// The sidebar folder its runs go in; `None` for the top level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub folder_id: Option<String>,
+    pub enabled: bool,
+    /// Whose account runs it, in a shared project: whoever created or last
+    /// changed it (docs/multiplayer/protocol.md §9.9).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub payer: Option<MemberId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last_run: Option<RecurringRun>,
+    /// When it runs next; `None` while it's off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub next_run: Option<Millis>,
+    /// The runner it lives and fires on; `None` for this machine. Set by
+    /// the desktop's hub, never by an engine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub runner: Option<RunnerId>,
+    pub created_at: Millis,
+}
+
+/// When a recurring schedule comes round. Times of day are in its time zone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Recurrence {
+    Daily {
+        at: TimeOfDay,
+    },
+    /// On each of `days`: 0 is Sunday, 6 Saturday.
+    Weekly {
+        days: Vec<u8>,
+        at: TimeOfDay,
+    },
+    /// Every `hours` hours of real time from `from` (ms since the epoch).
+    EveryHours {
+        hours: u32,
+        from: Millis,
+    },
+    /// On `day` (1–31) of each month; the last day in a month that's shorter.
+    Monthly {
+        day: u8,
+        at: TimeOfDay,
+    },
+    /// A 5-field cron expression: minute, hour, day of month, month, day of week.
+    Cron {
+        expression: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TimeOfDay {
+    pub hour: u8,
+    pub minute: u8,
+}
+
+/// How a recurring schedule's last run went.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum RecurringRun {
+    /// It started `thread_id`, for the run due at `due`.
+    Started { due: Millis, thread_id: AgentId },
+    /// Muon was closed or asleep at `due` for longer than the grace window.
+    Missed { due: Millis },
+    /// It couldn't start, e.g. the fetch or the base failed.
+    Failed { due: Millis, error: String },
+}
+
+/// A new recurring schedule, or the whole of an edited one.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RecurringRequest {
+    pub title: String,
+    pub prompt: String,
+    pub recurrence: Recurrence,
+    /// `None` for the engine's own time zone.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub time_zone: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub base: Option<String>,
+    #[serde(default)]
+    pub fetch_first: bool,
+    pub options: AgentOptions,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub folder_id: Option<String>,
 }
 
 /// What the running engine was built from (`engine_info`). The UI compares `protocol` with the
@@ -4210,6 +4379,10 @@ pub enum ProjectEvent {
     /// folder each thread is in is the thread's own `movedToFolder`.
     FoldersChanged {
         folders: Vec<ThreadFolder>,
+    },
+    /// The project's recurring schedules, whole, after they changed.
+    RecurringSchedulesChanged {
+        schedules: Vec<RecurringSchedule>,
     },
 }
 

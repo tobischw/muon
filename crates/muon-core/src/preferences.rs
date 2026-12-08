@@ -85,6 +85,7 @@ pub mod keys {
     pub const FIX_CONFLICTS: &str = "threads.fixConflicts";
     pub const UPDATE_WITH: &str = "threads.updateWith";
     pub const MERGE_REMINDER_HOURS: &str = "threads.mergeReminderHours";
+    pub const MISSED_RUN_GRACE_HOURS: &str = "threads.missedRunGraceHours";
     pub const AUTO_TITLE: &str = "threads.autoTitle";
     pub const TITLE_MODEL: &str = "threads.titleModel";
     pub const AUTO_GROUP: &str = "threads.autoGroup";
@@ -420,6 +421,15 @@ fn declarations() -> Vec<Spec> {
             kind: integer(0, 168),
             default: json!(2),
             applies_to: Ui,
+        },
+        Spec {
+            key: keys::MISSED_RUN_GRACE_HOURS,
+            category: "Threads",
+            title: "Catch up on missed recurring runs",
+            description: "When Muon was closed or the computer asleep as a recurring schedule came round, it runs once on launch or wake if that was at most this many hours ago. Older runs are recorded as missed. 0 never catches up.",
+            kind: integer(0, 168),
+            default: json!(12),
+            applies_to: Engine,
         },
         Spec {
             key: keys::AUTO_TITLE,

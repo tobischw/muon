@@ -140,6 +140,29 @@ fn action(engine: &Engine, caller: &Caller, command: &Command) -> Action {
         | CancelSchedule { thread_id }
         | CancelReminder { thread_id, .. }
         | RunNow { thread_id } => unless_mine(engine.thread_starter(thread_id)),
+        // Someone else's schedule runs on their account: changing it is an approver's call.
+        UpdateRecurring {
+            project,
+            schedule_id,
+            ..
+        }
+        | SetRecurringEnabled {
+            project,
+            schedule_id,
+            ..
+        }
+        | DeleteRecurring {
+            project,
+            schedule_id,
+        }
+        | RunRecurringNow {
+            project,
+            schedule_id,
+        }
+        | SkipNextRecurring {
+            project,
+            schedule_id,
+        } => unless_mine(engine.recurring_payer(project, schedule_id)),
         Configure { agent_id, options } => {
             let now = engine.permission_mode(agent_id);
             match now {
@@ -304,6 +327,30 @@ async fn run(engine: &Engine, command: Command) -> Result<Value> {
         ResolveScheduleProposal { proposal_id, edit } => {
             json(engine.resolve_schedule_proposal(&proposal_id, edit).await?)
         }
+        RecurringSchedules { project } => json(engine.recurring_schedules(&project)?),
+        CreateRecurring { project, request } => json(engine.create_recurring(&project, request)?),
+        UpdateRecurring {
+            project,
+            schedule_id,
+            request,
+        } => json(engine.update_recurring(&project, &schedule_id, request)?),
+        SetRecurringEnabled {
+            project,
+            schedule_id,
+            enabled,
+        } => json(engine.set_recurring_enabled(&project, &schedule_id, enabled)?),
+        DeleteRecurring {
+            project,
+            schedule_id,
+        } => json(engine.delete_recurring(&project, &schedule_id)?),
+        RunRecurringNow {
+            project,
+            schedule_id,
+        } => json(engine.run_recurring_now(&project, &schedule_id).await?),
+        SkipNextRecurring {
+            project,
+            schedule_id,
+        } => json(engine.skip_next_recurring(&project, &schedule_id)?),
         ResolveMcpServerProposal { proposal_id, add } => {
             json(engine.resolve_mcp_server_proposal(&proposal_id, add)?)
         }

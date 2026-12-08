@@ -149,6 +149,156 @@ export const engineEvents = [
     ]
   },
   {
+    "type": "recurringSchedulesChanged",
+    "projectId": "project-1",
+    "schedules": [
+      {
+        "id": "r_1",
+        "projectId": "project-1",
+        "title": "Weekly dependency check",
+        "prompt": "Update the dependencies and run the tests",
+        "recurrence": {
+          "type": "weekly",
+          "days": [
+            1
+          ],
+          "at": {
+            "hour": 9,
+            "minute": 0
+          }
+        },
+        "timeZone": "Europe/Berlin",
+        "base": "origin/main",
+        "fetchFirst": true,
+        "options": {
+          "model": "anthropic:claude",
+          "effort": "high",
+          "mode": "autoEdit"
+        },
+        "folderId": "folder-1",
+        "enabled": true,
+        "payer": "m_4kqzv7hx2w6pe3na",
+        "lastRun": {
+          "type": "started",
+          "due": 1796029200000,
+          "threadId": "agent-3"
+        },
+        "nextRun": 1796634000000,
+        "runner": "runner-1",
+        "createdAt": 1795000000000
+      },
+      {
+        "id": "r_2",
+        "projectId": "project-1",
+        "title": "Weekly dependency check",
+        "prompt": "Update the dependencies and run the tests",
+        "recurrence": {
+          "type": "daily",
+          "at": {
+            "hour": 18,
+            "minute": 30
+          }
+        },
+        "timeZone": "Europe/Berlin",
+        "base": "origin/main",
+        "fetchFirst": true,
+        "options": {
+          "model": "anthropic:claude",
+          "effort": "high",
+          "mode": "autoEdit"
+        },
+        "folderId": "folder-1",
+        "enabled": true,
+        "payer": "m_4kqzv7hx2w6pe3na",
+        "lastRun": {
+          "type": "missed",
+          "due": 1796029200000
+        },
+        "runner": "runner-1",
+        "createdAt": 1795000000000
+      },
+      {
+        "id": "r_3",
+        "projectId": "project-1",
+        "title": "Weekly dependency check",
+        "prompt": "Update the dependencies and run the tests",
+        "recurrence": {
+          "type": "everyHours",
+          "hours": 4,
+          "from": 1796634000000
+        },
+        "timeZone": "Europe/Berlin",
+        "base": "origin/main",
+        "fetchFirst": true,
+        "options": {
+          "model": "anthropic:claude",
+          "effort": "high",
+          "mode": "autoEdit"
+        },
+        "folderId": "folder-1",
+        "enabled": true,
+        "payer": "m_4kqzv7hx2w6pe3na",
+        "lastRun": {
+          "type": "failed",
+          "due": 1796029200000,
+          "error": "git fetch failed"
+        },
+        "runner": "runner-1",
+        "createdAt": 1795000000000
+      },
+      {
+        "id": "r_4",
+        "projectId": "project-1",
+        "title": "Weekly dependency check",
+        "prompt": "Update the dependencies and run the tests",
+        "recurrence": {
+          "type": "monthly",
+          "day": 31,
+          "at": {
+            "hour": 9,
+            "minute": 0
+          }
+        },
+        "timeZone": "Europe/Berlin",
+        "base": "origin/main",
+        "fetchFirst": true,
+        "options": {
+          "model": "anthropic:claude",
+          "effort": "high",
+          "mode": "autoEdit"
+        },
+        "folderId": "folder-1",
+        "enabled": true,
+        "payer": "m_4kqzv7hx2w6pe3na",
+        "runner": "runner-1",
+        "createdAt": 1795000000000
+      },
+      {
+        "id": "r_5",
+        "projectId": "project-1",
+        "title": "Weekly dependency check",
+        "prompt": "Update the dependencies and run the tests",
+        "recurrence": {
+          "type": "cron",
+          "expression": "0 9 * * 1-5"
+        },
+        "timeZone": "Europe/Berlin",
+        "base": "origin/main",
+        "fetchFirst": true,
+        "options": {
+          "model": "anthropic:claude",
+          "effort": "high",
+          "mode": "autoEdit"
+        },
+        "folderId": "folder-1",
+        "enabled": false,
+        "payer": "m_4kqzv7hx2w6pe3na",
+        "runner": "runner-1",
+        "createdAt": 1795000000000
+      }
+    ]
+  },
+  {
     "type": "filesChanged",
     "threadId": "agent-1",
     "paths": [

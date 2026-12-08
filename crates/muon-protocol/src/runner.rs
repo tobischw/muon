@@ -8,8 +8,8 @@ use serde_json::{Map, Value};
 use crate::protocol::{
     AdmitMode, AgentId, AgentOptions, AttachmentUpload, CommentTarget, DeviceId, EngineEvent,
     Envelope, InviteId, LayoutSpec, McpServerAdd, MemberId, MessageMode, Millis,
-    PermissionDecision, ProjectEnvelope, ProjectId, ProjectPolicy, QuestionAnswer, Role,
-    ScheduleEdit, ScheduleRequest, SearchOptions, TaskOp,
+    PermissionDecision, ProjectEnvelope, ProjectId, ProjectPolicy, QuestionAnswer,
+    RecurringRequest, Role, ScheduleEdit, ScheduleRequest, SearchOptions, TaskOp,
 };
 use crate::turn::TurnCommand;
 
@@ -183,6 +183,40 @@ pub enum Command {
     ResolveScheduleProposal {
         proposal_id: String,
         edit: Option<ScheduleEdit>,
+    },
+    /// The project's recurring schedules (docs/scheduled-threads.md §9).
+    RecurringSchedules {
+        project: ProjectId,
+    },
+    /// Answers the new schedule.
+    CreateRecurring {
+        project: ProjectId,
+        request: RecurringRequest,
+    },
+    /// Replaces what it does and when. Answers the schedule.
+    UpdateRecurring {
+        project: ProjectId,
+        schedule_id: String,
+        request: RecurringRequest,
+    },
+    SetRecurringEnabled {
+        project: ProjectId,
+        schedule_id: String,
+        enabled: bool,
+    },
+    /// The threads it started stay.
+    DeleteRecurring {
+        project: ProjectId,
+        schedule_id: String,
+    },
+    /// Starts a run now, leaving the next one as it was. Answers the thread.
+    RunRecurringNow {
+        project: ProjectId,
+        schedule_id: String,
+    },
+    SkipNextRecurring {
+        project: ProjectId,
+        schedule_id: String,
     },
     /// `add: None` cancels an agent's `add_mcp_server`.
     ResolveMcpServerProposal {
@@ -571,7 +605,14 @@ impl Command {
             | CreateFolder { project, .. }
             | RenameFolder { project, .. }
             | MoveFolder { project, .. }
-            | DeleteFolder { project, .. } => Subject::Project(project),
+            | DeleteFolder { project, .. }
+            | RecurringSchedules { project }
+            | CreateRecurring { project, .. }
+            | UpdateRecurring { project, .. }
+            | SetRecurringEnabled { project, .. }
+            | DeleteRecurring { project, .. }
+            | RunRecurringNow { project, .. }
+            | SkipNextRecurring { project, .. } => Subject::Project(project),
             AddComment { agent_id, .. }
             | RemoveComment { agent_id, .. }
             | ShareLayout { agent_id, .. }
@@ -623,6 +664,7 @@ impl Command {
             | ProjectContext { .. }
             | ProjectMemory { .. }
             | ProjectSkills { .. }
+            | RecurringSchedules { .. }
             // Any member of the host; it lists no project's contents.
             | ListJoinable
             | FetchBranch { .. }
