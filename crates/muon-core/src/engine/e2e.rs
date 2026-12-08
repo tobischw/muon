@@ -64,6 +64,7 @@ mod schedule;
 mod shared_context;
 mod shared_folders;
 mod shared_layouts;
+mod skills;
 mod sharing_setup;
 mod sso;
 mod strangers;

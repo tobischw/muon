@@ -33,6 +33,12 @@ pub(crate) struct SkillState {
     watcher: Mutex<Option<DevWatcher>>,
 }
 
+impl SkillState {
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+}
+
 /// Bytes of a skill's file the panel shows, at most.
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
 
@@ -49,7 +55,12 @@ impl Engine {
     /// The skills a project made from a prompt starts with: the user's own
     /// and those of the extensions on everywhere.
     pub fn skills_for_new_project(&self) -> SkillList {
-        let roots = self.inner.extensions().effective(None).skills_roots().to_vec();
+        let roots = self
+            .inner
+            .extensions()
+            .effective(None)
+            .skills_roots()
+            .to_vec();
         let places = Places {
             extensions: roots,
             ..self.inner.every_skill_place(None)
@@ -194,7 +205,9 @@ impl Engine {
                 .canonicalize()
                 .is_ok_and(|dir| wanted.starts_with(dir))
         };
-        let places = self.inner.every_skill_place(project.as_ref().map(|p| &p.id));
+        let places = self
+            .inner
+            .every_skill_place(project.as_ref().map(|p| &p.id));
         if !skills::list(&places).iter().any(|l| inside(&l.skill)) {
             bail!("{path} isn't in one of this project's skills.");
         }
@@ -246,7 +259,7 @@ impl Inner {
     /// The skills an agent of `project` working in `cwd` gets now, in a
     /// book of the current generation.
     pub(super) fn skill_book(&self, project: &ProjectId, cwd: &Path) -> SkillBook {
-        let generation = self.skills.generation.load(Ordering::SeqCst);
+        let generation = self.skills.generation();
         let places = self.skill_places(project, Some(cwd));
         let found = skills::discover(&places, &self.disabled_skills(project));
         SkillBook::new(found, generation)
@@ -267,7 +280,7 @@ impl Inner {
         let Some(book) = agent.tools.skills() else {
             return;
         };
-        let generation = self.skills.generation.load(Ordering::SeqCst);
+        let generation = self.skills.generation();
         if book.generation() == generation {
             return;
         }

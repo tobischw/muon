@@ -163,7 +163,10 @@ fn reads_claude_code_frontmatter() {
     let text = "---\nname: fix-issue\ndescription: >-\n  Fix a GitHub issue\n  by number.\nwhen_to_use: When the user names an issue.\nargument-hint: \"[issue-number]\"\nallowed-tools:\n  - Bash(gh *)\n  - Read\ndisable-model-invocation: true\nuser-invocable: true\n# a comment\nmetadata:\n  version: 2\n---\nFix issue $ARGUMENTS.\n";
     let file = parse_skill_md(text);
     assert_eq!(file.name.as_deref(), Some("fix-issue"));
-    assert_eq!(file.description.as_deref(), Some("Fix a GitHub issue by number."));
+    assert_eq!(
+        file.description.as_deref(),
+        Some("Fix a GitHub issue by number.")
+    );
     assert_eq!(
         file.when_to_use.as_deref(),
         Some("When the user names an issue.")
@@ -192,7 +195,10 @@ fn when_to_use_joins_the_description_and_scripts_are_noticed() {
     .unwrap();
     std::fs::write(dir.join("reference.md"), "notes").unwrap();
     let skills = load_folder(root.path(), SkillOrigin::Personal, "~/.muon/skills");
-    assert_eq!(skills[0].description, "Deploy the app. After merging to main.");
+    assert_eq!(
+        skills[0].description,
+        "Deploy the app. After merging to main."
+    );
     assert!(!skills[0].has_scripts, "markdown isn't a script");
     std::fs::write(dir.join("scripts/release.sh"), "echo hi").unwrap();
     assert!(has_scripts(&dir));
@@ -245,7 +251,11 @@ fn skill(name: &str, instructions: &str) -> Skill {
 fn slash_starts_a_skill_only_at_the_start_of_a_line() {
     let mut hidden = skill("secret", "x");
     hidden.slash = false;
-    let skills = vec![skill("review", "Review."), skill("deploy", "Deploy."), hidden];
+    let skills = vec![
+        skill("review", "Review."),
+        skill("deploy", "Deploy."),
+        hidden,
+    ];
     let started = |text: &str| -> Vec<(String, String)> {
         invocations(text, &skills)
             .into_iter()
@@ -300,7 +310,10 @@ fn the_note_carries_the_instructions_with_arguments_filled_in() {
 fn the_book_reports_what_changed_among_offered_skills() {
     let mut only_people = skill("ship", "Ship.");
     only_people.user_only = true;
-    let book = SkillBook::new(vec![skill("a", "A."), skill("b", "B."), only_people.clone()], 1);
+    let book = SkillBook::new(
+        vec![skill("a", "A."), skill("b", "B."), only_people.clone()],
+        1,
+    );
     let mut b2 = skill("b", "B, better.");
     b2.description = "b things".into();
     let mut ship2 = only_people;

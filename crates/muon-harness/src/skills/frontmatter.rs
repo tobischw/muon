@@ -87,8 +87,7 @@ fn fields(front: &str) -> Vec<(String, String)> {
             continue;
         };
         let mut more = Vec::new();
-        while i < lines.len() && (lines[i].starts_with([' ', '\t']) || lines[i].trim().is_empty())
-        {
+        while i < lines.len() && (lines[i].starts_with([' ', '\t']) || lines[i].trim().is_empty()) {
             more.push(lines[i].trim());
             i += 1;
         }
