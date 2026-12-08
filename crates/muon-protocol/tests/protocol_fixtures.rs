@@ -244,6 +244,7 @@ fn agent_event_tag(event: &AgentEvent) -> &'static str {
         AgentEvent::ReminderSet { .. } => "reminderSet",
         AgentEvent::ReminderFired { .. } => "reminderFired",
         AgentEvent::ReminderCancelled { .. } => "reminderCancelled",
+        AgentEvent::ProblemReported { .. } => "problemReported",
         AgentEvent::McpServerProposed { .. } => "mcpServerProposed",
         AgentEvent::McpServerProposalResolved { .. } => "mcpServerProposalResolved",
         AgentEvent::LayoutSuggested { .. } => "layoutSuggested",
@@ -658,6 +659,13 @@ fn agent_event_samples() -> Vec<AgentEvent> {
         },
         AgentEvent::ReminderCancelled {
             reminder_id: "r_1".into(),
+        },
+        AgentEvent::ProblemReported {
+            report: ProblemReport {
+                summary: "The staging API key is rejected".into(),
+                details: Some("curl returned 401 for every request.".into()),
+                kind: Some(ProblemKind::Environment),
+            },
         },
         AgentEvent::McpServerProposed {
             proposal: McpServerProposal {

@@ -464,6 +464,12 @@ pub enum AgentEvent {
     ReminderCancelled {
         reminder_id: String,
     },
+    /// The agent reported a problem with its task or its environment
+    /// (`report_problem`, offered in unattended runs): a missing file, a
+    /// credential that doesn't work, a tool that failed silently.
+    ProblemReported {
+        report: ProblemReport,
+    },
     /// The agent proposed adding an MCP server (`add_mcp_server`); the user
     /// adds it, edits it first, or cancels.
     McpServerProposed {
@@ -822,6 +828,34 @@ pub enum PermissionDecision {
     AllowOnce,
     AllowAlways,
     Deny,
+}
+
+/// A problem an agent reported with its task or its environment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProblemReport {
+    /// One line: what's wrong.
+    pub summary: String,
+    /// What it tried and what it saw.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub details: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kind: Option<ProblemKind>,
+}
+
+/// What a reported problem is with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ProblemKind {
+    /// The task is unclear, contradictory or can't be done as asked.
+    Task,
+    /// Something the task needs is missing or broken: a file, a dependency,
+    /// a service, a credential.
+    Environment,
+    /// A tool failed or gave wrong results without saying so.
+    Tool,
 }
 
 /// Why earlier context was compacted.
@@ -3304,6 +3338,8 @@ pub enum NotificationKind {
     /// Waiting on a permission prompt, a question or a widget.
     Waiting,
     Finished,
+    /// The agent reported a problem with its task or environment (`report_problem`).
+    Problem,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

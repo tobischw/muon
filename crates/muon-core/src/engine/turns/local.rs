@@ -30,7 +30,7 @@ use crate::engine::hook_points::StopGate;
 use crate::engine::multiplayer::{self, as_author};
 use crate::engine::tasks::upkeep::Upkeep;
 use crate::engine::{
-    api_errors, ask, collapse, delegate, external, mcp_add, memory, schedule, scout,
+    api_errors, ask, collapse, delegate, external, mcp_add, memory, problems, schedule, scout,
     suggest_layout, tasks, widgets,
 };
 use crate::hooks::Hooks;
@@ -275,8 +275,14 @@ impl TurnHost for LocalTurnHost {
         if turn_start {
             // Skill folders made since Muon last looked are watched from now on.
             inner.watch_skills();
+            agent.clock.lock().expect("clock lock").start();
         }
         self.flush_results().await;
+        // A long turn hears how long it has run, after its tool results.
+        let elapsed = agent.clock.lock().expect("clock lock").note();
+        if let Some(note) = elapsed {
+            agent.conversation.lock().await.push_user_text(&note);
+        }
         {
             let mut conversation = agent.conversation.lock().await;
             if let Some(intro) = inner.roster_intro(agent, &conversation.messages) {
@@ -294,7 +300,10 @@ impl TurnHost for LocalTurnHost {
         inner.load_mcp_tools(agent, turn_start).await;
         inner.note_provider_tools(agent).await;
         self.state().hooks = inner.hooks_for(agent);
-        let tools = tool_definitions(inner, agent);
+        let mut tools = tool_definitions(inner, agent);
+        if problems::offered(agent).await {
+            tools.push(problems::definition());
+        }
         let conversation = agent.conversation.lock().await;
         let messages = &conversation.messages;
         let from = after.map_or(0, |at| (at as usize).min(messages.len()));

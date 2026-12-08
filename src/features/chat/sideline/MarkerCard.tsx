@@ -17,6 +17,7 @@ const KIND_LABEL: Record<MarkerKind, string> = {
   folded: "Folded steps",
   checkpoint: "Checkpoint",
   compaction: "Compaction",
+  problem: "Problem",
   end: "Finished",
 };
 

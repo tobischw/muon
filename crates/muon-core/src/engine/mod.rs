@@ -14,6 +14,7 @@ mod delegate;
 mod direct_chat;
 #[cfg(test)]
 mod e2e;
+mod elapsed;
 mod emitter;
 mod focus;
 mod git_panel;
@@ -36,6 +37,7 @@ mod multiplayer;
 mod new_project;
 mod next_steps;
 mod notes;
+mod problems;
 mod processes;
 mod project_context;
 mod provider_limits;

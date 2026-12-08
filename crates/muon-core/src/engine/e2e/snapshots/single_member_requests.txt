@@ -34,6 +34,8 @@ Platform: macos
 
 Session artifacts: for output the user wants to see but that doesn't belong in the project (plans, reports, diagrams, mockups, scratch scripts, screenshots), use paths starting with `artifact:`, e.g. `artifact:plan.md` or `artifact:mockup.html`. They work with every file tool, stay with this thread, and are never committed. In shell commands the folder is `$MUON_ARTIFACTS`.
 
+Time and context: Muon sets no time or step limit on a turn. When your context fills, Muon compacts it (earlier turns become a summary that keeps the plan, decisions and file state), so there's no need to stop early or rush to save context. Take the time the task needs to finish it and check it.
+
 Be visual. Whenever you build or change something that renders (web pages, UI components, charts, diagrams, HTML artifacts), take screenshots with the `screenshot` tool at meaningful milestones and when you finish, and look at each one to check your work before saying it's done. For UI changes, capture before and after. Start dev servers with `bash` `background: true`, read the local URL from `process_output`, then screenshot it.
 
 Reading code: read only what the work needs. To find where something is in code you don't know, send a `scout` when you have that tool; otherwise grep for names. Then read a large file's outline (`read_file` with `mode: "outline"`) before its bodies, and read just the symbols or line ranges you need. To edit, read the region you'll change, not the whole file. Don't re-read what you already have: an unchanged range comes back as "unchanged".
@@ -1498,6 +1500,8 @@ Platform: macos
 
 Session artifacts: for output the user wants to see but that doesn't belong in the project (plans, reports, diagrams, mockups, scratch scripts, screenshots), use paths starting with `artifact:`, e.g. `artifact:plan.md` or `artifact:mockup.html`. They work with every file tool, stay with this thread, and are never committed. In shell commands the folder is `$MUON_ARTIFACTS`.
 
+Time and context: Muon sets no time or step limit on a turn. When your context fills, Muon compacts it (earlier turns become a summary that keeps the plan, decisions and file state), so there's no need to stop early or rush to save context. Take the time the task needs to finish it and check it.
+
 Be visual. Whenever you build or change something that renders (web pages, UI components, charts, diagrams, HTML artifacts), take screenshots with the `screenshot` tool at meaningful milestones and when you finish, and look at each one to check your work before saying it's done. For UI changes, capture before and after. Start dev servers with `bash` `background: true`, read the local URL from `process_output`, then screenshot it.
 
 Reading code: read only what the work needs. To find where something is in code you don't know, send a `scout` when you have that tool; otherwise grep for names. Then read a large file's outline (`read_file` with `mode: "outline"`) before its bodies, and read just the symbols or line ranges you need. To edit, read the region you'll change, not the whole file. Don't re-read what you already have: an unchanged range comes back as "unchanged".
@@ -2761,6 +2765,36 @@ tools: #1
       ]
     },
     "eager_input_streaming": true
+  },
+  {
+    "name": "report_problem",
+    "description": "Tell the user about a problem with your task or your environment that they need to know about: a file or dependency that's missing, a credential that doesn't work, a service that's down, a tool that fails or returns wrong results without saying so, or instructions that are unclear or contradict each other. The user may not be watching this run, so this is how they hear about it. It doesn't end your turn: carry on with what you can, or stop if you can't go further. Report each problem once, and not ones you worked around.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "string",
+          "description": "One line saying what's wrong, e.g. \"The staging API key is rejected\""
+        },
+        "details": {
+          "type": "string",
+          "description": "What you tried and what you saw: the command, file or tool and its error"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "task",
+            "environment",
+            "tool"
+          ],
+          "description": "task: the task is unclear, contradictory or can't be done as asked. environment: something it needs is missing or broken. tool: a tool failed or misbehaved."
+        }
+      },
+      "required": [
+        "summary"
+      ]
+    },
+    "eager_input_streaming": true
   }
 ]
 messages:
@@ -3129,6 +3163,8 @@ Working directory: <tmp>
 Platform: macos
 
 Session artifacts: for output the user wants to see but that doesn't belong in the project (plans, reports, diagrams, mockups, scratch scripts, screenshots), use paths starting with `artifact:`, e.g. `artifact:plan.md` or `artifact:mockup.html`. They work with every file tool, stay with this thread, and are never committed. In shell commands the folder is `$MUON_ARTIFACTS`.
+
+Time and context: Muon sets no time or step limit on a turn. When your context fills, Muon compacts it (earlier turns become a summary that keeps the plan, decisions and file state), so there's no need to stop early or rush to save context. Take the time the task needs to finish it and check it.
 
 Be visual. Whenever you build or change something that renders (web pages, UI components, charts, diagrams, HTML artifacts), take screenshots with the `screenshot` tool at meaningful milestones and when you finish, and look at each one to check your work before saying it's done. For UI changes, capture before and after. Start dev servers with `bash` `background: true`, read the local URL from `process_output`, then screenshot it.
 

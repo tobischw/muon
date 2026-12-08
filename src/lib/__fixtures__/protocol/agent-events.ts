@@ -670,6 +670,14 @@ export const agentEvents = [
     "reminderId": "r_1"
   },
   {
+    "type": "problemReported",
+    "report": {
+      "summary": "The staging API key is rejected",
+      "details": "curl returned 401 for every request.",
+      "kind": "environment"
+    }
+  },
+  {
     "type": "mcpServerProposed",
     "proposal": {
       "id": "mcp-1",

@@ -14,10 +14,11 @@ import { openAgent, openPanel } from "@/features/workspace/open";
 import { useTabs } from "@/features/workspace/tabs-store";
 import { nativeNotificationsEnabled } from "@/features/preferences";
 import { markSeen, seenAt, unannounced } from "@/features/schedule/missed-reminders";
+import { isUnattended } from "@/features/problems/problems";
 import { useAgents } from "@/store/agents-store";
 import { DONE_TOAST_MS, useDone } from "./done-store";
 
-type Kind = "needsYou" | "question" | "done" | "failed" | "started" | "reminder";
+type Kind = "needsYou" | "question" | "done" | "failed" | "started" | "reminder" | "problem";
 
 interface Action {
   label: string;
@@ -42,8 +43,16 @@ export function notifyOnEvent(env: Envelope, before: AgentsState): void {
     if (forYou()) notifyReminder(env.agentId, event.message, env.at);
     return;
   }
+  // From a run nobody watches (a scheduled one), a report is how the user hears something's wrong.
+  if (event.type === "problemReported") {
+    const thread = before.agents[agent.info.rootId] ?? agent;
+    if (isUnattended(thread) && forYou()) {
+      notify("problem", `${thread.info.title} reported a problem`, event.report.summary, { label: "Open", onClick: () => openAgent(env.agentId) });
+    }
+    return;
+  }
 
-  let kind: Exclude<Kind, "reminder"> | null = null;
+  let kind: Exclude<Kind, "reminder" | "problem"> | null = null;
   if (event.type === "permissionRequested" || event.type === "scheduleProposed" || event.type === "mcpServerProposed") kind = "needsYou";
   else if (event.type === "questionAsked") kind = "question";
   else if (event.type === "finished" && event.outcome.kind === "done") kind = "done";
@@ -102,7 +111,7 @@ export function announceMissedReminders() {
   }
 }
 
-const HEADLINE: Record<Exclude<Kind, "reminder">, (title: string) => string> = {
+const HEADLINE: Record<Exclude<Kind, "reminder" | "problem">, (title: string) => string> = {
   needsYou: (t) => `${t} needs you`,
   question: (t) => `${t} has a question`,
   done: (t) => `${t} is done`,
@@ -112,7 +121,7 @@ const HEADLINE: Record<Exclude<Kind, "reminder">, (title: string) => string> = {
 
 function notify(kind: Kind, headline: string, detail: string | undefined, action: Action, cancel?: Action) {
   if (kind === "failed") toast.error(headline, { description: detail, action });
-  else if (kind === "needsYou" || kind === "question") toast.warning(headline, { description: detail, action });
+  else if (kind === "needsYou" || kind === "question" || kind === "problem") toast.warning(headline, { description: detail, action });
   else if (kind === "reminder") toast(headline, { description: detail, action });
   else toast.success(headline, { description: detail, action, cancel });
 

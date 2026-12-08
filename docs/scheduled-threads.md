@@ -97,7 +97,7 @@ The scheduler wraps the event sink. Any `status`, `archived`, `deleted`, `finish
 
 ## 7. Wire
 
-- Events: `scheduled`, `scheduleChanged`, `scheduleBlocked { reason }`, `scheduleFired { reason }`, `scheduleProposed { proposal }`, `scheduleProposalResolved { proposalId, threadId }`; for reminders, on the thread that set them: `reminderSet { reminder }`, `reminderFired { reminderId, message, reason }`, `reminderCancelled { reminderId }`.
+- Events: `scheduled`, `scheduleChanged`, `scheduleBlocked { reason }`, `scheduleFired { reason }`, `scheduleProposed { proposal }`, `scheduleProposalResolved { proposalId, threadId }`, `problemReported { report }`; for reminders, on the thread that set them: `reminderSet { reminder }`, `reminderFired { reminderId, message, reason }`, `reminderCancelled { reminderId }`.
 - Commands: `schedule_thread { projectId, request }`, `update_schedule { threadId, edit }`, `cancel_schedule { threadId }`, `run_now { threadId }`, `resolve_schedule_proposal { proposalId, edit | null }`, `cancel_reminder { threadId, reminderId }`.
 
 ## 8. Reminders
@@ -192,3 +192,15 @@ A recurring schedule has a **payer**, as a one-shot schedule does (multiplayer/p
 - Engine event: `recurringSchedulesChanged { projectId, schedules }`. Project item: `recurringSchedulesChanged { schedules }`.
 - Agent events: `Schedule.recurring`, `ScheduleProposal.recurring` (a `RecurringPlan`), and `scheduleProposalResolved.recurringId`.
 - Commands: `recurring_schedules`, `create_recurring_schedule`, `update_recurring_schedule`, `set_recurring_schedule_enabled`, `delete_recurring_schedule`, `run_recurring_now`, `skip_next_recurring_run`, with `RecurringRequest { title, prompt, recurrence, timeZone?, base?, fetchFirst, options, folderId? }`.
+
+## 10. Problems a run reports
+
+A run nobody watches can't tell anyone what's wrong in a reply they'll read in time, so scheduled and recurring threads (and every subagent) get one more tool, `report_problem { summary, details?, kind?: task | environment | tool }`. The note a run starts with (§4, and §9's run note) ends with a line saying so: no one watches it as it works, and a missing file, a credential that doesn't work or a tool that fails silently is reported with `report_problem`, then the work carries on where it can.
+
+- It records `problemReported { report }` on the reporting agent: the summary (one line, at most 200 characters) and trimmed details. Like any event it's replayed on launch, so a run keeps its reports.
+- It doesn't end the turn. The agent goes on, or stops if it can't go further.
+- The transcript shows "Environment problem: …" with the details below it, and the sideline marks it. The sidebar marks the thread (its own and its subagents' reports count), a recurring schedule whose latest run reported one, and each such run in its runs list. The mark is amber, the color of "Needs you".
+- The UI notifies when the report comes from a scheduled thread or a subagent of one. `Notification` hooks hear it as `problem`, which is how a runner with no window reaches someone.
+- Plain threads don't get the tool: the user is there, and the agent tells them in its reply. The tool list never changes during a thread, so the prompt cache holds.
+
+It's core, not an extension: the report is agent state (an event, a sidebar mark, a notification), which the extension API doesn't reach.

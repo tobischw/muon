@@ -9,6 +9,7 @@ use anyhow::Result;
 use super::trigger::DepState;
 use super::{Inner, clock, dependency_ids, pending_mut};
 use crate::engine::agent::{Agent, UserMessage};
+use crate::engine::problems;
 use crate::git;
 use crate::protocol::{AgentEvent, AgentId, ScheduleCondition, ScheduleState};
 
@@ -197,6 +198,7 @@ fn note(trigger: &[ScheduleCondition], finished: &[Finished], base: &Base) -> St
         }
         Base::Kept => "Your worktree was kept as it was.".to_owned(),
     });
+    lines.push(problems::UNATTENDED_NOTE.to_owned());
     lines.join("\n")
 }
 
@@ -240,5 +242,6 @@ mod tests {
         assert!(note.contains("“UI refactor” (done, branch `muon/ui-refactor-0001`, id t_1)"));
         assert!(note.contains("> Refactored the sidebar.\n> All tests pass."));
         assert!(note.contains("starts from `muon/ui-refactor-0001`"));
+        assert!(note.ends_with(problems::UNATTENDED_NOTE));
     }
 }

@@ -15,7 +15,8 @@ use crate::engine::external::tool as ask_external;
 use crate::engine::hook_points;
 use crate::engine::multiplayer::{self, as_author};
 use crate::engine::{
-    ask, collapse, delegate, mcp_add, memory, schedule, scout, suggest_layout, tasks, widgets,
+    ask, collapse, delegate, mcp_add, memory, problems, schedule, scout, suggest_layout, tasks,
+    widgets,
 };
 use crate::hooks::Hooks;
 use crate::permissions::{self, Rule, Subject, Verdict};
@@ -88,6 +89,9 @@ async fn run_call(
     }
     if call.name == delegate::LIST_TOOL_NAME {
         return delegate::list(inner, agent, call);
+    }
+    if call.name == problems::TOOL_NAME {
+        return problems::run(inner, agent, call);
     }
     if schedule::offered(agent) && call.name == schedule::TOOL_NAME {
         return schedule::run(inner, agent, call, cancel).await;

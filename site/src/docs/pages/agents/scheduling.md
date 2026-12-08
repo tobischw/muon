@@ -43,6 +43,16 @@ Recurring schedules sit in the **Scheduled** group with their next run ("Mon 9:0
 
 **On a runner,** a project's recurring schedules live and run on the runner, so they run with your Mac closed. In a shared project, a schedule runs on the account of whoever made it or last changed it, the same as a scheduled thread.
 
+## When a run hits a problem
+
+Scheduled and recurring runs work while you're away, so their agents (and every subagent) can report a problem with the task or their environment: a missing file, a key that's rejected, a tool that fails without saying so. A report doesn't stop the run.
+
+- **In the transcript,** it's a line like "Environment problem: The staging deploy key is rejected", with what the agent saw below it.
+- **In the sidebar,** the thread gets a small amber mark, and so does a recurring schedule whose latest run reported one. Its runs list marks each run that did.
+- **A notification** says "Nightly deploy · Mon Dec 7 reported a problem", with the summary.
+
+Reports stay with the thread, so past runs keep a record of what went wrong.
+
 ## Reminders
 
 "In 10 minutes, remind me to check the deploy" or "tell me when the refactor is done" needs no thread. The agent sets a reminder, which shows in the Scheduled group with a bell. When it's due you get a notification, and no model is called. Hover it to **Cancel**.

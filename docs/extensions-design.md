@@ -1697,7 +1697,7 @@ This amends WP-C. `docs/marketplace-protocol.md` is now `muon-marketplace/1.1`: 
   - `PermissionRequest`: after the policy decides to ask, before the prompt shows. `allow` runs the call; `deny` returns the hook's reason. Its `updatedInput` is parsed but not applied.
   - `PostToolUse`: after the call finishes and its row is final; added context and a `block` reason are appended to the result the model sees, not to the transcript's output.
   - `Stop`/`SubagentStop`: when the agent would end its run, after the task-upkeep reminder (so the tests run on settled work). `block` leaves the reason as a note and gives it another step; at most `MAX_STOP_BLOCKS` (3) per run, then a notice and the run ends. `stop_hook_active` is true after the first block.
-  - `Notification`: `waiting` on a permission prompt, `ask_user` or a widget; `finished` when a thread's turn ends. Run in the background.
+  - `Notification`: `waiting` on a permission prompt, `ask_user` or a widget; `finished` when a thread's turn ends; `problem` when an agent reports one (`report_problem`). Run in the background.
 - **Code hooks:** `extension_set_code_hooks` checks `hooks:<Event>`/`hooks:*` against the extension's grants and replaces its list (empty removes it). A call emits `extensionHookCall` and waits up to `DEFAULT_TIMEOUT` for `extension_hook_result`; no answer, `null`, or a page that went away counts as a failed run. Only extensions active in the agent's project run. WP-E's bridge still has to answer `extensionHookCall`.
 - **Project hooks:** approval per file, covering its `hooks` value as written and the repository scripts its commands name (`ProjectRules.projectHooks: [{file, definition, scripts, approved}]`, next to `projectServers`); a changed file or script needs approving again (§23). `Engine::project_hooks` and `set_project_hooks_approval` are the commands. The project overview's "MCP servers and hooks" section (`src/features/project/ToolsAndHooks.tsx`) shows each file, what its hooks run, and Approve/Deny; it refetches when Muon regains focus, since no event reports a file change.
 - **Bundled `muon.guardrails`:** the §20 demo with a conservative default list (`rm -rf` of `/` or home, force-push to main, `mkfs`, `dd` to a device, fork bombs, and writes to `.env*`, keys and credentials files). Piping downloads into a shell and dropping databases need `guardrails.strict`. It runs on Node, Muon's own when the user has none, and fails closed on its default list when it can't run (§22).
@@ -1855,7 +1855,7 @@ These are lifecycle hooks compatible with Claude Code's model, so Claude Code pl
 | `PermissionRequest` | before Muon asks the user | the request | `allow` / `deny`, which answers for the user |
 | `PostToolUse` | after a tool finishes | tool name, input, result summary and output | `additionalContext` for the agent, `block` + `reason` (the agent sees it as feedback) |
 | `Stop` / `SubagentStop` | an agent is about to end its turn | agent, last reply | `block` + `reason`, which keeps the agent working with that reason as a note |
-| `Notification` | the agent waits on the user, or finishes | kind, agent | nothing |
+| `Notification` | the agent waits on the user, finishes, or reports a problem | kind, agent | nothing |
 
 - **Two kinds:**
   - **Command hooks** (`"type": "command"`) run a shell command in the worktree with the JSON on stdin. Exit code 0 means proceed and stdout JSON is parsed for the fields above; exit 2 means block with stderr as the reason. They have a timeout (default 60s, max 600s).

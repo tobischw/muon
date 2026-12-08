@@ -128,6 +128,13 @@ project (plans, reports, diagrams, mockups, scratch scripts, screenshots), use p
 e.g. `artifact:plan.md` or `artifact:mockup.html`. They work with every file tool, stay with this thread, and are \
 never committed. In shell commands the folder is `$MUON_ARTIFACTS`.";
 
+/// The limits a turn has, stated once so the agent plans with the real ones:
+/// none on time or steps, and a context that compacts rather than runs out.
+const RESOURCES_GUIDANCE: &str = "\n\nTime and context: Muon sets no time or step limit on a turn. \
+When your context fills, Muon compacts it (earlier turns become a summary that keeps the plan, decisions and \
+file state), so there's no need to stop early or rush to save context. Take the time the task needs to finish \
+it and check it.";
+
 pub fn system_prompt(inputs: &PromptInputs) -> String {
     let mut prompt = String::from(match inputs.role {
         Role::Thread => THREAD_GUIDANCE,
@@ -153,6 +160,7 @@ pub fn system_prompt(inputs: &PromptInputs) -> String {
     prompt.push_str(&format!("\nPlatform: {}", std::env::consts::OS));
     if matches!(inputs.role, Role::Thread | Role::Subagent) {
         prompt.push_str(ARTIFACTS_GUIDANCE);
+        prompt.push_str(RESOURCES_GUIDANCE);
         if inputs.visual {
             prompt.push_str(VISUAL_GUIDANCE);
         }
@@ -329,5 +337,16 @@ mod tests {
         assert!(subagent.contains("`artifact:` file"));
         assert!(subagent.contains("Change only the files your task covers"));
         assert!(subagent.contains("report that instead of guessing"));
+    }
+
+    #[test]
+    fn agents_that_work_hear_there_is_no_time_limit_and_context_compacts() {
+        for role in [Role::Thread, Role::Subagent] {
+            assert!(prompt(role, None).contains(RESOURCES_GUIDANCE), "{role:?}");
+        }
+        assert!(!prompt(Role::Scout, None).contains("no time or step limit"));
+        for booster in ["IMPORTANT", "MUST", "NEVER", "ALWAYS"] {
+            assert!(!RESOURCES_GUIDANCE.contains(booster));
+        }
     }
 }
