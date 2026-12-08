@@ -215,6 +215,7 @@ tools/                  Brand generators, UI harness, and marketplace servers.
 | [`docs/external-agents.md`](docs/external-agents.md) | External agents over A2A |
 | [`docs/remote-runners.md`](docs/remote-runners.md) | Local and remote runners |
 | [`docs/releasing.md`](docs/releasing.md) | Releases and auto-updates |
+| [`docs/site.md`](docs/site.md) | The landing page and docs site on GitHub Pages |
 | [`SECURITY.md`](SECURITY.md) | Reporting a vulnerability |
 
 ## License
