@@ -193,6 +193,8 @@ The local runner works on the user's repo as today. A remote runner doesn't shar
 
 A scheduled thread created with a remote `target` is created by the runner's scheduler (`scheduleThread` command) and fired there; schedule edits, Run now and cancel are routed to it like any thread command. Dependencies must be threads on the same runner. Waiting for a thread on another machine (local ↔ remote, or two runners) is out of scope for this slice: the runner's scheduler can't see them, and `schedule_thread` refuses dependencies on other runners.
 
+**Recurring schedules** (scheduled-threads.md §9) of a runner's own projects live on the runner, in its data dir, and fire there: `muon-runner up` (and `serve`) runs the scheduler while serving, so "every Monday at 9:00" runs with no desktop open. Each keeps its author's time zone, so 9:00 is their 9:00 on a runner set to UTC. Fetch first fetches in the runner's clone, from the remote it can reach. Members see the list as a project item and change it through the runner (`createRecurring`, `updateRecurring`, …). Runs missed while the runner was down follow the runner's own `threads.missedRunGraceHours`. HTTP v1 runners don't hold recurring schedules; a schedule for this Mac's project fires on this Mac.
+
 ## 10. Auth, pairing and identities
 
 - Over Chamber (the default since multiplayer M1), `muon-runner up` and `muon-runner pair` print an **owner invite**: a signed link for another device of the runner's owner. The device redeems it, both sides show a six-digit code, and the owner admits it at `up`'s prompt or with `muon-runner admit <code>` (docs/multiplayer/protocol.md §2.4–2.7). The rest of this section is HTTP v1.

@@ -129,5 +129,6 @@ Runners set up before `up` paired with a token over HTTP. That still works, unde
 - Its threads, branches and processes live on the runner.
 - Its keys, settings, extensions and MCP servers are its own. Change them with its files or its command line.
 - Scheduled threads on a runner can only wait for threads on the same runner.
+- Recurring schedules of a runner's projects run on the runner, with your Mac closed. Their times stay in the time zone of whoever set them up.
 
 The full design is in [remote-runners.md](https://github.com/tobischw/muon/blob/main/docs/remote-runners.md).

@@ -834,6 +834,8 @@ Schedules live on the host and fire there. The question is whose Muon runs a sch
 - **When the payer is offline,** the run waits ("Waiting for Ana") and starts when Ana's Muon next connects, if that's within 12 hours of when it should have fired. Older runs are recorded as missed, and several missed runs of one schedule start only once.
 - **The owner can opt in to paying.** With project policy `awayRuns: host` (default `wait`), the host runs waiting scheduled turns on its own keys, under the budgets of §9.11, with usage attributed to the payer. It's off by default because it's the owner's money.
 
+Recurring schedules (scheduled-threads.md §9) follow the same rules. A recurring schedule's payer is whoever created it, last changed it or turned it on, and each run is a new thread whose first turn is offered to them, waits up to 12 hours, or runs on the host under `awayRuns: host`.
+
 In `host` mode, schedules run on the host's keys, as they do on runners today.
 
 ### 9.10 History across people and providers
