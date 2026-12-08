@@ -2,29 +2,39 @@
 //! HTML artifact), taken with a headless Chromium browser and saved as session
 //! artifacts. The model sees each screenshot too, so it can check its work.
 
+mod blank;
+mod browser;
+mod capture;
+mod cdp;
+mod watch;
+
 use std::path::PathBuf;
-use std::process::Stdio;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::process::Command;
 
 use super::page_server::{PageServer, Root};
 use super::{Access, CallView, ModelImage, Tool, ToolContext, ToolOutput, parse_input};
 use crate::assets;
 use crate::protocol::ARTIFACT_PREFIX;
+use capture::{Page, Shot};
 
 const DEFAULT_WIDTH: u32 = 1280;
 const DEFAULT_HEIGHT: u32 = 800;
 const MAX_WIDTH: u32 = 3840;
 const MAX_HEIGHT: u32 = 12_000;
-/// How long the page may run scripts before the capture (virtual time).
-const SCRIPT_BUDGET_MS: u32 = 5_000;
+/// The most a whole capture may take, from starting the browser to closing it.
 const RENDER_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a dev server that refuses connections gets to start listening.
+const LISTEN_WAIT: Duration = Duration::from_secs(5);
+/// Problems listed in a result, of each kind; more for a blank page, which
+/// they may explain.
+const PROBLEMS_SHOWN: usize = 3;
+const PROBLEMS_SHOWN_BLANK: usize = 6;
 
-/// Chromium-based browsers that support `--headless --screenshot`, most common first.
+/// Chromium-based browsers with headless mode and DevTools, most common first.
 const BROWSERS: &[&str] = &[
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "/Applications/Chromium.app/Contents/MacOS/Chromium",
@@ -107,13 +117,6 @@ fn is_local_host(rest: &str) -> bool {
 
 const LOOPBACK_HOSTS: &[&str] = &["localhost", "127.0.0.1", "0.0.0.0", "[::1]"];
 
-/// Chrome resolves no host name but these, and connects to no address but
-/// these (it applies the rules to IP literals too), so a local page's
-/// scripts can't send what they read anywhere else. Images, `fetch` and
-/// WebSockets to other addresses all fail (see the tests).
-const LOOPBACK_ONLY: &str = "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, \
-     EXCLUDE *.localhost, EXCLUDE 127.0.0.1, EXCLUDE ::1, EXCLUDE 0.0.0.0";
-
 #[async_trait]
 impl Tool for Screenshot {
     fn name(&self) -> &'static str {
@@ -189,25 +192,59 @@ impl Tool for Screenshot {
         );
         let scale = input.scale.unwrap_or(1).clamp(1, 2);
 
+        if let Target::Loopback(url) = &target {
+            let listening = tokio::select! {
+                listening = wait_until_listening(url) => listening,
+                _ = ctx.cancel.cancelled() => return ToolOutput::error("Cancelled."),
+            };
+            if let Err(message) = listening {
+                return ToolOutput::error(message);
+            }
+        }
         let page = Page {
             url: &url,
             loopback_only: !matches!(target, Target::Remote(_)),
             size: (width, height, scale),
             dark: input.dark,
         };
-        if let Err(message) = capture(&browser, &page, &out, ctx).await {
-            return ToolOutput::error(message);
+        let capture = tokio::time::timeout(RENDER_TIMEOUT, capture::capture(&browser, &page));
+        let shot = tokio::select! {
+            shot = capture => match shot {
+                Ok(Ok(shot)) => shot,
+                Ok(Err(message)) => return ToolOutput::error(message),
+                Err(_) => return ToolOutput::error(format!(
+                    "Rendering {url} took longer than {}s.",
+                    RENDER_TIMEOUT.as_secs()
+                )),
+            },
+            _ = ctx.cancel.cancelled() => return ToolOutput::error("Cancelled."),
+        };
+        if let Err(e) = tokio::fs::write(&out, &shot.png).await {
+            return ToolOutput::error(format!("Cannot save the screenshot: {e}"));
         }
 
         let shown = ctx.display(&out);
-        let summary = format!("{width}×{height}");
         let what = match (&target, found_at) {
             (Target::File(path), Some(found)) => format!("{found} (there's no {path})"),
             (Target::File(path), None) => path.clone(),
             _ => url.clone(),
         };
-        let mut output = ToolOutput::ok(format!("Saved {shown} ({summary}) of {what}"), summary)
-            .with_images(vec![shown]);
+        let size = format!("{width}×{height}");
+        let summary = match shot.blank {
+            // The UI reads this ending to show the note rather than the image
+            // (`src/features/chat/items/media/screenshots.ts`).
+            Some(_) => format!("{size} · blank"),
+            None => size.clone(),
+        };
+        let content = report(
+            &shot,
+            &format!("Saved {shown} ({size}) of {what}"),
+            matches!(target, Target::Loopback(_)),
+            page.loopback_only,
+        );
+        let mut output = ToolOutput::ok(content, summary).with_images(vec![shown]);
+        // A blank image goes to the model too: the note says what it is, and
+        // a page that is meant to be nearly empty can be told apart by eye.
         if let Some(base64) = assets::read_for_model(&out).await {
             output = output.with_image_for_model(ModelImage {
                 media_type: "image/png",
@@ -215,6 +252,80 @@ impl Tool for Screenshot {
             });
         }
         output
+    }
+}
+
+/// The tool result: a note first if the page was blank, then what was saved,
+/// then anything that went wrong while the page loaded.
+fn report(shot: &Shot, saved: &str, dev_server: bool, loopback_only: bool) -> String {
+    let mut lines = Vec::new();
+    if let Some(color) = shot.blank {
+        let secs = shot.waited.as_secs().max(1);
+        let why = if dev_server {
+            "The dev server may still be starting, or the page may need JavaScript that failed."
+        } else {
+            "The page may need JavaScript that failed, or files it couldn't load."
+        };
+        lines.push(format!(
+            "The page rendered blank: nothing had drawn after {secs} s (the image is all {}). {why}",
+            blank::hex(color)
+        ));
+    }
+    lines.push(saved.to_owned());
+    if let Some(open) = shot.unsettled {
+        let secs = capture::SETTLE.as_secs();
+        let open = match open {
+            0 => String::new(),
+            1 => " (1 request open)".to_owned(),
+            n => format!(" ({n} requests open)"),
+        };
+        lines.push(format!(
+            "The page was still loading after {secs} s{open}; this is how it looked then."
+        ));
+    }
+    if let Some(status) = shot.watch.status.filter(|s| *s >= 400) {
+        lines.push(format!("The page answered HTTP {status}."));
+    }
+    let limit = if shot.blank.is_some() {
+        PROBLEMS_SHOWN_BLANK
+    } else {
+        PROBLEMS_SHOWN
+    };
+    lines.extend(shot.watch.problems(limit, loopback_only));
+    lines.join("\n")
+}
+
+/// Wait for something to listen at a dev server's address, so a server
+/// that is still starting gets a moment rather than an error page.
+async fn wait_until_listening(url: &str) -> Result<(), String> {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return Ok(()); // the browser reports what's wrong with it
+    };
+    let (Some(host), Some(port)) = (parsed.host_str(), parsed.port_or_known_default()) else {
+        return Ok(());
+    };
+    let address = host.trim_matches(['[', ']']);
+    // The system resolver may not know `*.localhost`; Chrome sends it to loopback.
+    let address = if address.ends_with(".localhost") {
+        "localhost"
+    } else {
+        address
+    };
+    let deadline = Instant::now() + LISTEN_WAIT;
+    loop {
+        match tokio::net::TcpStream::connect((address, port)).await {
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
+                if Instant::now() >= deadline {
+                    return Err(format!(
+                        "Nothing is listening on {host}:{port} yet. Start the dev server (or check \
+                         its port), then take the screenshot again."
+                    ));
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            // Listening, or failing in a way the browser explains better.
+            _ => return Ok(()),
+        }
     }
 }
 
@@ -297,76 +408,6 @@ fn file_stem(hint: &str) -> String {
     } else {
         words.join("-")
     }
-}
-
-/// What to capture and how.
-struct Page<'a> {
-    url: &'a str,
-    /// Keep the browser from reaching anything but this machine.
-    loopback_only: bool,
-    /// Width, height and device scale.
-    size: (u32, u32, u32),
-    dark: bool,
-}
-
-async fn capture(
-    browser: &PathBuf,
-    page: &Page<'_>,
-    out: &std::path::Path,
-    ctx: &ToolContext,
-) -> Result<(), String> {
-    let (width, height, scale) = page.size;
-    let url = page.url;
-    // A throwaway profile keeps runs independent of the user's browser.
-    let profile =
-        std::env::temp_dir().join(format!("muon-browser-{}", uuid::Uuid::new_v4().simple()));
-    let mut command = Command::new(browser);
-    crate::child_env::scrub(command.as_std_mut());
-    command
-        .args([
-            "--headless=new",
-            "--disable-gpu",
-            "--hide-scrollbars",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--mute-audio",
-        ])
-        .args(page.loopback_only.then_some(LOOPBACK_ONLY))
-        // WebRTC can reach out over UDP without the resolver; this turns it off.
-        .args(
-            page.loopback_only
-                .then_some("--force-webrtc-ip-handling-policy=disable_non_proxied_udp"),
-        )
-        .arg(format!("--user-data-dir={}", profile.display()))
-        .arg(format!("--window-size={width},{height}"))
-        .arg(format!("--force-device-scale-factor={scale}"))
-        .arg(format!("--virtual-time-budget={SCRIPT_BUDGET_MS}"))
-        .arg(format!("--screenshot={}", out.display()))
-        .args(page.dark.then_some("--force-dark-mode"))
-        .arg(url)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let child = command
-        .spawn()
-        .map_err(|e| format!("Cannot start the browser: {e}"))?;
-
-    let result = tokio::select! {
-        output = child.wait_with_output() => match output {
-            Ok(_) if out.exists() => Ok(()),
-            Ok(output) => {
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                let reason = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no output");
-                Err(format!("The browser didn't produce a screenshot of {url} ({reason})."))
-            }
-            Err(e) => Err(format!("The browser failed: {e}")),
-        },
-        _ = tokio::time::sleep(RENDER_TIMEOUT) => Err(format!("Rendering {url} took longer than {}s.", RENDER_TIMEOUT.as_secs())),
-        _ = ctx.cancel.cancelled() => Err("Cancelled.".into()),
-    };
-    let _ = std::fs::remove_dir_all(&profile);
-    result
 }
 
 #[cfg(test)]
@@ -491,7 +532,7 @@ mod tests {
 
     #[tokio::test]
     async fn local_pages_reach_only_this_machine_and_their_root() {
-        if find_browser().is_none() {
+        if no_browser() {
             return;
         }
         let loopback = std::net::IpAddr::from([127, 0, 0, 1]);
@@ -537,8 +578,8 @@ mod tests {
 
     #[tokio::test]
     async fn captures_a_local_html_file_as_an_artifact() {
-        if find_browser().is_none() {
-            return; // No browser on this machine; the pure tests above still run.
+        if no_browser() {
+            return;
         }
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
@@ -557,5 +598,305 @@ mod tests {
         assert_eq!(out.images, vec!["artifact:screenshots/page.png"]);
         assert_eq!(out.summary, "400×300");
         assert!(out.image_for_model.is_some());
+    }
+
+    /// Browser tests skip (and say so) on machines without one, like CI.
+    fn no_browser() -> bool {
+        let missing = find_browser().is_none();
+        if missing {
+            eprintln!("skipped: no Chromium-based browser found");
+        }
+        missing
+    }
+
+    /// A route of the test server: path, content type, body, and how long to
+    /// wait before answering.
+    type Route = (&'static str, &'static str, String, Duration);
+
+    const NOT_FOUND: &str =
+        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
+    /// Serve `routes` over HTTP from `listener`, one request per connection.
+    fn serve(listener: tokio::net::TcpListener, routes: Vec<Route>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let routes = std::sync::Arc::new(routes);
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let routes = routes.clone();
+                tokio::spawn(async move {
+                    let mut request = [0u8; 4096];
+                    let read = stream.read(&mut request).await.unwrap_or(0);
+                    let line = String::from_utf8_lossy(&request[..read]);
+                    let path = line.split_whitespace().nth(1).unwrap_or_default();
+                    let response = match routes.iter().find(|(p, ..)| *p == path) {
+                        Some((_, kind, body, delay)) => {
+                            tokio::time::sleep(*delay).await;
+                            format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
+                                 Connection: close\r\n\r\n{body}",
+                                body.len()
+                            )
+                        }
+                        None => NOT_FOUND.to_owned(),
+                    };
+                    let _ = stream.write_all(response.as_bytes()).await;
+                });
+            }
+        });
+    }
+
+    async fn server(routes: Vec<Route>) -> u16 {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        serve(listener, routes);
+        port
+    }
+
+    fn html(path: &'static str, body: &str) -> Route {
+        (path, "text/html", body.to_owned(), Duration::ZERO)
+    }
+
+    /// A block that fills the top of the page, so a capture can be checked
+    /// by the color of one pixel.
+    const BLOCK: &str = "<div style=\"height:120px;background:#123456\"></div>";
+
+    async fn shoot(ctx: &ToolContext, input: Value) -> ToolOutput {
+        let out = Screenshot.run(input, ctx).await;
+        assert!(out.ok, "{}", out.content);
+        out
+    }
+
+    /// The color at (x, y) of the screenshot `out` saved.
+    fn pixel(ctx: &ToolContext, out: &ToolOutput, x: u32, y: u32) -> [u8; 3] {
+        let path = ctx.roots.resolve(&out.images[0]).unwrap();
+        image::open(path).unwrap().into_rgb8().get_pixel(x, y).0
+    }
+
+    #[tokio::test]
+    async fn waits_for_modules_and_slow_data() {
+        if no_browser() {
+            return;
+        }
+        let script = |path, body: &str| {
+            (
+                path,
+                "text/javascript",
+                body.to_owned(),
+                Duration::from_millis(200),
+            )
+        };
+        let port = server(vec![
+            html(
+                "/",
+                "<body style='margin:0'><div id=root></div>\
+                 <script type=module src=/main.js></script>",
+            ),
+            script(
+                "/main.js",
+                "import { render } from '/render.js';\n\
+                 render(await (await fetch('/data')).text());",
+            ),
+            script(
+                "/render.js",
+                "export const render = (html) => { root.innerHTML = html; };",
+            ),
+            (
+                "/data",
+                "text/plain",
+                BLOCK.to_owned(),
+                Duration::from_millis(1500),
+            ),
+        ])
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::in_dir(dir.path());
+        let target = format!("http://127.0.0.1:{port}/");
+        let out = shoot(&ctx, json!({"target": target, "width": 400, "height": 300})).await;
+        assert_eq!(out.summary, "400×300");
+        assert_eq!(
+            pixel(&ctx, &out, 200, 60),
+            [0x12, 0x34, 0x56],
+            "{}",
+            out.content
+        );
+    }
+
+    #[tokio::test]
+    async fn waits_for_frames_and_animations() {
+        if no_browser() {
+            return;
+        }
+        let port = server(vec![html(
+            "/",
+            &format!(
+                "<body style='margin:0'><script>\
+                 requestAnimationFrame(() => {{\
+                   document.body.innerHTML = '{BLOCK}';\
+                   const fade = [{{opacity: 0}}, {{opacity: 1}}];\
+                   document.body.firstChild.animate(fade, {{duration: 800}});\
+                 }});</script>"
+            ),
+        )])
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::in_dir(dir.path());
+        let target = format!("http://127.0.0.1:{port}/");
+        let out = shoot(&ctx, json!({"target": target, "width": 400, "height": 300})).await;
+        assert_eq!(
+            pixel(&ctx, &out, 200, 60),
+            [0x12, 0x34, 0x56],
+            "{}",
+            out.content
+        );
+    }
+
+    #[tokio::test]
+    async fn dark_mode_reaches_css_and_scripts() {
+        if no_browser() {
+            return;
+        }
+        let page = "<style>body{margin:0;background:#fff}\
+            @media (prefers-color-scheme: dark){body{background:#121212}}</style>\
+            <div id=block style='height:120px'></div>\
+            <script>const dark = matchMedia('(prefers-color-scheme: dark)').matches;\
+            block.style.background = dark ? '#333333' : '#cccccc';</script>";
+        let port = server(vec![html("/", page)]).await;
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::in_dir(dir.path());
+        let target = format!("http://127.0.0.1:{port}/");
+        let dark = shoot(
+            &ctx,
+            json!({"target": target, "width": 400, "height": 300, "dark": true}),
+        )
+        .await;
+        assert_eq!(pixel(&ctx, &dark, 200, 60), [0x33; 3]);
+        assert_eq!(pixel(&ctx, &dark, 200, 250), [0x12; 3]);
+        let light = shoot(&ctx, json!({"target": target, "width": 400, "height": 300})).await;
+        assert_eq!(pixel(&ctx, &light, 200, 60), [0xcc; 3]);
+        assert_eq!(pixel(&ctx, &light, 200, 250), [0xff; 3]);
+    }
+
+    #[tokio::test]
+    async fn reports_console_errors() {
+        if no_browser() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("page.html"),
+            format!(
+                "{BLOCK}<script>console.error('bad config', 42); undefinedThing.call();</script>"
+            ),
+        )
+        .unwrap();
+        let ctx = ToolContext::in_dir(dir.path());
+        let out = shoot(
+            &ctx,
+            json!({"target": "page.html", "width": 400, "height": 300}),
+        )
+        .await;
+        assert_eq!(out.summary, "400×300");
+        let lines: Vec<&str> = out.content.lines().collect();
+        assert!(
+            lines[0].starts_with("Saved artifact:screenshots/page.png"),
+            "{}",
+            out.content
+        );
+        assert_eq!(
+            lines[1..],
+            [
+                "Console errors (2):",
+                "- bad config 42",
+                "- ReferenceError: undefinedThing is not defined",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_blank_page_comes_with_a_note() {
+        if no_browser() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        // The script is on a CDN, which a local page can't reach: nothing draws.
+        std::fs::write(
+            dir.path().join("app.html"),
+            "<div id=root></div><script src='https://cdn.example.com/app.js'></script>\
+             <script>App.mount(root)</script>",
+        )
+        .unwrap();
+        let ctx = ToolContext::in_dir(dir.path());
+        let out = shoot(
+            &ctx,
+            json!({"target": "app.html", "width": 400, "height": 300}),
+        )
+        .await;
+        assert_eq!(out.summary, "400×300 · blank");
+        assert!(out.image_for_model.is_some());
+        let lines: Vec<&str> = out.content.lines().collect();
+        assert!(
+            lines[0].starts_with("The page rendered blank: nothing had drawn after")
+                && lines[0].contains("(the image is all #ffffff)"),
+            "{}",
+            out.content
+        );
+        assert!(lines[1].starts_with("Saved artifact:screenshots/app.png"));
+        assert_eq!(lines[2], "Failed requests (1):");
+        assert!(
+            lines[3].starts_with("- https://cdn.example.com/app.js (net::"),
+            "{}",
+            lines[3]
+        );
+        assert!(lines[4].starts_with("Local pages can't reach the internet"));
+        assert_eq!(
+            lines[5..],
+            [
+                "Console errors (1):",
+                "- ReferenceError: App is not defined"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn waits_for_a_dev_server_to_start_listening() {
+        if no_browser() {
+            return;
+        }
+        let port = {
+            let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            probe.local_addr().unwrap().port()
+        };
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+                .await
+                .unwrap();
+            serve(listener, vec![html("/", BLOCK)]);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::in_dir(dir.path());
+        let target = format!("localhost:{port}");
+        let out = shoot(&ctx, json!({"target": target, "width": 400, "height": 300})).await;
+        assert_ne!(pixel(&ctx, &out, 200, 60), [0xff; 3], "{}", out.content);
+    }
+
+    #[tokio::test]
+    async fn a_dev_server_that_never_starts_is_named() {
+        let port = {
+            let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            probe.local_addr().unwrap().port()
+        };
+        let started = Instant::now();
+        let error = wait_until_listening(&format!("http://localhost:{port}/"))
+            .await
+            .unwrap_err();
+        assert!(started.elapsed() >= LISTEN_WAIT);
+        assert_eq!(
+            error,
+            format!(
+                "Nothing is listening on localhost:{port} yet. Start the dev server (or check its \
+                 port), then take the screenshot again."
+            )
+        );
     }
 }
