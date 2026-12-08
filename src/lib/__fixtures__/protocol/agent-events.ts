@@ -77,7 +77,8 @@ export const agentEvents = [
       "name": "task",
       "title": "Explore the parser",
       "detail": "src/parser",
-      "childAgentId": "agent-2"
+      "childAgentId": "agent-2",
+      "description": "Map the parser"
     }
   },
   {

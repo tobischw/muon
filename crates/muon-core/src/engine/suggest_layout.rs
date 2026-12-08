@@ -145,6 +145,7 @@ pub(crate) fn run(inner: &Inner, agent: &Agent, call: &PendingCall) -> ToolOutpu
         title: format!("Suggested a layout: {}", suggestion.title),
         detail: None,
         child_agent_id: None,
+        description: None,
     };
     agent.emit(&inner.emitter, AgentEvent::ToolStarted { call: tool_call });
     agent.emit(&inner.emitter, AgentEvent::LayoutSuggested { suggestion });

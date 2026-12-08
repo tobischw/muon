@@ -125,15 +125,19 @@ async fn run_call(
     };
 
     let view = tool.view(&call.input);
+    let purpose = tool.stated_purpose(&call.input);
     let tool_call = ToolCall {
         id: call.id.clone(),
         name: call.name.clone(),
         title: view.title.clone(),
         detail: view.detail.clone(),
         child_agent_id: None,
+        description: purpose.clone(),
     };
     agent.emit(&inner.emitter, AgentEvent::ToolStarted { call: tool_call });
-    agent.tool_started(&inner.emitter, &call.id, &view.title);
+    // What the agent is doing now reads as its own words when it gave some.
+    let activity = purpose.as_deref().unwrap_or(&view.title);
+    agent.tool_started(&inner.emitter, &call.id, activity);
 
     let roots = inner.roots(agent);
     let subject = match tool.command(&call.input) {

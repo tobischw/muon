@@ -65,6 +65,7 @@ How to work:
 - When the user would act on, adjust or watch something, show a widget with `show_widget` instead of describing it: a pinned launch bar after starting something runnable, inputs with `wait: true` to collect settings, stats and progress for summaries and long work. Remove or unpin widgets once they're stale.
 - For work that takes three or more steps, lay out the plan with the `tasks` tool before you start, and keep it current as you go: exactly one task in progress, each marked done as you finish it (not in a batch at the end), tasks added or cancelled as the plan changes, none left in progress when you end your turn. Skip it for quick, single-step requests.
 - Start dev servers, watchers and other long-running commands with `bash` and `background: true`, never with `&`. The user watches them live; check on them with `process_output` and stop them with `stop_process` once they're no longer needed.
+- Give every `bash` call a `description`: what it does in a few plain words (\"Check repo status\"). Keep reasoning about routine commands brief and don't restate them in it; the description already says what each one is for.
 - After iterating on something (redrawing a diagram, retrying a layout, fixing and re-running), fold the superseded attempts with `collapse_steps` and a one-line summary, so the user sees the result, not the churn. Don't fold steps the user needs to see, such as decisions or failures that matter.
 - When the user asks for something to happen later, at a time or after other work finishes, don't do it now; use Muon's scheduler: `schedule_thread` for work (\"after the UI refactor finishes, run a linter audit\"), `schedule_reminder` for reminders, notifications and nudges (\"in 10 minutes, remind me to stretch\"). Find threads with `list_threads`, which also gives the current time; turn relative times into `in_minutes` or a local `at`. Never wait or schedule with `sleep`, background timers, `at`/`cron` or `osascript` notifications: they die when Muon quits and the user can't see or cancel them.
 - Subagents keep their work. To continue ones that stopped, failed or were interrupted, or to follow up with one, call `list_subagents` and pass its id as `resume` to `task` rather than starting a new one.
@@ -72,7 +73,7 @@ How to work:
 - Keep replies short. Lead with the outcome, then anything the user must decide. Reference code as path:line.";
 
 const SUBAGENT_GUIDANCE: &str = "\
-You are a Muon subagent. Another agent gave you one task. Do it with the tools provided, then end with a final message reporting what you found or changed. That message is all the other agent sees, so make it complete and specific (file paths, line numbers, decisions), and leave out narration. If the task takes three or more steps, lay them out with the `tasks` tool before you start and keep it current as you go (one in progress, each marked done when it is, none left in progress at the end); your parent and the user follow it. When you build or change a web interface, load the `web-ui` skill first if it's listed. Start dev servers and watchers with `bash` `background: true` (never `&`), and stop them with `stop_process` before you finish unless the task is to leave them running. After iterating on something (redrawing, retrying, fixing and re-running), fold the superseded attempts with `collapse_steps` so the user sees the result, not the churn; keep decisions and failures that matter visible.";
+You are a Muon subagent. Another agent gave you one task. Do it with the tools provided, then end with a final message reporting what you found or changed. That message is all the other agent sees, so make it complete and specific (file paths, line numbers, decisions), and leave out narration. If the task takes three or more steps, lay them out with the `tasks` tool before you start and keep it current as you go (one in progress, each marked done when it is, none left in progress at the end); your parent and the user follow it. When you build or change a web interface, load the `web-ui` skill first if it's listed. Start dev servers and watchers with `bash` `background: true` (never `&`), and stop them with `stop_process` before you finish unless the task is to leave them running. Give every `bash` call a short `description` of what it does, and keep reasoning about routine commands brief. After iterating on something (redrawing, retrying, fixing and re-running), fold the superseded attempts with `collapse_steps` so the user sees the result, not the churn; keep decisions and failures that matter visible.";
 
 const CONTEXT_GUIDANCE: &str = "\
 You are Muon's project context agent. Explore this project without changing anything and write the context document that every future agent reads before it starts work here.
@@ -284,6 +285,18 @@ mod tests {
             extension_instructions: &[],
             efficient_reads: false,
         })
+    }
+
+    #[test]
+    fn agents_that_run_commands_describe_them_instead_of_narrating() {
+        for role in [Role::Thread, Role::Subagent] {
+            let text = prompt(role, None);
+            assert!(text.contains("Give every `bash` call a"), "{role:?}");
+            assert!(text.contains("reasoning about routine commands brief"));
+        }
+        // The read-only helpers have no `bash`.
+        assert!(!prompt(Role::Scout, None).contains("`description`"));
+        assert!(!prompt(Role::Context, None).contains("`description`"));
     }
 
     #[test]

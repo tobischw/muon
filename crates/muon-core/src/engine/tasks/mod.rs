@@ -175,6 +175,7 @@ pub(crate) fn run(inner: &Inner, agent: &Agent, call: &PendingCall) -> ToolOutpu
             title: title.clone(),
             detail: None,
             child_agent_id: None,
+            description: None,
         };
         agent.emit(&inner.emitter, AgentEvent::ToolStarted { call: tool_call });
         agent.tool_started(&inner.emitter, &call.id, &title);

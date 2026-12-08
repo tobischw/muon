@@ -1,6 +1,6 @@
 // Generated from crates/muon-protocol/src/protocol.rs by crates/muon-protocol/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: efa5600b4892
+// Source hash: f904da2efc9d
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -308,6 +308,12 @@ export type ToolCall = {
    * Set when this call spawned a subagent.
    */
   childAgentId: string | null;
+  /**
+   * What the call is for, in the agent's own few words ("Check repo
+   * status"), from tools that ask for it (`bash`). Shown in place of
+   * `title`, which stays what the call literally does.
+   */
+  description?: string;
 };
 
 export type ToolResult = {

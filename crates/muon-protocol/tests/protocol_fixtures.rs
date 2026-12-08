@@ -295,6 +295,7 @@ fn agent_event_samples() -> Vec<AgentEvent> {
                 title: "Explore the parser".into(),
                 detail: Some("src/parser".into()),
                 child_agent_id: Some("agent-2".into()),
+                description: Some("Map the parser".into()),
             },
         },
         AgentEvent::ToolFinished {

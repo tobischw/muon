@@ -270,6 +270,12 @@ pub trait Tool: Send + Sync {
         false
     }
     fn view(&self, input: &Value) -> CallView;
+    /// What the call is for, in the agent's own words, from tools whose
+    /// input asks for it: shown in place of the view's title, which says
+    /// what the call literally does (and stays what permission prompts show).
+    fn stated_purpose(&self, _input: &Value) -> Option<String> {
+        None
+    }
     async fn run(&self, input: Value, ctx: &ToolContext) -> ToolOutput;
     /// The definition with efficient reads on, for the few tools it changes.
     fn efficient_definition(&self) -> Option<Value> {

@@ -114,6 +114,7 @@ pub(crate) async fn run(inner: &Inner, agent: &Agent, call: &PendingCall) -> Too
         title: format!("Collapsed: {summary}"),
         detail: None,
         child_agent_id: None,
+        description: None,
     };
     agent.emit(&inner.emitter, AgentEvent::ToolStarted { call: tool_call });
     agent.emit(

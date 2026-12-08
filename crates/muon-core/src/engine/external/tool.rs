@@ -227,6 +227,7 @@ pub(in crate::engine) async fn run(
         title: format!("Ask {}", target.name),
         detail: Some(message.to_owned()),
         child_agent_id: None,
+        description: None,
     };
     agent.emit(&inner.emitter, AgentEvent::ToolStarted { call: tool_call });
     agent.tool_started(&inner.emitter, &call.id, &format!("Asking {}", target.name));

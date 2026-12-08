@@ -148,6 +148,7 @@ impl Inner {
                     title,
                     detail: None,
                     child_agent_id: None,
+                    description: None,
                 };
                 agent.emit(emitter, AgentEvent::ToolStarted { call });
                 agent.set_status(emitter, AgentStatus::Thinking, Some(activity.into()));

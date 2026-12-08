@@ -160,6 +160,7 @@ pub(crate) async fn run(
         title: format!("Schedule: {title}"),
         detail: None,
         child_agent_id: None,
+        description: None,
     };
     agent.emit(&inner.emitter, AgentEvent::ToolStarted { call: tool_call });
 
@@ -238,6 +239,7 @@ pub(crate) async fn list_threads(inner: &Inner, agent: &Agent, call: &PendingCal
         title: "List threads".into(),
         detail: None,
         child_agent_id: None,
+        description: None,
     };
     agent.emit(&inner.emitter, AgentEvent::ToolStarted { call: tool_call });
     let mut threads: Vec<Arc<Agent>> = inner

@@ -58,6 +58,7 @@ impl Tool for Bash {
             "type": "object",
             "properties": {
                 "command": {"type": "string"},
+                "description": {"type": "string", "description": "What the command does, in 3-8 plain words in the present tense, e.g. \"Check repo status and recent commits\". The user sees this instead of the command."},
                 "timeout_secs": {"type": "integer", "description": "Time limit in seconds (max 600); not for background commands"},
                 "background": {"type": "boolean", "description": "Keep it running and return its process id right away"}
             },
@@ -69,6 +70,9 @@ impl Tool for Bash {
     }
     fn command<'a>(&self, input: &'a Value) -> Option<&'a str> {
         input["command"].as_str()
+    }
+    fn stated_purpose(&self, input: &Value) -> Option<String> {
+        purpose(input["description"].as_str()?)
     }
     fn view(&self, input: &Value) -> CallView {
         let command = input["command"].as_str().unwrap_or_default();
@@ -184,6 +188,21 @@ fn finished(
     output.with_images(images)
 }
 
+/// A call's `description` as the user sees it: one line, a row's length at
+/// most. A model that writes a paragraph still gets one line.
+fn purpose(description: &str) -> Option<String> {
+    const MAX_CHARS: usize = 80;
+    let line = description.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.is_empty() {
+        return None;
+    }
+    if line.chars().count() <= MAX_CHARS {
+        return Some(line);
+    }
+    let cut: String = line.chars().take(MAX_CHARS - 1).collect();
+    Some(format!("{}…", cut.trim_end()))
+}
+
 /// `cd <dir> && rest` → `rest`, for titles: the working directory is known anyway.
 fn without_cd_prefix(command: &str) -> &str {
     command
@@ -206,6 +225,38 @@ mod tests {
         );
         assert_eq!(title("cd $(mktemp -d) && ls"), "Run cd $(mktemp -d) && ls");
         assert_eq!(title("cargo test"), "Run cargo test");
+    }
+
+    #[test]
+    fn descriptions_are_one_short_line_and_optional() {
+        let purpose = |input: Value| Bash.stated_purpose(&input);
+        assert_eq!(
+            purpose(json!({"command": "git status", "description": "Check repo status"})),
+            Some("Check repo status".into())
+        );
+        assert_eq!(
+            purpose(json!({"command": "ls", "description": "  List\n  the files "})),
+            Some("List the files".into())
+        );
+        assert_eq!(purpose(json!({"command": "ls", "description": " "})), None);
+        assert_eq!(purpose(json!({"command": "ls"})), None);
+        let long = purpose(json!({"command": "ls", "description": "word ".repeat(40)})).unwrap();
+        assert!(long.ends_with('…') && long.chars().count() <= 80, "{long}");
+        // The title still says what runs: permission prompts show it.
+        let view = Bash.view(&json!({"command": "git status", "description": "Check repo status"}));
+        assert_eq!(view.title, "Run git status");
+    }
+
+    #[tokio::test]
+    async fn a_description_changes_nothing_about_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::in_dir(dir.path());
+        let described = Bash
+            .run(json!({"command": "echo hi", "description": "Say hi"}), &ctx)
+            .await;
+        let plain = Bash.run(json!({"command": "echo hi"}), &ctx).await;
+        assert!(described.ok && plain.ok);
+        assert_eq!(described.content, plain.content);
     }
 
     fn is_running(pid: i32) -> bool {

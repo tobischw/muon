@@ -249,6 +249,7 @@ mod tests {
                         title: "Run pnpm test".into(),
                         detail: None,
                         child_agent_id: None,
+                        description: None,
                     },
                 },
             ),

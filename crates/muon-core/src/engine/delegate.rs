@@ -125,6 +125,7 @@ pub(crate) async fn run(
         title: title.clone(),
         detail: Some(input.prompt.clone()),
         child_agent_id: Some(child.info.id.clone()),
+        description: None,
     };
     parent.emit(&inner.emitter, AgentEvent::ToolStarted { call: tool_call });
     parent.tool_started(&inner.emitter, &call.id, &format!("Waiting on {title}"));
@@ -257,6 +258,7 @@ pub(crate) fn list(inner: &Inner, agent: &Agent, call: &PendingCall) -> ToolOutp
         title: "List subagents".into(),
         detail: None,
         child_agent_id: None,
+        description: None,
     };
     agent.emit(&inner.emitter, AgentEvent::ToolStarted { call: tool_call });
     let records: Vec<SubagentRecord> = inner

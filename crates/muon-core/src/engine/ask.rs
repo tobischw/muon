@@ -118,6 +118,7 @@ pub(crate) async fn run(
         title: format!("Ask: {first}"),
         detail: None,
         child_agent_id: None,
+        description: None,
     };
     agent.emit(&inner.emitter, AgentEvent::ToolStarted { call: tool_call });
 

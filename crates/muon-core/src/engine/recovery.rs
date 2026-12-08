@@ -231,6 +231,7 @@ mod tests {
             title: "Run npm init".into(),
             detail: None,
             child_agent_id: None,
+            description: None,
         };
         let result = ToolResult {
             call_id: "c1".into(),

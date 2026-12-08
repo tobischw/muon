@@ -65,6 +65,7 @@ pub(crate) async fn run(inner: &Arc<Inner>, agent: &Arc<Agent>, call: &PendingCa
         title: format!("Reminder: {}", reminder.message),
         detail: None,
         child_agent_id: None,
+        description: None,
     };
     agent.emit(&inner.emitter, AgentEvent::ToolStarted { call: tool_call });
     let when = inner.describe(&reminder.trigger, true);

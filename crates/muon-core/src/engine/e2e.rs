@@ -23,6 +23,7 @@ mod api_errors;
 mod avatars;
 mod chamber;
 mod chamber_security;
+mod command_descriptions;
 mod commands;
 mod compaction;
 mod context_refresh;

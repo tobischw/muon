@@ -686,6 +686,12 @@ pub struct ToolCall {
     pub detail: Option<String>,
     /// Set when this call spawned a subagent.
     pub child_agent_id: Option<AgentId>,
+    /// What the call is for, in the agent's own few words ("Check repo
+    /// status"), from tools that ask for it (`bash`). Shown in place of
+    /// `title`, which stays what the call literally does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

@@ -116,6 +116,7 @@ pub(crate) async fn run(
         title: title.clone(),
         detail: Some(input.question.clone()),
         child_agent_id: Some(child.info.id.clone()),
+        description: None,
     };
     parent.emit(&inner.emitter, AgentEvent::ToolStarted { call: tool_call });
     parent.tool_started(&inner.emitter, &call.id, &format!("Waiting on {title}"));
