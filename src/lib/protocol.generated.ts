@@ -1,6 +1,6 @@
 // Generated from crates/muon-protocol/src/protocol.rs by crates/muon-protocol/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: 207768f13439
+// Source hash: efa5600b4892
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -899,19 +899,6 @@ export type ProjectMemory = {
   private: Array<string>;
 };
 
-export type ArtifactFile = {
-  /**
-   * Always starts with [`ARTIFACT_PREFIX`].
-   */
-  path: string;
-  bytes: number;
-  modifiedAt: number;
-};
-
-export type SearchHit = { path: string; line: number; text: string };
-
-export type SearchOptions = { regex: boolean; caseSensitive: boolean };
-
 /**
  * Where a skill comes from. Earlier wins a name clash, except that an
  * installed extension's skill that loses one stays as `<extension>:<name>`.
@@ -994,6 +981,19 @@ export type SkillList = {
    */
   personalFolder: string;
 };
+
+export type ArtifactFile = {
+  /**
+   * Always starts with [`ARTIFACT_PREFIX`].
+   */
+  path: string;
+  bytes: number;
+  modifiedAt: number;
+};
+
+export type SearchHit = { path: string; line: number; text: string };
+
+export type SearchOptions = { regex: boolean; caseSensitive: boolean };
 
 export type Settings = {
   hasApiKey: boolean;

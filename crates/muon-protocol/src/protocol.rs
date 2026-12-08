@@ -1412,30 +1412,6 @@ pub struct ProjectMemory {
     pub private: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct ArtifactFile {
-    /// Always starts with [`ARTIFACT_PREFIX`].
-    pub path: String,
-    pub bytes: u64,
-    pub modified_at: Millis,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct SearchHit {
-    pub path: String,
-    pub line: u32,
-    pub text: String,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct SearchOptions {
-    pub regex: bool,
-    pub case_sensitive: bool,
-}
-
 /// Where a skill comes from. Earlier wins a name clash, except that an
 /// installed extension's skill that loses one stays as `<extension>:<name>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
@@ -1511,6 +1487,30 @@ pub struct SkillList {
     pub project_folder: Option<String>,
     /// Where new personal skills go (`~/.muon/skills`).
     pub personal_folder: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactFile {
+    /// Always starts with [`ARTIFACT_PREFIX`].
+    pub path: String,
+    pub bytes: u64,
+    pub modified_at: Millis,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchHit {
+    pub path: String,
+    pub line: u32,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchOptions {
+    pub regex: bool,
+    pub case_sensitive: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
