@@ -49,6 +49,10 @@ impl LogWriter {
         }
     }
 
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     fn file(&mut self) -> std::io::Result<&mut File> {
         if self.file.is_none() {
             if let Some(dir) = self.path.parent() {
@@ -58,6 +62,18 @@ impl LogWriter {
         }
         Ok(self.file.as_mut().expect("just opened"))
     }
+}
+
+/// At most `max` bytes of a log from `from` on; empty when there's no log.
+pub fn read_at(path: &Path, from: u64, max: usize) -> Vec<u8> {
+    let read = || -> std::io::Result<Vec<u8>> {
+        let mut file = File::open(path)?;
+        file.seek(SeekFrom::Start(from))?;
+        let mut bytes = Vec::new();
+        file.take(max as u64).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    read().unwrap_or_default()
 }
 
 /// A log's start and latest part; empty when there's no log.
@@ -106,6 +122,8 @@ mod tests {
         assert_eq!(read_back.head, "hello world\n");
         assert_eq!((read_back.omitted, read_back.end), (0, 12));
         assert_eq!(read(&dir.path().join("missing.log")).end, 0);
+        assert_eq!(read_at(&path, 3, 5), b"lo wo");
+        assert!(read_at(&dir.path().join("missing.log"), 0, 5).is_empty());
     }
 
     #[test]

@@ -7,8 +7,11 @@
 //! output open (`npm run dev &`) is stopped with it, so the call returns
 //! promptly. `background: true` is the way to keep something running: the
 //! call returns the process id at once and the agent follows it with
-//! `process_output` and `stop_process`. A timeout or cancel stops the whole
-//! group of a foreground command; background ones aren't tied to the turn.
+//! `process_output` and `stop_process`. A foreground command that runs past
+//! its time limit moves to the background rather than being stopped (but a
+//! plain `sleep` is stopped); a cancel stops its whole group. Background
+//! ones aren't tied to the turn. Output too long to return whole keeps its
+//! middle in the process's log, for `process_output` to read.
 
 use std::time::{Duration, SystemTime};
 
@@ -46,7 +49,8 @@ impl Tool for Bash {
         "Run a shell command in the working directory and return its output and exit code. \
          Use for builds, tests, git and package managers. Prefer read_file, glob and grep for \
          reading and searching. Commands run non-interactively with a time limit; raise timeout_secs \
-         for long builds (max 600). $MUON_ARTIFACTS is this thread's artifacts folder. For dev \
+         for long builds (max 600); a command still running at the limit moves to the background \
+         and keeps running. $MUON_ARTIFACTS is this thread's artifacts folder. For dev \
          servers, watchers and anything else long-running, set background: true instead of using \
          `&`: the call returns a process id at once, the process keeps running on a terminal (the \
          user can watch and type into it), and you read its output with process_output and end it \
@@ -116,12 +120,15 @@ impl Tool for Bash {
 
         tokio::select! {
             () = process.finished() => finished(&process, &input.command, ctx, started),
-            () = tokio::time::sleep(timeout) => {
-                process.kill(ProcessStatus::TimedOut);
-                process.finished().await;
-                let output = output_text(&process);
-                ToolOutput::error(format!("Timed out after {}s.\n{output}", timeout.as_secs()))
-            }
+            () = tokio::time::sleep(timeout) => match is_sleep(&input.command) {
+                true => {
+                    process.kill(ProcessStatus::TimedOut);
+                    process.finished().await;
+                    let output = output_text(&process);
+                    ToolOutput::error(format!("Timed out after {}s.\n{output}", timeout.as_secs()))
+                }
+                false => moved_to_background(&process, timeout),
+            },
             () = ctx.cancel.cancelled() => {
                 process.kill(ProcessStatus::Killed);
                 ToolOutput::error("Cancelled.")
@@ -146,11 +153,46 @@ fn started_in_background(process: &ProcessHandle) -> ToolOutput {
     )
 }
 
+/// A wait spelled as a command: only a wait, so there's nothing to keep
+/// running once its time is up.
+fn is_sleep(command: &str) -> bool {
+    let command = command.trim_start();
+    command == "sleep" || command.starts_with("sleep ")
+}
+
+/// A foreground command past its time limit, now in the background.
+fn moved_to_background(process: &ProcessHandle, timeout: Duration) -> ToolOutput {
+    let end = process.move_to_background();
+    let id = process.id();
+    let (text, _) = capped_output(process);
+    let output = match text.is_empty() {
+        true => "(no output yet)".to_owned(),
+        false => text,
+    };
+    ToolOutput::ok(
+        format!(
+            "Still running after {}s, so it moved to the background as process {id}. Output so \
+             far:\n{output}\nRead what comes next with process_output {{\"id\": \"{id}\"}} (it \
+             starts at since={end}), and stop it with stop_process if it's no longer needed.",
+            timeout.as_secs()
+        ),
+        "background",
+    )
+}
+
 /// Its output for the model: the start and the end, trimmed. Extension
 /// shell calls return the same.
 pub fn output_text(process: &ProcessHandle) -> String {
-    let text = process.output_from(0).ends(KEPT_BYTES).into_text();
-    truncate_middle(text.trim_end(), MAX_OUTPUT_CHARS)
+    capped_output(process).0
+}
+
+/// Its output for the model, and where the middle that was left out
+/// starts, if any was.
+fn capped_output(process: &ProcessHandle) -> (String, Option<u64>) {
+    let retained = process.output_from(0).ends(KEPT_BYTES);
+    let omitted_from = (retained.omitted > 0).then_some(retained.head.len() as u64);
+    let text = truncate_middle(retained.into_text().trim_end(), MAX_OUTPUT_CHARS);
+    (text, omitted_from)
 }
 
 fn finished(
@@ -163,7 +205,14 @@ fn finished(
         ProcessStatus::Exited { code } => code,
         _ => -1,
     };
-    let mut text = output_text(process);
+    let (mut text, omitted_from) = capped_output(process);
+    if let Some(since) = omitted_from {
+        let id = process.id();
+        text.push_str(&format!(
+            "\n(The middle was left out. Read it with process_output {{\"id\": \"{id}\", \
+             \"since\": {since}}}.)"
+        ));
+    }
     if process.pipes_held() {
         text.push_str(
             "\n(Stopped background processes that kept the output open. Use background: true \
@@ -215,6 +264,7 @@ fn without_cd_prefix(command: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tools::process::ProcessOutput;
 
     #[test]
     fn titles_drop_a_leading_cd() {
@@ -323,21 +373,50 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn timeouts_stop_the_command_and_keep_its_output() {
+    async fn commands_past_their_time_limit_move_to_the_background() {
         let dir = tempfile::tempdir().unwrap();
         let ctx = ToolContext::in_dir(dir.path());
         let out = Bash
             .run(
-                json!({"command": "echo partial; sleep 30", "timeout_secs": 1}),
+                json!({"command": "echo partial; sleep 1.5; echo later; sleep 30", "timeout_secs": 1}),
                 &ctx,
             )
             .await;
-        assert!(!out.ok);
+        assert!(out.ok, "{}", out.content);
+        assert_eq!(out.summary, "background");
+        let running = ctx.processes.running();
+        assert_eq!(running.len(), 1, "still running");
+        let id = &running[0].id;
+        assert!(running[0].background);
         assert!(
-            out.content.starts_with("Timed out after 1s.\npartial"),
+            out.content.starts_with(&format!(
+                "Still running after 1s, so it moved to the background as process {id}. Output so far:\npartial\n"
+            )),
             "{}",
             out.content
         );
+        assert!(out.content.contains("starts at since=8"), "{}", out.content);
+        // Reads pick up after what the call returned.
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        let next = ProcessOutput.run(json!({ "id": id }), &ctx).await;
+        assert!(next.content.contains("later") && !next.content.contains("partial"));
+        ctx.processes.processes.stop(id).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_sleep_past_its_time_limit_is_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::in_dir(dir.path());
+        let out = Bash
+            .run(json!({"command": "sleep 30", "timeout_secs": 1}), &ctx)
+            .await;
+        assert!(!out.ok);
+        assert!(
+            out.content.starts_with("Timed out after 1s."),
+            "{}",
+            out.content
+        );
+        assert!(ctx.processes.running().is_empty());
     }
 
     #[tokio::test]
@@ -357,6 +436,31 @@ mod tests {
             "{}",
             &out.content[..200]
         );
+        // The middle stays readable: from memory near the start, and from
+        // the log where memory dropped it.
+        let (_, rest) = out
+            .content
+            .rsplit_once("process_output {\"id\": \"")
+            .unwrap();
+        let (id, rest) = rest.split_once('"').unwrap();
+        assert!(id.starts_with("pr_"), "{id}");
+        assert!(rest.starts_with(", \"since\": 12288}"), "{rest}");
+        for since in [12_288, 3_000_000] {
+            let middle = ProcessOutput
+                .run(json!({ "id": id, "since": since }), &ctx)
+                .await;
+            let page = middle.content.lines().nth(1).unwrap();
+            assert_eq!(page, "a".repeat(20 * 1024), "since {since}");
+            let next = since + 20 * 1024;
+            let left = 5_000_000 - next;
+            assert!(
+                middle
+                    .content
+                    .ends_with(&format!("({left} more bytes; next read from since={next})")),
+                "{}",
+                &middle.content[middle.content.len() - 80..]
+            );
+        }
     }
 
     #[tokio::test]

@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Access, CallView, Tool, ToolContext, ToolOutput, parse_input};
-use crate::processes::{log_path, plain, read_log};
+use crate::processes::{log_path, plain, read_log, read_log_at};
 use crate::protocol::{ProcessInfo, ProcessStatus};
 
 /// Most output returned per read: the latest part.
@@ -30,8 +30,8 @@ impl Tool for ProcessOutput {
     fn description(&self) -> &'static str {
         "Read what a process printed since you last read it (the latest 20 KB at most), with its \
          status and the local ports it announced: one started with `bash` background: true, or a \
-         terminal the user shared with you. Pass `since` (a byte offset from an earlier read) to \
-         read from there instead."
+         terminal the user shared with you. Pass `since` (a byte offset from an earlier read, or \
+         one a cut `bash` output gave) to read forward from there, 20 KB at a time."
     }
     fn input_schema(&self) -> Value {
         json!({
@@ -59,31 +59,56 @@ impl Tool for ProcessOutput {
             Err(e) => return e,
         };
         let Some(process) = ctx.processes.get(&input.id) else {
-            return from_log(&input.id, ctx);
+            return from_log(&input.id, input.since, ctx);
         };
-        let (output, end) = process.read_new(input.since, MAX_READ_BYTES);
-        let text = output.into_text();
-        let text = if text.is_empty() {
+        let (text, next) = match input.since {
+            Some(since) => {
+                let (bytes, end) = process.read_forward(since, MAX_READ_BYTES);
+                forward_page(&bytes, since, end)
+            }
+            None => {
+                let (output, end) = process.read_new(None, MAX_READ_BYTES);
+                (output.into_text(), format!("(next read from since={end})"))
+            }
+        };
+        let text = if text.trim().is_empty() {
             "(no new output)".to_owned()
         } else {
             text
         };
         ToolOutput::ok(
-            format!(
-                "{}\n{}\n(next read from since={end})",
-                describe(&process.info()),
-                text.trim_end()
-            ),
+            format!("{}\n{}\n{next}", describe(&process.info()), text.trim_end()),
             status_word(&process.info().status),
         )
     }
 }
 
+/// A page read forward from `since`, as plain text, and where the next
+/// one starts, given the output so far ends at `end`.
+fn forward_page(bytes: &[u8], since: u64, end: u64) -> (String, String) {
+    let next = since + bytes.len() as u64;
+    let text = plain(&String::from_utf8_lossy(bytes));
+    let note = match end.saturating_sub(next) {
+        0 => format!("(next read from since={next})"),
+        left => format!("({left} more bytes; next read from since={next})"),
+    };
+    (text, note)
+}
+
 /// A process this session no longer keeps in memory, e.g. from before a restart.
-fn from_log(id: &str, ctx: &ToolContext) -> ToolOutput {
-    let log = read_log(&log_path(&ctx.processes.log_dir, id));
+fn from_log(id: &str, since: Option<u64>, ctx: &ToolContext) -> ToolOutput {
+    let path = log_path(&ctx.processes.log_dir, id);
+    let log = read_log(&path);
     if log.end == 0 {
         return ToolOutput::error(unknown(id, ctx));
+    }
+    if let Some(since) = since {
+        let bytes = read_log_at(&path, since, MAX_READ_BYTES);
+        let (text, next) = forward_page(&bytes, since, log.end);
+        return ToolOutput::ok(
+            format!("Process {id} has ended.\n{}\n{next}", text.trim_end()),
+            "ended",
+        );
     }
     let all = plain(&format!("{}{}", log.head, log.tail));
     let start = all.len().saturating_sub(MAX_READ_BYTES);

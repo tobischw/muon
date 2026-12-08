@@ -37,6 +37,7 @@ use std::ffi::OsString;
 use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -49,7 +50,7 @@ use tokio_util::sync::CancellationToken;
 use self::buffer::OutputBuffer;
 pub use self::buffer::Retained;
 use self::log::LogWriter;
-pub use self::log::read as read_log;
+pub use self::log::{read as read_log, read_at as read_log_at};
 pub use self::plain::plain;
 use self::ports::PortScanner;
 use self::pty::Pty;
@@ -200,7 +201,8 @@ struct Entry {
     id: ProcessId,
     /// The shell's pid, which leads the process group.
     pid: Option<u32>,
-    background: bool,
+    /// Started in the background, or moved there after a timeout.
+    background: AtomicBool,
     state: Mutex<State>,
     /// Cancelled when someone asks it to stop.
     stopping: CancellationToken,
@@ -286,7 +288,7 @@ impl Processes {
         let entry = Arc::new(Entry {
             id: id.clone(),
             pid: child.id(),
-            background: kind != Kind::Foreground,
+            background: AtomicBool::new(kind != Kind::Foreground),
             state: Mutex::new(State {
                 log: LogWriter::new(logs_of(&scope.log_dir, &info)),
                 info: info.clone(),
@@ -311,12 +313,18 @@ impl Processes {
         if kind == Kind::Terminal {
             tokio::spawn(foreground::follow(self.shared.clone(), entry.clone()));
         }
-        Ok(ProcessHandle { entry })
+        Ok(ProcessHandle {
+            entry,
+            shared: self.shared.clone(),
+        })
     }
 
     /// A process started in this session, while its output is still in memory.
     pub fn get(&self, id: &str) -> Option<ProcessHandle> {
-        self.shared.entry(id).map(|entry| ProcessHandle { entry })
+        let shared = self.shared.clone();
+        self.shared
+            .entry(id)
+            .map(|entry| ProcessHandle { entry, shared })
     }
 
     /// A thread's running processes, oldest first.
@@ -444,6 +452,7 @@ impl Processes {
 /// A process this session started.
 pub struct ProcessHandle {
     entry: Arc<Entry>,
+    shared: Arc<Shared>,
 }
 
 impl ProcessHandle {
@@ -483,6 +492,41 @@ impl ProcessHandle {
         let end = state.output.end();
         state.read_cursor = end;
         (state.output.retained_from(from).latest(max), end)
+    }
+
+    /// For the agent: at most `max` bytes from offset `from` on, read
+    /// forward, from memory or, for the middle memory dropped, from its
+    /// log. Returns the bytes and the output's end offset.
+    pub fn read_forward(&self, from: u64, max: usize) -> (Vec<u8>, u64) {
+        let (retained, end, log) = {
+            let state = self.entry.state();
+            let retained = state.output.retained_from(from);
+            (retained, state.output.end(), state.log.path().to_owned())
+        };
+        let mut bytes = retained.head;
+        if retained.omitted == 0 {
+            bytes.extend(retained.tail);
+        } else if bytes.len() < max {
+            bytes = log::read_at(&log, from, max);
+        }
+        bytes.truncate(max);
+        (bytes, end)
+    }
+
+    /// A foreground command that ran past its time limit keeps running in
+    /// the background instead of being stopped: it stops being tied to its
+    /// call, and the agent's reads start after what it has seen. Returns
+    /// where they start.
+    pub fn move_to_background(&self) -> u64 {
+        self.entry.background.store(true, Ordering::Relaxed);
+        let (info, from) = {
+            let mut state = self.entry.state();
+            state.info.background = true;
+            state.read_cursor = state.output.end();
+            (state.info.clone(), state.read_cursor)
+        };
+        self.shared.observer.changed(&info);
+        from
     }
 
     /// Everything kept, for opening its view.
@@ -673,7 +717,7 @@ async fn supervise(shared: Arc<Shared>, entry: Arc<Entry>, mut child: Child, mut
             },
             status = child.wait(), if exit.is_none() => {
                 exit = Some(status.ok().and_then(|s| s.code()));
-                if !entry.background || entry.stopping.is_cancelled() {
+                if !entry.background.load(Ordering::Relaxed) || entry.stopping.is_cancelled() {
                     give_up_at = Some(Instant::now() + PIPE_GRACE);
                 }
             },
