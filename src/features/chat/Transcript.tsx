@@ -321,11 +321,13 @@ const Item = memo(function Item({ item, info, everJoined, isFirst, ...facts }: I
     case "outcome":
       return <OutcomeRow outcome={item.outcome} />;
     case "scheduleProposal":
-      return <ScheduleProposalCard projectId={info.projectId} proposal={item.proposal} state={item.state} threadId={item.threadId} />;
+      return (
+        <ScheduleProposalCard projectId={info.projectId} proposal={item.proposal} state={item.state} threadId={item.threadId} recurringId={item.recurringId} />
+      );
     case "mcpServerProposal":
       return <McpServerProposalCard projectId={info.projectId} proposal={item.proposal} state={item.state} addedAs={item.addedAs} />;
     case "scheduleFired":
-      return <ScheduleFiredRow reason={item.reason} />;
+      return <ScheduleFiredRow reason={item.reason} origin={item.origin} />;
     case "reminder":
       return <ReminderFiredRow message={item.message} />;
     case "memory":

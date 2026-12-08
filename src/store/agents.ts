@@ -102,9 +102,17 @@ type ItemBody =
   /** A thread finished a turn and is ready for the next message. */
   | { kind: "turnEnd"; turn: number; ms: number }
   /** The agent proposed a scheduled thread; `threadId` is the one it created once confirmed. */
-  | { kind: "scheduleProposal"; proposal: ScheduleProposal; state: ScheduleProposalState; threadId: AgentId | null }
+  | {
+      kind: "scheduleProposal";
+      proposal: ScheduleProposal;
+      state: ScheduleProposalState;
+      threadId: AgentId | null;
+      /** The recurring schedule confirming it made. */
+      recurringId?: string;
+    }
   /** This scheduled thread's trigger was met (or it was run now) and it started. */
-  | { kind: "scheduleFired"; reason: string }
+  /** `origin`: the recurring schedule it's a run of, by name. */
+  | { kind: "scheduleFired"; reason: string; origin?: string }
   /** A reminder this thread's agent set went off; `setBy`: whose turn set it, in a shared project. */
   | { kind: "reminder"; message: string; setBy?: MemberId }
   /** The agent saved, updated or removed a project memory entry (`remember`, `forget`). */
@@ -546,14 +554,20 @@ function reduceAgent(agent: AgentState, { event, seq, at, by }: Envelope): Agent
       return agent.schedule ? { ...agent, schedule: { ...agent.schedule, state: "blocked", blockedReason: event.reason } } : agent;
     case "scheduleFired": {
       const schedule = agent.schedule && { ...agent.schedule, state: "fired" as const, blockedReason: undefined };
-      return push({ ...agent, schedule }, { kind: "scheduleFired", reason: event.reason, ...meta });
+      const origin = agent.schedule?.recurring?.title;
+      return push({ ...agent, schedule }, { kind: "scheduleFired", reason: event.reason, ...(origin && { origin }), ...meta });
     }
     case "scheduleProposed":
       return push(agent, { kind: "scheduleProposal", proposal: event.proposal, state: "pending", threadId: null, ...meta });
     case "scheduleProposalResolved":
       return updateItem(agent, (item) =>
         item.kind === "scheduleProposal" && item.proposal.id === event.proposalId
-          ? { ...item, state: event.threadId ? "confirmed" : "cancelled", threadId: event.threadId }
+          ? {
+              ...item,
+              state: event.threadId || event.recurringId ? "confirmed" : "cancelled",
+              threadId: event.threadId,
+              ...(event.recurringId && { recurringId: event.recurringId }),
+            }
           : null,
       );
     case "reminderSet": {
