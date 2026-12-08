@@ -24,6 +24,11 @@ Nothing is checked out and no local branch is made. A name that's already taken 
 
 Shell commands run only when you pick them; agents can't call them. The prompts tell the agent to take `{{thread.title}}`, which Muon fills in with the thread's title.
 
+## In the thread list
+
+- A thread with an open pull request (drafts included) shows a pull request mark on its row. The panel sets it whenever it looks, so it's as current as the last time the panel showed that thread.
+- **Open PR** is in a thread's right-click menu while the thread has its own branch and isn't in Done. It sends the same instructions as the composer button, to that thread.
+
 ## Pull request panel
 
 ⌘K "PR helper: Show pull request" opens a panel that follows the active thread.

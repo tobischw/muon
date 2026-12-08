@@ -1681,6 +1681,11 @@ async fn building_defaults_reach_agents_unless_turned_off() {
             system.contains("- web-ui: Muon's defaults for building"),
             enabled
         );
+        // Building's instruction says when to load it; it leaves with the extension.
+        assert_eq!(
+            system.contains("first load the `web-ui` skill if it's listed"),
+            enabled
+        );
         // The user's own skills (~/.claude/skills) may exist too; only `web-ui` depends on the setting.
         let agent = engine.inner.agent(&thread).unwrap();
         let ctx = crate::tools::ToolContext::in_dir(repo.path());

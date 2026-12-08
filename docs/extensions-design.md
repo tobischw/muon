@@ -1501,6 +1501,8 @@ Each extension's granted permission ids are stored in `state.json` under `grante
 | `shell` | declared | code |
 | `agents:control`, `settings:write` | declared | muon |
 | `clipboard:write` | declared | low |
+| `threads:organize` | declared: rename, Done, folders, pin (step 1, below) | muon |
+| `notifications` | declared: `ui.notify` (step 1, below) | low |
 | `mcp:<server>#…` | implied (detail: full command line or URL, headers, `readOnlyTools`) | code |
 | `shell:<commandId>#…` | implied by `shell` commands | code |
 | `shell:hooks.<Event>#…` | implied by command hooks (detail: the commands) | code |
@@ -1509,7 +1511,7 @@ Each extension's granted permission ids are stored in `state.json` under `grante
 | `externalAgent:<id>#…` | implied by `contributes.externalAgents` ("Sends conversations you share to <host>", see `external-agents.md` §5) | data |
 | `skills`, `instructions`, `writingStyles` | implied ("Changes what agents are told; agents may act on it") | agents |
 | `skills:scripts#…` | implied when a skill folder holds a script, found from the package's files (detail: those skills' folders) ("Includes scripts the agent can run") | code |
-| `theme`, `settings`, `previews`, `presets`, `panels`, `layoutProfiles`, `modelProfiles` | implied | low |
+| `theme`, `settings`, `previews`, `presets`, `panels`, `layoutProfiles`, `modelProfiles`, `menus`, `threadMarks` | implied | low |
 
 An implied id marked `#…` ends in `#` and the first 12 hex digits of the sha256 of its details, so a changed command, matcher, host or `baseUrl` is a new id (§23). The packer computes `permissions` in the index with the same rules, without the hashes; the index's list is a hint, and Muon decides from the package. WP-A owns the engine's computation (manifest to `Vec<Capability>`) and the sentences. WP-D renders the groups and the trust notice.
 
@@ -1794,6 +1796,45 @@ From `docs/extension-api-audit.md` §2:
 - **No extension switches an agent to Full auto.** `agents.configure` refuses `mode: "fullAuto"` with `permission_denied`, for every extension, bundled ones included, since none needs it: the bridge (`permissions.ts`) and the engine (`extension_host.rs`, `switches_to_full_auto`) both check. It takes Ask and Auto-edit. The `agents:control` consent line now says what it allows: "Stops, resumes and forks agents, answers their questions and permission prompts, edits their task lists, and changes their model, effort and mode: Ask or Auto-edit, never Full auto". The SDK types `configure`'s options as `Partial<ConfigurableOptions>`.
 - **Frames get the request ids `agents.answerQuestion` and `agents.resolvePermission` need.** `AgentSummary.waiting` is `WaitingFor { requestId, kind: "question" | "permission", title } | null`, and the lite event `{ type: "waiting", agentId, ...WaitingFor }` comes with each `permissionRequested` and `questionAsked`; `permissionResolved` and `questionAnswered` send a `status` event, whose summary has `waiting: null`. `title` never says what's asked ("Needs your permission", "Has a question"). With `transcripts:read`, `permission { tool, title, detail }` and `questions` (with options) are added. `engine/e2e/extensions.rs` answers a question and a permission prompt through a dev extension.
 - **`ui.openUrl` follows `links.openIn`** through `openLink`, like Muon's own links: usually Muon's browser panel, or the default browser. The contract, SDK types and §8 say so now.
+
+### Extension API step 1 as built (2026-12-07)
+
+Step 1 of `docs/extension-api-audit.md` §4: thread events, organizing threads, and more UI that Muon draws. Muon draws every new surface, menus and toast buttons run commands only on a click, nothing deletes, and no extension can put an agent in Full auto.
+
+**Lite events** (`AgentEventLite`, after `agents.subscribe`, `agents:read`), mapped in `host/agent-summary.ts` (`toEventsLite`, which now returns a list, and `toProjectEventLite`):
+- `waiting { agentId, requestId, kind, title }` (see "Fixes before step 1").
+- `checkpoint { agentId, turn }`; `merge { agentId, state: MergeState | null }` from `mergeChecked`.
+- `fileEdited { agentId, path? }`: a finished call that changed a file (its result has a patch), a person's save in a shared project (`fileEdited`), or a discard. `path` only with `transcripts:read`.
+- `tasks { agentId, tasks }`: the `tasks` event carries the whole list now, so a board needn't call `agents.tasks` again.
+- Project events, carrying only the project id: `filesChanged` (from `EngineEvent::FilesChanged`, for the checkout or a thread's worktree, so only while Muon watches that folder), `memoryChanged`, `contextChanged`, and `skillsChanged` (`projectId: null` for personal or extension skills). `frames.ts` sends them to subscribers that see the project.
+
+**Organizing threads** (`threads:organize`, Muon group: "Renames your threads, files them in folders and moves them to Done"). New `ExtensionAgentCall` variants, checked in the thread's project like the others:
+- `rename { agentId, title }` (at most 200 characters; locks the title like a manual rename), `archive { agentId, archived }`, `pin { agentId, pinned }`.
+- `moveToFolder { agentId, folder: string[] | null }`: names from the top level, found ignoring case or made (`Engine::move_thread_to_folder_path`, using auto-grouping's `ensure_folder_path`); null is the top level. Locked like a manual move.
+- `startThread` (still `agents:write`) gains `base?` (a branch or commit, through `create_thread_from`), `folder?` (as above, checked before the thread is made) and `mode?`, Ask or Auto-edit; `fullAuto` is refused in the bridge and the engine (`switches_to_full_auto`).
+- `engine/e2e/extensions.rs` drives all of them through a dev extension, and `extension_host.rs` shows `evil.probe` and `evil.control` (with `agents:control`) refused each one.
+
+**Manifest** (`manifest.rs`, `validate.rs`, the schema, `tools/mock-marketplace/lib/manifest.mjs`):
+- `menus: { thread | file | tab | folder: [{ command, when? }] }`, at most 4 items per menu. Wire type `MenuContribution { extensionId, menu, command, title, icon, when? }` on `UiContributions.menus` and `ContributionSummary.menus`. The builders (`agents/agent-menu.ts`, `inspector/file-menu.ts`, `workspace/panel-tab-menu.ts`, `agents/folder-menu.ts`) add `extensionMenuGroup(kind, target)` (`contributions/menu-items.ts`). Choosing an item runs the command for the target with `runCommand(command, target)`: a panel opens with the args as params, a code command gets them as args, a prompt goes to that thread (a folder's starts one in its project), a shell command runs in that thread's worktree. Args: thread `{ agentId }`, file `{ threadId, path }`, tab `{ kind, agentId?, path? }`, folder `{ projectId, folderId, name }`. Implied capability `menus` (low): "Adds items to thread and file menus", naming the menus.
+- `commands[].when` and `menus.*[].when`: a clause over `thread.hasBranch`, `thread.status`, `thread.archived`, `file.ext`, `file.isFolder`, `tab.kind` and `project.shared`, each alone, with `!`, or with `==`/`!=` against a plain value, joined by `&&` and `||`, at most 200 characters. No parentheses, and nothing is evaluated as code. `crates/muon-extensions/src/when.rs` holds the grammar as one pattern, which is the schema's `$defs/when`; `contributions/when.ts` evaluates it (`&&` before `||`); `docs/schemas/when-clauses.json` has the cases the Rust validator, the UI and the packer are all tested against. A command's `when` applies in ⌘K, on composer buttons, under `/` and in menus (with the item's own).
+- `commands[].slash`: a prompt command's name under `/` in the composer, next to skills (lowercase, at most 32 characters, once per extension). Picking it puts the prompt in the composer, with `{{thread.title}}` filled in (`contributions/prompts.ts`, `skills/slash.ts`'s `SlashOption` rows). Claude Code plugins' `commands/*.md` get one from their file name, as Claude Code starts them.
+- `threadMarks: [{ id, icon, tooltip }]`, at most 4, `lucide:` icons only. `ThreadMarkContribution` on `UiContributions.threadMarks`. Implied capability `threadMarks` (low): "Shows marks on your threads".
+
+**Host calls** (`extension-host-api.ts`, `host/backend.ts`, checked in `host/permissions.ts`):
+- `ui.setThreadMark(agentId, markId, on)`: own marks, on a thread the extension sees. Kept per thread in `host/marks-store.ts` (localStorage, so a mark like "PR open" survives a restart until the extension changes it); a mark shows only while its extension contributes it (`contributions/thread-marks.ts`, drawn by `ThreadMarks.tsx` on the thread's row).
+- `ui.setBadge(panelId, count)`: own panels; a neutral count on the panel's activity bar icon (`sidebar/views.ts` `extensionBadges`). Not kept across restarts.
+- `ui.toast({ actions })`: up to 2 buttons, each `{ label, command, args? }` naming a command the extension may execute, checked when the toast is asked for and run on a click.
+- `ui.notify(title, { body? })` (`notifications`, low: "Sends you system notifications"): titled "<extension name>: <title>", sent only while Muon isn't focused and `notifications.native` is on, and at most 3 a minute per extension (`host/notify.ts`). Resolves to whether it was sent; over the limit, `rate_limited`.
+- `ui.pick(title, items, { placeholder? })`, `ui.confirm(title, { message?, confirmLabel? })`, `ui.input(title, { message?, value?, placeholder? })`: Muon's dialogs (`host/HostDialogs.tsx`), each naming the extension above its title, one open at a time per extension (`host/dialogs.ts`). They resolve to the picked value (or label), whether confirmed, or the text; cancelling gives null (false for confirm).
+- Core command `muon.mergeThread { threadId? }` (`agents:read`): opens "Merge into main?" (`merging/MergeThreadDialog.tsx`), which says what would merge and offers Merge (or Commit and merge) only when it merges cleanly. Resolves to true once merged, false when it couldn't be, null if cancelled.
+
+**Moved, and what stayed:**
+- The web UI line in the thread and subagent prompts (`prompt.rs`) is now `muon.building` 1.1's `instructions/web-ui.md`, so it leaves with the extension that has the skill.
+- PR helper 1.2 marks a thread whose pull request is open (`prOpen`, set by its panel whenever it looks) and puts Open PR in a thread's menu while the thread has its own branch and isn't in Done.
+- Ticket board 1.2 takes changed task lists from their `tasks` events instead of reading them again, and redraws only when a thread's name, color or place changes.
+- **Merge reminders stay in core.** Moving them would change what they do or need more API than they're worth (about 100 lines): they read two core settings (`threads.mergeReminderHours`, `threads.whenFinished`), which an extension could only read with `settings:write` or after moving the settings out of the Threads section; they remind about threads in joined projects where you may merge, which frames can't see; and they need each thread's merge state at launch, when it stopped and whether messages are queued, none of which summaries carry. `muon.mergeThread` and toast buttons let a third-party reminder work the same way for the user's own projects.
+
+**Samples and checks:** `muon-samples.thread-tidy` (mock marketplace) files threads in folders with `ui.pick`, adds ticket numbers with `ui.input`, moves idle threads to Done after `ui.confirm` with an Undo toast button, and marks idle threads; `pnpm test:marketplace` checks its manifest and logic, and the Rust validator accepts it. `tools/security/hostile-extension` has a row for each new call it must be refused.
 
 ### Extensions on runners (2026-12-05)
 

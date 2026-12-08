@@ -144,13 +144,13 @@ All three are fixed (2026-12-07; extensions-design.md §18, "Fixes before step 1
 
 | Candidate | What it is | Extension today, or what it needs | Effort | Risk | Recommendation |
 |---|---|---|---|---|---|
-| Web UI prompt text | `prompt.rs:63,75` names the `web-ui` skill | Today: move it into `muon.building` `instructions` | S | Low (new threads only) | **Move now** |
+| Web UI prompt text | `prompt.rs:63,75` names the `web-ui` skill | Today: move it into `muon.building` `instructions` | S | Low (new threads only) | **Done** (2026-12-07): `muon.building` 1.1, `instructions/web-ui.md` |
 | Guardrails coupling | Core reads `guardrails.extraProtectedPaths` (`engine/external/files.rs:24`) | G17 `protectedPaths` | S | Low | **Move** in Step 2 |
 | `muon.git` commands | Planned in §21 (pull, prune merged `muon/` branches); never built | Today: shell commands | S | Low | **Build it, or drop it from §21** |
 | Mermaid | `src/features/mermaid` (about 750 lines), `Markdown.tsx:53` | File previews work today; chat blocks need G3 | M | Medium: frames in long transcripts, theme parity | **Move later** (Step 4) |
 | Auto-grouping | `engine/auto_group.rs` (645 lines), "Group threads" menu item | G21 folders, G23 model calls, G2 first message, G5 menus | M | Medium: cost; grouping only while the desktop is open; folders in shared projects | **Move later** (Step 3) |
 | Thread titles | `engine/titles.rs` | Same APIs as auto-grouping | M | High | **Keep.** Titles are how you follow agents, and they must work on runners and shared hosts, in safe mode, and without the desktop. |
-| Merge reminders | `merging/MergeReminders.tsx` and `reminders.ts` (about 100 lines) | G2 merge state, G14 toast actions, a core `muon.mergeThread` command | S | Low | **Move later**, only as the pilot of Step 1; the payoff is small |
+| Merge reminders | `merging/MergeReminders.tsx` and `reminders.ts` (about 100 lines) | G2 merge state, G14 toast actions, a core `muon.mergeThread` command | S | Low | **Kept in core** (2026-12-07): the same behavior also needs two core settings, joined projects and per-thread state that frames don't get (extensions-design.md §18, "Extension API step 1 as built") |
 | Merging itself | `engine/merging.rs`, MergeBar, conflicts | Writes into the user's checkout | — | — | **Keep** (git) |
 | Done and cleanup | Archive and the auto-archive sweep (`engine/archive.rs`); the cleanup banner (`agents/CleanupBanner.tsx`) | The banner's review list lives in the Threads sidebar, which would need a new slot | S–M | Medium (worse UX) | **Keep** |
 | Git panel | `features/git` (about 1,060 lines), `engine/git_panel.rs` | G12 `git:read`, `ui.openDiff`, matching the SDK's React components, routing for joined projects (`what-is-shared.md:95`) | L | Medium–high | **Keep for now.** Revisit after Step 2. |
@@ -179,6 +179,8 @@ All three are fixed (2026-12-07; extensions-design.md §18, "Fixes before step 1
 - Build or drop `muon.git`.
 
 ### Step 1: Thread events, organizing threads, and more UI drawn by Muon (M)
+
+**Built (2026-12-07)**, as extensions-design.md §18 "Extension API step 1 as built" records. Differences from the plan below: the `tasks` event also carries the list (so Ticket board needn't read it again); `when` clauses apply to composer buttons and `/` too; `ui.notify` sends only while Muon isn't focused and resolves to whether it did; merge reminders stayed in core (the §3 row says why). The cross-check this asks for (§5, question 9) is in place: `validate.rs` compares the schema's contribution points with the manifest types, `contributes.test.ts` checks the filter's kinds against the schema, and `docs/schemas/when-clauses.json` is run by the Rust validator, the UI and the packer.
 
 **API**
 - **New lite events:**
@@ -309,7 +311,7 @@ All three are fixed (2026-12-07; extensions-design.md §18, "Fixes before step 1
 
 ## 5. Risks and open questions for you
 
-1. **`agents.configure` and Full auto:** should `mode` be removed for non-bundled extensions, or get its own high-risk permission?
+1. **`agents.configure` and Full auto:** should `mode` be removed for non-bundled extensions, or get its own high-risk permission? *Decided (2026-12-07): no extension may switch to Full auto, bundled ones included; Ask and Auto-edit stay.*
 2. **How much should move?** I'd keep titles, the Git panel, the cleanup banner, memory, schedules, the browser and terminals in core. Do you read "extensions first" as covering existing core UI too?
 3. **Desktop only:** frames, `main` pages and code hooks never reach runners or shared hosts. Is "the code tier is desktop only" acceptable, with everything agent-facing kept declarative or in MCP?
 4. **Extension model spend:** what default daily budget? Do bundled extensions get an exemption?

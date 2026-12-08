@@ -8,6 +8,7 @@ import {
   commitsToMarkdown,
   defaultPrBody,
   defaultPrTitle,
+  isOpenPr,
   lastErrorLine,
   parseInspectOutput,
   parseRepoFromPrUrl,
@@ -380,6 +381,11 @@ function renderExistingPr(pr) {
   );
 }
 
+/** The thread row's "Pull request open" mark follows what the panel last found. */
+function markPr(threadId, open) {
+  void muon.ui.setThreadMark(threadId, "prOpen", open).catch(() => {});
+}
+
 async function load({ keepView = false } = {}) {
   const token = ++state.loadToken;
   const threadId = muon.context?.threadId ?? null;
@@ -471,9 +477,11 @@ async function load({ keepView = false } = {}) {
         });
         return;
       case "pr":
+        markPr(threadId, isOpenPr(parsed.pr));
         renderExistingPr(parsed.pr);
         return;
       case "create":
+        markPr(threadId, false);
         renderCreate(parsed);
         return;
     }

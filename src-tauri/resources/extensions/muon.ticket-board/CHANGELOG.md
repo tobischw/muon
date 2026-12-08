@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.0
+
+- Takes each changed task list from its event instead of reading it again, and redraws only when a thread's name, color or place changes.
+
 ## 1.1.0
 
 - One board for the project: every active thread's task list and its subagents', with Done threads behind a toggle.

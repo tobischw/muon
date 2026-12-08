@@ -431,6 +431,11 @@ export function summarizeChecks(rawChecks = []) {
 }
 
 /** Formats a PR's state and review decision for display. */
+/** Open for review, drafts included: what the thread's "Pull request open" mark says. */
+export function isOpenPr(pr) {
+  return (pr.state || "OPEN").toUpperCase() === "OPEN";
+}
+
 export function prStateInfo(pr) {
   const rawState = (pr.state || "OPEN").toUpperCase();
   let label = "Open";

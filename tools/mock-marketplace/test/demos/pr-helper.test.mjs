@@ -192,6 +192,13 @@ test("summarizeChecks counts outcomes and keeps check links", () => {
   assert.equal(summary.items[3].glyph, "cancelled");
 });
 
+test("isOpenPr counts drafts as open, and merged or closed ones as not", () => {
+  assert.equal(pr.isOpenPr({ state: "OPEN", isDraft: true }), true);
+  assert.equal(pr.isOpenPr({ state: "open" }), true);
+  assert.equal(pr.isOpenPr({ state: "MERGED" }), false);
+  assert.equal(pr.isOpenPr({ state: "CLOSED" }), false);
+});
+
 test("prStateInfo maps draft, merged, closed, and review decisions", () => {
   assert.deepEqual(pr.prStateInfo({ state: "OPEN", isDraft: true, reviewDecision: "REVIEW_REQUIRED" }), {
     label: "Draft",

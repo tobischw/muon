@@ -2,7 +2,7 @@
   "$schema": "../../../../docs/schemas/muon-extension.schema.json",
   "manifestVersion": 1,
   "id": "muon.pr-helper",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "engines": {
     "muon": ">=0.1.0"
   },
@@ -74,6 +74,21 @@
     "composerActions": [
       {
         "command": "openPr"
+      }
+    ],
+    "menus": {
+      "thread": [
+        {
+          "command": "openPr",
+          "when": "thread.hasBranch && !thread.archived"
+        }
+      ]
+    },
+    "threadMarks": [
+      {
+        "id": "prOpen",
+        "icon": "lucide:git-pull-request",
+        "tooltip": "Pull request open"
       }
     ],
     "panels": [

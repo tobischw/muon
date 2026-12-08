@@ -1,6 +1,7 @@
 // The Board panel: every active thread's task list in the project, as status columns or one
-// swimlane per thread. It follows agent events (no polling), and every change goes through
-// muon.agents.editTasks, so the agent hears about it at its next step.
+// swimlane per thread. It follows agent events (no polling): a changed list arrives whole in its
+// `tasks` event, so the board reads lists only when it first shows a thread. Every change goes
+// through muon.agents.editTasks, so the agent hears about it at its next step.
 import { muon } from "../../_sdk/muon.js";
 import {
   boardLists,
@@ -91,27 +92,34 @@ async function reload() {
   render();
 }
 
-async function refreshTasks(agentId) {
+/** A list that changed, from its event. An agent the board hasn't met is looked up first. */
+async function takeTasks(agentId, tasks) {
   if (!state.agents.has(agentId)) {
     const agent = await muon.agents.get(agentId);
     if (agent?.projectId !== state.projectId) return;
     state.agents.set(agent.id, agent);
   }
-  state.tasks.set(agentId, await readTasks(agentId));
+  state.tasks.set(agentId, tasks);
   renderSoon();
 }
 
+/** What a card or lane shows of an agent; other changes (cost, activity) leave the board alone. */
+const shown = (agent) => agent && `${agent.title}|${agent.color}|${agent.archived}|${agent.parentId}|${agent.kind}`;
+
 function onAgentEvent(event) {
   if (event.type === "tasks") {
-    void refreshTasks(event.agentId).catch(report);
+    void takeTasks(event.agentId, event.tasks).catch(report);
     return;
   }
   if (!event.agent || event.agent.projectId !== state.projectId) return;
+  const before = state.agents.get(event.agent.id);
   state.agents.set(event.agent.id, event.agent);
-  // A thread back from Done needs its lists read.
+  if (shown(before) === shown(event.agent)) return;
+  // A new thread, or one back from Done, needs its lists read.
   void readMissing().then(renderSoon, report);
 }
 
+/** The engine sends the changed list as a `tasks` event, which redraws the board. */
 async function edit(agentId, ops) {
   if (ops.length === 0) return;
   try {
@@ -119,7 +127,6 @@ async function edit(agentId, ops) {
   } catch (err) {
     await muon.ui.toast("Couldn't change the tasks", { kind: "error", description: err.message });
   }
-  await refreshTasks(agentId);
 }
 
 function report(err) {

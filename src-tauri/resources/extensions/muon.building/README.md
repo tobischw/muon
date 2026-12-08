@@ -13,7 +13,7 @@ The `web-ui` skill gives agents defaults for a web interface:
 | Forms | One column, labels above fields, specific validation messages, buttons that name the action |
 | Copy | Short, specific and plain |
 
-Agents load the skill when they build or change a web interface. If the project has its own stack or design system, the agent uses that instead. Before the agent says it is done, the skill tells it to take screenshots in light and dark mode.
+Agents load the skill when they build or change a web interface: an instruction from this extension tells threads and subagents to (`instructions/web-ui.md`), so turning Building off removes both. If the project has its own stack or design system, the agent uses that instead. Before the agent says it is done, the skill tells it to take screenshots in light and dark mode.
 
 ## Plain writing style
 

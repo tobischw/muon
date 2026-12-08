@@ -2,7 +2,7 @@
   "$schema": "https://muon.dev/schemas/extension-v1.json",
   "manifestVersion": 1,
   "id": "muon.building",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "engines": {
     "muon": ">=0.1.0"
   },
@@ -19,6 +19,12 @@
   "contributes": {
     "skills": [
       "skills/web-ui"
+    ],
+    "instructions": [
+      {
+        "id": "web-ui",
+        "file": "instructions/web-ui.md"
+      }
     ],
     "writingStyles": [
       {
