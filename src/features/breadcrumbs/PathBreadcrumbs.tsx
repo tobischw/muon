@@ -32,7 +32,7 @@ interface PathBreadcrumbsProps {
 export function PathBreadcrumbs({ path, threadId = null }: PathBreadcrumbsProps) {
   const list = useMemo(() => crumbs(artifactLabel(path)), [path]);
   return (
-    <nav aria-label="File path" title={path} className="flex min-w-0 items-center font-mono text-[13px]">
+    <nav aria-label="File path" title={path} className="flex min-w-0 items-center text-[13px]">
       {list.map((crumb, i) => {
         const last = i === list.length - 1;
         // Folders give up their width; the file name keeps all of it, up to the width of the bar.
