@@ -16,7 +16,7 @@ const contribution = (id: string, title: string, placement: PanelContribution["p
 const keys = (items: { key: string }[]) => items.map((v) => v.key);
 const dockPanel = (spec: PanelSpec, inSidebar: boolean, title = "Panel"): DockPanel => ({ key: panelKey(spec), spec, title, inSidebar });
 
-const DEFAULT_KEYS = ["threads", "fileTree:active", "search:active", "changes:active", "git:active", "artifacts:active", "processes:active", "project:active", "people:active"];
+const DEFAULT_KEYS = ["threads", "fileTree:active", "search:active", "changes:active", "git:active", "artifacts:active", "processes:active", "project:active", "skills:active", "people:active"];
 
 describe("defaultViews", () => {
   it("lists Muon's views, then extension panels that ask for the sidebar, by title", () => {

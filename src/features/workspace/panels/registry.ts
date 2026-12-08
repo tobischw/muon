@@ -17,6 +17,7 @@ import { PeoplePanel } from "./PeoplePanel";
 import { ProcessesPanel, ProcessPanel, TerminalPanel } from "./ProcessPanels";
 import { ProjectPanel } from "./ProjectPanel";
 import { SearchPanel } from "./SearchPanel";
+import { SkillPanel, SkillsPanel } from "./SkillsPanels";
 import { TeamPanel } from "./TeamPanel";
 import { ThreadsPanel } from "./ThreadsPanel";
 
@@ -30,6 +31,8 @@ const COMPONENTS: Record<PanelKind, FunctionComponent<IDockviewPanelProps>> = {
   team: TeamPanel,
   changes: ChangesPanel,
   git: GitPanel,
+  skills: SkillsPanel,
+  skill: SkillPanel,
   gitDiff: GitDiffPanel,
   file: FilePanel,
   diff: DiffPanel,

@@ -32,6 +32,10 @@ export type PanelSpec =
   | { kind: "changes"; rootId?: AgentId; turn?: number }
   /** A project's branches and history (features/git); the tab's project without an id. */
   | { kind: "git"; projectId?: ProjectId }
+  /** The skills agents in a project get (features/skills); the tab's project without an id. */
+  | { kind: "skills"; projectId?: ProjectId }
+  /** One skill's SKILL.md, from the Skills panel; `name` is the skill's, for the tab. */
+  | { kind: "skill"; projectId: ProjectId; path: string; name: string }
   /**
    * One file between two commits of a project, from the Git panel: `from` absent for a file new
    * in `to`. `label` says which change it is, e.g. a short commit id or "main…feature".
@@ -90,6 +94,8 @@ export const PANEL_KINDS: readonly PanelKind[] = [
   "team",
   "changes",
   "git",
+  "skills",
+  "skill",
   "gitDiff",
   "file",
   "diff",
@@ -104,11 +110,11 @@ export const PANEL_KINDS: readonly PanelKind[] = [
 ];
 
 /** Kinds that need nothing to show: closed, they can be shown again from ⌘K, a group's + menu or the empty dock. */
-export const STANDALONE_KINDS = ["threads", "fileTree", "changes", "git", "artifacts", "processes", "search", "project", "people", "team", "browser", "terminal"] as const satisfies readonly PanelKind[];
+export const STANDALONE_KINDS = ["threads", "fileTree", "changes", "git", "artifacts", "processes", "search", "project", "skills", "people", "team", "browser", "terminal"] as const satisfies readonly PanelKind[];
 export type StandaloneKind = (typeof STANDALONE_KINDS)[number];
 
 /** Kinds that open as a reusable preview until kept. */
-export const PREVIEW_KINDS: ReadonlySet<PanelKind> = new Set(["agent", "file", "artifact", "diff", "gitDiff", "process"]);
+export const PREVIEW_KINDS: ReadonlySet<PanelKind> = new Set(["agent", "file", "artifact", "diff", "gitDiff", "process", "skill"]);
 
 /** Two specs with the same key show the same thing; opening one focuses the other. */
 export function panelKey(spec: PanelSpec): string {
@@ -140,7 +146,10 @@ export function panelKey(spec: PanelSpec): string {
     case "project":
     case "people":
     case "git":
+    case "skills":
       return `${spec.kind}:${spec.projectId ?? "active"}`;
+    case "skill":
+      return `skill:${spec.path}`;
     // Opening a page that's already open focuses it; a new blank tab focuses a blank one.
     case "browser":
       return `browser:${spec.url ?? ""}`;
@@ -158,6 +167,7 @@ const STATIC_TITLES: Partial<Record<PanelKind, string>> = {
   team: "Team",
   changes: "Changes",
   git: "Git",
+  skills: "Skills",
   search: "Search",
   artifacts: "Artifacts",
   processes: "Processes",
@@ -183,6 +193,8 @@ export function panelTitle(spec: PanelSpec, agentTitle?: string): string {
       return artifactLabel(spec.path);
     case "extension":
       return spec.title ?? spec.panelId;
+    case "skill":
+      return spec.name;
     case "browser":
       return hostOf(spec.url) ?? "Browser";
     default:

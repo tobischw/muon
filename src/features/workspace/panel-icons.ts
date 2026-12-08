@@ -1,4 +1,4 @@
-import { BookOpen, Bot, Building2, Users, FileDiff, FileText, FolderTree, GitBranch, GitCompare, Globe, ListTree, Package, Plus, Puzzle, Search, Sparkles, SquareTerminal, Terminal, type LucideIcon } from "lucide-react";
+import { BookOpen, Bot, Building2, Users, FileDiff, FileText, FolderTree, GitBranch, GitCompare, Globe, ListTree, Package, Plus, Puzzle, ScrollText, Search, Sparkles, SquareTerminal, Terminal, WandSparkles, type LucideIcon } from "lucide-react";
 import type { PanelKind } from "./panels";
 
 export const PANEL_ICONS: Record<PanelKind, LucideIcon> = {
@@ -11,6 +11,8 @@ export const PANEL_ICONS: Record<PanelKind, LucideIcon> = {
   team: Building2,
   changes: GitCompare,
   git: GitBranch,
+  skills: WandSparkles,
+  skill: ScrollText,
   gitDiff: FileDiff,
   file: FileText,
   diff: FileDiff,
