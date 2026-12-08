@@ -1,12 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type {
-  JsonValue,
-  KeyStatus,
-  ModelInfo,
-  ModelProfileSummary,
-  ProviderSummary,
-  TierModel,
-} from "@/lib/protocol";
+import type { JsonValue, KeyStatus, ModelInfo, ModelProfileSummary, ProviderSummary, TierModel } from "@/lib/protocol";
 import {
   autoTitle,
   canSave,
@@ -37,12 +30,7 @@ function model(id: string, label: string): ModelInfo {
 
 const family = (entry: string, model: string): TierModel => ({ entry, model });
 
-function provider(
-  id: string,
-  name: string,
-  keyStatus: KeyStatus,
-  tiers: Partial<ProviderSummary["tiers"]> = {},
-): ProviderSummary {
+function provider(id: string, name: string, keyStatus: KeyStatus, tiers: Partial<ProviderSummary["tiers"]> = {}): ProviderSummary {
   return {
     id,
     name,
@@ -95,25 +83,17 @@ describe("tierPicks", () => {
   });
 
   it("lists the providers that need a key", () => {
-    expect(providersNeedingKeys(providers).map((p) => p.id)).toEqual([
-      "openai",
-    ]);
+    expect(providersNeedingKeys(providers).map((p) => p.id)).toEqual(["openai"]);
   });
 });
 
 describe("drafts", () => {
   it("reads own profiles and skips malformed ones", () => {
-    const value: JsonValue = [
-      { id: "a", title: "A", tiers: { fast: "gemini:x" } },
-      { id: 3, title: "B", tiers: {} },
-      "junk",
-    ];
+    const value: JsonValue = [{ id: "a", title: "A", tiers: { fast: "gemini:x" } }, { id: 3, title: "B", tiers: {} }, "junk"];
     expect(readOwnProfiles(value).map((p) => p.id)).toEqual(["a"]);
     expect(readOwnProfiles(undefined)).toEqual([]);
     expect(ownProfileOf(readOwnProfiles(value), "user/a")?.title).toBe("A");
-    expect(
-      ownProfileOf(readOwnProfiles(value), "muon.providers/a"),
-    ).toBeUndefined();
+    expect(ownProfileOf(readOwnProfiles(value), "muon.providers/a")).toBeUndefined();
   });
 
   it("edits a profile's tiers as lists, keeping entries it doesn't touch", () => {
@@ -131,9 +111,7 @@ describe("drafts", () => {
     const picked = toggleTier(draft, "fast", "anthropic:claude-haiku-*");
     expect(picked.tiers.fast).toEqual(["anthropic:claude-haiku-*"]);
     expect(picked.tiers.frontier).toEqual(["x:1", "y:2"]);
-    expect(
-      toggleTier(picked, "fast", "anthropic:claude-haiku-*").tiers.fast,
-    ).toEqual([]);
+    expect(toggleTier(picked, "fast", "anthropic:claude-haiku-*").tiers.fast).toEqual([]);
   });
 
   it("copies another profile, following families where it can", () => {
@@ -159,15 +137,9 @@ describe("drafts", () => {
   it("titles a draft by the providers it uses", () => {
     const draft = draftFrom();
     expect(autoTitle(draft, providers)).toBe("My profile");
-    const mixed = toggleTier(
-      toggleTier(draft, "frontier", "anthropic:claude-opus-*"),
-      "fast",
-      "gemini:x",
-    );
+    const mixed = toggleTier(toggleTier(draft, "frontier", "anthropic:claude-opus-*"), "fast", "gemini:x");
     expect(autoTitle(mixed, providers)).toBe("Anthropic and Gemini");
-    expect(
-      autoTitle(toggleTier(mixed, "standard", "openai:y"), providers),
-    ).toBe("Anthropic, OpenAI and Gemini");
+    expect(autoTitle(toggleTier(mixed, "standard", "openai:y"), providers)).toBe("Anthropic, OpenAI and Gemini");
   });
 });
 
@@ -178,14 +150,8 @@ describe("saving", () => {
   });
 
   it("adds a new profile under a free id and writes single entries as strings", () => {
-    const existing = [
-      { id: "anthropic-and-gemini", title: "Old", tiers: { fast: "gemini:x" } },
-    ];
-    const draft = toggleTier(
-      toggleTier(draftFrom(), "frontier", "anthropic:claude-opus-*"),
-      "fast",
-      "gemini:x",
-    );
+    const existing = [{ id: "anthropic-and-gemini", title: "Old", tiers: { fast: "gemini:x" } }];
+    const draft = toggleTier(toggleTier(draftFrom(), "frontier", "anthropic:claude-opus-*"), "fast", "gemini:x");
     const { profiles, saved } = saveDraft(existing, draft, providers);
     expect(saved).toEqual({
       id: "anthropic-and-gemini-2",

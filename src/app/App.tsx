@@ -9,7 +9,7 @@ import { OnboardingGate } from "@/features/onboarding/OnboardingGate";
 import { followProcessOutput } from "@/features/processes/output-store";
 import { followExternalAgents } from "@/features/external/store";
 import { announceLayoutSuggestion } from "@/features/layouts/announce";
-import { followModelChanges } from "@/features/providers";
+import { followModelChanges, ProfileBuilderDialog } from "@/features/providers";
 import { MultiplayerDialogs } from "@/features/multiplayer/MultiplayerDialogs";
 import { followJoinRequests } from "@/features/multiplayer/join-announcements";
 import { followMultiplayer } from "@/features/multiplayer/store";
@@ -135,6 +135,7 @@ export function App() {
         <GitDialogs />
         <MultiplayerDialogs />
         <AddRunnerDialog />
+        <ProfileBuilderDialog />
       </OnboardingGate>
       <Toaster position="bottom-right" />
     </TooltipProvider>

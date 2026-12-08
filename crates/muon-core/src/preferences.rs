@@ -259,7 +259,7 @@ fn declarations() -> Vec<Spec> {
             key: keys::MODEL_PROFILES,
             category: "Agents + Models",
             title: "Your model profiles",
-            description: "Your own profiles, as a list of { id, title, tiers }. Each tier names models as provider:glob, e.g. \"anthropic:claude-sonnet-*\". Pick one as Model profile.",
+            description: "Your own profiles: a model for each kind of work. Build them here, or in settings.json as a list of { id, title, tiers }, where each tier names models as provider:glob, e.g. \"anthropic:claude-sonnet-*\". Pick one as Model profile.",
             kind: SettingKind::Json,
             default: json!([]),
             applies_to: Engine,

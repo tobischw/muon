@@ -1,10 +1,4 @@
-import type {
-  JsonValue,
-  ModelInfo,
-  ModelProfileSummary,
-  ProviderSummary,
-  TierModel,
-} from "@/lib/protocol";
+import type { JsonValue, ModelInfo, ModelProfileSummary, ProviderSummary, TierModel } from "@/lib/protocol";
 import { findModel } from "./model";
 
 export type TierName = "frontier" | "standard" | "fast";
@@ -66,11 +60,7 @@ function usable(provider: ProviderSummary): boolean {
 }
 
 /** The model families usable providers have for `tier`, in provider order. */
-export function tierPicks(
-  providers: ProviderSummary[],
-  models: ModelInfo[],
-  tier: TierName,
-): TierPick[] {
+export function tierPicks(providers: ProviderSummary[], models: ModelInfo[], tier: TierName): TierPick[] {
   return providers.filter(usable).flatMap((provider) =>
     provider.tiers[tier].map((family) => ({
       ...family,
@@ -81,12 +71,8 @@ export function tierPicks(
 }
 
 /** Providers with tier models that need a key before the builder can offer them. */
-export function providersNeedingKeys(
-  providers: ProviderSummary[],
-): ProviderSummary[] {
-  return providers.filter(
-    (provider) => provider.keyStatus === "missing" && provider.error === null,
-  );
+export function providersNeedingKeys(providers: ProviderSummary[]): ProviderSummary[] {
+  return providers.filter((provider) => provider.keyStatus === "missing" && provider.error === null);
 }
 
 /** The user's own profiles from the setting's value; malformed entries are skipped. */
@@ -109,21 +95,19 @@ export function ownProfileKey(id: string): string {
   return OWN_SCOPE + id;
 }
 
+/** Whether a profile id names one of the user's own profiles. */
+export function isOwnProfile(id: string): boolean {
+  return id.startsWith(OWN_SCOPE);
+}
+
 /** The own profile a chosen profile id names, if it is one. */
-export function ownProfileOf(
-  profiles: OwnProfile[],
-  chosen: string,
-): OwnProfile | undefined {
-  return chosen.startsWith(OWN_SCOPE)
-    ? profiles.find((p) => ownProfileKey(p.id) === chosen)
-    : undefined;
+export function ownProfileOf(profiles: OwnProfile[], chosen: string): OwnProfile | undefined {
+  return isOwnProfile(chosen) ? profiles.find((p) => ownProfileKey(p.id) === chosen) : undefined;
 }
 
 function entries(value: string | string[] | undefined): string[] {
   if (value === undefined) return [];
-  return typeof value === "string"
-    ? [value]
-    : value.filter((entry) => typeof entry === "string");
+  return typeof value === "string" ? [value] : value.filter((entry) => typeof entry === "string");
 }
 
 /** A draft to edit `profile`, or an empty one for a new profile. */
@@ -145,17 +129,9 @@ export function draftFrom(profile?: OwnProfile): ProfileDraft {
  * model that is the newest of a provider's family becomes that family, so
  * the copy follows new releases as the original does.
  */
-export function draftFromSummary(
-  summary: ModelProfileSummary,
-  providers: ProviderSummary[],
-): ProfileDraft {
-  const families: TierModel[] = providers.flatMap((p) =>
-    TIER_NAMES.flatMap((tier) => p.tiers[tier]),
-  );
-  const entry = (model: string | null) =>
-    model === null
-      ? []
-      : [families.find((family) => family.model === model)?.entry ?? model];
+export function draftFromSummary(summary: ModelProfileSummary, providers: ProviderSummary[]): ProfileDraft {
+  const families: TierModel[] = providers.flatMap((p) => TIER_NAMES.flatMap((tier) => p.tiers[tier]));
+  const entry = (model: string | null) => (model === null ? [] : [families.find((family) => family.model === model)?.entry ?? model]);
   return {
     id: null,
     title: "",
@@ -167,15 +143,15 @@ export function draftFromSummary(
   };
 }
 
+/** The draft with `tier` set to `entries`; none means the thread's provider serves it. */
+export function setTier(draft: ProfileDraft, tier: TierName, entries: string[]): ProfileDraft {
+  return { ...draft, tiers: { ...draft.tiers, [tier]: entries } };
+}
+
 /** The draft with `tier` set to one entry, or cleared when it already is that entry. */
-export function toggleTier(
-  draft: ProfileDraft,
-  tier: TierName,
-  entry: string,
-): ProfileDraft {
-  const chosen =
-    draft.tiers[tier].length === 1 && draft.tiers[tier][0] === entry;
-  return { ...draft, tiers: { ...draft.tiers, [tier]: chosen ? [] : [entry] } };
+export function toggleTier(draft: ProfileDraft, tier: TierName, entry: string): ProfileDraft {
+  const chosen = draft.tiers[tier].length === 1 && draft.tiers[tier][0] === entry;
+  return setTier(draft, tier, chosen ? [] : [entry]);
 }
 
 /** How the builder shows a tier entry that none of its picks offer. */
@@ -183,19 +159,13 @@ export function entryLabel(entry: string, models: ModelInfo[]): string {
   return findModel(models, entry)?.label ?? entry;
 }
 
-function providerName(
-  entry: string,
-  providers: ProviderSummary[],
-): string | undefined {
+function providerName(entry: string, providers: ProviderSummary[]): string | undefined {
   const id = entry.slice(0, entry.indexOf(":"));
   return providers.find((provider) => provider.id === id)?.name;
 }
 
 /** A title from the providers the draft uses, for when the user types none. */
-export function autoTitle(
-  draft: ProfileDraft,
-  providers: ProviderSummary[],
-): string {
+export function autoTitle(draft: ProfileDraft, providers: ProviderSummary[]): string {
   const names = [
     ...new Set(
       TIER_NAMES.flatMap((tier) => draft.tiers[tier].slice(0, 1))
@@ -226,14 +196,9 @@ function uniqueId(base: string, taken: Set<string>): string {
 }
 
 /** The setting's new list with the draft saved, and the saved profile. */
-export function saveDraft(
-  profiles: OwnProfile[],
-  draft: ProfileDraft,
-  providers: ProviderSummary[],
-): { profiles: OwnProfile[]; saved: OwnProfile } {
+export function saveDraft(profiles: OwnProfile[], draft: ProfileDraft, providers: ProviderSummary[]): { profiles: OwnProfile[]; saved: OwnProfile } {
   const title = draft.title.trim() || autoTitle(draft, providers);
-  const id =
-    draft.id ?? uniqueId(slug(title), new Set(profiles.map((p) => p.id)));
+  const id = draft.id ?? uniqueId(slug(title), new Set(profiles.map((p) => p.id)));
   const tiers: OwnProfile["tiers"] = {};
   for (const tier of TIER_NAMES) {
     const list = draft.tiers[tier];
@@ -246,17 +211,11 @@ export function saveDraft(
     tiers,
   };
   const index = profiles.findIndex((p) => p.id === id);
-  const next =
-    index === -1
-      ? [...profiles, saved]
-      : profiles.map((p, i) => (i === index ? saved : p));
+  const next = index === -1 ? [...profiles, saved] : profiles.map((p, i) => (i === index ? saved : p));
   return { profiles: next, saved };
 }
 
 /** The setting's new list without the profile `id`. */
-export function removeProfile(
-  profiles: OwnProfile[],
-  id: string,
-): OwnProfile[] {
+export function removeProfile(profiles: OwnProfile[], id: string): OwnProfile[] {
   return profiles.filter((profile) => profile.id !== id);
 }

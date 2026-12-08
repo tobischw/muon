@@ -1,7 +1,7 @@
 import type { JsonValue, SettingSpec } from "@/lib/protocol";
 import { EDITOR_THEME_SETTING } from "@/features/extensions/contributions/editor-themes";
 import { COLOR_THEME_SETTING } from "@/features/extensions/contributions/themes";
-import { MODEL_PROFILE_SETTING } from "@/features/providers";
+import { MODEL_PROFILE_SETTING, OWN_PROFILES_SETTING } from "@/features/providers";
 import { previewTheme } from "@/features/themes/preview";
 import { asStringList, readAs } from "../model";
 import { BooleanControl } from "./BooleanControl";
@@ -10,6 +10,7 @@ import { JsonSummary } from "./JsonSummary";
 import { ModelControl } from "./ModelControl";
 import { ModelProfileControl } from "./ModelProfileControl";
 import { NumberControl } from "./NumberControl";
+import { OwnProfilesControl } from "./OwnProfilesControl";
 import { StringControl } from "./StringControl";
 import { StringListControl } from "./StringListControl";
 
@@ -39,6 +40,7 @@ export function SettingControl({ spec, value, onEditJson, ...rest }: SettingCont
   if (spec.key === MODEL_SETTING) return <ModelControl {...rest} value={readAs<string>(value, "")} />;
   // Profiles show what their tiers resolve to now, which only the engine knows.
   if (spec.key === MODEL_PROFILE_SETTING) return <ModelProfileControl {...rest} value={readAs<string>(value, "")} />;
+  if (spec.key === OWN_PROFILES_SETTING) return <OwnProfilesControl onEditJson={onEditJson} />;
   switch (kind.type) {
     case "boolean":
       return <BooleanControl {...rest} value={readAs<boolean>(value, false)} />;
