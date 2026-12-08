@@ -33,8 +33,10 @@ export function ChangesPanel({ agentId, title, version, turn }: ChangesPanelProp
   const merge = useAgents((s) => s.agents[agentId]?.merge ?? null);
   // What's unmerged also changes when the thread is merged or brought up to date.
   const mergeKey = merge ? promptKey(merge) : "";
-  const changes = useLoad(turn ? `${agentId}:turn${turn}` : `${agentId}:${version}:${mergeKey}`, () =>
-    turn ? api.turnChanges(agentId, turn) : api.listChanges(agentId),
+  const changes = useLoad(
+    turn ? `${agentId}:turn${turn}` : `${agentId}:${mergeKey}`,
+    () => (turn ? api.turnChanges(agentId, turn) : api.listChanges(agentId)),
+    turn ? 0 : version,
   );
   const [selected, setSelected] = useState<string | null>(null);
   const [sideBySide, toggleLayout] = useDiffLayout();

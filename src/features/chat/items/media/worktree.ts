@@ -1,8 +1,8 @@
 // Which worktree the transcript's paths resolve against, and the files it holds.
 import { createContext, useContext, useEffect } from "react";
 import type { AgentId } from "@/lib/protocol";
-import { selectWorktreeVersion } from "@/store/agents";
 import { useAgents } from "@/store/agents-store";
+import { useWorktreeVersion } from "@/store/disk-changes-store";
 import { useFileIndex as useFileIndexStore } from "@/store/file-index";
 import { useTranscriptAgentId } from "../../transcript-agent";
 import { NO_FILES } from "./file-refs";
@@ -18,7 +18,7 @@ export function useWorktreeAgent(): AgentId | null {
  */
 export function useFileIndex(agentId: AgentId | null): ReadonlySet<string> | null {
   const threadId = useAgents((s) => (agentId ? (s.agents[agentId]?.info.rootId ?? null) : null));
-  const version = useAgents((s) => (threadId ? selectWorktreeVersion(s, threadId) : 0));
+  const version = useWorktreeVersion(threadId);
   const ensure = useFileIndexStore((s) => s.ensure);
   useEffect(() => {
     if (threadId) ensure(threadId, version);

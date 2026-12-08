@@ -122,6 +122,7 @@ const ENGINE_EVENT_TAGS: Record<EngineEvent["type"], true> = {
   marketplacesChanged: true,
   processOutput: true,
   foldersChanged: true,
+  filesChanged: true,
   extensionHookCall: true,
   externalDelta: true,
   runtimeSetup: true,

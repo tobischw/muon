@@ -25,6 +25,7 @@ muon-extensions = { path = "../muon-extensions" }
 muon-harness = { path = "../muon-harness" }
 muon-io = { path = "../muon-io" }
 muon-protocol = { path = "../muon-protocol" }
+notify.workspace = true
 regex.workspace = true
 reqwest.workspace = true
 semver.workspace = true

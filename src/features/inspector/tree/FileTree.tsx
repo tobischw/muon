@@ -30,7 +30,7 @@ export function FileTree({ threadId, version }: { threadId: AgentId; version: nu
   const entry = useFileIndex((s) => s.byThread[threadId]);
   const error = useFileIndex((s) => s.errors[threadId]);
   const ensure = useFileIndex((s) => s.ensure);
-  const changes = useLoad(`${threadId}:${version}`, () => api.listChanges(threadId));
+  const changes = useLoad(threadId, () => api.listChanges(threadId), version);
   const activePath = useActivePath();
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());

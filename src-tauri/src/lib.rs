@@ -115,6 +115,14 @@ pub fn run() {
         .on_window_event(|window, event| {
             // Pop-outs close for real; the main window keeps what they showed.
             if popout::is_popout(window.label()) {
+                if let tauri::WindowEvent::Destroyed = event {
+                    // Nothing it showed needs watching any more.
+                    let engine = window.state::<muon_core::Engine>().inner().clone();
+                    let label = window.label().to_owned();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        engine.watch_files(&label, Vec::new(), Vec::new())
+                    });
+                }
                 popout::on_window_event(window, event);
                 return;
             }

@@ -2,29 +2,30 @@
 import { useLoad, type Load } from "@/hooks/use-load";
 import { api } from "@/lib/api";
 import type { AgentId, FileVersions, Patch } from "@/lib/protocol";
-import { selectWorktreeVersion, type AgentState } from "@/store/agents";
+import type { AgentState } from "@/store/agents";
 import { useAgents } from "@/store/agents-store";
+import { useFileVersion } from "@/store/disk-changes-store";
 import type { DiffSource } from "./source";
 import { fencedDiffs, patchVersions, unifiedDiffVersions } from "./versions";
 
 /** A file's change: live against the thread's start, one turn's, or one transcript step's. */
 export function useDiffVersions(agentId: AgentId, path: string, source?: DiffSource): Load<FileVersions> {
   // Only the live diff follows the worktree; a step is fixed once it happened.
-  const version = useAgents((s) => (source ? 0 : selectWorktreeVersion(s, s.agents[agentId]?.info.rootId ?? agentId)));
+  const threadId = useAgents((s) => s.agents[agentId]?.info.rootId ?? agentId);
+  const version = useFileVersion(source ? null : threadId, path);
   const step = useAgents((s) => stepOf(s.agents[agentId], source));
-  const { key, load } = loader(agentId, path, source, version, step);
-  return useLoad(key, load);
+  const { key, load } = loader(agentId, path, source, step);
+  return useLoad(key, load, version);
 }
 
 function loader(
   agentId: AgentId,
   path: string,
   source: DiffSource | undefined,
-  version: number,
   step: Patch | string | null,
 ): { key: string; load: () => Promise<FileVersions> } {
   const at = `${agentId}\0${path}`;
-  if (!source) return { key: `live\0${at}\0${version}`, load: () => api.fileVersions(agentId, path) };
+  if (!source) return { key: `live\0${at}`, load: () => api.fileVersions(agentId, path) };
   if ("turn" in source) {
     return { key: `turn\0${at}\0${source.turn}`, load: () => api.turnFileVersions(agentId, source.turn, path) };
   }

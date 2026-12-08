@@ -16,7 +16,9 @@ export function isModelFor(model: editor.ITextModel, path: string): boolean {
   return model.uri.path === `/${path}`;
 }
 
-/** Replaces the text only when it changed, so a reload with the same content keeps the view as is. */
-export function syncValue(model: editor.ITextModel, value: string): void {
-  if (model.getValue() !== value) model.setValue(value);
+/** Replaces the text only when it changed, so a reload with the same content keeps the view as is. Whether it did. */
+export function syncValue(model: editor.ITextModel, value: string): boolean {
+  if (model.getValue() === value) return false;
+  model.setValue(value);
+  return true;
 }

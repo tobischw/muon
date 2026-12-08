@@ -1,6 +1,6 @@
 // Generated from crates/muon-protocol/src/protocol.rs by crates/muon-protocol/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: e876caa45a12
+// Source hash: 207768f13439
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -668,6 +668,16 @@ export type EngineEvent =
       text: string;
     }
   | { type: "foldersChanged"; projectId: string; folders: Array<ThreadFolder> }
+  | {
+      type: "filesChanged";
+      threadId?: string;
+      projectId?: string;
+      /**
+       * What changed, relative to the folder; `.git/HEAD` when its
+       * branch moved. Absent when there were too many to list.
+       */
+      paths?: Array<string>;
+    }
   | {
       type: "extensionHookCall";
       callId: string;

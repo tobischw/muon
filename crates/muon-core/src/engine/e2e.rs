@@ -31,6 +31,7 @@ mod efficient_reads;
 mod extensions;
 mod external;
 mod file_focus;
+mod file_watch;
 mod git_panel;
 mod hooks;
 mod host_controls;

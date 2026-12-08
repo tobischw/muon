@@ -13,25 +13,36 @@ interface FileIndexEntry {
 interface FileIndexStore {
   byThread: Record<AgentId, FileIndexEntry>;
   errors: Record<AgentId, string>;
-  /** Loads the list unless a list for this version is cached or loading. */
+  /**
+   * Loads the list unless the list for this version is cached. One load per thread at a time:
+   * versions asked for meanwhile load once, after it.
+   */
   ensure: (threadId: AgentId, version: number) => void;
 }
 
-const inFlight = new Set<string>();
+/** Per thread loading now, the latest version asked for while it does. */
+const loading = new Map<AgentId, number>();
 
 export const useFileIndex = create<FileIndexStore>((set, get) => ({
   byThread: {},
   errors: {},
   ensure: (threadId, version) => {
-    const key = `${threadId}:${version}`;
-    if (get().byThread[threadId]?.version === version || inFlight.has(key)) return;
-    inFlight.add(key);
+    if (get().byThread[threadId]?.version === version) return;
+    if (loading.has(threadId)) {
+      loading.set(threadId, version);
+      return;
+    }
+    loading.set(threadId, version);
     api
       .listFiles(threadId)
       .then((files) =>
         set((s) => ({ byThread: { ...s.byThread, [threadId]: { version, files, set: new Set(files) } } })),
       )
       .catch((err: unknown) => set((s) => ({ errors: { ...s.errors, [threadId]: String(err) } })))
-      .finally(() => inFlight.delete(key));
+      .finally(() => {
+        const wanted = loading.get(threadId);
+        loading.delete(threadId);
+        if (wanted !== undefined && wanted !== version) get().ensure(threadId, wanted);
+      });
   },
 }));

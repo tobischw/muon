@@ -11,8 +11,9 @@ import { useLoad } from "@/hooks/use-load";
 import { useNow } from "@/hooks/use-now";
 import { api } from "@/lib/api";
 import type { ProjectId } from "@/lib/protocol";
-import { selectRunningCount, selectWorktreeVersion } from "@/store/agents";
+import { selectRunningCount } from "@/store/agents";
 import { useAgents } from "@/store/agents-store";
+import { useWorktreeVersion } from "@/store/disk-changes-store";
 import { justFinished } from "../tab-badges";
 import { useActiveThreadId } from "../use-active-thread";
 import { NO_SIDEBAR, type SidebarState } from "./click";
@@ -52,8 +53,8 @@ export function useViewBadges(projectId: ProjectId): Record<string, ViewBadge> {
   const finished = useAgents((s) => justFinished(s, projectId, now));
   const working = useAgents((s) => selectRunningCount(s, projectId));
   const running = useAgents((s) => selectProcesses(s, { threadId, projectId }).filter(isRunning).length);
-  const version = useAgents((s) => (threadId ? selectWorktreeVersion(s, threadId) : 0));
-  const changes = useLoad(threadId ? `${threadId}:${version}` : null, () => api.listChanges(threadId!));
+  const version = useWorktreeVersion(threadId);
+  const changes = useLoad(threadId, () => api.listChanges(threadId!), version);
   const changed = threadId && changes.status === "ready" ? changes.data.length : 0;
   // Every request: the Multiplayer panel lists them all, this project's first.
   const joining = useCurrentRequests().length;

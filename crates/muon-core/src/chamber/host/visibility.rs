@@ -121,6 +121,14 @@ pub fn filter(directory: Arc<SharedDirectory>, journal: Arc<Journal>, member: Me
                 // which checks their role and redacts it.
                 EngineEvent::ContextChanged { project_id }
                 | EngineEvent::MemoryChanged { project_id } => role(project_id).is_some(),
+                // A thread's files, as its worktree's file list shows them.
+                // The owner's own checkout stays the owner's.
+                EngineEvent::FilesChanged {
+                    thread_id: Some(thread_id),
+                    ..
+                } => journal
+                    .project_of(thread_id)
+                    .is_some_and(|project| role(&project).is_some()),
                 // The rest describes the host's own settings, extensions and
                 // models, which members never see (§4.4); offers go to their
                 // devices directly.

@@ -40,7 +40,9 @@ export default function CodeView({ path, value, target }: CodeViewProps) {
     if (!view) return;
     const current = view.getModel();
     if (current && isModelFor(current, path)) {
-      syncValue(current, value);
+      // New text from disk keeps the view where the reader was.
+      const at = view.saveViewState();
+      if (syncValue(current, value)) view.restoreViewState(at);
       return;
     }
     view.setModel(createModel(path, value));

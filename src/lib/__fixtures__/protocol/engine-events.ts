@@ -149,6 +149,14 @@ export const engineEvents = [
     ]
   },
   {
+    "type": "filesChanged",
+    "threadId": "agent-1",
+    "paths": [
+      "src/main.rs",
+      ".git/HEAD"
+    ]
+  },
+  {
     "type": "extensionHookCall",
     "callId": "hook-call-1",
     "extensionId": "acme.guard",

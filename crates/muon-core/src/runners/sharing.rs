@@ -673,6 +673,11 @@ impl HubInner {
             EngineEvent::ProcessOutput { ref thread_id, .. } if link.mirrors(thread_id) => {
                 self.emitter.engine_event(event)
             }
+            EngineEvent::FilesChanged {
+                thread_id: Some(ref thread_id),
+                project_id: None,
+                ..
+            } if link.mirrors(thread_id) => self.emitter.engine_event(event),
             EngineEvent::ContextChanged { ref project_id }
             | EngineEvent::MemoryChanged { ref project_id }
                 if link.has_project(project_id) =>

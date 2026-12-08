@@ -1106,6 +1106,23 @@ pub enum EngineEvent {
         project_id: ProjectId,
         folders: Vec<ThreadFolder>,
     },
+    /// Files changed on disk in a folder the UI watches (`watch_files`), by
+    /// anyone: an agent, another editor, git, a build. Exactly one of
+    /// `thread_id` (its worktree) and `project_id` (the project's checkout)
+    /// is set. A burst of changes arrives as one event.
+    FilesChanged {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        thread_id: Option<AgentId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        project_id: Option<ProjectId>,
+        /// What changed, relative to the folder; `.git/HEAD` when its
+        /// branch moved. Absent when there were too many to list.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        paths: Option<Vec<String>>,
+    },
     /// A code hook must run in an extension's `main` page. The UI hands
     /// `input` to the frame and answers with `extension_hook_result`.
     ExtensionHookCall {

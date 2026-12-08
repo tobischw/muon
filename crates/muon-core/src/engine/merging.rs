@@ -154,7 +154,8 @@ async fn compare(
 }
 
 /// Look at each project's checkout now and then, for a branch that moved
-/// outside Muon: the user committed, pulled or switched branches.
+/// outside Muon: the user committed, pulled or switched branches. A
+/// checkout the UI shows is also looked at as soon as it moves (`file_watch`).
 pub(super) fn start_watch(inner: Weak<Inner>) {
     tokio::spawn(async move {
         tokio::time::sleep(FIRST_CHECK).await;

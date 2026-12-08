@@ -392,6 +392,8 @@ export const api = {
   /** Restores a file to where its thread started; emits `fileDiscarded`. */
   discardFileChanges: (agentId: AgentId, path: string) => invoke<void>("discard_file_changes", { agentId, path }),
   listFiles: (agentId: AgentId) => invoke<string[]>("list_files", { agentId }),
+  /** The threads and projects shown now, whose folders the engine watches for `filesChanged` instead of those before. */
+  watchFiles: (threads: AgentId[], projects: ProjectId[]) => invoke<void>("watch_files", { threads, projects }),
   readFile: (agentId: AgentId, path: string) => invoke<string>("read_file", { agentId, path }),
   /** An image in the agent's worktree as a data: URL, for previews. */
   readAsset: (agentId: AgentId, path: string) => invoke<string>("read_asset", { agentId, path }),

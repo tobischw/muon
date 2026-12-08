@@ -3246,6 +3246,7 @@ dependencies = [
  "muon-io",
  "muon-protocol",
  "muon-relay",
+ "notify",
  "regex",
  "reqwest",
  "semver",

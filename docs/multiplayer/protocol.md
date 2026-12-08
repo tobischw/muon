@@ -618,6 +618,7 @@ Presence is who's here and where they're looking. It is **ephemeral**: kept in t
   `view.kind` is `project`, `thread`, `file`, `diff` or `page` (a page in Muon's browser panel, with the URL path only, no query string). A place without a thread names its `project`. `selection` is `[startLine, startColumn, endLine, endColumn]` ranges, 1-based. `typing` is the thread whose composer has text being typed, or absent. A `focus` of kind `thread` with `itemAt` says where a transcript is scrolled to: `thread` is the agent it's of (the thread or one of its subagents), and `itemAt` the time of the row at the middle of the view, the `at` of its event, which every device has alike (row keys aren't). Clients send it once the view settles after scrolling, while the thread is in view. No `view` means idle: here, but not looking at anything. Clients send it again at least every 30 seconds while connected, idle while the window isn't focused, and send idle to every other host they're connected to, so a host keeps them as here.
 - The host fans each update out, with `member`, `device` and `at` added and `project` set from the thread, to the other members of the project who can see the thing being viewed. Members who share only another project with the person get the entry without `view`, `focus` and `typing`: that they're here, not where. A view in a project the person can't see is kept as idle, and focus or typing outside the viewed project is dropped. It sends `presenceAll` with everyone's current state after `subscribe`, and `presenceGone { device }` when a device disconnects or is silent for 30 seconds, or to a member who could see its last entry and can't see the new one.
 - Each device of a member has its own presence; clients show a member once, with the most recent view.
+- The host watches the worktrees of the threads people are viewing, since a member's Muon can't watch the host's disk. Changes there reach the members who can see the thread as live `filesChanged` engine news, and their file views reload.
 - Presence is not authorization: a client can lie about where it's looking. Nothing relies on it.
 
 ---
@@ -1247,7 +1248,7 @@ Items marked "admins only" are filtered out of other members' streams. A member 
 | `error` | `id` or `blob`, `code`, `message`, `details?` |
 | `event` | `n`, `envelope` |
 | `project` | `n`, `projectId`, `at`, `by?`, `event` |
-| `engine` | `event` (live only: process output, usage, lease and budget news, and `contextChanged` and `memoryChanged` with the project id) |
+| `engine` | `event` (live only: process output, usage, lease and budget news, `contextChanged` and `memoryChanged` with the project id, and `filesChanged` with the thread id) |
 | `live` | `n`: caught up to here |
 | `reset` | `end` |
 | `presence` | `member`, `device`, `view?`, `focus?`, `typing?`, `at` |

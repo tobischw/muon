@@ -167,6 +167,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         turn_file_versions,
         discard_file_changes,
         list_files,
+        watch_files,
         read_file,
         search_code,
         read_asset,
@@ -1568,6 +1569,24 @@ async fn discard_file_changes(
 #[tauri::command]
 async fn list_files(hub: State<'_, Hub>, agent_id: String) -> Result<Value> {
     on_runner(&hub, Command::ListFiles { agent_id }).await
+}
+
+/// The threads and projects the calling window shows, whose folders are
+/// watched for `filesChanged` instead of what it showed before. Shared
+/// hosts tell what changes in their threads.
+#[tauri::command]
+async fn watch_files(
+    window: tauri::Window,
+    engine: State<'_, Engine>,
+    threads: Vec<AgentId>,
+    projects: Vec<String>,
+) -> Result<()> {
+    let window = window.label().to_owned();
+    off_main(&engine, move |engine| {
+        engine.watch_files(&window, threads, projects);
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]

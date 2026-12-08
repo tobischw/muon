@@ -8,14 +8,15 @@ import { FocusBar, type FocusView } from "@/features/file-chat/FocusBar";
 import type { DiffNavigator } from "@/features/inspector/monaco/DiffView";
 import { FilePreview } from "@/features/preview/FilePreview";
 import { useFadeOnChange } from "@/hooks/use-fade-on-change";
-import { selectIsFocusFile, selectWorktreeVersion } from "@/store/agents";
+import { selectIsFocusFile } from "@/store/agents";
 import { useAgents } from "@/store/agents-store";
+import { useFileVersion } from "@/store/disk-changes-store";
 import type { PanelProps } from "./types";
 
 /** A worktree file. While a conversation is about it, File | Changes switches to its live diff. */
 export function FilePanel({ params, api }: PanelProps<"file">) {
   const threadId = useAgents((s) => s.agents[params.agentId]?.info.rootId ?? params.agentId);
-  const version = useAgents((s) => selectWorktreeVersion(s, threadId));
+  const version = useFileVersion(threadId, params.path);
   const focused = useAgents((s) => selectIsFocusFile(s, threadId, params.path));
   // A preview panel reused for another file fades to it, like a tab switch.
   const ref = useFadeOnChange<HTMLDivElement>(`${params.agentId}\0${params.path}`);

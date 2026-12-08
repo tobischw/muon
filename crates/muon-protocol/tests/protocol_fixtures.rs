@@ -799,6 +799,7 @@ fn engine_event_tag(event: &EngineEvent) -> &'static str {
         EngineEvent::MarketplacesChanged { .. } => "marketplacesChanged",
         EngineEvent::ProcessOutput { .. } => "processOutput",
         EngineEvent::FoldersChanged { .. } => "foldersChanged",
+        EngineEvent::FilesChanged { .. } => "filesChanged",
         EngineEvent::ExtensionHookCall { .. } => "extensionHookCall",
         EngineEvent::ExternalDelta { .. } => "externalDelta",
         EngineEvent::RuntimeSetup { .. } => "runtimeSetup",
@@ -879,6 +880,11 @@ fn engine_event_samples() -> Vec<EngineEvent> {
                 parent_id: Some("folder-0".into()),
                 order: 0,
             }],
+        },
+        EngineEvent::FilesChanged {
+            thread_id: Some("agent-1".into()),
+            project_id: None,
+            paths: Some(vec!["src/main.rs".into(), ".git/HEAD".into()]),
         },
         EngineEvent::ExtensionHookCall {
             call_id: "hook-call-1".into(),

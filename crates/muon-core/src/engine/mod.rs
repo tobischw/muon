@@ -24,6 +24,7 @@ mod loop_agent;
 mod extension_host;
 mod extensions;
 mod external;
+mod file_watch;
 mod managed_extensions;
 mod marketplace;
 mod mcp;
@@ -151,6 +152,8 @@ pub(crate) struct Inner {
     turns: turns::Turns,
     /// Each thread's branch against the project's, as last told, and where checkouts were.
     merges: merging::MergeWatch,
+    /// The folders the UI shows, watched for changes on disk.
+    file_watches: file_watch::FileWatches,
 }
 
 /// A new thread's first message, and who it goes to when it mentions
@@ -833,6 +836,7 @@ impl Engine {
             skills: Default::default(),
             turns: turns::Turns::open(&store),
             merges,
+            file_watches: Default::default(),
             store,
         });
         inner.hooks.bind(&inner);

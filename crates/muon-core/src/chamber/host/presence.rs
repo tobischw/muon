@@ -130,6 +130,20 @@ impl ChamberHost {
             let _ = out.send(Out::Presence(message));
         }
         self.tell_window();
+        self.watch_what_people_see();
+    }
+
+    /// The threads people look at are watched for changes on disk, which
+    /// reach the members who may see them as `filesChanged`: a member's
+    /// Muon can't watch this computer's folders.
+    fn watch_what_people_see(&self) {
+        let threads = self
+            .presence
+            .all()
+            .into_iter()
+            .filter_map(|placed| placed.entry.view?.thread)
+            .collect();
+        self.engine.watch_files_for_members(threads);
     }
 
     /// The owner sees everyone else's presence in their own window.

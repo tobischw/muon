@@ -11,6 +11,7 @@ import type { GitCheckout, ProjectId } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
 import { ThreadsMergeLine } from "@/features/merging/ThreadsMergeLine";
 import { useAgents } from "@/store/agents-store";
+import { useCheckoutVersion } from "@/store/disk-changes-store";
 import { BranchList } from "./BranchList";
 import { BranchView } from "./BranchView";
 import { BRANCH_ROW, groupBranches } from "./branches";
@@ -22,7 +23,9 @@ import { BRANCH_ROW, groupBranches } from "./branches";
 export function Git({ projectId }: { projectId: ProjectId }) {
   const [version, setVersion] = useState(0);
   const reload = () => setVersion((v) => v + 1);
-  const load = useLoad(`${projectId}:${version}`, () => api.gitBranches(projectId));
+  // The checkout moves outside Muon too: commits, pulls, switched branches, threads merged.
+  const moved = useCheckoutVersion(projectId);
+  const load = useLoad(projectId, () => api.gitBranches(projectId), version + moved);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);

@@ -45,8 +45,10 @@ export default function DiffView({ versions, sideBySide = false, navigator }: Di
     if (!view) return;
     const current = view.getModel();
     if (current && isModelFor(current.modified, path)) {
-      syncValue(current.original, original);
-      syncValue(current.modified, modified);
+      // New text from disk keeps the view where the reader was.
+      const at = view.saveViewState();
+      const changed = [syncValue(current.original, original), syncValue(current.modified, modified)];
+      if (changed.some(Boolean)) view.restoreViewState(at);
       return;
     }
     view.setModel({ original: createModel(path, original), modified: createModel(path, modified) });
