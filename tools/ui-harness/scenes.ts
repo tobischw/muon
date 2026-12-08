@@ -168,6 +168,9 @@ function overview(api: DockviewApi, thread: string): void {
 function diff(api: DockviewApi, thread: string): void {
   patch(thread, { transcript: TICKETS });
   responses.file_versions = { path: BOARD, original: CAN_DROP_BEFORE, modified: CAN_DROP_AFTER };
+  // The worktree's files, for the menus of the path's segments.
+  const folder = BOARD.slice(0, BOARD.lastIndexOf("/"));
+  responses.list_files = [BOARD, `${folder}/index.html`, `${folder}/muon-extension.json`, `${folder}/lanes/swimlane.js`, "README.md"];
   clickView(api, { kind: "threads" });
   const main = api.panels.find((p) => p.params?.kind === "agent")!;
   const panel = placePanel(api, { kind: "diff", agentId: thread, path: BOARD }, { keep: true, position: { referencePanel: main, direction: "right" } });

@@ -13,6 +13,7 @@ import { ArtifactBadge } from "@/features/artifacts/ArtifactBadge";
 import { artifactLabel } from "@/features/artifacts/kind";
 import { Loaded } from "@/features/artifacts/Loaded";
 import { Markdown } from "@/features/chat/items/Markdown";
+import { PathBreadcrumbs } from "@/features/breadcrumbs/PathBreadcrumbs";
 import { WorktreeFiles } from "@/features/chat/items/media/WorktreeFiles";
 import { TranscriptAgentContext } from "@/features/chat/transcript-agent";
 import { CodeView } from "@/features/inspector/monaco";
@@ -100,7 +101,7 @@ function PreviewPane({ agentId, path, ephemeral, version, target = null, actions
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
       {header && (
-        <PreviewHeader path={path} kind={kind} ephemeral={ephemeral}>
+        <PreviewHeader agentId={agentId} path={path} kind={kind} ephemeral={ephemeral}>
           {Object.keys(modes).length > 1 && <Segmented options={modes} value={mode} onChange={choose} />}
           {isTextKind(kind) && <CopyButton agentId={agentId} path={path} />}
           {actions}
@@ -117,14 +118,22 @@ function PreviewPane({ agentId, path, ephemeral, version, target = null, actions
   );
 }
 
-function PreviewHeader({ path, kind, ephemeral, children }: { path: string; kind: PreviewKind; ephemeral: boolean; children: ReactNode }) {
+interface PreviewHeaderProps {
+  agentId: AgentId;
+  path: string;
+  kind: PreviewKind;
+  ephemeral: boolean;
+  children: ReactNode;
+}
+
+function PreviewHeader({ agentId, path, kind, ephemeral, children }: PreviewHeaderProps) {
   const Icon = previewIcon(kind);
+  // Artifacts are not in the worktree, so their segments have no folder to list.
+  const threadId = useAgents((s) => (ephemeral ? null : (s.agents[agentId]?.info.rootId ?? agentId)));
   return (
     <header className={cn("flex h-10 shrink-0 items-center gap-2 border-b px-3", ephemeral && "border-dashed")}>
       <Icon className="size-4 shrink-0 text-muted-foreground" />
-      <span className="min-w-0 truncate font-mono text-[13px]" title={path}>
-        {artifactLabel(path)}
-      </span>
+      <PathBreadcrumbs path={path} threadId={threadId} />
       {ephemeral && <ArtifactBadge />}
       <span className="flex-1" />
       {children}
