@@ -152,7 +152,10 @@ export function AgentRow({ agent, depth, indent = 0, expanded, onToggle, matchHi
     </>
   );
 
-  const rowBody = cn(ROW_BODY, top ? "py-2" : "py-1.5");
+  // A subagent whose work is over steps back a little, so the ones still working stand out;
+  // threads keep their full weight when done, they're still yours to read.
+  const settled = agent.info.kind === "subagent" && (agent.status === "done" || agent.status === "cancelled");
+  const rowBody = cn(ROW_BODY, top ? "py-2" : "py-1.5", settled && !selected && "opacity-60 hover:opacity-100");
   return (
     <ContextMenuFor items={() => agentMenu(agent)}>
       <div
