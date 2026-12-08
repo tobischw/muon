@@ -1,5 +1,6 @@
-// Regenerates the site's brand images in site/public, all from the app icon's art: the favicons, and
-// the social cards a pasted link shows. Chrome sets the cards' text in Inter; it's found the way
+// Regenerates the brand images the web shows, all from the app icon's art: the site's favicons and
+// social cards in site/public, and the GitHub repo's social preview in .github (uploaded by hand in
+// the repo's Settings → Social preview). Chrome sets the cards' text in Inter; it's found the way
 // tools/ui-harness/shoot.mjs finds it, or set CHROME to one.
 // Usage: pnpm brand:site
 import { spawnSync } from "node:child_process";
@@ -10,10 +11,14 @@ import { pathToFileURL } from "node:url";
 import { CARD_SIZE, CARDS } from "../../site/src/seo.ts";
 import { encodeIco } from "./ico.ts";
 import { renderIcon, ROUNDED_FRAME, SQUARE_FRAME } from "./icon.ts";
-import { cardHtml, renderCardArt } from "./og.ts";
+import { cardHtml, renderCardArt, type Size } from "./og.ts";
 import { encodePng } from "./png.ts";
 
 const PUBLIC = resolve(import.meta.dirname, "../../site/public");
+const REPO = resolve(import.meta.dirname, "../..");
+
+/** GitHub's repo card size. It may crop up to 40px off each edge, and the card's text sits well inside that. */
+const REPO_CARD_SIZE: Size = { width: 1280, height: 640 };
 /** Inter with its optical sizes, so the card's large type gets Inter's display cut. */
 const FONT = resolve(import.meta.dirname, "../../node_modules/@fontsource-variable/inter/files/inter-latin-opsz-normal.woff2");
 
@@ -35,25 +40,26 @@ for (const size of [192, 512]) write(`icon-${size}.png`, encodePng(renderIcon(si
 
 const chrome = process.env.CHROME ?? BROWSERS.find((path) => existsSync(path));
 if (!chrome) throw new Error("No Chromium-based browser found; set CHROME to one.");
-const images = {
-  art: dataUrl("image/png", encodePng(renderCardArt())),
-  icon: dataUrl("image/png", encodePng(renderIcon(CARD_ICON, ROUNDED_FRAME))),
-  font: dataUrl("font/woff2", readFileSync(FONT)),
-};
+const icon = dataUrl("image/png", encodePng(renderIcon(CARD_ICON, ROUNDED_FRAME)));
+const font = dataUrl("font/woff2", readFileSync(FONT));
+const shots = [
+  ...Object.values(CARDS).map((card) => ({ card, size: CARD_SIZE, out: join(PUBLIC, card.path) })),
+  { card: CARDS.landing, size: REPO_CARD_SIZE, out: join(REPO, ".github/social-preview.png") },
+];
 // Its own profile, so a Chrome that is already open doesn't take the request over.
 const work = mkdtempSync(join(tmpdir(), "muon-cards-"));
 try {
-  for (const card of Object.values(CARDS)) {
+  for (const { card, size, out } of shots) {
     const page = join(work, "card.html");
-    writeFileSync(page, cardHtml(card, images));
-    const out = join(PUBLIC, card.path);
+    const art = dataUrl("image/png", encodePng(renderCardArt(size)));
+    writeFileSync(page, cardHtml(card, size, { art, icon, font }));
     run(chrome, [
       "--headless=new",
       `--user-data-dir=${join(work, "profile")}`,
       "--disable-gpu",
       "--hide-scrollbars",
       "--force-device-scale-factor=1",
-      `--window-size=${CARD_SIZE.width},${CARD_SIZE.height}`,
+      `--window-size=${size.width},${size.height}`,
       "--virtual-time-budget=2000",
       `--screenshot=${out}`,
       pathToFileURL(page).href,
