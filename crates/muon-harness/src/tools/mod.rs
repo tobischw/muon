@@ -12,6 +12,7 @@ mod artifact_lookup;
 mod edits;
 mod focused;
 mod fs;
+mod loose_match;
 mod outline;
 mod page_server;
 mod process;

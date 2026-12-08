@@ -141,7 +141,7 @@ tools: #0
   },
   {
     "name": "edit_file",
-    "description": "Replace exact text in a file. Read the region you'll change first, not the whole file. old_string must match exactly, including whitespace. When it occurs more than once, the occurrence inside lines you've read is used; otherwise add surrounding lines to make it unique, or set replace_all. For several changes to one file, pass `edits` in one call.",
+    "description": "Replace exact text in a file. Read the region you'll change first, not the whole file. old_string must match exactly, including whitespace. When it occurs more than once, the occurrence inside lines you've read is used; otherwise add surrounding lines to make it unique, or set replace_all. Never include the line-number prefixes read_file shows. For several changes to one file, pass `edits` in one call.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -1593,7 +1593,7 @@ tools: #1
   },
   {
     "name": "edit_file",
-    "description": "Replace exact text in a file. Read the region you'll change first, not the whole file. old_string must match exactly, including whitespace. When it occurs more than once, the occurrence inside lines you've read is used; otherwise add surrounding lines to make it unique, or set replace_all. For several changes to one file, pass `edits` in one call.",
+    "description": "Replace exact text in a file. Read the region you'll change first, not the whole file. old_string must match exactly, including whitespace. When it occurs more than once, the occurrence inside lines you've read is used; otherwise add surrounding lines to make it unique, or set replace_all. Never include the line-number prefixes read_file shows. For several changes to one file, pass `edits` in one call.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -3222,7 +3222,7 @@ tools: #0
   },
   {
     "name": "edit_file",
-    "description": "Replace exact text in a file. Read the region you'll change first, not the whole file. old_string must match exactly, including whitespace. When it occurs more than once, the occurrence inside lines you've read is used; otherwise add surrounding lines to make it unique, or set replace_all. For several changes to one file, pass `edits` in one call.",
+    "description": "Replace exact text in a file. Read the region you'll change first, not the whole file. old_string must match exactly, including whitespace. When it occurs more than once, the occurrence inside lines you've read is used; otherwise add surrounding lines to make it unique, or set replace_all. Never include the line-number prefixes read_file shows. For several changes to one file, pass `edits` in one call.",
     "input_schema": {
       "type": "object",
       "properties": {

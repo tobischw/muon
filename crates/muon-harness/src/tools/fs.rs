@@ -403,6 +403,18 @@ impl Tool for WriteFile {
             .ok()
             .and_then(|bytes| String::from_utf8(bytes).ok())
             .unwrap_or_default();
+        // Another agent (subagents share the worktree) or the user changed
+        // it since this agent last saw it: replacing it whole would lose that.
+        if let Some(ledger) = &ctx.reads
+            && path.exists()
+            && ledger.changed_since_seen(&path, content_hash(&old))
+        {
+            return ToolOutput::error(format!(
+                "{} changed since you last read or wrote it (another agent or the user edited \
+                 it). Read it again before replacing it, or change it with edit_file.",
+                input.path
+            ));
+        }
         if let Some(parent) = path.parent()
             && let Err(e) = tokio::fs::create_dir_all(parent).await
         {
@@ -464,7 +476,7 @@ impl EditInput {
 
 const EDIT_DESCRIPTION: &str = "Replace an exact string in a file. old_string must match the \
      file exactly (including whitespace) and be unique unless replace_all is true. Include enough \
-     surrounding lines to make it unique.";
+     surrounding lines to make it unique. Never include the line-number prefixes read_file shows.";
 
 #[async_trait]
 impl Tool for EditFile {
@@ -510,8 +522,8 @@ impl Tool for EditFile {
             "Replace exact text in a file. Read the region you'll change first, not the whole \
              file. old_string must match exactly, including whitespace. When it occurs more than \
              once, the occurrence inside lines you've read is used; otherwise add surrounding \
-             lines to make it unique, or set replace_all. For several changes to one file, pass \
-             `edits` in one call.",
+             lines to make it unique, or set replace_all. Never include the line-number prefixes \
+             read_file shows. For several changes to one file, pass `edits` in one call.",
             json!({ "type": "object", "properties": properties, "required": ["path"] }),
         ))
     }
@@ -548,6 +560,10 @@ impl Tool for EditFile {
             .as_ref()
             .map(|ledger| ledger.known(&path, hash))
             .unwrap_or_default();
+        let changed = ctx
+            .reads
+            .as_ref()
+            .is_some_and(|ledger| ledger.changed_since_seen(&path, hash));
         let applied = match edits::apply(&text, &replacements, known, &raw_path) {
             Ok(applied) => applied,
             Err(message) => return ToolOutput::error(message),
@@ -559,11 +575,19 @@ impl Tool for EditFile {
                 }
                 let relative = ctx.display(&path);
                 let (before, after) = shown_change(&replacements);
-                ToolOutput::ok(
-                    format!("Edited {relative}"),
-                    line_delta(&text, &applied.text),
-                )
-                .with_patch(patch(relative, &before, &after))
+                let mut message = format!("Edited {relative}");
+                for note in &applied.notes {
+                    message.push_str(&format!("\n{note}"));
+                }
+                if changed {
+                    message.push_str(
+                        "\nThe file changed since you last read it (another agent or the user \
+                         edited it), so it carries changes you haven't seen. Read it again if \
+                         they matter.",
+                    );
+                }
+                ToolOutput::ok(message, line_delta(&text, &applied.text))
+                    .with_patch(patch(relative, &before, &after))
             }
             Err(e) => ToolOutput::error(format!("Cannot write {raw_path}: {e}")),
         }
@@ -952,6 +976,51 @@ mod tests {
         let mut ctx = ToolContext::in_dir(dir);
         ctx.reads = Some(Arc::default());
         ctx
+    }
+
+    #[tokio::test]
+    async fn files_changed_since_the_agent_saw_them_are_noted_or_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("f.txt");
+        std::fs::write(&file, "one\ntwo\n").unwrap();
+        let ctx = efficient(dir.path());
+        ReadFile.run(json!({"path": "f.txt"}), &ctx).await;
+
+        // Unchanged since the read: no note.
+        let edit =
+            |old: &str, new: &str| json!({"path": "f.txt", "old_string": old, "new_string": new});
+        let out = EditFile.run(edit("one", "1"), &ctx).await;
+        assert_eq!(out.content, "Edited f.txt");
+
+        // Someone else changes it: the edit applies, and says so.
+        std::fs::write(&file, "1\ntwo\nthree\n").unwrap();
+        let out = EditFile.run(edit("two", "2"), &ctx).await;
+        assert!(out.ok, "{}", out.content);
+        assert!(
+            out.content.contains("changed since you last read it"),
+            "{}",
+            out.content
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "1\n2\nthree\n");
+
+        // A whole-file write over someone else's change is refused…
+        std::fs::write(&file, "theirs\n").unwrap();
+        let write = json!({"path": "f.txt", "content": "mine\n"});
+        let out = WriteFile.run(write.clone(), &ctx).await;
+        assert!(!out.ok);
+        assert!(
+            out.content
+                .contains("changed since you last read or wrote it")
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "theirs\n");
+        // …until the agent reads it again.
+        ReadFile.run(json!({"path": "f.txt"}), &ctx).await;
+        assert!(WriteFile.run(write.clone(), &ctx).await.ok);
+        // Its own writes don't count, and files it never saw are written as before.
+        assert!(WriteFile.run(write, &ctx).await.ok);
+        let new = json!({"path": "g.txt", "content": "x\n"});
+        std::fs::write(dir.path().join("g.txt"), "unseen\n").unwrap();
+        assert!(WriteFile.run(new, &ctx).await.ok);
     }
 
     #[tokio::test]

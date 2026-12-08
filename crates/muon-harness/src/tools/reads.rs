@@ -240,6 +240,13 @@ impl ReadLedger {
         Self::file(&mut state, path, hash).outline = Some(step);
     }
 
+    /// The agent last saw `path` (read, edited or wrote it) at a version
+    /// other than `hash`: someone else changed it since. False for a file
+    /// it hasn't seen, or not since its reads were forgotten.
+    pub fn changed_since_seen(&self, path: &Path, hash: u64) -> bool {
+        self.state().files.get(path).is_some_and(|f| f.hash != hash)
+    }
+
     /// Lines of this version the agent has seen or written, as `(start, end)`.
     pub fn known(&self, path: &Path, hash: u64) -> Vec<(usize, usize)> {
         let state = self.state();
