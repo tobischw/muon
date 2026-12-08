@@ -328,7 +328,7 @@ tools: #0
   },
   {
     "name": "screenshot",
-    "description": "Take a screenshot of something that renders and save it as a session artifact under `artifact:screenshots/`. `target` is a URL (e.g. a dev server at http://localhost:5173/page), a file in the working directory (e.g. dist/index.html) or an `artifact:` HTML file. You see the image in the result, so use it to check your work. Use it at milestones and when you finish anything visual; for UI changes, capture before and after. Set height higher to capture more of a long page, `dark` for dark mode, and `scale: 2` for a crisp retina image.",
+    "description": "Take a screenshot of something that renders and save it as a session artifact under `artifact:screenshots/`. `target` is a URL (e.g. a dev server at http://localhost:5173/page), a file in the working directory (e.g. dist/index.html) or an `artifact:` HTML file. You see the image in the result. Set height higher to capture more of a long page, `dark` for dark mode, and `scale: 2` for a crisp retina image.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -1794,7 +1794,7 @@ tools: #1
   },
   {
     "name": "screenshot",
-    "description": "Take a screenshot of something that renders and save it as a session artifact under `artifact:screenshots/`. `target` is a URL (e.g. a dev server at http://localhost:5173/page), a file in the working directory (e.g. dist/index.html) or an `artifact:` HTML file. You see the image in the result, so use it to check your work. Use it at milestones and when you finish anything visual; for UI changes, capture before and after. Set height higher to capture more of a long page, `dark` for dark mode, and `scale: 2` for a crisp retina image.",
+    "description": "Take a screenshot of something that renders and save it as a session artifact under `artifact:screenshots/`. `target` is a URL (e.g. a dev server at http://localhost:5173/page), a file in the working directory (e.g. dist/index.html) or an `artifact:` HTML file. You see the image in the result. Set height higher to capture more of a long page, `dark` for dark mode, and `scale: 2` for a crisp retina image.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -3451,7 +3451,7 @@ tools: #0
   },
   {
     "name": "screenshot",
-    "description": "Take a screenshot of something that renders and save it as a session artifact under `artifact:screenshots/`. `target` is a URL (e.g. a dev server at http://localhost:5173/page), a file in the working directory (e.g. dist/index.html) or an `artifact:` HTML file. You see the image in the result, so use it to check your work. Use it at milestones and when you finish anything visual; for UI changes, capture before and after. Set height higher to capture more of a long page, `dark` for dark mode, and `scale: 2` for a crisp retina image.",
+    "description": "Take a screenshot of something that renders and save it as a session artifact under `artifact:screenshots/`. `target` is a URL (e.g. a dev server at http://localhost:5173/page), a file in the working directory (e.g. dist/index.html) or an `artifact:` HTML file. You see the image in the result. Set height higher to capture more of a long page, `dark` for dark mode, and `scale: 2` for a crisp retina image.",
     "input_schema": {
       "type": "object",
       "properties": {
