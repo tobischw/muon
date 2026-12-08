@@ -910,7 +910,10 @@ mod tests {
                     "openrouter:anthropic/claude-haiku-*",
                     "openrouter:anthropic/claude-haiku-5-5"
                 ),
-                pair("openrouter:openai/gpt-*-luna", "openrouter:openai/gpt-6-luna"),
+                pair(
+                    "openrouter:openai/gpt-*-luna",
+                    "openrouter:openai/gpt-6-luna"
+                ),
             ]
         );
     }
