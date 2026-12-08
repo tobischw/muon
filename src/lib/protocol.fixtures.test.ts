@@ -185,7 +185,7 @@ describe("protocol fixtures from Rust", () => {
     } satisfies AllKeys<Project>],
     ["ProviderSummary", summaries.providerSummary, {
       id: true, name: true, api: true, builtIn: true, path: true, keyStatus: true, keyEnv: true,
-      keyCommand: true, error: true, models: true, extensionId: true,
+      keyCommand: true, error: true, models: true, extensionId: true, tiers: true,
     } satisfies AllKeys<ProviderSummary>],
     ["ExtensionSummary", summaries.extensionSummary, {
       id: true, version: true, displayName: true, description: true, icon: true, categories: true,
