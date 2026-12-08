@@ -110,6 +110,30 @@ impl Engine {
         Ok(())
     }
 
+    /// Put a thread in the folder at `path`, names from the top level found
+    /// (ignoring case) or made, or at the top level with `None`. Locked like a
+    /// manual move. For extensions, which name folders rather than know their ids.
+    pub async fn move_thread_to_folder_path(
+        &self,
+        agent_id: &str,
+        path: Option<&[String]>,
+    ) -> Result<()> {
+        let thread = self.inner.agent(agent_id)?;
+        if thread.inbox().is_none() {
+            bail!("Only threads go in folders");
+        }
+        let folder = match path {
+            Some(path) => Some(
+                self.inner
+                    .ensure_folder_path(&thread.info.project_id, path)?
+                    .0,
+            ),
+            None => None,
+        };
+        self.inner.apply_folder(&thread, folder, true).await;
+        Ok(())
+    }
+
     /// Edit a project's folders and tell the UI. Nothing is saved when `change` fails.
     fn change_folders<T>(
         &self,

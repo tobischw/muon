@@ -184,6 +184,11 @@ export const muon = {
     configure: (agentId, options) => call("agents.configure", { agentId, options }),
     tasks: (agentId) => call("agents.tasks", { agentId }),
     editTasks: (agentId, ops) => call("agents.editTasks", { agentId, ops }),
+    rename: (agentId, title) => call("agents.rename", { agentId, title }),
+    archive: (agentId, archived = true) => call("agents.archive", { agentId, archived }),
+    /** `folder`: names from the top level, like ["Reviews"]; null moves it to the top level. */
+    moveToFolder: (agentId, folder) => call("agents.moveToFolder", { agentId, folder }),
+    pin: (agentId, pinned = true) => call("agents.pin", { agentId, pinned }),
   },
 
   files: {
@@ -204,6 +209,12 @@ export const muon = {
     openUrl: (url) => call("ui.openUrl", { url }),
     setTitle: (title) => call("ui.setTitle", { title }),
     setStatus: (itemId, text) => call("ui.setStatus", { itemId, text }),
+    notify: (title, opts = {}) => call("ui.notify", { title, ...opts }),
+    setThreadMark: (agentId, markId, on) => call("ui.setThreadMark", { agentId, markId, on }),
+    setBadge: (panelId, count) => call("ui.setBadge", { panelId, count }),
+    pick: (title, items, opts = {}) => call("ui.pick", { title, items, ...opts }),
+    confirm: (title, opts = {}) => call("ui.confirm", { title, ...opts }),
+    input: (title, opts = {}) => call("ui.input", { title, ...opts }),
   },
 
   commands: {

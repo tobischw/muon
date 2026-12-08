@@ -1,8 +1,9 @@
-// The composer's `/` menu: the skills a project offers, what's being typed at the caret, the rows
-// for it, and its keys. Like the @-mention menu (features/external/use-composer-mentions.ts).
+// The composer's `/` menu: the skills a project offers and extensions' prompt commands, what's
+// being typed at the caret, the rows for it, and its keys. Like the @-mention menu
+// (features/external/use-composer-mentions.ts).
 import { useEffect, useMemo, useState, type KeyboardEvent, type RefObject } from "react";
 import type { ProjectId, SkillInfo } from "@/lib/protocol";
-import { insertSkill, matchSkills, menuKey, moveActive, offeredSkills, slashQuery } from "./slash";
+import { insertPrompt, insertSkill, matchSkills, menuKey, moveActive, offeredSkills, slashQuery, type SlashOption } from "./slash";
 import { useSkills } from "./store";
 
 /** The skills a composer offers after `/` in `projectId` (`null`: a project being made from a prompt). */
@@ -12,14 +13,14 @@ export function useOfferedSkills(projectId: ProjectId | null): readonly SkillInf
 }
 
 export interface SlashMenuState {
-  options: SkillInfo[];
+  options: SlashOption[];
   active: number;
-  pick: (skill: SkillInfo) => void;
+  pick: (option: SlashOption) => void;
   hover: (index: number) => void;
 }
 
 export function useSlashMenu(
-  skills: readonly SkillInfo[],
+  rows: readonly SlashOption[],
   draft: string,
   textareaRef: RefObject<HTMLTextAreaElement | null>,
   changeDraft: (text: string) => void,
@@ -28,8 +29,8 @@ export function useSlashMenu(
   const [active, setActive] = useState(0);
   // Escape closes the menu for the `/` it was open for.
   const [dismissed, setDismissed] = useState<number | null>(null);
-  const query = skills.length > 0 ? slashQuery(draft, Math.min(caret, draft.length)) : null;
-  const options = query && query.start !== dismissed ? matchSkills(skills, query.query) : [];
+  const query = rows.length > 0 ? slashQuery(draft, Math.min(caret, draft.length)) : null;
+  const options = query && query.start !== dismissed ? matchSkills(rows, query.query) : [];
   const index = Math.min(active, Math.max(options.length - 1, 0));
   // Once that `/` is gone, a `/` typed in its place opens the menu again.
   const typing = query !== null;
@@ -37,10 +38,13 @@ export function useSlashMenu(
     if (!typing) setDismissed(null);
   }, [typing]);
 
-  const pick = (skill: SkillInfo) => {
+  const pick = (option: SlashOption) => {
     const textarea = textareaRef.current;
     if (!query || !textarea) return;
-    const next = insertSkill(draft, query.start, textarea.selectionEnd, skill.name);
+    const next =
+      option.kind === "skill"
+        ? insertSkill(draft, query.start, textarea.selectionEnd, option.name)
+        : insertPrompt(draft, query.start, textarea.selectionEnd, option.text);
     changeDraft(next.text);
     setCaret(next.caret);
     setActive(0);

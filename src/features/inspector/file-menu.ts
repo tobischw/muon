@@ -5,6 +5,8 @@ import type { MenuGroup } from "@/lib/menu";
 import { copyText, revealInFinder } from "@/lib/os";
 import { useAgents } from "@/store/agents-store";
 import { discardItem, fileChatItems } from "@/features/file-chat/menu";
+import { extensionMenuGroup, isSharedProject } from "@/features/extensions/contributions/menu-items";
+import { fileTarget } from "@/features/extensions/contributions/menus";
 import { detachSpec, openPanel } from "@/features/workspace/open";
 import type { PanelSpec } from "@/features/workspace/panels";
 
@@ -22,6 +24,7 @@ export interface FileMenuTarget {
 
 export function fileMenu({ agentId, path, folder = false, changed = false, deleted = false }: FileMenuTarget): MenuGroup[] {
   const spec: PanelSpec = { kind: "file", agentId, path };
+  const agent = useAgents.getState().agents[agentId];
   const absolute = absolutePath(agentId, path);
   const openable = !folder && !deleted;
   return [
@@ -35,6 +38,7 @@ export function fileMenu({ agentId, path, folder = false, changed = false, delet
         !folder && { label: "Show diff", icon: FileDiff, onSelect: () => openPanel({ kind: "diff", agentId, path }, { keep: true }) },
     ],
     openable ? fileChatItems(agentId, path) : [],
+    agent && !deleted ? extensionMenuGroup("file", fileTarget(agent, path, folder, isSharedProject(agent.info.projectId))) : [],
     [
       absolute !== null && { label: "Copy path", onSelect: () => copyText(absolute) },
       { label: "Copy relative path", onSelect: () => copyText(path) },

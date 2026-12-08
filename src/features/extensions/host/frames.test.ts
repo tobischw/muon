@@ -42,8 +42,10 @@ vi.mock("./project-scope", () => ({
 }));
 vi.mock("./agent-summary", () => ({
   // Text needs transcripts:read; everything else goes to every subscriber.
-  toEventLite: (event: { type: string }, _agent: unknown, _models: unknown, transcripts: boolean) =>
-    event.type === "text" && !transcripts ? null : { type: event.type },
+  toEventsLite: (event: { type: string }, _agent: unknown, _models: unknown, transcripts: boolean) =>
+    event.type === "text" && !transcripts ? [] : [{ type: event.type }],
+  toProjectEventLite: (event: { type: string; projectId?: string | null }) =>
+    event.type === "memoryChanged" || event.type === "skillsChanged" ? { type: event.type, projectId: event.projectId ?? null } : null,
 }));
 
 const frames = await import("./frames");
@@ -58,7 +60,7 @@ interface Fake {
 function fakeFrame(extensionId: string, surface: "main" | "panel" = "main", granted: string[] = [], ownSettings: string[] = []): Fake {
   const call = vi.fn(async () => null as unknown);
   const emit = vi.fn();
-  const bridge = { identity: { extensionId, surface, granted, ownSettings, ownPanels: [], ownStatusItems: [], version: "1" }, call, emit };
+  const bridge = { identity: { extensionId, surface, granted, ownSettings, ownPanels: [], ownStatusItems: [], ownThreadMarks: [], version: "1" }, call, emit };
   return { bridge: bridge as unknown as FrameBridge, call, emit };
 }
 
@@ -74,7 +76,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   m.agents = {};
   m.scopes = {};
-  useExtensionHost.setState({ statusTexts: {}, commands: [], startedMains: {} });
+  useExtensionHost.setState({ statusTexts: {}, badges: {}, commands: [], startedMains: {} });
 });
 
 afterEach(() => {
@@ -245,6 +247,23 @@ describe("followHostEvents", () => {
     m.onAgent!(envelope("b1", "error"));
     await tick();
     expect(frame.emit.mock.calls).toEqual([["agentEvent", { type: "error" }]]);
+  });
+
+  it("sends project events to subscribers that see the project, and every-project ones to all", () => {
+    m.scopes = { "e.scoped": new Set(["q"]) };
+    const scoped = fakeFrame("e.scoped", "panel", ["agents:read"]);
+    const quiet = fakeFrame("e.quiet", "panel", ["agents:read"]);
+    [scoped, quiet].forEach(add);
+    frames.setAgentSubscription(scoped.bridge, true);
+    m.onEngine!({ type: "memoryChanged", projectId: "p" } as EngineEvent);
+    m.onEngine!({ type: "memoryChanged", projectId: "q" } as EngineEvent);
+    m.onEngine!({ type: "skillsChanged" } as EngineEvent);
+    m.onEngine!({ type: "extensionsChanged", generation: 3 } as EngineEvent);
+    expect(scoped.emit.mock.calls).toEqual([
+      ["agentEvent", { type: "memoryChanged", projectId: "q" }],
+      ["agentEvent", { type: "skillsChanged", projectId: null }],
+    ]);
+    expect(quiet.emit).not.toHaveBeenCalled();
   });
 
   it("asks again which projects extensions are on in when extensions or projects change", () => {

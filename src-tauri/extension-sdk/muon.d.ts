@@ -91,12 +91,39 @@ export type AgentEventLite =
   | { type: "spawned" | "status" | "finished"; agent: AgentSummary }
   /** It asked you something; a `status` event follows once it's answered. */
   | ({ type: "waiting"; agentId: string } & WaitingFor)
-  /** Its task list changed; read it with `agents.tasks`. */
-  | { type: "tasks"; agentId: string }
+  /** A turn ended and its work was saved as a checkpoint. */
+  | { type: "checkpoint"; agentId: string; turn: number }
+  /** It (or, in a shared project, a person) changed a file in the thread; `path` needs transcripts:read. */
+  | { type: "fileEdited"; agentId: string; path?: string }
+  /** Its branch against the project's, when that changed; null when there's nothing to compare with. */
+  | { type: "merge"; agentId: string; state: MergeState | null }
+  /** A project's files on disk, memory or context document changed: only which project. */
+  | { type: "filesChanged" | "memoryChanged" | "contextChanged"; projectId: string }
+  /** A project's skills changed; null: skills every project has (personal ones, an extension's). */
+  | { type: "skillsChanged"; projectId: string | null }
+  /** Its task list changed: the whole list, as `agents.tasks` would read it. */
+  | { type: "tasks"; agentId: string; tasks: Task[] }
   /** Needs transcripts:read. */
   | { type: "text"; agentId: string; text: string }
   /** Needs transcripts:read. */
   | { type: "tool"; agentId: string; name: string; title: string; ok?: boolean };
+
+/** A thread's branch compared with the project's (the branch its checkout is on). */
+export interface MergeState {
+  /** The project's branch, which a merge goes into: `main`. */
+  target: string;
+  /** The thread branch's newest commit. */
+  head: string;
+  /** Commits the thread has that `target` doesn't. */
+  ahead: number;
+  /** Commits `target` has that the thread doesn't. */
+  behind: number;
+  uncommitted: boolean;
+  /** Files merging would conflict in; absent when git can't tell. */
+  conflicts?: number;
+  /** Its agent was asked to resolve the conflicts and couldn't. */
+  unresolved?: boolean;
+}
 
 export type TranscriptItem =
   | { kind: "user" | "assistant"; at: number; text: string }
@@ -193,6 +220,21 @@ export interface CommandOutput {
   timedOut: boolean;
 }
 
+/** A toast's button: runs one of your commands, or a core one you may execute, when clicked. */
+export interface ToastAction {
+  label: string;
+  command: string;
+  args?: Json;
+}
+
+/** A row of `ui.pick`. */
+export interface PickItem {
+  label: string;
+  description?: string;
+  /** What the pick resolves to; the label when absent. */
+  value?: string;
+}
+
 /** A command `main` registers at runtime; ⌘K lists it as `<extensionId>.<id>`. */
 export interface RuntimeCommand {
   /** Letters, digits, `.`, `-` and `_`. */
@@ -228,8 +270,18 @@ export interface Muon {
     transcript(agentId: string): Promise<TranscriptItem[]>;
     /** agents:write */
     send(agentId: string, text: string, opts?: { mode?: "queue" | "steer" }): Promise<null>;
-    /** agents:write; resolves to the new thread's id. */
-    startThread(opts: { projectId: string; prompt: string; model?: string }): Promise<string>;
+    /**
+     * agents:write; resolves to the new thread's id. `base`: a branch or commit its worktree starts at.
+     * `folder`: names from the top level, found or made. `mode`: Ask or Auto-edit, never Full auto.
+     */
+    startThread(opts: {
+      projectId: string;
+      prompt: string;
+      model?: string;
+      base?: string;
+      folder?: string[];
+      mode?: "ask" | "autoEdit";
+    }): Promise<string>;
     /** agents:control */
     stop(agentId: string): Promise<null>;
     /** agents:control: reopens a stopped or archived thread. */
@@ -246,6 +298,14 @@ export interface Muon {
     tasks(agentId: string): Promise<Task[]>;
     /** agents:control: the agent hears about it at its next step. */
     editTasks(agentId: string, ops: TaskOp[]): Promise<null>;
+    /** threads:organize: names a thread as renaming it by hand does; it isn't named automatically again. */
+    rename(agentId: string, title: string): Promise<null>;
+    /** threads:organize: moves a thread to Done (stopping it), or back with `false`. */
+    archive(agentId: string, archived?: boolean): Promise<null>;
+    /** threads:organize: `folder` is names from the top level, found (ignoring case) or made; null is the top level. */
+    moveToFolder(agentId: string, folder: string[] | null): Promise<null>;
+    /** threads:organize: keeps a thread on top and out of auto-archiving, or unpins it with `false`. */
+    pin(agentId: string, pinned?: boolean): Promise<null>;
   };
 
   files: {
@@ -263,7 +323,24 @@ export interface Muon {
   };
 
   ui: {
-    toast(message: string, opts?: { kind?: "info" | "success" | "error"; description?: string }): Promise<null>;
+    /** Up to 2 `actions`, each running a command you may execute when clicked. */
+    toast(message: string, opts?: { kind?: "info" | "success" | "error"; description?: string; actions?: ToastAction[] }): Promise<null>;
+    /**
+     * notifications: a system notification titled with your extension's name, sent only while Muon
+     * isn't in front and the user has system notifications on. Resolves to whether it was sent; more
+     * than 3 a minute reject with `rate_limited`.
+     */
+    notify(title: string, opts?: { body?: string }): Promise<boolean>;
+    /** Your own marks (`contributes.threadMarks`) on a thread you can see. Kept across restarts until you change them. */
+    setThreadMark(agentId: string, markId: string, on: boolean): Promise<null>;
+    /** Your own panels: a count on its icon in the activity bar; 0 clears it. */
+    setBadge(panelId: string, count: number): Promise<null>;
+    /** Muon's picker, naming your extension. Resolves to the chosen item's `value` (or label), or null. */
+    pick(title: string, items: PickItem[], opts?: { placeholder?: string }): Promise<string | null>;
+    /** Muon's confirmation, naming your extension. Resolves to whether the user confirmed. */
+    confirm(title: string, opts?: { message?: string; confirmLabel?: string }): Promise<boolean>;
+    /** Muon's one-line text box, naming your extension. Resolves to the text, or null if cancelled. */
+    input(title: string, opts?: { message?: string; value?: string; placeholder?: string }): Promise<string | null>;
     /** Own panels only. */
     openPanel(panelId: string, params?: Json): Promise<null>;
     openFile(threadId: string, path: string, line?: number): Promise<null>;
@@ -283,10 +360,14 @@ export interface Muon {
 
   commands: {
     /**
-     * Own commands (`<extensionId>.<id>`), `muon.newThread`, `muon.openSettings`, `muon.showPanel:<kind>`
-     * and `muon.createBranch` (shell). That one takes `{ threadId?, name? }`, opens Muon's Create branch
-     * dialog for the thread (the active one by default), and resolves to `{ name, remote, local }` once
-     * the user has made it, or null if they cancel. It never checks anything out.
+     * Own commands (`<extensionId>.<id>`), `muon.newThread`, `muon.openSettings`, `muon.showPanel:<kind>`,
+     * `muon.createBranch` (shell) and `muon.mergeThread` (agents:read).
+     * - `muon.createBranch` takes `{ threadId?, name? }`, opens Muon's Create branch dialog for the
+     *   thread (the active one by default), and resolves to `{ name, remote, local }` once the user has
+     *   made it, or null if they cancel. It never checks anything out.
+     * - `muon.mergeThread` takes `{ threadId? }` and opens Muon's "Merge into main?" for the thread.
+     *   Nothing merges until the user clicks Merge. Resolves to true once merged, false when it couldn't
+     *   be, or null if they cancel.
      */
     execute(commandId: string, args?: Json): Promise<Json>;
     /** Background page only: lists a command in ⌘K while registered. */

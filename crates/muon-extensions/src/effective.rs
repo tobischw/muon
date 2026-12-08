@@ -549,7 +549,9 @@ fn add_ui(ui: &mut UiContributions, ext: &Extension, package: &Package) {
         .extend(contributions::composer_actions(m, &commands));
     ui.task_list_actions
         .extend(contributions::task_list_actions(m, &commands));
+    ui.menus.extend(contributions::menus(m, &commands));
     ui.commands.extend(commands);
+    ui.thread_marks.extend(contributions::thread_marks(m));
     ui.themes.extend(contributions::themes(m));
     ui.editor_themes
         .extend(contributions::editor_themes(package));

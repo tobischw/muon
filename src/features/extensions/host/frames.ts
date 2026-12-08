@@ -1,5 +1,6 @@
-// Every live extension frame, and what crosses between them and the app: agent events to frames
-// that subscribed, theme and setting changes to all, code commands and hook calls to `main` pages.
+// Every live extension frame, and what crosses between them and the app: agent and project events
+// to frames that subscribed, theme and setting changes to all, code commands and hook calls to
+// `main` pages.
 import { toast } from "sonner";
 import { api, onAgentEvent, onEngineEvent } from "@/lib/api";
 import type { CodeHookRegistration, EngineEvent, Envelope, HookEvent, HookOutput, JsonValue } from "@/lib/protocol";
@@ -8,7 +9,7 @@ import { isMainWindow } from "@/features/popout/window-mode";
 import { usePreferences } from "@/features/preferences/store";
 import { useAgents } from "@/store/agents-store";
 import { useWorkspace } from "@/store/workspace";
-import { toEventLite } from "./agent-summary";
+import { toEventsLite, toProjectEventLite } from "./agent-summary";
 import type { FrameBridge } from "./bridge";
 import { forgetProjectScopes, inScope, knownProjectScope } from "./project-scope";
 import { forgetExtension, startMain, type RegisteredCommand } from "./store";
@@ -148,10 +149,20 @@ function forwardAgentEvent(env: Envelope): void {
     for (const bridge of agentSubscribers) {
       if (!inScope(knownProjectScope(bridge.identity.extensionId), agent.info.projectId)) continue;
       const transcripts = bridge.identity.granted.includes("transcripts:read");
-      const lite = toEventLite(env.event, agent, models, transcripts);
-      if (lite) bridge.emit("agentEvent", lite);
+      for (const lite of toEventsLite(env.event, agent, models, transcripts)) bridge.emit("agentEvent", lite);
     }
   }, 0);
+}
+
+/** A project's files, memory, context or skills changed: subscribers that see the project hear which. */
+function forwardProjectEvent(event: EngineEvent): void {
+  if (agentSubscribers.size === 0) return;
+  const lite = toProjectEventLite(event, (agentId) => useAgents.getState().agents[agentId]?.info.projectId);
+  if (!lite || !("projectId" in lite)) return;
+  for (const bridge of agentSubscribers) {
+    if (lite.projectId !== null && !inScope(knownProjectScope(bridge.identity.extensionId), lite.projectId)) continue;
+    bridge.emit("agentEvent", lite);
+  }
 }
 
 function forwardSettingChanges(): () => void {
@@ -180,6 +191,7 @@ export async function followHostEvents(): Promise<() => void> {
     // Answered where the `main` pages run; a pop-out would answer first, with no handler.
     if (event.type === "extensionHookCall" && isMainWindow()) void runHook(event);
     if (event.type === "extensionsChanged") forgetProjectScopes();
+    forwardProjectEvent(event);
   });
   // A project opened or closed changes which agents each extension may see.
   const stopProjects = useWorkspace.subscribe((state, previous) => {

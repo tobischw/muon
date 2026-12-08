@@ -12,6 +12,7 @@ function identity(overrides: Partial<FrameIdentity> = {}): FrameIdentity {
     ownSettings: ["meter.budget"],
     ownPanels: ["spend"],
     ownStatusItems: ["cost"],
+    ownThreadMarks: ["prOpen"],
     ...overrides,
   };
 }
@@ -159,6 +160,8 @@ describe("checkCall", () => {
     "hooks.on": { event: "PreToolUse", matcher: null },
     "ui.openPanel": { panelId: "spend" },
     "ui.setStatus": { itemId: "cost", text: "$1" },
+    "ui.setThreadMark": { agentId: "t1", markId: "prOpen", on: true },
+    "ui.setBadge": { panelId: "spend", count: 2 },
     "ui.openUrl": { url: "https://acme.dev" },
     "commands.execute": { commandId: "acme.meter.refresh" },
     "settings.get": { key: "meter.budget" },
@@ -225,12 +228,39 @@ describe("checkCall", () => {
     expect(checkCall(identity({ granted: ["settings:write"] }), "settings.set", { key: "agent.defaultMode", value: "x" })).toBeNull();
   });
 
+  it("limits thread marks and badges to the extension's own", () => {
+    const frame = identity();
+    expect(checkCall(frame, "ui.setThreadMark", { agentId: "t1", markId: "someone-elses", on: true })).toMatchObject({ code: "permission_denied" });
+    expect(checkCall(frame, "ui.setBadge", { panelId: "board", count: 1 })).toMatchObject({ code: "permission_denied" });
+  });
+
+  it("lets toast buttons run only what the extension may execute", () => {
+    const toast = (actions: unknown, granted: string[] = []) => checkCall(identity({ granted }), "ui.toast", { message: "x", actions });
+    expect(toast([{ label: "Open", command: "acme.meter.open" }, { label: "New", command: "muon.newThread" }])).toBeNull();
+    expect(toast([{ label: "Go", command: "muon.setPreference" }])).toMatchObject({ code: "permission_denied" });
+    expect(toast([{ label: "Go", command: "other.ext.run" }])).toMatchObject({ code: "permission_denied" });
+    expect(toast([{ label: "Merge", command: "muon.mergeThread" }])).toMatchObject({ code: "permission_denied" });
+    expect(toast([{ label: "Merge", command: "muon.mergeThread" }], ["agents:read"])).toBeNull();
+    expect(toast([{ label: "a", command: "muon.newThread" }, { label: "b", command: "muon.newThread" }, { label: "c", command: "muon.newThread" }])).toMatchObject({
+      code: "invalid",
+    });
+    expect(toast([{ command: "muon.newThread" }])).toMatchObject({ code: "invalid" });
+  });
+
+  it("opens the merge confirmation only for extensions that see agents", () => {
+    expect(checkCall(identity(), "commands.execute", { commandId: "muon.mergeThread" })).toMatchObject({ code: "permission_denied" });
+    expect(checkCall(identity({ granted: ["agents:read"] }), "commands.execute", { commandId: "muon.mergeThread" })).toBeNull();
+  });
+
   it("never lets an extension switch an agent to Full auto", () => {
     const control = identity({ granted: ["agents:control"] });
     const configure = (options: unknown) => checkCall(control, "agents.configure", { agentId: "t1", options });
     expect(configure({ mode: "fullAuto" })).toMatchObject({ code: "permission_denied", message: expect.stringMatching(/Full auto/) });
     expect(configure({ mode: "autoEdit" })).toBeNull();
     expect(configure({ mode: "ask", model: "x" })).toBeNull();
+    const start = (mode: string) => checkCall(identity({ granted: ["agents:write"] }), "agents.startThread", { projectId: "p", prompt: "go", mode });
+    expect(start("fullAuto")).toMatchObject({ code: "permission_denied" });
+    expect(start("autoEdit")).toBeNull();
   });
 
   it("opens only web URLs and titles only panels", () => {

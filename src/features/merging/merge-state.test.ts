@@ -12,6 +12,7 @@ import {
   conflictsNotice,
   isUnmerged,
   lostCommitsLine,
+  mergeAsk,
   mergeFirstText,
   mergePrompt,
   mergeSummary,
@@ -64,6 +65,17 @@ describe("wording", () => {
     );
     expect(unmergedThreadsLine(1, "main")).toBe("1 finished thread isn't merged into main");
     expect(unmergedThreadsLine(3, "main")).toBe("3 finished threads aren't merged into main");
+  });
+
+  it("asks before an extension's merge, offering it only when there's work that merges cleanly", () => {
+    expect(mergeAsk("Fix login", state())).toEqual({ heading: "Merge into main?", line: "“Fix login”: 3 commits not on main.", canMerge: true, commitFirst: false });
+    expect(mergeAsk("Fix login", state({ ahead: 0, uncommitted: true }))).toMatchObject({ canMerge: true, commitFirst: true });
+    expect(mergeAsk("Fix login", state({ conflicts: 2 }))).toMatchObject({
+      line: "Conflicts with main in 2 files. Ask its agent to resolve them first.",
+      canMerge: false,
+    });
+    expect(mergeAsk("Fix login", state({ ahead: 0 }))).toMatchObject({ heading: "Nothing to merge", canMerge: false });
+    expect(mergeAsk("Fix login", null)).toMatchObject({ heading: "Nothing to merge", canMerge: false });
   });
 
   it("says when Merge or Update ran into conflicts, and whether the agent has them now", () => {

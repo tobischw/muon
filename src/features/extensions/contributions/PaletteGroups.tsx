@@ -7,13 +7,17 @@ import { useExtensions } from "../store";
 import { browseContributions, openExtensions, openManageSources } from "../view";
 import { selectColorTheme, selectEditorTheme } from "./color-theme";
 import { commandLabel, runCommand } from "./commands";
+import { useActiveWhenContext } from "./use-when-context";
+import { whenHolds } from "./when";
 
 type Run = (action: () => void) => () => void;
 
 /** ⌘K: managing extensions, then what the active ones contribute (commands, color and editor themes). */
 export function ExtensionPaletteGroups({ run }: { run: Run }) {
   const safeMode = useExtensions((s) => s.list?.safeMode ?? false);
-  const commands = useExtensions((s) => s.contributions?.commands);
+  const all = useExtensions((s) => s.contributions?.commands);
+  const context = useActiveWhenContext();
+  const commands = all?.filter((command) => whenHolds(command.when, context));
   const themes = useExtensions((s) => s.contributions?.themes);
   const editorThemes = useExtensions((s) => s.contributions?.editorThemes);
   // The rarer management commands appear once the user types, so the open palette stays short.

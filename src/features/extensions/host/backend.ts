@@ -5,8 +5,18 @@ import { toast } from "sonner";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { api } from "@/lib/api";
 import type { HookEvent, JsonValue, StorageOp } from "@/lib/protocol";
-import { SHOW_PANEL_COMMAND_PREFIX, type FrameContext, type HostMethod, type RuntimeCommand } from "@/lib/extension-host-api";
-import { usePreferences } from "@/features/preferences/store";
+import {
+  HOST_LIMITS,
+  SHOW_PANEL_COMMAND_PREFIX,
+  type FrameContext,
+  type HostMethod,
+  type PickItem,
+  type RuntimeCommand,
+  type ToastAction,
+} from "@/lib/extension-host-api";
+import { sendNative } from "@/features/agents/notifications";
+import { askMergeThread } from "@/features/merging/merge-dialog";
+import { nativeNotificationsEnabled, usePreferences } from "@/features/preferences/store";
 import { openLink } from "@/features/browser/open";
 import { STANDALONE_KINDS, type StandaloneKind } from "@/features/workspace/panels";
 import { activeThreadId, openAgent, openNewThread, openPanel } from "@/features/workspace/open";
@@ -18,15 +28,20 @@ import { runCommand } from "../contributions/commands";
 import { useExtensions } from "../store";
 import { toAgentSummary, toTranscript } from "./agent-summary";
 import { HostCallError, type FrameBridge } from "./bridge";
+import { askUser, type DialogRequest } from "./dialogs";
 import { addCodeHook, removeCodeHook, runCodeCommand, setAgentSubscription } from "./frames";
+import { setThreadMark } from "./marks-store";
+import { notificationTitle, withinNotifyLimit } from "./notify";
 import { openExtensionPanel } from "./open-panel";
 import { inScope, projectScope } from "./project-scope";
 import { openUrlNeedsConsent } from "./permissions";
-import { RUNTIME_COMMAND_ID, registerCommand, setStatusText, unregisterCommand } from "./store";
+import { RUNTIME_COMMAND_ID, registerCommand, setBadge, setStatusText, unregisterCommand } from "./store";
 
 /** Status items are short, like the title bar's other text. */
 const MAX_STATUS_CHARS = 24;
 const MAX_TITLE_CHARS = 80;
+/** A dialog's or notification's text beyond its title. */
+const MAX_MESSAGE_CHARS = 1000;
 
 /** The frame a handler serves. */
 export interface FrameHandle {
@@ -46,6 +61,34 @@ function text(params: Params, key: string): string {
 
 function optionalText(params: Params, key: string): string | undefined {
   return params[key] === undefined || params[key] === null ? undefined : text(params, key);
+}
+
+function flag(params: Params, key: string): boolean {
+  const value = params[key];
+  if (typeof value !== "boolean") throw new HostCallError("invalid", `"${key}" must be true or false`);
+  return value;
+}
+
+/** A folder as names from the top level, or null for the top level itself. */
+function folderPath(params: Params, key: string): string[] | null {
+  const value = params[key];
+  if (value === undefined || value === null) return null;
+  if (!Array.isArray(value) || value.length === 0 || !value.every((n) => typeof n === "string" && n.trim() !== "")) {
+    throw new HostCallError("invalid", `"${key}" must be a list of folder names`);
+  }
+  return value as string[];
+}
+
+/** Ask or Auto-edit: Full auto is refused before this (permissions.ts). */
+function configurableMode(params: Params): "ask" | "autoEdit" | undefined {
+  const mode = optionalText(params, "mode");
+  if (mode !== undefined && mode !== "ask" && mode !== "autoEdit") throw new HostCallError("invalid", `"mode" must be "ask" or "autoEdit"`);
+  return mode;
+}
+
+/** `text` cut to `max` characters, or undefined. */
+function clip(value: string | undefined, max: number): string | undefined {
+  return value === undefined ? undefined : value.slice(0, max);
 }
 
 function agentOf(agentId: string) {
@@ -70,14 +113,26 @@ async function checkRequestScope(extensionId: string, requestId: string): Promis
   }
 }
 
-/** Opens the Create branch dialog for a thread the extension can see; the user decides. */
-async function createBranch(extensionId: string, args: JsonValue): Promise<JsonValue> {
+/** The thread a core command's `{ threadId? }` names (the active one by default), if the extension sees it. */
+async function commandThread(extensionId: string, args: JsonValue, missing: string) {
   const params = (args && typeof args === "object" && !Array.isArray(args) ? args : {}) as Params;
   const threadId = optionalText(params, "threadId") ?? activeThreadId();
   const agent = threadId ? await visibleAgent(extensionId, threadId) : undefined;
-  if (!agent) throw new HostCallError("not_found", "Open a thread to make a branch from");
+  if (!agent) throw new HostCallError("not_found", missing);
+  return { agent, params };
+}
+
+/** Opens the Create branch dialog for a thread the extension can see; the user decides. */
+async function createBranch(extensionId: string, args: JsonValue): Promise<JsonValue> {
+  const { agent, params } = await commandThread(extensionId, args, "Open a thread to make a branch from");
   const created = await askCreateBranch(agent.info.rootId, optionalText(params, "name"));
   return created ? { ...created } : null;
+}
+
+/** Opens "Merge into main?" for a thread the extension can see; only the user's click merges. */
+async function mergeThreadFor(extensionId: string, args: JsonValue): Promise<JsonValue> {
+  const { agent } = await commandThread(extensionId, args, "Open a thread to merge");
+  return askMergeThread(agent.info.rootId);
 }
 
 function runCoreCommand(commandId: string): void {
@@ -91,6 +146,7 @@ function runCoreCommand(commandId: string): void {
 /** Runs one of the extension's own commands (qualified id) or an allowed core command. */
 export async function executeExtensionCommand(extensionId: string, commandId: string, args: JsonValue = null): Promise<JsonValue> {
   if (commandId === "muon.createBranch") return createBranch(extensionId, args);
+  if (commandId === "muon.mergeThread") return mergeThreadFor(extensionId, args);
   if (!commandId.startsWith(`${extensionId}.`)) {
     runCoreCommand(commandId);
     return null;
@@ -118,10 +174,72 @@ function runtimeCommand(params: Params): RuntimeCommand {
   };
 }
 
+/** The extension's display name, for what Muon shows on its behalf. */
+function extensionName(extensionId: string): string {
+  return useExtensions.getState().list?.extensions.find((e) => e.id === extensionId)?.displayName ?? extensionId;
+}
+
 /** Asks the user before an extension opens a link it couldn't fetch from itself, showing the whole URL. */
 async function confirmOpenUrl(extensionId: string, url: string): Promise<boolean> {
-  const name = useExtensions.getState().list?.extensions.find((e) => e.id === extensionId)?.displayName ?? extensionId;
-  return ask(`${name} wants to open\n${url}`, { title: "Open link?", kind: "warning", okLabel: "Open", cancelLabel: "Cancel" });
+  return ask(`${extensionName(extensionId)} wants to open\n${url}`, { title: "Open link?", kind: "warning", okLabel: "Open", cancelLabel: "Cancel" });
+}
+
+interface ButtonSpec {
+  label: string;
+  onClick: () => void;
+}
+
+/** A toast's buttons (checked by the bridge): each runs its command on a click, failures as a toast. */
+function toastButtons(extensionId: string, actions: unknown): { action?: ButtonSpec; cancel?: ButtonSpec } {
+  const buttons = (actions as ToastAction[]).map(
+    (a): ButtonSpec => ({
+      label: a.label.slice(0, MAX_STATUS_CHARS),
+      onClick: () =>
+        void executeExtensionCommand(extensionId, a.command, a.args ?? null).catch((err) =>
+          toast.error(`${extensionName(extensionId)}: ${a.label} failed`, { description: err instanceof Error ? err.message : String(err) }),
+        ),
+    }),
+  );
+  return { action: buttons[0], cancel: buttons[1] };
+}
+
+/** `ui.pick`'s rows, each with a label. */
+function pickItems(params: Params): PickItem[] {
+  const items = params.items;
+  if (!Array.isArray(items) || items.length === 0 || items.length > HOST_LIMITS.pickItems) {
+    throw new HostCallError("invalid", `"items" is a list of 1 to ${HOST_LIMITS.pickItems}`);
+  }
+  return items.map((item) => {
+    if (typeof item !== "object" || item === null || typeof item.label !== "string") throw new HostCallError("invalid", "Each item needs a label");
+    const it = item as Params;
+    return { label: text(it, "label").slice(0, MAX_TITLE_CHARS), description: clip(optionalText(it, "description"), MAX_TITLE_CHARS), value: optionalText(it, "value") };
+  });
+}
+
+/** What `ui.pick`, `ui.confirm` and `ui.input` ask, with their text cut to size. */
+function dialogRequest(method: "ui.pick" | "ui.confirm" | "ui.input", p: Params): DialogRequest {
+  const title = text(p, "title").slice(0, MAX_TITLE_CHARS);
+  const message = clip(optionalText(p, "message"), MAX_MESSAGE_CHARS);
+  switch (method) {
+    case "ui.pick":
+      return { kind: "pick", title, items: pickItems(p), placeholder: clip(optionalText(p, "placeholder"), MAX_TITLE_CHARS) };
+    case "ui.confirm":
+      return { kind: "confirm", title, message, confirmLabel: clip(optionalText(p, "confirmLabel"), MAX_STATUS_CHARS) };
+    case "ui.input":
+      return { kind: "input", title, message, value: clip(optionalText(p, "value"), MAX_MESSAGE_CHARS), placeholder: clip(optionalText(p, "placeholder"), MAX_TITLE_CHARS) };
+  }
+}
+
+/** Sends a system notification naming the extension, when Muon isn't in front and they're on. */
+function notify(extensionId: string, p: Params): boolean {
+  const title = text(p, "title").slice(0, MAX_TITLE_CHARS);
+  const body = clip(optionalText(p, "body"), MAX_MESSAGE_CHARS);
+  if (document.hasFocus() || !nativeNotificationsEnabled()) return false;
+  if (!withinNotifyLimit(extensionId, Date.now())) {
+    throw new HostCallError("rate_limited", `At most ${HOST_LIMITS.notificationsPerMinute} notifications a minute`);
+  }
+  void sendNative(notificationTitle(extensionName(extensionId), title), body);
+  return true;
 }
 
 /** The function that carries out `frame`'s checked calls. */
@@ -161,7 +279,15 @@ export function createHostHandler(frame: FrameHandle): (method: HostMethod, para
         return agents({ method: "send", agentId: text(p, "agentId"), text: text(p, "text"), mode });
       }
       case "agents.startThread":
-        return agents({ method: "startThread", projectId: text(p, "projectId"), prompt: text(p, "prompt"), model: optionalText(p, "model") });
+        return agents({
+          method: "startThread",
+          projectId: text(p, "projectId"),
+          prompt: text(p, "prompt"),
+          model: optionalText(p, "model"),
+          base: optionalText(p, "base"),
+          folder: folderPath(p, "folder") ?? undefined,
+          mode: configurableMode(p),
+        });
       case "agents.stop":
       case "agents.resume":
       case "agents.tasks":
@@ -182,6 +308,14 @@ export function createHostHandler(frame: FrameHandle): (method: HostMethod, para
         return agents({ method: "configure", agentId: text(p, "agentId"), options: (p.options ?? {}) as never });
       case "agents.editTasks":
         return agents({ method: "editTasks", agentId: text(p, "agentId"), ops: (p.ops ?? []) as never });
+      case "agents.rename":
+        return agents({ method: "rename", agentId: text(p, "agentId"), title: text(p, "title") });
+      case "agents.archive":
+        return agents({ method: "archive", agentId: text(p, "agentId"), archived: flag(p, "archived") });
+      case "agents.moveToFolder":
+        return agents({ method: "moveToFolder", agentId: text(p, "agentId"), folder: folderPath(p, "folder") });
+      case "agents.pin":
+        return agents({ method: "pin", agentId: text(p, "agentId"), pinned: flag(p, "pinned") });
 
       case "files.list":
         return api.extensionListFiles(id, text(p, "threadId"));
@@ -196,9 +330,28 @@ export function createHostHandler(frame: FrameHandle): (method: HostMethod, para
       case "ui.toast": {
         const kind = optionalText(p, "kind");
         const show = kind === "success" ? toast.success : kind === "error" ? toast.error : toast;
-        show(text(p, "message"), { description: optionalText(p, "description") });
+        show(text(p, "message"), { description: optionalText(p, "description"), ...(p.actions ? toastButtons(id, p.actions) : {}) });
         return null;
       }
+      case "ui.notify":
+        return notify(id, p);
+      case "ui.setThreadMark": {
+        const agentId = text(p, "agentId");
+        const agent = await visibleAgent(id, agentId);
+        if (!agent) throw new HostCallError("not_found", `There's no agent ${agentId}`);
+        setThreadMark(id, text(p, "markId"), agent.info.id, flag(p, "on"));
+        return null;
+      }
+      case "ui.setBadge": {
+        const count = p.count;
+        if (typeof count !== "number" || !Number.isFinite(count)) throw new HostCallError("invalid", `"count" must be a number`);
+        setBadge(id, text(p, "panelId"), count);
+        return null;
+      }
+      case "ui.pick":
+      case "ui.confirm":
+      case "ui.input":
+        return askUser(id, extensionName(id), dialogRequest(method, p));
       case "ui.openPanel":
         openExtensionPanel(id, text(p, "panelId"), (p.params ?? undefined) as JsonValue | undefined);
         return null;

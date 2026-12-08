@@ -12,6 +12,8 @@ export const CONTRIBUTION_KINDS = [
   "commands",
   "hooks",
   "panels",
+  "menus",
+  "threadMarks",
   "previews",
   "settings",
 ] as const;
@@ -28,6 +30,8 @@ export const CONTRIBUTION_LABEL: Record<ContributionKind, string> = {
   commands: "Commands",
   hooks: "Hooks",
   panels: "Panels",
+  menus: "Menu items",
+  threadMarks: "Thread marks",
   previews: "File previews",
   settings: "Settings",
 };

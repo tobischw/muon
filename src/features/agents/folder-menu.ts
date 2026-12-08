@@ -3,6 +3,8 @@ import { ArrowDown, ArrowUp, FolderInput, FolderPlus, Pencil, Trash2 } from "luc
 import type { MenuGroup, MenuItem } from "@/lib/menu";
 import type { ProjectId, ThreadFolder } from "@/lib/protocol";
 import type { AgentState } from "@/store/agents";
+import { extensionMenuGroup, isSharedProject } from "@/features/extensions/contributions/menu-items";
+import { folderTarget } from "@/features/extensions/contributions/menus";
 import { threadFolderDrag } from "./folder-drag";
 import { folderMoveTargets, folderPaths, siblingMove } from "./folders";
 import { deleteFolder, folderAccessNow, moveFolder, moveThreadToFolder, newFolder, startRenaming, useFolders } from "./folders-store";
@@ -32,6 +34,7 @@ export function folderMenu(projectId: ProjectId, folder: ThreadFolder): MenuGrou
         })),
       },
     ],
+    extensionMenuGroup("folder", folderTarget(projectId, folder.id, folder.name, isSharedProject(projectId))),
     [{ label: "Delete folder", icon: Trash2, destructive: true, onSelect: () => void deleteFolder(projectId, folder.id) }],
   ];
 }

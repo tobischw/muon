@@ -14,6 +14,7 @@ import { mentionedAgents, needingConsent } from "@/features/external/mentions";
 import { useComposerMentions, type MentionConfig } from "@/features/external/use-composer-mentions";
 import { SlashMenu } from "@/features/skills/SlashMenu";
 import { useSlashMenu } from "@/features/skills/use-slash-menu";
+import { skillOption, type SlashOption } from "@/features/skills/slash";
 import type { AgentOptions, AttachmentUpload, ContextUsage, ExternalAgentSummary, MessageMode, SkillInfo } from "@/lib/protocol";
 import { cn } from "@/lib/utils";
 import { useFocus } from "@/store/focus";
@@ -75,6 +76,8 @@ interface ComposerProps {
   mentions?: MentionConfig;
   /** Skills to offer after `/` at the start of a line (`useOfferedSkills`); their tokens are marked. */
   skills?: readonly SkillInfo[];
+  /** Extensions' prompt commands to offer after `/` beside the skills (`useSlashCommands`). */
+  slashCommands?: readonly SlashOption[];
   /** Opens the schedule picker on ⌘⇧↵ (new threads only). */
   onSchedule?: () => void;
   /** Where the agent runs: a picker for a new thread, a label for a remote one. After the options. */
@@ -84,6 +87,7 @@ interface ComposerProps {
 }
 
 const NO_SKILLS: readonly SkillInfo[] = [];
+const NO_COMMANDS: readonly SlashOption[] = [];
 const NO_AGENTS: readonly ExternalAgentSummary[] = [];
 
 export function Composer({
@@ -105,6 +109,7 @@ export function Composer({
   attachKey,
   mentions,
   skills = NO_SKILLS,
+  slashCommands = NO_COMMANDS,
   onSchedule,
   runner,
   blocked = null,
@@ -131,7 +136,8 @@ export function Composer({
   };
   const mentionMenu = useComposerMentions(mentions, draft, textareaRef, changeDraft);
   // Only one menu opens at a time: `/` at a line start never reads as an `@` mention.
-  const slashMenu = useSlashMenu(skills, draft, textareaRef, changeDraft);
+  const slashRows = useMemo(() => [...skills.map(skillOption), ...slashCommands], [skills, slashCommands]);
+  const slashMenu = useSlashMenu(slashRows, draft, textareaRef, changeDraft);
   const skillNames = useMemo(() => new Set(skills.map((s) => s.name)), [skills]);
   const trackCaret = () => {
     mentionMenu.trackCaret();

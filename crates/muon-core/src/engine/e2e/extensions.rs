@@ -2,7 +2,8 @@
 //! instructions, and a linked dev extension's writing style, show up in the
 //! system prompt of new threads, and leave it when disabled in the project.
 //! Code extensions act on agents through the host API: answering what an
-//! agent waits for by its request id, never switching one to Full auto.
+//! agent waits for by its request id, never switching one to Full auto, and
+//! organizing threads with `threads:organize`.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -12,7 +13,7 @@ use async_trait::async_trait;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
-use super::{bundled_extensions, is_idle, reply, tool_use, use_model};
+use super::{bundled_extensions, git, is_idle, reply, tool_use, use_model};
 use crate::engine::NewThread;
 use crate::engine::{Engine, EventSink};
 use crate::extensions::install::{self, Expected};
@@ -384,6 +385,9 @@ async fn an_extension_off_in_a_project_leaves_its_agents_alone() {
         project_id: off.clone(),
         prompt: "Hi".into(),
         model: None,
+        base: None,
+        folder: None,
+        mode: None,
     };
     assert!(engine.extension_agents("acme.watch", start).await.is_err());
     tasks(&in_on).await.expect("still on in the other project");
@@ -547,5 +551,193 @@ async fn an_extension_answers_what_an_agent_waits_for() {
         engine.inner.agent(&thread).unwrap().options().mode,
         PermissionMode::Ask,
         "still asks"
+    );
+}
+
+/// A dev extension with `threads:organize` starts a thread from a branch in
+/// a folder, then renames, pins, files, moves to Done and reopens it; one
+/// without the grant can't.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_organizes_threads() {
+    let repo = tempfile::tempdir().unwrap();
+    git(repo.path(), &["init", "-qb", "main"]).await;
+    git(repo.path(), &["config", "user.email", "t@example.com"]).await;
+    git(repo.path(), &["config", "user.name", "t"]).await;
+    write(repo.path(), "README.md", "hi\n");
+    git(repo.path(), &["add", "-A"]).await;
+    git(repo.path(), &["commit", "-qm", "init"]).await;
+    git(repo.path(), &["checkout", "-qb", "feature"]).await;
+    write(repo.path(), "feature.txt", "new\n");
+    git(repo.path(), &["add", "-A"]).await;
+    git(repo.path(), &["commit", "-qm", "Feature"]).await;
+    git(repo.path(), &["checkout", "-q", "main"]).await;
+
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.path().join("settings.json"),
+        json!({ "context.projectContext": false }).to_string(),
+    )
+    .unwrap();
+    let sink = Arc::new(Sink::default());
+    let engine = Engine::open(
+        home.path().to_path_buf(),
+        bundled_extensions(),
+        sink.clone(),
+    )
+    .unwrap();
+    let panel = |id: &str, permissions: serde_json::Value| {
+        json!({
+            "manifestVersion": 1, "id": id, "version": "1.0.0",
+            "engines": { "muon": ">=0.1.0" }, "displayName": id,
+            "description": "Tidies threads.", "categories": ["panels"],
+            "permissions": permissions,
+            "contributes": {
+                "panels": [{ "id": "main", "title": "Tidy", "entry": "index.html", "scope": "global" }]
+            }
+        })
+    };
+    let _tidy = link_dev(
+        &engine,
+        panel(
+            "acme.tidy",
+            json!(["agents:read", "agents:write", "threads:organize"]),
+        ),
+    );
+    let _nosy = link_dev(&engine, panel("acme.nosy", json!(["agents:read"])));
+    use_model(&engine, Arc::new(PromptRecorder::default()));
+    let project = engine
+        .add_project(repo.path().to_str().unwrap())
+        .await
+        .unwrap();
+    let tidy = |call: ExtensionAgentCall| engine.extension_agents("acme.tidy", call);
+
+    let start = |mode| ExtensionAgentCall::StartThread {
+        project_id: project.id.clone(),
+        prompt: "Review the feature".into(),
+        model: Some("test".into()),
+        base: Some("feature".into()),
+        folder: Some(vec!["Reviews".into()]),
+        mode: Some(mode),
+    };
+    let refused = tidy(start(PermissionMode::FullAuto))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("Full auto"), "{refused}");
+    let thread = tidy(start(PermissionMode::AutoEdit)).await.unwrap();
+    let thread = thread.as_str().unwrap().to_owned();
+    sink.wait_idle(&thread).await;
+    let agent = engine.inner.agent(&thread).unwrap();
+    assert!(
+        Path::new(&agent.info.cwd).join("feature.txt").exists(),
+        "from the branch"
+    );
+    assert_eq!(agent.options().mode, PermissionMode::AutoEdit);
+    let folder_named = |name: &str| {
+        engine
+            .folders(&project.id)
+            .unwrap()
+            .into_iter()
+            .find(|f| f.name == name)
+            .map(|f| f.id)
+    };
+    let reviews = folder_named("Reviews").expect("the folder was made");
+    let moved_to = |sink: &Sink| {
+        sink.envelopes
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find_map(|e| match &e.event {
+                AgentEvent::MovedToFolder { folder_id } if e.agent_id == thread => {
+                    Some(folder_id.clone())
+                }
+                _ => None,
+            })
+    };
+    assert_eq!(moved_to(&sink), Some(Some(reviews.clone())));
+
+    let nosy = engine
+        .extension_agents(
+            "acme.nosy",
+            ExtensionAgentCall::Rename {
+                agent_id: thread.clone(),
+                title: "Mine now".into(),
+            },
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(nosy.contains("threads:organize"), "{nosy}");
+
+    tidy(ExtensionAgentCall::Rename {
+        agent_id: thread.clone(),
+        title: "Feature review".into(),
+    })
+    .await
+    .unwrap();
+    tidy(ExtensionAgentCall::Pin {
+        agent_id: thread.clone(),
+        pinned: true,
+    })
+    .await
+    .unwrap();
+    tidy(ExtensionAgentCall::MoveToFolder {
+        agent_id: thread.clone(),
+        folder: Some(vec!["reviews".into(), "Done ones".into()]),
+    })
+    .await
+    .unwrap();
+    let nested = folder_named("Done ones").expect("made inside the existing folder");
+    assert_eq!(moved_to(&sink), Some(Some(nested)));
+    tidy(ExtensionAgentCall::MoveToFolder {
+        agent_id: thread.clone(),
+        folder: None,
+    })
+    .await
+    .unwrap();
+    assert_eq!(moved_to(&sink), Some(None));
+    tidy(ExtensionAgentCall::Archive {
+        agent_id: thread.clone(),
+        archived: true,
+    })
+    .await
+    .unwrap();
+    tidy(ExtensionAgentCall::Archive {
+        agent_id: thread.clone(),
+        archived: false,
+    })
+    .await
+    .unwrap();
+
+    let events: Vec<AgentEvent> = sink
+        .envelopes
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|e| e.agent_id == thread)
+        .map(|e| e.event.clone())
+        .collect();
+    assert!(events.iter().any(|e| matches!(
+        e,
+        AgentEvent::Retitled { title, automatic: false } if title == "Feature review"
+    )));
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, AgentEvent::Pinned { pinned: true }))
+    );
+    let archived: Vec<bool> = events
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::Archived { archived, .. } => Some(*archived),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(archived, [true, false]);
+    assert_eq!(
+        engine.folders(&project.id).unwrap().len(),
+        2,
+        "nothing deleted"
     );
 }

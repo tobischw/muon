@@ -27,6 +27,8 @@ function contributions(): UiContributions {
     layoutProfiles: [],
     layoutSuggestions: [],
     sharingPresets: [],
+    menus: [],
+    threadMarks: [],
     granted: {},
   };
 }

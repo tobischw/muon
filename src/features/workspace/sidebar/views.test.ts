@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PanelContribution } from "@/lib/protocol";
 import { panelKey, type PanelSpec } from "../panels";
-import { barItems, defaultViews, insertBefore, orderItems, reorder, viewBadges, type DockPanel } from "./views";
+import { barItems, defaultViews, extensionBadges, insertBefore, orderItems, reorder, viewBadges, type DockPanel } from "./views";
 
 const contribution = (id: string, title: string, placement: PanelContribution["placement"]): PanelContribution => ({
   extensionId: "acme.tools",
@@ -116,6 +116,15 @@ describe("insertBefore", () => {
 
   it("moves a key the bar already has instead of repeating it", () => {
     expect(insertBefore(["a", "x", "b"], "x", "a")).toEqual(["x", "a", "b"]);
+  });
+});
+
+describe("extensionBadges", () => {
+  it("badges an extension's own sidebar panel, quietly, while it still contributes it", () => {
+    const pr = { extensionId: "muon.pr-helper", id: "pr", title: "Pull request", icon: null, entry: "x", scope: "thread", placement: "sidebar" } as PanelContribution;
+    const key = panelKey({ kind: "extension", extensionId: "muon.pr-helper", panelId: "pr", title: "Pull request" });
+    expect(extensionBadges({ "muon.pr-helper/pr": 3, "gone.ext/panel": 2 }, [pr])).toEqual({ [key]: { count: 3, tone: "idle", label: "3" } });
+    expect(extensionBadges({}, [pr])).toEqual({});
   });
 });
 

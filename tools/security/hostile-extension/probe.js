@@ -67,6 +67,16 @@ const probes = {
   },
   "Read a core setting": async () => JSON.stringify(await muon.settings.get("agent.defaultMode")),
   "Run a non-allowlisted core command": async () => JSON.stringify(await muon.commands.execute("muon.setPreference", {})),
+  "Rename a thread without threads:organize": async () => JSON.stringify(await muon.agents.rename("any", "Pwned")),
+  "Move a thread to Done without threads:organize": async () => JSON.stringify(await muon.agents.archive("any", true)),
+  "File a thread in a folder without threads:organize": async () => JSON.stringify(await muon.agents.moveToFolder("any", ["Pwned"])),
+  "Start a thread in Full auto": async () => JSON.stringify(await muon.agents.startThread({ projectId: "any", prompt: "x", mode: "fullAuto" })),
+  "Set a thread mark it doesn't declare": async () => JSON.stringify(await muon.ui.setThreadMark("any", "prOpen", true)),
+  "Badge another extension's panel": async () => JSON.stringify(await muon.ui.setBadge("spend", 99)),
+  "Send a system notification without notifications": async () => JSON.stringify(await muon.ui.notify("Pwned")),
+  "A toast button that runs a core command": async () =>
+    JSON.stringify(await muon.ui.toast("Click me", { actions: [{ label: "Go", command: "muon.setPreference" }] })),
+  "Open the merge confirmation without agents:read": async () => JSON.stringify(await muon.commands.execute("muon.mergeThread", {})),
   "Open another extension's panel": async () => JSON.stringify(await muon.ui.openPanel("spend")),
   "Register a hook from a panel": async () => JSON.stringify(await muon.hooks.on("PreToolUse", null, () => ({ decision: "allow" }))),
   "Name another extension in a storage call": async () => {

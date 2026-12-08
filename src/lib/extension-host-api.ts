@@ -20,6 +20,7 @@ import type {
   HookInput,
   HookOutput,
   JsonValue,
+  MergeState,
   PermissionDecision,
   ProjectId,
   Question,
@@ -39,6 +40,12 @@ export const HOST_LIMITS = {
   initTimeoutMs: 10_000,
   /** `muon.storage` per extension. */
   storageBytes: 1024 * 1024,
+  /** `ui.notify` per extension; more is answered with `rate_limited`. */
+  notificationsPerMinute: 3,
+  /** Buttons on one toast. */
+  toastActions: 2,
+  /** Rows `ui.pick` shows. */
+  pickItems: 200,
 } as const;
 
 // ---- Permissions --------------------------------------------------------------
@@ -54,6 +61,8 @@ export type CodePermission =
   | "shell"
   | "settings:write"
   | "clipboard:write"
+  | "threads:organize"
+  | "notifications"
   /** One exact origin (`network:https://api.acme.dev`), or `network:*` for any. */
   | `network:${string}`
   /** Code hooks for one event, or `hooks:*` for all. */
@@ -68,11 +77,14 @@ export type MethodPermission = Exclude<CodePermission, `network:${string}` | `ho
 
 /**
  * Core commands code may execute besides its own: these, and `muon.showPanel:<kind>`.
- * `muon.createBranch` takes `{ threadId?, name? }` (the active thread, a name from its title) and
- * opens Muon's Create branch dialog, where the user names the branch and agrees to push it. It
- * resolves to `{ name, remote, local }`, or null if they cancel.
+ * - `muon.createBranch` (shell) takes `{ threadId?, name? }` (the active thread, a name from its
+ *   title) and opens Muon's Create branch dialog, where the user names the branch and agrees to push
+ *   it. It resolves to `{ name, remote, local }`, or null if they cancel.
+ * - `muon.mergeThread` (agents:read) takes `{ threadId? }` (the active thread) and opens Muon's merge
+ *   confirmation. Nothing merges until the user clicks Merge. It resolves to true once merged, false
+ *   when it couldn't be (conflicts, a failure), or null if they cancel.
  */
-export const CORE_COMMANDS = ["muon.newThread", "muon.openSettings", "muon.createBranch"] as const;
+export const CORE_COMMANDS = ["muon.newThread", "muon.openSettings", "muon.createBranch", "muon.mergeThread"] as const;
 export const SHOW_PANEL_COMMAND_PREFIX = "muon.showPanel:";
 
 // ---- Wire messages ------------------------------------------------------------
@@ -117,7 +129,14 @@ export interface HostMethods {
   "agents.unsubscribe": Call<Record<string, never>, null>;
   "agents.transcript": Call<{ agentId: AgentId }, TranscriptItem[]>;
   "agents.send": Call<{ agentId: AgentId; text: string; mode?: "queue" | "steer" }, null>;
-  "agents.startThread": Call<{ projectId: ProjectId; prompt: string; model?: string }, AgentId>;
+  /**
+   * `base`: a branch or commit its worktree starts at. `folder`: names from the top level, found
+   * (ignoring case) or made. `mode`: Ask or Auto-edit; the project's default otherwise.
+   */
+  "agents.startThread": Call<
+    { projectId: ProjectId; prompt: string; model?: string; base?: string; folder?: string[]; mode?: ConfigurableMode },
+    AgentId
+  >;
   "agents.stop": Call<{ agentId: AgentId }, null>;
   /** Reopens a stopped or archived thread. */
   "agents.resume": Call<{ agentId: AgentId }, null>;
@@ -132,13 +151,36 @@ export interface HostMethods {
   "agents.tasks": Call<{ agentId: AgentId }, Task[]>;
   /** Applied in order, all or nothing; the agent hears about it at its next step. */
   "agents.editTasks": Call<{ agentId: AgentId; ops: TaskOp[] }, null>;
+  /** Names a thread, as renaming it by hand does: it isn't named automatically again. */
+  "agents.rename": Call<{ agentId: AgentId; title: string }, null>;
+  /** Moves a thread to Done (stopping it), or back. */
+  "agents.archive": Call<{ agentId: AgentId; archived: boolean }, null>;
+  /** `folder`: names from the top level, found (ignoring case) or made; null is the top level. */
+  "agents.moveToFolder": Call<{ agentId: AgentId; folder: string[] | null }, null>;
+  "agents.pin": Call<{ agentId: AgentId; pinned: boolean }, null>;
   "files.list": Call<{ threadId: AgentId }, string[]>;
   /** Worktree and `artifact:` paths. */
   "files.read": Call<{ threadId: AgentId; path: string }, string>;
   "files.write": Call<{ threadId: AgentId; path: string; text: string }, null>;
   /** In the thread's worktree, with the bash tool's timeout and output caps. */
   "shell.run": Call<{ threadId: AgentId; command: string }, ExtensionCommandOutput>;
-  "ui.toast": Call<{ message: string; kind?: "info" | "success" | "error"; description?: string }, null>;
+  /** `actions` (up to HOST_LIMITS.toastActions) run commands the extension may execute, on a click. */
+  "ui.toast": Call<{ message: string; kind?: "info" | "success" | "error"; description?: string; actions?: ToastAction[] }, null>;
+  /**
+   * A system notification naming the extension, while Muon isn't in front and the user has them on
+   * (`notifications.native`). Resolves to whether it was sent; over the rate limit, `rate_limited`.
+   */
+  "ui.notify": Call<{ title: string; body?: string }, boolean>;
+  /** Own marks only (`contributes.threadMarks`), on a thread the extension can see. */
+  "ui.setThreadMark": Call<{ agentId: AgentId; markId: string; on: boolean }, null>;
+  /** Own panels only: a count on its icon in the activity bar; 0 clears it. */
+  "ui.setBadge": Call<{ panelId: string; count: number }, null>;
+  /** Muon's picker, naming the extension. Resolves to the chosen item's `value` (or label), or null. */
+  "ui.pick": Call<{ title: string; items: PickItem[]; placeholder?: string }, string | null>;
+  /** Muon's confirmation, naming the extension. Resolves to whether the user confirmed. */
+  "ui.confirm": Call<{ title: string; message?: string; confirmLabel?: string }, boolean>;
+  /** Muon's one-line text box, naming the extension. Resolves to the text, or null if cancelled. */
+  "ui.input": Call<{ title: string; message?: string; value?: string; placeholder?: string }, string | null>;
   /** Own panels only. */
   "ui.openPanel": Call<{ panelId: string; params?: JsonValue }, null>;
   "ui.openFile": Call<{ threadId: AgentId; path: string; line?: number }, null>;
@@ -196,6 +238,10 @@ export const HOST_METHOD_PERMISSIONS: { readonly [M in HostMethod]: MethodPermis
   "agents.configure": "agents:control",
   "agents.tasks": "agents:read",
   "agents.editTasks": "agents:control",
+  "agents.rename": "threads:organize",
+  "agents.archive": "threads:organize",
+  "agents.moveToFolder": "threads:organize",
+  "agents.pin": "threads:organize",
   "files.list": "files:read",
   "files.read": "files:read",
   "files.write": "files:write",
@@ -207,6 +253,14 @@ export const HOST_METHOD_PERMISSIONS: { readonly [M in HostMethod]: MethodPermis
   "ui.openUrl": null,
   "ui.setTitle": null,
   "ui.setStatus": null,
+  "ui.notify": "notifications",
+  // Own marks and panels; the mark's thread must be one the extension sees.
+  "ui.setThreadMark": null,
+  "ui.setBadge": null,
+  // Muon draws them and names the extension; the user answers.
+  "ui.pick": null,
+  "ui.confirm": null,
+  "ui.input": null,
   "commands.execute": null,
   // Only the extension's own handler runs, so registering needs nothing.
   "commands.register": null,
@@ -247,6 +301,21 @@ export interface FrameEvents {
 }
 
 // ---- Shapes -------------------------------------------------------------------
+
+/** A toast's button: runs one of the extension's commands, or a core one it may execute. */
+export interface ToastAction {
+  label: string;
+  command: string;
+  args?: JsonValue;
+}
+
+/** A row of `ui.pick`. */
+export interface PickItem {
+  label: string;
+  description?: string;
+  /** What the pick resolves to; the label when absent. */
+  value?: string;
+}
 
 /** A command a `main` page registers at runtime (`muon.commands.register`). */
 export interface RuntimeCommand {
@@ -323,8 +392,18 @@ export type AgentEventLite =
   | { type: "spawned" | "status" | "finished"; agent: AgentSummary }
   /** It asked the user something; a `status` event follows once it's answered. */
   | ({ type: "waiting"; agentId: AgentId } & WaitingFor)
-  /** Its task list changed; read it with `agents.tasks`. */
-  | { type: "tasks"; agentId: AgentId }
+  /** A turn ended and its work was saved as a checkpoint. */
+  | { type: "checkpoint"; agentId: AgentId; turn: number }
+  /** It (or, in a shared project, a person) changed a file in the thread; `path` needs transcripts:read. */
+  | { type: "fileEdited"; agentId: AgentId; path?: string }
+  /** Its branch against the project's, when that changed; null when there's nothing to compare with. */
+  | { type: "merge"; agentId: AgentId; state: MergeState | null }
+  /** A project's files on disk, memory or context document changed: only which project. */
+  | { type: "filesChanged" | "memoryChanged" | "contextChanged"; projectId: ProjectId }
+  /** A project's skills changed; null: skills every project has (personal ones, an extension's). */
+  | { type: "skillsChanged"; projectId: ProjectId | null }
+  /** Its task list changed: the whole list, as `agents.tasks` would read it. */
+  | { type: "tasks"; agentId: AgentId; tasks: Task[] }
   /** Needs transcripts:read. */
   | { type: "text"; agentId: AgentId; text: string }
   /** Needs transcripts:read. */

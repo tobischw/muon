@@ -141,6 +141,16 @@ export function ContributionsList({ extensionId, contributions }: { extensionId:
           <Item key={a.command} title={a.title} detail={a.command} />
         ))}
       </Group>
+      <Group title="Menu items" kind="menus" count={c.menus.length}>
+        {c.menus.map((m) => (
+          <Item key={`${m.menu}:${m.command}`} title={m.title} detail={`In ${m.menu} menus${m.when ? `, when ${m.when}` : ""}`} />
+        ))}
+      </Group>
+      <Group title="Thread marks" kind="threadMarks" count={c.threadMarks.length}>
+        {c.threadMarks.map((m) => (
+          <Item key={m.id} title={m.tooltip} detail={m.icon} />
+        ))}
+      </Group>
       {c.main && (
         <Group title="Background page" count={1}>
           <Item title={c.main.activation === "startup" ? "Starts with Muon" : "Starts when first used"} />

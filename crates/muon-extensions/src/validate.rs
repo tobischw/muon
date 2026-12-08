@@ -15,12 +15,13 @@ use super::external_agents::ExternalAuth;
 use super::manifest::{self, Manifest, SettingDecl, SettingType};
 use super::settings;
 use super::subst;
+use super::when;
 use super::{
     CODE_PERMISSIONS, ENV_PERMISSION_PREFIX, HOOKS_PERMISSION_PREFIX, NETWORK_PERMISSION_PREFIX,
     USER_MCP,
 };
 use crate::mcp::project_file::{insecure_http, is_muon_key_name};
-use crate::protocol::{Activation, EnumOption, HookEvent, SettingKind};
+use crate::protocol::{Activation, EnumOption, HookEvent, MenuKind, SettingKind};
 use crate::{permissions, skills};
 
 pub const MAX_INSTRUCTION_BYTES: u64 = 8 * 1024;
@@ -29,6 +30,10 @@ const MAX_ICON_BYTES: u64 = 256 * 1024;
 /// Writing styles are short by nature; this only stops accidents.
 const MAX_STYLE_BYTES: u64 = 16 * 1024;
 const MAX_HOOK_TIMEOUT_SECONDS: u64 = 600;
+/// Items one extension may add to each context menu, and marks it may show.
+const MAX_MENU_ITEMS: usize = 4;
+const MAX_THREAD_MARKS: usize = 4;
+const MAX_TOOLTIP_CHARS: usize = 80;
 
 const CATEGORIES: &[&str] = &[
     "themes",
@@ -111,6 +116,8 @@ static ID: LazyLock<Regex> =
     LazyLock::new(|| regex(r"^[a-z0-9][a-z0-9-]{0,38}\.[a-z0-9][a-z0-9-]{0,63}$"));
 static LOCAL_ID: LazyLock<Regex> = LazyLock::new(|| regex(r"^[a-zA-Z][a-zA-Z0-9-]{0,63}$"));
 static COMMAND_ID: LazyLock<Regex> = LazyLock::new(|| regex(r"^[a-zA-Z][a-zA-Z0-9]*$"));
+/// What follows `/` for a prompt command: like a skill's name, lowercase.
+static SLASH_NAME: LazyLock<Regex> = LazyLock::new(|| regex(r"^[a-z][a-z0-9-]{0,31}$"));
 static KEYWORD: LazyLock<Regex> = LazyLock::new(|| regex(r"^[a-z0-9-]{1,32}$"));
 static LUCIDE: LazyLock<Regex> = LazyLock::new(|| regex(r"^lucide:[a-z0-9-]+$"));
 static SERVER_NAME: LazyLock<Regex> = LazyLock::new(|| regex(r"^[a-zA-Z0-9_-]{1,32}$"));
@@ -124,6 +131,11 @@ static ENV_NAME: LazyLock<Regex> = LazyLock::new(|| regex(r"^[A-Za-z_][A-Za-z0-9
 /// Whether `name` may key an MCP server: tools are `mcp__<name>__<tool>`.
 pub fn is_server_name(name: &str) -> bool {
     SERVER_NAME.is_match(name)
+}
+
+/// A name a prompt command can go under after `/`.
+pub(super) fn is_slash_name(name: &str) -> bool {
+    SLASH_NAME.is_match(name)
 }
 
 /// A contribution's own id, like a preset's or a profile's.
@@ -752,6 +764,7 @@ impl Checker<'_> {
 
     fn commands(&mut self, m: &Manifest) {
         let mut seen = HashSet::new();
+        let mut slashes = HashSet::new();
         for (i, command) in m.contributes.commands.iter().enumerate() {
             let field = format!("contributes.commands[{i}]");
             if !COMMAND_ID.is_match(&command.id) {
@@ -801,6 +814,21 @@ impl Checker<'_> {
             }
             if let Some(shell) = &command.shell {
                 self.shell_text(&format!("{field}.shell"), shell);
+            }
+            if let Some(when) = &command.when {
+                self.when(&format!("{field}.when"), when);
+            }
+            if let Some(slash) = &command.slash {
+                if command.prompt.is_none() {
+                    self.problem(&format!("{field}.slash"), "only prompt commands go under /");
+                } else if !is_slash_name(slash) {
+                    self.problem(
+                        &format!("{field}.slash"),
+                        "use lowercase letters, digits and '-', at most 32, starting with a letter",
+                    );
+                } else if !slashes.insert(slash.as_str()) {
+                    self.problem(&format!("{field}.slash"), "used twice");
+                }
             }
         }
     }
@@ -1093,7 +1121,7 @@ impl Checker<'_> {
         }
     }
 
-    /// Composer actions, task-list actions and status items.
+    /// Composer actions, task-list actions, menus, thread marks and status items.
     fn chrome(&mut self, m: &Manifest) {
         let has_command = |id: &str| m.contributes.commands.iter().any(|c| c.id == id);
         for (i, action) in m.contributes.composer_actions.iter().enumerate() {
@@ -1129,6 +1157,45 @@ impl Checker<'_> {
                 self.non_empty(&format!("{field}.title"), title);
             }
             self.lucide(&format!("{field}.icon"), action.icon.as_deref());
+        }
+        for (kind, items) in &m.contributes.menus {
+            let field = format!("contributes.menus.{}", menu_name(*kind));
+            if items.len() > MAX_MENU_ITEMS {
+                self.problem(&field, format!("at most {MAX_MENU_ITEMS} items per menu"));
+            }
+            for (i, item) in items.iter().enumerate() {
+                if !has_command(&item.command) {
+                    self.problem(
+                        &format!("{field}[{i}].command"),
+                        format!("there's no command \"{}\"", item.command),
+                    );
+                }
+                if let Some(when) = &item.when {
+                    self.when(&format!("{field}[{i}].when"), when);
+                }
+            }
+        }
+        if m.contributes.thread_marks.len() > MAX_THREAD_MARKS {
+            self.problem(
+                "contributes.threadMarks",
+                format!("at most {MAX_THREAD_MARKS}"),
+            );
+        }
+        let mut marks = HashSet::new();
+        for (i, mark) in m.contributes.thread_marks.iter().enumerate() {
+            let field = format!("contributes.threadMarks[{i}]");
+            self.local_id(&format!("{field}.id"), &mark.id);
+            if !marks.insert(mark.id.as_str()) {
+                self.problem(&format!("{field}.id"), "used twice");
+            }
+            self.lucide(&format!("{field}.icon"), Some(&mark.icon));
+            let tooltip = mark.tooltip.trim();
+            if tooltip.is_empty() || tooltip.chars().count() > MAX_TOOLTIP_CHARS {
+                self.problem(
+                    &format!("{field}.tooltip"),
+                    format!("must be 1 to {MAX_TOOLTIP_CHARS} characters"),
+                );
+            }
         }
         let starts_main = m.main.is_some() && m.activation == Some(Activation::Startup);
         for (i, item) in m.contributes.status_items.iter().enumerate() {
@@ -1173,6 +1240,12 @@ impl Checker<'_> {
                 field,
                 format!("\"{id}\" must start with a letter and use letters, digits and '-'"),
             );
+        }
+    }
+
+    fn when(&mut self, field: &str, text: &str) {
+        if let Err(why) = when::check(text) {
+            self.problem(field, why);
         }
     }
 
@@ -1349,6 +1422,16 @@ fn is_color_token(token: &str) -> bool {
             .is_some_and(|n| n.len() == 1 && ('0'..='7').contains(&n.chars().next().unwrap_or('x')))
 }
 
+/// A menu's key in `contributes.menus`.
+fn menu_name(kind: MenuKind) -> &'static str {
+    match kind {
+        MenuKind::Thread => "thread",
+        MenuKind::File => "file",
+        MenuKind::Tab => "tab",
+        MenuKind::Folder => "folder",
+    }
+}
+
 fn hook_event(name: &str) -> Option<HookEvent> {
     serde_json::from_value(Value::String(name.to_owned())).ok()
 }
@@ -1451,8 +1534,11 @@ mod tests {
                 "instructions": [{ "id": "a11y", "file": "a11y.md", "when": { "setting": "webKit.notes" } }],
                 "writingStyles": [{ "id": "terse", "title": "Terse", "description": "Short.", "file": "terse.md" }],
                 "settings": [{ "key": "webKit.notes", "title": "Notes", "description": "", "type": "boolean", "default": true }],
-                "commands": [{ "id": "review", "title": "Review", "prompt": "Review this branch." }],
+                "commands": [{ "id": "review", "title": "Review", "prompt": "Review this branch.",
+                               "when": "thread.hasBranch", "slash": "review" }],
                 "composerActions": [{ "command": "review" }],
+                "menus": { "thread": [{ "command": "review", "when": "!thread.archived" }] },
+                "threadMarks": [{ "id": "reviewed", "icon": "lucide:check", "tooltip": "Reviewed" }],
                 "previews": [{ "extensions": ["mdc"], "as": "markdown" }],
                 "permissionPresets": [{ "id": "pnpm", "title": "pnpm", "description": "", "commands": ["pnpm test *"] }],
                 "layoutProfiles": [{ "id": "site", "title": "Site", "description": "Browser beside the thread.",
@@ -2065,6 +2151,84 @@ mod tests {
                 "mcpServers.fetch.unlessProviderTool: unknown provider tool",
             ),
             (
+                "when clause that isn't one",
+                set("/contributes/commands/0/when", json!("window.top")),
+                "commands[0].when: \"window.top\" isn't a when clause",
+            ),
+            (
+                "slash on a command that isn't a prompt",
+                Box::new(|m: &mut Value, _: &Path| {
+                    m["contributes"]["commands"].as_array_mut().unwrap().push(
+                        json!({ "id": "build", "title": "Build", "shell": "make", "slash": "build" }),
+                    );
+                }),
+                "commands[1].slash: only prompt commands go under /",
+            ),
+            (
+                "slash name",
+                set("/contributes/commands/0/slash", json!("Review Now")),
+                "commands[0].slash: use lowercase letters",
+            ),
+            (
+                "slash name twice",
+                Box::new(|m: &mut Value, _: &Path| {
+                    m["contributes"]["commands"].as_array_mut().unwrap().push(
+                        json!({ "id": "again", "title": "Again", "prompt": "Again.", "slash": "review" }),
+                    );
+                }),
+                "commands[1].slash: used twice",
+            ),
+            (
+                "menu item for no command",
+                set("/contributes/menus/thread/0/command", json!("nope")),
+                "menus.thread[0].command: there's no command \"nope\"",
+            ),
+            (
+                "menu item with a bad when",
+                set(
+                    "/contributes/menus/thread/0/when",
+                    json!("thread.status == 'idle'"),
+                ),
+                "menus.thread[0].when:",
+            ),
+            (
+                "menu Muon doesn't have",
+                set("/contributes/menus", json!({ "sidebar": [] })),
+                "unknown variant `sidebar`",
+            ),
+            (
+                "too many menu items",
+                set(
+                    "/contributes/menus/file",
+                    json!([{ "command": "review" }, { "command": "review" }, { "command": "review" },
+                           { "command": "review" }, { "command": "review" }]),
+                ),
+                "menus.file: at most 4 items per menu",
+            ),
+            (
+                "thread mark icon",
+                set("/contributes/threadMarks/0/icon", json!("pr.svg")),
+                "threadMarks[0].icon: must be lucide:<name>",
+            ),
+            (
+                "thread mark twice",
+                Box::new(|m: &mut Value, _: &Path| {
+                    let mark = m["contributes"]["threadMarks"][0].clone();
+                    m["contributes"]["threadMarks"] = json!([mark.clone(), mark]);
+                }),
+                "threadMarks[1].id: used twice",
+            ),
+            (
+                "thread mark tooltip",
+                set("/contributes/threadMarks/0/tooltip", json!(" ")),
+                "threadMarks[0].tooltip: must be 1 to 80 characters",
+            ),
+            (
+                "permission Muon doesn't have",
+                set("/permissions", json!(["threads:delete"])),
+                "\"threads:delete\" isn't a permission",
+            ),
+            (
                 "provider isn't json",
                 Box::new(|m: &mut Value, root: &Path| {
                     std::fs::write(root.join("p.json"), "{").unwrap();
@@ -2171,6 +2335,32 @@ mod tests {
             top.iter().any(|p| p.contains("unknown variant `top`")),
             "{top:?}"
         );
+    }
+
+    /// The schema and the manifest types list the same contribution points.
+    #[test]
+    fn the_schema_lists_every_contribution_point() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/schemas/muon-extension.schema.json");
+        let schema: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let mut in_schema: Vec<&str> = schema["$defs"]["contributes"]["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        // Meeting a field it doesn't know, serde names every one it does.
+        let error = serde_json::from_value::<manifest::Contributes>(json!({ "?": 1 }))
+            .unwrap_err()
+            .to_string();
+        let expected = error.split_once("expected one of").unwrap().1;
+        let mut in_rust: Vec<&str> = expected
+            .split(',')
+            .map(|field| field.trim().trim_matches('`'))
+            .collect();
+        in_schema.sort_unstable();
+        in_rust.sort_unstable();
+        assert_eq!(in_schema, in_rust);
     }
 
     #[test]

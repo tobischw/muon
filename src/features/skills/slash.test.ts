@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 import type { SkillInfo, SkillList } from "@/lib/protocol";
 import {
   MAX_SHOWN,
+  insertPrompt,
   insertSkill,
   matchSkills,
   menuKey,
   moveActive,
   offeredSkills,
   slashQuery,
+  skillOption,
   sourceLabel,
   splitSkillTokens,
 } from "./slash";
@@ -113,6 +115,19 @@ describe("menu keys", () => {
     expect(moveActive(2, 1, 3)).toBe(0);
     expect(moveActive(0, -1, 3)).toBe(2);
     expect(moveActive(0, 1, 0)).toBe(0);
+  });
+});
+
+describe("prompt commands under /", () => {
+  it("rank with skills by name and description", () => {
+    const rows = [skillOption(skill("review", "Review a diff")), { kind: "command" as const, name: "standup", description: "Write my standup", hint: null, source: "Team kit", text: "Summarize" }];
+    expect(matchSkills(rows, "st").map((r) => r.name)).toEqual(["standup"]);
+    expect(matchSkills(rows, "").map((r) => r.name)).toEqual(["review", "standup"]);
+  });
+
+  it("put their prompt in place of the /name being typed", () => {
+    expect(insertPrompt("/stan", 0, 5, "Write my standup.")).toEqual({ text: "Write my standup.", caret: 17 });
+    expect(insertPrompt("Context\n/st and more", 8, 11, "Write it.")).toEqual({ text: "Context\nWrite it. and more", caret: 17 });
   });
 });
 

@@ -6,15 +6,22 @@ import { iconSource } from "../icons";
 import { useExtensions } from "../store";
 import { composerButtons } from "./composer";
 import { runCommand } from "./commands";
+import { useActiveWhenContext } from "./use-when-context";
+import { whenHolds } from "./when";
 
 const BUTTON_CLASS = "grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground";
 
 /** Icon buttons for contributed composer actions: two per extension, the rest under "…". */
 export function ExtensionComposerActions() {
   const contributions = useExtensions((s) => s.contributions);
+  const context = useActiveWhenContext();
   const { shown, overflow } = useMemo(
-    () => composerButtons(contributions?.composerActions ?? [], contributions?.commands ?? []),
-    [contributions],
+    () =>
+      composerButtons(
+        contributions?.composerActions ?? [],
+        (contributions?.commands ?? []).filter((c) => whenHolds(c.when, context)),
+      ),
+    [contributions, context],
   );
   if (shown.length === 0 && overflow.length === 0) return null;
   return (

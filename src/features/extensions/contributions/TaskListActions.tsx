@@ -19,7 +19,7 @@ export function ExtensionTaskListActions({ agentId }: { agentId: AgentId }) {
         key={command.id}
         type="button"
         title={command.title}
-        onClick={() => void runCommand(command, agentId)}
+        onClick={() => void runCommand(command, { agentId, args: { agentId } })}
         className="mr-2.5 flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
       >
         {source.kind === "lucide" ? <source.icon className="size-3.5" /> : <img src={source.url} alt="" className="size-3.5 grayscale" />}

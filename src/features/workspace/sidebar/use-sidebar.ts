@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { DockviewApi } from "dockview-react";
 import { useExtensions } from "@/features/extensions/store";
+import { useExtensionHost } from "@/features/extensions/host";
 import { useCurrentRequests } from "@/features/multiplayer/use-join-requests";
 import { useSignInServers } from "@/features/multiplayer/use-team-sign-in";
 import { useViewer } from "@/features/multiplayer/use-people";
@@ -19,7 +20,7 @@ import { useActiveThreadId } from "../use-active-thread";
 import { NO_SIDEBAR, type SidebarState } from "./click";
 import { useActivityOrder } from "./order-store";
 import { readSidebar } from "./sidebar-group";
-import { barItems, defaultViews, orderItems, viewBadges, type BarItem, type ViewBadge } from "./views";
+import { barItems, defaultViews, extensionBadges, orderItems, viewBadges, type BarItem, type ViewBadge } from "./views";
 
 /** The bar's icons: the sidebar's panels and the default views not open anywhere, in the user's order. */
 export function useBarItems(state: SidebarState): BarItem[] {
@@ -58,8 +59,10 @@ export function useViewBadges(projectId: ProjectId): Record<string, ViewBadge> {
   const changed = threadId && changes.status === "ready" ? changes.data.length : 0;
   // Every request: the Multiplayer panel lists them all, this project's first.
   const joining = useCurrentRequests().length;
+  const contributed = useExtensions((s) => s.contributions?.panels);
+  const counts = useExtensionHost((s) => s.badges);
   return useMemo(
-    () => viewBadges({ waiting, finished, working, changed, running, joining }),
-    [waiting, finished, working, changed, running, joining],
+    () => ({ ...extensionBadges(counts, contributed ?? []), ...viewBadges({ waiting, finished, working, changed, running, joining }) }),
+    [waiting, finished, working, changed, running, joining, counts, contributed],
   );
 }

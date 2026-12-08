@@ -134,6 +134,21 @@ function threadsBadge({ waiting, finished, working }: BadgeCounts): ViewBadge | 
 }
 
 /**
+ * Badges extensions put on their sidebar panels' icons (`muon.ui.setBadge`), by view key: counts by
+ * `<extensionId>/<panelId>`, for panels an active extension still contributes. Drawn without color.
+ */
+export function extensionBadges(counts: Readonly<Record<string, number>>, panels: readonly PanelContribution[]): Record<string, ViewBadge> {
+  const badges: Record<string, ViewBadge> = {};
+  for (const p of panels) {
+    const count = counts[`${p.extensionId}/${p.id}`];
+    if (!count) continue;
+    const spec: PanelSpec = { kind: "extension", extensionId: p.extensionId, panelId: p.id, title: p.title };
+    badges[panelKey(spec)] = { count, tone: "idle", label: String(count) };
+  }
+  return badges;
+}
+
+/**
  * Badges by view key; views with nothing to count have none. Threads shows what matters most:
  * threads that need you, else ones that just finished, else how many are working.
  */

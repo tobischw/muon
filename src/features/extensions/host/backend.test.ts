@@ -29,6 +29,10 @@ const m = vi.hoisted(() => ({
   removeCodeHook: vi.fn(async () => {}),
   setAgentSubscription: vi.fn(),
   openExtensionPanel: vi.fn(),
+  sendNative: vi.fn(async () => {}),
+  askMergeThread: vi.fn(async () => true),
+  setThreadMark: vi.fn(),
+  notificationsOn: true,
   agents: {} as Record<string, unknown>,
   commands: [] as CommandContribution[],
 }));
@@ -37,13 +41,21 @@ vi.mock("sonner", () => ({ toast }));
 // Links follow the `links.openIn` setting there (features/browser/open).
 vi.mock("@/features/browser/open", () => ({ openLink: m.openLink }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: m.ask }));
-vi.mock("@/features/preferences/store", () => ({ usePreferences: { getState: () => ({ reload: m.reload }) } }));
+vi.mock("@/features/preferences/store", () => ({
+  usePreferences: { getState: () => ({ reload: m.reload }) },
+  nativeNotificationsEnabled: () => m.notificationsOn,
+}));
+vi.mock("@/features/agents/notifications", () => ({ sendNative: m.sendNative }));
+vi.mock("@/features/merging/merge-dialog", () => ({ askMergeThread: m.askMergeThread }));
+vi.mock("./marks-store", () => ({ setThreadMark: m.setThreadMark }));
 vi.mock("@/features/workspace/open", () => ({ openAgent: m.openAgent, openNewThread: m.openNewThread, openPanel: m.openPanel }));
 vi.mock("@/features/workspace/tabs-store", () => ({ useTabs: { getState: () => ({ openSettings: m.openSettings }) } }));
 vi.mock("@/store/agents-store", () => ({ useAgents: { getState: () => ({ agents: m.agents }) } }));
 vi.mock("@/store/workspace", () => ({ useWorkspace: { getState: () => ({ models: [] }) } }));
 vi.mock("../contributions/commands", () => ({ runCommand: m.runCommand }));
-vi.mock("../store", () => ({ useExtensions: { getState: () => ({ contributions: { commands: m.commands } }) } }));
+vi.mock("../store", () => ({
+  useExtensions: { getState: () => ({ contributions: { commands: m.commands }, list: { extensions: [{ id: EXT_ID, displayName: "Meter" }] } }) },
+}));
 vi.mock("./agent-summary", () => ({
   toAgentSummary: (a: { info: { id: string } }, _models: unknown, transcripts: boolean) => ({ id: a.info.id, ...(transcripts && { transcripts }) }),
   toTranscript: (a: { info: { id: string } }) => [`transcript of ${a.info.id}`],
@@ -56,7 +68,9 @@ vi.mock("./frames", () => ({
 }));
 vi.mock("./open-panel", () => ({ openExtensionPanel: m.openExtensionPanel }));
 
+const EXT_ID = "acme.meter";
 const { createHostHandler, executeExtensionCommand } = await import("./backend");
+const { useHostDialogs } = await import("./dialogs");
 const { HostCallError } = await import("./bridge");
 const { useExtensionHost } = await import("./store");
 const { forgetProjectScopes } = await import("./project-scope");
@@ -76,7 +90,7 @@ beforeEach(() => {
   m.commands = [];
   api.extensionProjects.mockImplementation(async () => ["p", "q"]);
   forgetProjectScopes();
-  useExtensionHost.setState({ statusTexts: {}, commands: [], startedMains: {} });
+  useExtensionHost.setState({ statusTexts: {}, badges: {}, commands: [], startedMains: {} });
 });
 
 describe("executeExtensionCommand", () => {
@@ -208,6 +222,42 @@ describe("createHostHandler", () => {
       ]);
     });
 
+    it("organizes threads through the engine", async () => {
+      await call("agents.rename", { agentId: "a", title: "Review" });
+      await call("agents.archive", { agentId: "a", archived: true });
+      await call("agents.moveToFolder", { agentId: "a", folder: ["Reviews", "Old"] });
+      await call("agents.moveToFolder", { agentId: "a", folder: null });
+      await call("agents.pin", { agentId: "a", pinned: false });
+      expect(api.extensionAgents.mock.calls.map(([, c]) => c)).toEqual([
+        { method: "rename", agentId: "a", title: "Review" },
+        { method: "archive", agentId: "a", archived: true },
+        { method: "moveToFolder", agentId: "a", folder: ["Reviews", "Old"] },
+        { method: "moveToFolder", agentId: "a", folder: null },
+        { method: "pin", agentId: "a", pinned: false },
+      ]);
+    });
+
+    it("refuses organizing calls with bad params", async () => {
+      await expect(call("agents.archive", { agentId: "a", archived: "yes" })).rejects.toMatchObject({ code: "invalid" });
+      await expect(call("agents.moveToFolder", { agentId: "a", folder: "Reviews" })).rejects.toMatchObject({ code: "invalid" });
+      await expect(call("agents.moveToFolder", { agentId: "a", folder: ["", "x"] })).rejects.toMatchObject({ code: "invalid" });
+      expect(api.extensionAgents).not.toHaveBeenCalled();
+    });
+
+    it("starts a thread from a branch, in a folder, in Ask or Auto-edit", async () => {
+      await call("agents.startThread", { projectId: "p", prompt: "Review", base: "feature", folder: ["Reviews"], mode: "autoEdit" });
+      expect(api.extensionAgents).toHaveBeenCalledWith(EXT, {
+        method: "startThread",
+        projectId: "p",
+        prompt: "Review",
+        model: undefined,
+        base: "feature",
+        folder: ["Reviews"],
+        mode: "autoEdit",
+      });
+      await expect(call("agents.startThread", { projectId: "p", prompt: "x", mode: "yolo" })).rejects.toMatchObject({ code: "invalid" });
+    });
+
     it("fills in empty options and ops", async () => {
       await call("agents.configure", { agentId: "a" });
       await call("agents.editTasks", { agentId: "a" });
@@ -277,6 +327,65 @@ describe("createHostHandler", () => {
       expect(useExtensionHost.getState().statusTexts).toEqual({});
     });
 
+    it("gives a toast buttons that run commands when clicked", async () => {
+      m.commands = [declared(`${EXT}.open`, { kind: "code", name: "open" } as never)];
+      await call("ui.toast", { message: "Ready", actions: [{ label: "Open", command: `${EXT}.open`, args: { id: 1 } }, { label: "New thread", command: "muon.newThread" }] });
+      const [, options] = toast.mock.calls[0] as [string, { action: { label: string; onClick: () => void }; cancel: { label: string; onClick: () => void } }];
+      expect([options.action.label, options.cancel.label]).toEqual(["Open", "New thread"]);
+      expect(m.runCodeCommand).not.toHaveBeenCalled();
+      options.action.onClick();
+      options.cancel.onClick();
+      await vi.waitFor(() => expect(m.runCodeCommand).toHaveBeenCalledWith(EXT, "open", { id: 1 }));
+      expect(m.openNewThread).toHaveBeenCalledOnce();
+    });
+
+    it("sends system notifications only while Muon isn't in front, naming the extension, a few a minute", async () => {
+      let focused = true;
+      vi.stubGlobal("document", { hasFocus: () => focused });
+      try {
+        expect(await call("ui.notify", { title: "Needs approval" })).toBe(false);
+        focused = false;
+        m.notificationsOn = false;
+        expect(await call("ui.notify", { title: "Needs approval" })).toBe(false);
+        m.notificationsOn = true;
+        expect(m.sendNative).not.toHaveBeenCalled();
+        for (let i = 0; i < 3; i++) expect(await call("ui.notify", { title: "Needs approval", body: "Run tests" })).toBe(true);
+        expect(m.sendNative).toHaveBeenCalledWith("Meter: Needs approval", "Run tests");
+        await expect(call("ui.notify", { title: "Again" })).rejects.toMatchObject({ code: "rate_limited" });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it("marks threads it can see, and badges its panels", async () => {
+      await call("ui.setThreadMark", { agentId: "a", markId: "prOpen", on: true });
+      expect(m.setThreadMark).toHaveBeenCalledWith(EXT, "prOpen", "a", true);
+      await expect(call("ui.setThreadMark", { agentId: "zzz", markId: "prOpen", on: true })).rejects.toMatchObject({ code: "not_found" });
+      await call("ui.setBadge", { panelId: "spend", count: 3.7 });
+      expect(useExtensionHost.getState().badges).toEqual({ [`${EXT}/spend`]: 3 });
+      await call("ui.setBadge", { panelId: "spend", count: 0 });
+      expect(useExtensionHost.getState().badges).toEqual({});
+      await expect(call("ui.setBadge", { panelId: "spend", count: "2" })).rejects.toMatchObject({ code: "invalid" });
+    });
+
+    it("asks the user in Muon's dialogs, one at a time per extension, naming it", async () => {
+      useHostDialogs.setState({ queue: [] });
+      const picked = call("ui.pick", { title: "Which environment?", items: [{ label: "Staging", value: "stg" }, { label: "Production" }] });
+      await vi.waitFor(() => expect(useHostDialogs.getState().queue).toHaveLength(1));
+      const [dialog] = useHostDialogs.getState().queue;
+      expect(dialog).toMatchObject({ extensionId: EXT, from: "Meter", request: { kind: "pick", title: "Which environment?" } });
+      await expect(call("ui.confirm", { title: "Deploy?" })).rejects.toMatchObject({ code: "invalid" });
+      dialog.answer("stg");
+      await expect(picked).resolves.toBe("stg");
+
+      const typed = call("ui.input", { title: "Branch name", value: "feature/x" });
+      await vi.waitFor(() => expect(useHostDialogs.getState().queue).toHaveLength(1));
+      expect(useHostDialogs.getState().queue[0].request).toMatchObject({ kind: "input", value: "feature/x" });
+      useHostDialogs.getState().queue[0].answer(null);
+      await expect(typed).resolves.toBeNull();
+      await expect(call("ui.pick", { title: "Nothing", items: [] })).rejects.toMatchObject({ code: "invalid" });
+    });
+
     it("ignores a title from a frame that has no tab", async () => {
       const main = createHostHandler({ bridge: () => bridge as never, context: () => ({}) as never });
       await expect(main("ui.setTitle", { title: "x" })).resolves.toBeNull();
@@ -299,6 +408,13 @@ describe("createHostHandler", () => {
       }
       await expect(call("commands.register", { id: "ok", title: "X", when: "always" })).rejects.toMatchObject({ code: "invalid" });
       expect(useExtensionHost.getState().commands).toEqual([]);
+    });
+
+    it("opens the merge confirmation for a thread the extension sees", async () => {
+      m.agents = { a: { info: { id: "a", rootId: "a", projectId: "p" } } };
+      expect(await executeExtensionCommand(EXT, "muon.mergeThread", { threadId: "a" })).toBe(true);
+      expect(m.askMergeThread).toHaveBeenCalledWith("a");
+      await expect(executeExtensionCommand(EXT, "muon.mergeThread", { threadId: "zzz" })).rejects.toMatchObject({ code: "not_found" });
     });
 
     it("executes with the args it was given", async () => {

@@ -78,6 +78,8 @@ const EMPTY_CONTRIBUTION_SUMMARY: ContributionSummary = {
   composerActions: [],
   taskListActions: [],
   statusItems: [],
+  menus: [],
+  threadMarks: [],
   hooks: [],
   externalAgents: [],
   main: null,
@@ -108,6 +110,8 @@ export function normalizeContributions(contributions: UiContributions): UiContri
     layoutProfiles: [],
     layoutSuggestions: [],
     sharingPresets: [],
+    menus: [],
+    threadMarks: [],
     granted: {},
   });
 }

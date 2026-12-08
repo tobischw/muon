@@ -20,7 +20,7 @@ use crate::extensions::{Extension, MAX_REDIRECTS, NETWORK_PERMISSION_PREFIX, Ove
 use crate::preferences::keys;
 use crate::protocol::{
     AgentOptions, ExtensionAgentCall, ExtensionCommandOutput, FetchRequest, FetchResponse,
-    MessageMode, ProcessStatus, ProjectId, StorageOp,
+    MessageMode, PermissionMode, ProcessStatus, ProjectId, StorageOp,
 };
 use crate::tools::capped_output;
 
@@ -144,6 +144,7 @@ fn switches_to_full_auto(call: &ExtensionAgentCall) -> bool {
         ExtensionAgentCall::Configure { options, .. } => {
             options.get("mode").and_then(Value::as_str) == Some("fullAuto")
         }
+        ExtensionAgentCall::StartThread { mode, .. } => *mode == Some(PermissionMode::FullAuto),
         _ => false,
     }
 }
@@ -153,9 +154,16 @@ fn agent_call_permission(call: &ExtensionAgentCall) -> &'static str {
     match call {
         ExtensionAgentCall::Tasks { .. } => "agents:read",
         ExtensionAgentCall::Send { .. } | ExtensionAgentCall::StartThread { .. } => "agents:write",
+        ExtensionAgentCall::Rename { .. }
+        | ExtensionAgentCall::Archive { .. }
+        | ExtensionAgentCall::MoveToFolder { .. }
+        | ExtensionAgentCall::Pin { .. } => "threads:organize",
         _ => "agents:control",
     }
 }
+
+/// A thread's name from an extension, at most this long.
+const MAX_TITLE_CHARS: usize = 200;
 
 impl Inner {
     /// What extension `id` may do. Fails when it's uninstalled or isn't
@@ -209,7 +217,11 @@ impl Inner {
             | ExtensionAgentCall::Fork { agent_id, .. }
             | ExtensionAgentCall::Configure { agent_id, .. }
             | ExtensionAgentCall::Tasks { agent_id }
-            | ExtensionAgentCall::EditTasks { agent_id, .. } => {
+            | ExtensionAgentCall::EditTasks { agent_id, .. }
+            | ExtensionAgentCall::Rename { agent_id, .. }
+            | ExtensionAgentCall::Archive { agent_id, .. }
+            | ExtensionAgentCall::MoveToFolder { agent_id, .. }
+            | ExtensionAgentCall::Pin { agent_id, .. } => {
                 self.extension_grants_for_agent(id, agent_id)
             }
             ExtensionAgentCall::StartThread { project_id, .. } => {
@@ -582,15 +594,34 @@ impl Engine {
                 project_id,
                 prompt,
                 model,
+                base,
+                folder,
+                mode,
             } => {
                 let project = self.inner.project(&project_id)?;
                 let mut options = self.inner.project_options(&project);
                 if let Some(model) = model {
                     options.model = model;
                 }
-                let thread = self
-                    .create_thread(NewThread::new(&project_id, &prompt, options))
-                    .await?;
+                if let Some(mode) = mode {
+                    options.mode = mode;
+                }
+                // Checked first, so a bad folder leaves no thread behind.
+                if folder
+                    .as_ref()
+                    .is_some_and(|path| path.is_empty() || path.iter().any(|n| n.trim().is_empty()))
+                {
+                    bail!("A folder needs a name");
+                }
+                let new = NewThread::new(&project_id, &prompt, options);
+                let thread = match base {
+                    Some(base) => self.create_thread_from(new, &base).await?,
+                    None => self.create_thread(new).await?,
+                };
+                if let Some(path) = folder {
+                    self.move_thread_to_folder_path(&thread, Some(&path))
+                        .await?;
+                }
                 Ok(Value::String(thread))
             }
             ExtensionAgentCall::Stop { agent_id } => {
@@ -629,6 +660,26 @@ impl Engine {
             )?),
             ExtensionAgentCall::EditTasks { agent_id, ops } => {
                 self.edit_tasks(&agent_id, ops)?;
+                done
+            }
+            ExtensionAgentCall::Rename { agent_id, title } => {
+                if title.chars().count() > MAX_TITLE_CHARS {
+                    bail!("A thread's name is at most {MAX_TITLE_CHARS} characters");
+                }
+                self.rename_thread(&agent_id, &title).await?;
+                done
+            }
+            ExtensionAgentCall::Archive { agent_id, archived } => {
+                self.archive_thread(&agent_id, archived).await?;
+                done
+            }
+            ExtensionAgentCall::MoveToFolder { agent_id, folder } => {
+                self.move_thread_to_folder_path(&agent_id, folder.as_deref())
+                    .await?;
+                done
+            }
+            ExtensionAgentCall::Pin { agent_id, pinned } => {
+                self.pin_thread(&agent_id, pinned).await?;
                 done
             }
         }
@@ -744,6 +795,15 @@ mod tests {
         assert_eq!(agent_call_permission(&stop), "agents:control");
         assert_eq!(agent_call_permission(&send), "agents:write");
         assert_eq!(agent_call_permission(&tasks), "agents:read");
+        for organize in [
+            json!({"method": "rename", "agentId": "a", "title": "x"}),
+            json!({"method": "archive", "agentId": "a", "archived": true}),
+            json!({"method": "moveToFolder", "agentId": "a", "folder": ["Bugs"]}),
+            json!({"method": "pin", "agentId": "a", "pinned": true}),
+        ] {
+            let call: ExtensionAgentCall = serde_json::from_value(organize).unwrap();
+            assert_eq!(agent_call_permission(&call), "threads:organize");
+        }
     }
 
     #[test]
@@ -767,6 +827,15 @@ mod tests {
                 "{allowed}"
             );
         }
+        let start = |mode: Value| -> ExtensionAgentCall {
+            serde_json::from_value(
+                json!({"method": "startThread", "projectId": "p", "prompt": "go", "mode": mode}),
+            )
+            .unwrap()
+        };
+        assert!(switches_to_full_auto(&start(json!("fullAuto"))));
+        assert!(!switches_to_full_auto(&start(json!("autoEdit"))));
+        assert!(!switches_to_full_auto(&start(Value::Null)));
     }
 
     #[test]
@@ -980,6 +1049,30 @@ mod tests {
                 .await,
         );
 
+        // Organizing threads needs its own grant, which agents:control isn't.
+        for id in ["evil.probe", "evil.control"] {
+            for call in [
+                ExtensionAgentCall::Rename {
+                    agent_id: "t1".into(),
+                    title: "Pwned".into(),
+                },
+                ExtensionAgentCall::Archive {
+                    agent_id: "t1".into(),
+                    archived: true,
+                },
+                ExtensionAgentCall::MoveToFolder {
+                    agent_id: "t1".into(),
+                    folder: Some(vec!["Elsewhere".into()]),
+                },
+                ExtensionAgentCall::Pin {
+                    agent_id: "t1".into(),
+                    pinned: true,
+                },
+            ] {
+                denied(engine.extension_agents(id, call).await);
+            }
+        }
+
         // agents:control never reaches Full auto, for any extension: not a
         // granted one, and not a bundled one that holds the permission.
         for id in ["evil.control", "muon.cost-guard", "muon.ticket-board"] {
@@ -1071,9 +1164,9 @@ mod tests {
         );
     }
 
-    /// The code-tier demos install: Muon's own validator accepts them. Cost
-    /// guard, PR helper and Ticket board are built in now; the
-    /// bundled-extension tests cover them.
+    /// The code-tier demos install: Muon's own validator accepts them, as the
+    /// packer does. Cost guard, PR helper and Ticket board are built in now;
+    /// the bundled-extension tests cover them.
     #[test]
     fn the_code_tier_demos_are_valid_extensions() {
         use crate::extensions::install::{self, Expected};
@@ -1081,15 +1174,17 @@ mod tests {
         let demos =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/mock-marketplace/extensions");
         let target = tempfile::tempdir().unwrap();
-        let folder = demos.join("muon-samples.local-models@1.0.0");
-        let report = install::install_folder(
-            target.path(),
-            &folder,
-            &Expected::default(),
-            crate::preferences::is_core_key,
-        )
-        .unwrap_or_else(|e| panic!("local-models: {e:#}"));
-        assert_eq!(report.id, "muon-samples.local-models");
+        for name in ["local-models", "thread-tidy"] {
+            let folder = demos.join(format!("muon-samples.{name}@1.0.0"));
+            let report = install::install_folder(
+                target.path(),
+                &folder,
+                &Expected::default(),
+                crate::preferences::is_core_key,
+            )
+            .unwrap_or_else(|e| panic!("{name}: {e:#}"));
+            assert_eq!(report.id, format!("muon-samples.{name}"));
+        }
     }
 
     #[test]

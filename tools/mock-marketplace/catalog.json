@@ -149,6 +149,12 @@
       "published": {
         "1.0.0": "2026-12-05T09:00:00Z"
       }
+    },
+    "muon-samples.thread-tidy": {
+      "downloads": 260,
+      "published": {
+        "1.0.0": "2026-12-07T09:00:00Z"
+      }
     }
   }
 }

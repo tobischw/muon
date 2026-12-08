@@ -18,7 +18,9 @@ use super::manifest::{Manifest, McpServerDecl};
 use super::subst::Vars;
 use super::validate::Package;
 use super::{ENV_PERMISSION_PREFIX, HOOKS_PERMISSION_PREFIX, NETWORK_PERMISSION_PREFIX};
-use crate::protocol::{Capability, CapabilityGroup, CommandCwd, FileAccess, HookEvent, ShareMode};
+use crate::protocol::{
+    Capability, CapabilityGroup, CommandCwd, FileAccess, HookEvent, MenuKind, ShareMode,
+};
 use crate::provider::{WEB_FETCH, WEB_SEARCH};
 use crate::skills;
 
@@ -289,7 +291,34 @@ pub fn capabilities(manifest: &Manifest, providers: &[String]) -> Vec<Capability
             list.push(capability(id.into(), group, text.into(), None));
         }
     }
+    if !c.menus.is_empty() {
+        list.push(capability("menus".into(), low, menus_sentence(c), None));
+    }
+    if !c.thread_marks.is_empty() {
+        let text = "Shows marks on your threads".into();
+        list.push(capability("threadMarks".into(), low, text, None));
+    }
     list
+}
+
+/// "Adds items to thread and file menus".
+fn menus_sentence(c: &super::manifest::Contributes) -> String {
+    let names: Vec<&str> = c
+        .menus
+        .keys()
+        .map(|kind| match kind {
+            MenuKind::Thread => "thread",
+            MenuKind::File => "file",
+            MenuKind::Tab => "tab",
+            MenuKind::Folder => "folder",
+        })
+        .collect();
+    let menus = match names.as_slice() {
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        [] => String::new(),
+    };
+    format!("Adds items to {menus} menus")
 }
 
 fn capability(
@@ -340,7 +369,12 @@ fn declared(permission: &str) -> Capability {
                 .into(),
         ),
         "settings:write" => (Muon, "Changes any Muon setting".into()),
+        "threads:organize" => (
+            Muon,
+            "Renames your threads, files them in folders and moves them to Done".into(),
+        ),
         "clipboard:write" => (Low, "Copies text to your clipboard".into()),
+        "notifications" => (Low, "Sends you system notifications".into()),
         _ => match (
             permission.strip_prefix(NETWORK_PERMISSION_PREFIX),
             permission.strip_prefix(HOOKS_PERMISSION_PREFIX),
@@ -525,6 +559,31 @@ mod tests {
             find("skills").text,
             "Adds skills that change what agents are told; agents may act on them"
         );
+    }
+
+    #[test]
+    fn organizing_menus_marks_and_notifications_say_what_they_allow() {
+        let manifest = r#"{ "manifestVersion": 1, "id": "acme.tidy", "version": "1.0.0", "engines": { "muon": "*" },
+             "displayName": "Tidy", "description": "Tidies.", "categories": ["commands"], "main": "main.html",
+             "permissions": ["threads:organize", "notifications", "agents:control"],
+             "contributes": {
+               "commands": [{ "id": "go", "title": "Go", "code": "go" }],
+               "menus": { "folder": [{ "command": "go" }], "thread": [{ "command": "go" }] },
+               "threadMarks": [{ "id": "idle", "icon": "lucide:archive", "tooltip": "Idle" }]
+             } }"#;
+        let caps = capabilities(&parse(manifest).unwrap(), &[]);
+        let find = |base: &str| find(&caps, base);
+        let organize = find("threads:organize");
+        assert_eq!(organize.group, CapabilityGroup::Muon);
+        assert_eq!(
+            organize.text,
+            "Renames your threads, files them in folders and moves them to Done"
+        );
+        assert_eq!(find("notifications").group, CapabilityGroup::Low);
+        assert_eq!(find("menus").text, "Adds items to thread and folder menus");
+        assert_eq!(find("menus").group, CapabilityGroup::Low);
+        assert_eq!(find("threadMarks").text, "Shows marks on your threads");
+        assert!(find("agents:control").text.ends_with("never Full auto"));
     }
 
     #[test]

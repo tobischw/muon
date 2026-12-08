@@ -2163,6 +2163,8 @@ pub struct ContributionSummary {
     pub composer_actions: Vec<ComposerAction>,
     pub task_list_actions: Vec<TaskListAction>,
     pub status_items: Vec<StatusItem>,
+    pub menus: Vec<MenuContribution>,
+    pub thread_marks: Vec<ThreadMarkContribution>,
     pub hooks: Vec<HookContribution>,
     pub external_agents: Vec<ExternalAgentContribution>,
     pub main: Option<MainContribution>,
@@ -2388,6 +2390,61 @@ pub struct CommandContribution {
     /// `lucide:<name>`.
     pub icon: Option<String>,
     pub action: CommandAction,
+    /// Shown only while this holds: a `when` clause over context keys like
+    /// `thread.hasBranch` (`src/features/extensions/contributions/when.ts`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub when: Option<String>,
+    /// For a `prompt` command: the name the composer offers it under after
+    /// `/`, next to skills. Picking it puts its text in the composer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub slash: Option<String>,
+}
+
+/// The context menus an extension may add items to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum MenuKind {
+    /// A thread's row and tab. The command gets `{ agentId }`.
+    Thread,
+    /// A file in a worktree. The command gets `{ threadId, path }`.
+    File,
+    /// A dock tab. The command gets `{ kind }`, plus `agentId` and `path`
+    /// when the tab has them.
+    Tab,
+    /// A folder of threads. The command gets `{ projectId, folderId, name }`.
+    Folder,
+}
+
+/// An item in one of Muon's context menus. Muon draws it; choosing it runs
+/// the extension's command for what was right-clicked.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MenuContribution {
+    pub extension_id: String,
+    pub menu: MenuKind,
+    /// A qualified command id.
+    pub command: String,
+    /// The command's title and icon.
+    pub title: String,
+    pub icon: Option<String>,
+    /// Shown only while this holds, and the command's own `when`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub when: Option<String>,
+}
+
+/// A mark an extension may show on thread rows (`muon.ui.setThreadMark`),
+/// drawn by Muon from a declared icon.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadMarkContribution {
+    pub extension_id: String,
+    pub id: String,
+    /// `lucide:<name>`.
+    pub icon: String,
+    pub tooltip: String,
 }
 
 /// What choosing a command does. Only `shell` goes through the engine
@@ -2665,6 +2722,8 @@ pub struct UiContributions {
     pub layout_suggestions: Vec<String>,
     /// Presets for the share dialog, in the order extensions list them.
     pub sharing_presets: Vec<SharingPreset>,
+    pub menus: Vec<MenuContribution>,
+    pub thread_marks: Vec<ThreadMarkContribution>,
     /// Extension id to its granted permission ids, for the frame bridge.
     pub granted: BTreeMap<String, Vec<String>>,
 }
@@ -2784,7 +2843,9 @@ pub struct FetchResponse {
 /// A code extension's call that reads or acts on agents (`muon.agents.*`),
 /// for `extension_agents`. The engine checks the permission each one needs:
 /// `tasks` needs `agents:read`, `send` and `startThread` need
-/// `agents:write`, the rest `agents:control`.
+/// `agents:write`, `rename`, `archive`, `moveToFolder` and `pin` need
+/// `threads:organize`, the rest `agents:control`. None of them deletes, and
+/// none puts an agent in Full auto.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(
     tag = "method",
@@ -2807,6 +2868,21 @@ pub enum ExtensionAgentCall {
         #[serde(default)]
         #[ts(optional = nullable)]
         model: Option<String>,
+        /// A branch or commit its worktree starts at, instead of the
+        /// project's checkout.
+        #[serde(default)]
+        #[ts(optional = nullable)]
+        base: Option<String>,
+        /// The folder it goes in, as names from the top level; found
+        /// (ignoring case) or made.
+        #[serde(default)]
+        #[ts(optional = nullable)]
+        folder: Option<Vec<String>>,
+        /// Ask or Auto-edit; Full auto is refused. Defaults to the
+        /// project's default mode.
+        #[serde(default)]
+        #[ts(optional = nullable)]
+        mode: Option<PermissionMode>,
     },
     Stop {
         agent_id: AgentId,
@@ -2842,6 +2918,27 @@ pub enum ExtensionAgentCall {
     EditTasks {
         agent_id: AgentId,
         ops: Vec<TaskOp>,
+    },
+    /// Names a thread, as renaming it by hand does: it's never named
+    /// automatically again.
+    Rename {
+        agent_id: AgentId,
+        title: String,
+    },
+    /// Moves a thread to Done (stopping it), or back.
+    Archive {
+        agent_id: AgentId,
+        archived: bool,
+    },
+    /// Puts a thread in a folder, named from the top level and found
+    /// (ignoring case) or made, or at the top level (`None`).
+    MoveToFolder {
+        agent_id: AgentId,
+        folder: Option<Vec<String>>,
+    },
+    Pin {
+        agent_id: AgentId,
+        pinned: bool,
     },
 }
 

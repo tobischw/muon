@@ -25,6 +25,7 @@ export function frameIdentity(
     ownSettings: prefs?.specs.filter((s) => s.extensionId === extensionId).map((s) => s.key) ?? [],
     ownPanels: contributions.panels.filter((p) => p.extensionId === extensionId).map((p) => p.id),
     ownStatusItems: contributions.statusItems.filter((s) => s.extensionId === extensionId).map((s) => s.id),
+    ownThreadMarks: contributions.threadMarks.filter((m) => m.extensionId === extensionId).map((m) => m.id),
   };
 }
 

@@ -17,6 +17,9 @@ export const shapes: {
   agentEvent: Same<Sdk.AgentEventLite, Host.AgentEventLite>;
   transcript: Same<Sdk.TranscriptItem, Host.TranscriptItem>;
   runtimeCommand: Same<Sdk.RuntimeCommand, Host.RuntimeCommand>;
+  toastAction: Same<Sdk.ToastAction, Host.ToastAction>;
+  pickItem: Same<Sdk.PickItem, Host.PickItem>;
+  mergeState: Same<Sdk.MergeState, Protocol.MergeState>;
   errorCode: Same<Sdk.MuonErrorCode, Host.HostErrorCode>;
   task: Same<Sdk.Task, Protocol.Task>;
   taskOp: Same<Sdk.TaskOp, Protocol.TaskOp>;
@@ -36,6 +39,9 @@ export const shapes: {
   agentEvent: true,
   transcript: true,
   runtimeCommand: true,
+  toastAction: true,
+  pickItem: true,
+  mergeState: true,
   errorCode: true,
   task: true,
   taskOp: true,

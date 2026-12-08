@@ -86,9 +86,26 @@ function semanticProblems(manifest, folder, files) {
   });
   const commandIds = new Set((c.commands ?? []).map((command) => command.id));
   const panelIds = new Set((c.panels ?? []).map((panel) => panel.id));
+  const slashNames = new Set();
   (c.commands ?? []).forEach((command, i) => {
     if (command.panel && !panelIds.has(command.panel)) problems.push(`contributes.commands[${i}].panel: no panel "${command.panel}"`);
     if (command.code && !manifest.main) problems.push(`contributes.commands[${i}].code: needs a main page`);
+    if (command.slash !== undefined) {
+      if (!command.prompt) problems.push(`contributes.commands[${i}].slash: only prompt commands go under /`);
+      else if (slashNames.has(command.slash)) problems.push(`contributes.commands[${i}].slash: used twice`);
+      slashNames.add(command.slash);
+    }
+  });
+  // `when` clauses follow the schema's pattern (`$defs.when`); here, what they run must exist.
+  for (const [menu, items] of Object.entries(c.menus ?? {})) {
+    items.forEach((item, i) => {
+      if (!commandIds.has(item.command)) problems.push(`contributes.menus.${menu}[${i}].command: no command "${item.command}"`);
+    });
+  }
+  const markIds = new Set();
+  (c.threadMarks ?? []).forEach((mark, i) => {
+    if (markIds.has(mark.id)) problems.push(`contributes.threadMarks[${i}].id: used twice`);
+    markIds.add(mark.id);
   });
   (c.composerActions ?? []).forEach((action, i) => {
     if (!commandIds.has(action.command)) problems.push(`contributes.composerActions[${i}].command: no command "${action.command}"`);
@@ -168,6 +185,8 @@ export function computePermissions(manifest, readFile, files = []) {
     modelProfiles: c.modelProfiles,
     sharingPresets: c.sharingPresets,
     runnerProfiles: c.runnerProfiles,
+    threadMarks: c.threadMarks,
+    menus: Object.values(c.menus ?? {}).flat(),
   };
   for (const [id, list] of Object.entries(implied)) if (list?.length) ids.add(id);
   if ((c.skills ?? []).some((dir) => files.some((f) => f.path.startsWith(`${dir}/`) && isScript(f)))) ids.add("skills:scripts");
@@ -244,7 +263,9 @@ export function countContributions(manifest) {
     const count =
       kind === "hooks"
         ? Object.values(value).reduce((sum, groups) => sum + groups.reduce((n, g) => n + g.hooks.length, 0), 0)
-        : Array.isArray(value)
+        : kind === "menus"
+          ? Object.values(value).reduce((sum, items) => sum + items.length, 0)
+          : Array.isArray(value)
           ? value.length
           : Object.keys(value).length;
     if (count > 0) counts[kind] = count;

@@ -121,6 +121,31 @@ test("runner profiles pack as a permission, and their presets and budgets are ch
   assert.match(problems, /runnerProfiles\[2\]\.id: used twice/);
 });
 
+test("when clauses, menus, / names and thread marks are checked as Muon checks them", () => {
+  const cases = JSON.parse(readFileSync(fileURLToPath(new URL("../../../docs/schemas/when-clauses.json", import.meta.url)), "utf8"));
+  const schema = loadSchema("muon-extension.schema.json");
+  const whenProblems = (when) => validate(schema.$defs.when, when);
+  for (const when of cases.valid) assert.deepEqual(whenProblems(when), [], when);
+  for (const when of cases.invalid) assert.notDeepEqual(whenProblems(when), [], when);
+
+  const folder = mkdtempSync(join(scratch, "menus-"));
+  cpSync(join(EXTENSIONS, "muon-samples.thread-tidy@1.0.0"), folder, { recursive: true });
+  const manifestPath = join(folder, "muon-extension.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  manifest.contributes.menus.thread[0].command = "missing";
+  manifest.contributes.threadMarks.push({ ...manifest.contributes.threadMarks[0] });
+  manifest.contributes.commands[0].slash = "file";
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  const problems = loadExtension(folder).problems.join("\n");
+  assert.match(problems, /menus\.thread\[0\]\.command: no command "missing"/);
+  assert.match(problems, /threadMarks\[1\]\.id: used twice/);
+  assert.match(problems, /commands\[0\]\.slash: only prompt commands go under \//);
+
+  manifest.contributes.menus.thread[0] = { command: "fileThread", when: "thread.status == 'idle'" };
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  assert.match(loadExtension(folder).problems.join("\n"), /menus\.thread\[0\]\.when/);
+});
+
 /** A folder with `skills`, each `[name, SKILL.md text]`. */
 function skillsFolder(prefix, skills, under = "") {
   const folder = mkdtempSync(join(scratch, prefix));

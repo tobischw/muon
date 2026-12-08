@@ -32,6 +32,7 @@ mod subst;
 pub mod user_mcp;
 pub mod validate;
 mod watch;
+pub mod when;
 
 pub use effective::EffectiveSet;
 pub use extension::Extension;
@@ -54,6 +55,8 @@ pub const CODE_PERMISSIONS: &[&str] = &[
     "shell",
     "settings:write",
     "clipboard:write",
+    "threads:organize",
+    "notifications",
 ];
 
 /// Redirects an extension's or a marketplace's fetch follows at most.

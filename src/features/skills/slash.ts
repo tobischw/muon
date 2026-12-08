@@ -1,6 +1,8 @@
-// Skills after `/` in the composer: when the menu opens, what it offers and in what order, what
-// picking one puts in the text, and where a message's `/name` tokens are. A skill starts from
-// `/name` at the start of a line; mirrors crates/muon-harness/src/skills/invoke.rs. Pure.
+// Skills after `/` in the composer, and extensions' prompt commands beside them: when the menu
+// opens, what it offers and in what order, what picking one puts in the text, and where a
+// message's `/name` tokens are. A skill starts from `/name` at the start of a line; mirrors
+// crates/muon-harness/src/skills/invoke.rs. Picking a prompt command puts its text in the
+// composer instead. Pure.
 import type { SkillInfo, SkillList } from "@/lib/protocol";
 
 /** Rows the menu shows at most. */
@@ -30,8 +32,24 @@ export function slashQuery(text: string, caret: number): { start: number; query:
   return { start: caret - match[2].length - 1, query: match[2] };
 }
 
-/** How well a skill matches a query, lower is better; null when it doesn't. */
-function rank(skill: SkillInfo, query: string): number | null {
+/** A row of the `/` menu: a skill, or an extension's prompt command (`commands[].slash`). */
+export type SlashOption =
+  | { kind: "skill"; name: string; description: string; hint: string | null; source: string }
+  /** `text` is the prompt, filled in for the composer's thread. */
+  | { kind: "command"; name: string; description: string; hint: null; source: string; text: string };
+
+export function skillOption(skill: SkillInfo): SlashOption {
+  return { kind: "skill", name: skill.name, description: skill.description, hint: skill.argumentHint ?? null, source: sourceLabel(skill) };
+}
+
+/** What a match is ranked on. */
+interface Named {
+  name: string;
+  description: string;
+}
+
+/** How well a skill or command matches a query, lower is better; null when it doesn't. */
+function rank(skill: Named, query: string): number | null {
   const q = query.toLowerCase();
   const name = skill.name.toLowerCase();
   if (name === q) return 0;
@@ -51,14 +69,14 @@ function isSubsequence(query: string, text: string): boolean {
 }
 
 /**
- * The skills matching `query`, best first: the exact name, then names starting with it, then a
- * word of the name starting with it, then its letters in order in the name, then the description.
- * Ties by name. An empty query lists them all, by name.
+ * The skills (or rows) matching `query`, best first: the exact name, then names starting with it,
+ * then a word of the name starting with it, then its letters in order in the name, then the
+ * description. Ties by name. An empty query lists them all, by name.
  */
-export function matchSkills(skills: readonly SkillInfo[], query: string): SkillInfo[] {
+export function matchSkills<T extends Named>(skills: readonly T[], query: string): T[] {
   return skills
     .map((skill) => ({ skill, rank: rank(skill, query) }))
-    .filter((m): m is { skill: SkillInfo; rank: number } => m.rank !== null)
+    .filter((m): m is { skill: T; rank: number } => m.rank !== null)
     .sort((a, b) => a.rank - b.rank || a.skill.name.localeCompare(b.skill.name))
     .slice(0, MAX_SHOWN)
     .map((m) => m.skill);
@@ -112,6 +130,16 @@ export function insertSkill(text: string, start: number, caret: number, name: st
   while (end < text.length && NAME_CHAR.test(text[end])) end++;
   const after = text.slice(end).replace(/^ /, "");
   return { text: text.slice(0, start) + token + after, caret: start + token.length };
+}
+
+/**
+ * Puts a prompt command's `prompt` in place of the `/query` at `start..caret`, along with what's
+ * left of the name after the caret; the caret goes to its end.
+ */
+export function insertPrompt(text: string, start: number, caret: number, prompt: string): { text: string; caret: number } {
+  let end = caret;
+  while (end < text.length && NAME_CHAR.test(text[end])) end++;
+  return { text: text.slice(0, start) + prompt + text.slice(end), caret: start + prompt.length };
 }
 
 /** A run of a text: plain, or a `/name` token that starts the skill `skill`. */

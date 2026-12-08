@@ -1,0 +1,52 @@
+{
+  "$schema": "../../../../docs/schemas/muon-extension.schema.json",
+  "manifestVersion": 1,
+  "id": "muon-samples.thread-tidy",
+  "version": "1.0.0",
+  "engines": { "muon": ">=0.1.0" },
+  "displayName": "Thread tidy",
+  "description": "Files threads in folders, adds ticket numbers to their names, and moves idle ones to Done, from a thread's menu or ⌘K. Marks threads that sat idle.",
+  "icon": "lucide:folder-input",
+  "categories": ["commands"],
+  "keywords": ["threads", "folders", "organize", "tidy"],
+  "publisher": { "displayName": "Muon Samples" },
+  "license": "MIT",
+  "readme": "README.md",
+  "main": "main.html",
+  "activation": "startup",
+  "permissions": ["agents:read", "threads:organize"],
+  "contributes": {
+    "commands": [
+      { "id": "fileThread", "title": "File in folder…", "category": "Thread tidy", "icon": "lucide:folder-input", "code": "fileThread" },
+      { "id": "addTicket", "title": "Add ticket number…", "category": "Thread tidy", "icon": "lucide:tag", "code": "addTicket" },
+      { "id": "tidyIdle", "title": "Move idle threads to Done…", "category": "Thread tidy", "icon": "lucide:archive", "code": "tidyIdle" },
+      { "id": "undoTidy", "title": "Reopen the threads it last moved", "category": "Thread tidy", "code": "undoTidy" }
+    ],
+    "menus": {
+      "thread": [
+        { "command": "fileThread", "when": "!thread.archived" },
+        { "command": "addTicket" }
+      ],
+      "folder": [{ "command": "tidyIdle" }]
+    },
+    "threadMarks": [{ "id": "idle", "icon": "lucide:archive", "tooltip": "Idle for a while: Thread tidy would move it to Done" }],
+    "settings": [
+      {
+        "key": "threadTidy.idleDays",
+        "title": "Idle after (days)",
+        "description": "A thread that hasn't worked for this many days is marked, and Move idle threads to Done offers it.",
+        "type": "integer",
+        "default": 3,
+        "min": 1,
+        "max": 90
+      },
+      {
+        "key": "threadTidy.folders",
+        "title": "Folders",
+        "description": "The folders File in folder offers. Write a nested one as Parent/Child; it's made when first used.",
+        "type": "stringList",
+        "default": ["Bugs", "Features", "Reviews"]
+      }
+    ]
+  }
+}

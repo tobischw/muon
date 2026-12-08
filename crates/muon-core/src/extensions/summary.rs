@@ -153,6 +153,8 @@ fn contributions(package: &Package) -> ContributionSummary {
             .collect(),
         composer_actions: contributions::composer_actions(m, &commands),
         task_list_actions: contributions::task_list_actions(m, &commands),
+        menus: contributions::menus(m, &commands),
+        thread_marks: contributions::thread_marks(m),
         commands,
         settings: contributions::settings(package),
         themes: contributions::themes(m),

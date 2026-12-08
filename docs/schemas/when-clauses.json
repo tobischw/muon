@@ -1,0 +1,47 @@
+{
+  "description": "Cases for `when` clauses on extension commands and menu items. The Rust validator (crates/muon-extensions/src/when.rs), the UI's evaluator (src/features/extensions/contributions/when.ts) and the marketplace packer (tools/mock-marketplace/lib/manifest.mjs) are each tested against them, so the copies can't drift. `evaluate` lists clauses with a context and the result the UI must give.",
+  "keys": ["thread.hasBranch", "thread.status", "thread.archived", "file.ext", "file.isFolder", "tab.kind", "project.shared"],
+  "valid": [
+    "thread.hasBranch",
+    "!project.shared",
+    "! thread.archived",
+    "thread.status == idle",
+    "thread.status != waiting",
+    "file.ext == md || file.ext == mdx",
+    "thread.hasBranch && thread.status == idle && !thread.archived",
+    "tab.kind == agent",
+    "file.ext==tsx&&!file.isFolder"
+  ],
+  "invalid": [
+    "",
+    "thread.branch",
+    "thread.hasBranch &&",
+    "&& thread.hasBranch",
+    "thread.status == 'idle'",
+    "thread.status == \"idle\"",
+    "(thread.hasBranch)",
+    "!thread.status == idle",
+    "thread.status === idle",
+    "thread.status = idle",
+    "thread.status == idle == done",
+    "file.ext == m d",
+    "thread.hasBranch & project.shared",
+    "window.top",
+    "eval(1)",
+    "thread.hasBranch; alert(1)"
+  ],
+  "evaluate": [
+    { "when": "thread.hasBranch", "context": { "thread.hasBranch": true }, "result": true },
+    { "when": "thread.hasBranch", "context": {}, "result": false },
+    { "when": "!project.shared", "context": {}, "result": true },
+    { "when": "!project.shared", "context": { "project.shared": true }, "result": false },
+    { "when": "thread.status == idle", "context": { "thread.status": "idle" }, "result": true },
+    { "when": "thread.status != idle", "context": { "thread.status": "idle" }, "result": false },
+    { "when": "file.ext == md", "context": {}, "result": false },
+    { "when": "file.ext != md", "context": {}, "result": true },
+    { "when": "thread.hasBranch == true", "context": { "thread.hasBranch": true }, "result": true },
+    { "when": "thread.archived || thread.status == idle && thread.hasBranch", "context": { "thread.status": "idle" }, "result": false },
+    { "when": "thread.archived || thread.status == idle && thread.hasBranch", "context": { "thread.archived": true }, "result": true },
+    { "when": "file.ext == md || file.ext == mdx", "context": { "file.ext": "mdx" }, "result": true }
+  ]
+}

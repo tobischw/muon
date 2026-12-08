@@ -8,9 +8,9 @@ use super::validate::{self, Package};
 use crate::protocol::{
     Activation, AppliesTo, CommandAction, CommandContribution, CommandCwd, ComposerAction,
     EditorThemeContribution, ExternalAgentContribution, HookContribution,
-    LayoutProfileContribution, MainContribution, PanelContribution, PresetContribution,
-    PreviewContribution, PreviewPriority, SettingSpec, StatusItem, TaskListAction,
-    ThemeContribution, ThemeVariant,
+    LayoutProfileContribution, MainContribution, MenuContribution, PanelContribution,
+    PresetContribution, PreviewContribution, PreviewPriority, SettingSpec, StatusItem,
+    TaskListAction, ThemeContribution, ThemeVariant, ThreadMarkContribution,
 };
 
 /// Commands with qualified ids (`<extensionId>.<id>`).
@@ -46,6 +46,8 @@ pub fn commands(m: &Manifest) -> Vec<CommandContribution> {
                 category: c.category.clone().unwrap_or_else(|| m.display_name.clone()),
                 icon: c.icon.clone(),
                 action,
+                when: c.when.clone(),
+                slash: c.slash.clone(),
             })
         })
         .collect()
@@ -88,6 +90,41 @@ pub fn task_list_actions(m: &Manifest, commands: &[CommandContribution]) -> Vec<
                 title: a.title.clone().unwrap_or_else(|| command.title.clone()),
                 icon: a.icon.clone().or_else(|| command.icon.clone()),
             })
+        })
+        .collect()
+}
+
+/// Menu items, each with its command's title and icon. Validation makes sure
+/// each names a command.
+pub fn menus(m: &Manifest, commands: &[CommandContribution]) -> Vec<MenuContribution> {
+    m.contributes
+        .menus
+        .iter()
+        .flat_map(|(kind, items)| items.iter().map(move |item| (*kind, item)))
+        .filter_map(|(menu, item)| {
+            let id = format!("{}.{}", m.id, item.command);
+            let command = commands.iter().find(|c| c.id == id)?;
+            Some(MenuContribution {
+                extension_id: m.id.clone(),
+                menu,
+                command: command.id.clone(),
+                title: command.title.clone(),
+                icon: command.icon.clone(),
+                when: item.when.clone(),
+            })
+        })
+        .collect()
+}
+
+pub fn thread_marks(m: &Manifest) -> Vec<ThreadMarkContribution> {
+    m.contributes
+        .thread_marks
+        .iter()
+        .map(|t| ThreadMarkContribution {
+            extension_id: m.id.clone(),
+            id: t.id.clone(),
+            icon: t.icon.clone(),
+            tooltip: t.tooltip.clone(),
         })
         .collect()
 }

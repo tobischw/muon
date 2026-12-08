@@ -10,6 +10,8 @@ import { canPopOut } from "@/features/popout/popouts";
 import { isMainWindow } from "@/features/popout/window-mode";
 import type { MenuGroup } from "@/lib/menu";
 import { useAgents } from "@/store/agents-store";
+import { extensionMenuGroup, isSharedProject } from "@/features/extensions/contributions/menu-items";
+import { tabTarget } from "@/features/extensions/contributions/menus";
 import { toggleFocusMode } from "./focus-mode";
 import { detachDockPanel } from "./open";
 import type { PanelParams } from "./panels";
@@ -23,6 +25,15 @@ function pinTab(panel: IDockviewPanelHeaderProps["api"], params: PanelParams, pi
   if (agent && agent.info.kind !== "subagent" && agent.info.kind !== "context" && agent.pinned !== pinned) {
     void pinThread(params.agentId, pinned);
   }
+}
+
+/** Extension items for the tab, with the thread and file it shows. */
+function extensionTabItems(params: PanelParams): MenuGroup {
+  const agentId = "agentId" in params && typeof params.agentId === "string" ? params.agentId : null;
+  const agent = agentId ? (useAgents.getState().agents[agentId] ?? null) : null;
+  const path = "path" in params && typeof params.path === "string" ? params.path : null;
+  const projectId = agent?.info.projectId ?? ("projectId" in params && typeof params.projectId === "string" ? params.projectId : null);
+  return extensionMenuGroup("tab", tabTarget(params.kind, agent, path, projectId !== null && isSharedProject(projectId)));
 }
 
 export function panelTabMenu(panel: IDockviewPanelHeaderProps["api"], params: PanelParams): MenuGroup[] {
@@ -54,6 +65,7 @@ export function panelTabMenu(panel: IDockviewPanelHeaderProps["api"], params: Pa
         : { label: "Move to main window", icon: SquareArrowDownLeft, onSelect: () => moveToMain(panel.id) },
     ],
     params.kind === "file" ? fileChatItems(params.agentId, params.path) : [],
+    extensionTabItems(params),
     params.kind === "file" ? discardItem(params.agentId, params.path, false) : [],
     [
       params.kind === "artifact" && {

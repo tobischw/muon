@@ -11,6 +11,7 @@ function frame(overrides: Partial<FrameIdentity> = {}): FrameIdentity {
     ownSettings: ["meter.budget"],
     ownPanels: ["spend"],
     ownStatusItems: ["cost"],
+    ownThreadMarks: ["prOpen"],
     ...overrides,
   };
 }

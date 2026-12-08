@@ -86,6 +86,12 @@
     "htmlPath": { "$ref": "#/$defs/path", "pattern": "\\.html?$" },
     "httpsUrl": { "type": "string", "pattern": "^https://" },
     "lucideIcon": { "type": "string", "pattern": "^lucide:[a-z0-9-]+$" },
+    "when": {
+      "description": "Shown only while this holds: context keys (thread.hasBranch, thread.status, thread.archived, file.ext, file.isFolder, tab.kind, project.shared) tested alone, with !, or with == and != against a plain value, joined by && and ||. No parentheses; nothing runs as code. when-clauses.json has cases.",
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "^\\s*(?:!\\s*(?:thread\\.hasBranch|thread\\.status|thread\\.archived|file\\.ext|file\\.isFolder|tab\\.kind|project\\.shared)|(?:thread\\.hasBranch|thread\\.status|thread\\.archived|file\\.ext|file\\.isFolder|tab\\.kind|project\\.shared)\\s*(?:==|!=)\\s*[A-Za-z0-9_.-]+|(?:thread\\.hasBranch|thread\\.status|thread\\.archived|file\\.ext|file\\.isFolder|tab\\.kind|project\\.shared))\\s*(?:(?:&&|\\|\\|)\\s*(?:!\\s*(?:thread\\.hasBranch|thread\\.status|thread\\.archived|file\\.ext|file\\.isFolder|tab\\.kind|project\\.shared)|(?:thread\\.hasBranch|thread\\.status|thread\\.archived|file\\.ext|file\\.isFolder|tab\\.kind|project\\.shared)\\s*(?:==|!=)\\s*[A-Za-z0-9_.-]+|(?:thread\\.hasBranch|thread\\.status|thread\\.archived|file\\.ext|file\\.isFolder|tab\\.kind|project\\.shared))\\s*)*$"
+    },
     "localId": { "type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9-]{0,63}$" },
     "modelProfile": {
       "description": "A model for each tier. Users write the same shape in agent.modelProfiles, as user/<id>.",
@@ -193,7 +199,7 @@
     },
     "codePermission": {
       "anyOf": [
-        { "enum": ["agents:read", "transcripts:read", "agents:write", "agents:control", "files:read", "files:write", "shell", "settings:write", "clipboard:write"] },
+        { "enum": ["agents:read", "transcripts:read", "agents:write", "agents:control", "files:read", "files:write", "shell", "settings:write", "clipboard:write", "threads:organize", "notifications"] },
         { "type": "string", "pattern": "^network:(\\*|https?://[^/\\s?#]+)$" },
         { "type": "string", "pattern": "^hooks:(\\*|SessionStart|UserPromptSubmit|PreToolUse|PermissionRequest|PostToolUse|Stop|SubagentStop|Notification)$" },
         { "description": "An environment variable the manifest reads with ${env:NAME} or env auth. Muon's own key variables are refused.", "type": "string", "pattern": "^env:[A-Za-z_][A-Za-z0-9_]*$" }
@@ -388,7 +394,13 @@
         "code": { "type": "string", "minLength": 1 },
         "cwd": { "enum": ["thread", "project"], "default": "thread" },
         "confirm": { "type": "boolean", "default": false },
-        "send": { "type": "boolean", "default": true }
+        "send": { "type": "boolean", "default": true },
+        "when": { "$ref": "#/$defs/when" },
+        "slash": {
+          "description": "Prompt commands only: offered as /<slash> in the composer, next to skills. Picking it puts the prompt in the composer.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,31}$"
+        }
       },
       "oneOf": [
         { "required": ["shell"] },
@@ -664,6 +676,28 @@
             "additionalProperties": false,
             "required": ["id", "tooltip"],
             "properties": { "id": { "$ref": "#/$defs/localId" }, "tooltip": { "type": "string" }, "command": { "type": "string" } }
+          }
+        },
+        "menus": {
+          "description": "Items in Muon's context menus, at most 4 per menu. Muon draws them; choosing one runs the command for what was right-clicked: a panel opens with it as params, a code command gets it as args, a prompt goes to that thread, a shell command runs in its worktree.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "thread": { "description": "A thread's menu. The command gets { agentId }.", "type": "array", "maxItems": 4, "items": { "type": "object", "additionalProperties": false, "required": ["command"], "properties": { "command": { "type": "string" }, "when": { "$ref": "#/$defs/when" } } } },
+            "file": { "description": "A worktree file's menu. The command gets { threadId, path }.", "type": "array", "maxItems": 4, "items": { "type": "object", "additionalProperties": false, "required": ["command"], "properties": { "command": { "type": "string" }, "when": { "$ref": "#/$defs/when" } } } },
+            "tab": { "description": "A dock tab's menu. The command gets { kind }, with agentId and path when the tab has them.", "type": "array", "maxItems": 4, "items": { "type": "object", "additionalProperties": false, "required": ["command"], "properties": { "command": { "type": "string" }, "when": { "$ref": "#/$defs/when" } } } },
+            "folder": { "description": "A thread folder's menu. The command gets { projectId, folderId, name }.", "type": "array", "maxItems": 4, "items": { "type": "object", "additionalProperties": false, "required": ["command"], "properties": { "command": { "type": "string" }, "when": { "$ref": "#/$defs/when" } } } }
+          }
+        },
+        "threadMarks": {
+          "description": "Marks the extension may show on thread rows with muon.ui.setThreadMark. Muon draws the icon.",
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "icon", "tooltip"],
+            "properties": { "id": { "$ref": "#/$defs/localId" }, "icon": { "$ref": "#/$defs/lucideIcon" }, "tooltip": { "type": "string", "minLength": 1, "maxLength": 80 } }
           }
         },
         "panels": {

@@ -9,6 +9,8 @@ import { mayOpenTerminalNow } from "@/features/multiplayer/use-people";
 import { openTerminal } from "@/features/processes/actions";
 import { rebuildContext } from "@/features/project/actions";
 import { detachSpec, openAgent } from "@/features/workspace/open";
+import { extensionMenuGroup, isSharedProject } from "@/features/extensions/contributions/menu-items";
+import { threadTarget } from "@/features/extensions/contributions/menus";
 import { requestDelete } from "./delete-thread";
 import { requestRename } from "./rename-thread";
 import { moveToFolderItem } from "./folder-menu";
@@ -46,6 +48,7 @@ export function agentMenu(agent: AgentState, { open = true }: { open?: boolean }
           ? { label: "Reopen", icon: ArchiveRestore, onSelect: () => void archiveThread(id, false) }
           : { label: "Move to Done", icon: Archive, onSelect: () => void archiveThread(id, true) }),
     ],
+    kind === "thread" || kind === "fork" ? extensionMenuGroup("thread", threadTarget(agent, isSharedProject(projectId))) : [],
     [
       branch !== null && { label: "Copy branch name", onSelect: () => copyText(branch) },
       { label: "Copy agent id", onSelect: () => copyText(id) },

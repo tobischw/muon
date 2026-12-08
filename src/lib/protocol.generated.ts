@@ -1,6 +1,6 @@
 // Generated from crates/muon-protocol/src/protocol.rs by crates/muon-protocol/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: f904da2efc9d
+// Source hash: 2da6196ab81e
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -1466,6 +1466,8 @@ export type ContributionSummary = {
   composerActions: Array<ComposerAction>;
   taskListActions: Array<TaskListAction>;
   statusItems: Array<StatusItem>;
+  menus: Array<MenuContribution>;
+  threadMarks: Array<ThreadMarkContribution>;
   hooks: Array<HookContribution>;
   externalAgents: Array<ExternalAgentContribution>;
   main: MainContribution | null;
@@ -1646,6 +1648,57 @@ export type CommandContribution = {
    */
   icon: string | null;
   action: CommandAction;
+  /**
+   * Shown only while this holds: a `when` clause over context keys like
+   * `thread.hasBranch` (`src/features/extensions/contributions/when.ts`).
+   */
+  when?: string;
+  /**
+   * For a `prompt` command: the name the composer offers it under after
+   * `/`, next to skills. Picking it puts its text in the composer.
+   */
+  slash?: string;
+};
+
+/**
+ * The context menus an extension may add items to.
+ */
+export type MenuKind = "thread" | "file" | "tab" | "folder";
+
+/**
+ * An item in one of Muon's context menus. Muon draws it; choosing it runs
+ * the extension's command for what was right-clicked.
+ */
+export type MenuContribution = {
+  extensionId: string;
+  menu: MenuKind;
+  /**
+   * A qualified command id.
+   */
+  command: string;
+  /**
+   * The command's title and icon.
+   */
+  title: string;
+  icon: string | null;
+  /**
+   * Shown only while this holds, and the command's own `when`.
+   */
+  when?: string;
+};
+
+/**
+ * A mark an extension may show on thread rows (`muon.ui.setThreadMark`),
+ * drawn by Muon from a declared icon.
+ */
+export type ThreadMarkContribution = {
+  extensionId: string;
+  id: string;
+  /**
+   * `lucide:<name>`.
+   */
+  icon: string;
+  tooltip: string;
 };
 
 /**
@@ -1893,6 +1946,8 @@ export type UiContributions = {
    * Presets for the share dialog, in the order extensions list them.
    */
   sharingPresets: Array<SharingPreset>;
+  menus: Array<MenuContribution>;
+  threadMarks: Array<ThreadMarkContribution>;
   /**
    * Extension id to its granted permission ids, for the frame bridge.
    */
@@ -2002,7 +2057,9 @@ export type FetchResponse = { status: number; headers: { [key in string]: string
  * A code extension's call that reads or acts on agents (`muon.agents.*`),
  * for `extension_agents`. The engine checks the permission each one needs:
  * `tasks` needs `agents:read`, `send` and `startThread` need
- * `agents:write`, the rest `agents:control`.
+ * `agents:write`, `rename`, `archive`, `moveToFolder` and `pin` need
+ * `threads:organize`, the rest `agents:control`. None of them deletes, and
+ * none puts an agent in Full auto.
  */
 export type ExtensionAgentCall =
   | { method: "send"; agentId: string; text: string; mode?: MessageMode | null }
@@ -2014,6 +2071,21 @@ export type ExtensionAgentCall =
        * Defaults to the user's default model.
        */
       model?: string | null;
+      /**
+       * A branch or commit its worktree starts at, instead of the
+       * project's checkout.
+       */
+      base?: string | null;
+      /**
+       * The folder it goes in, as names from the top level; found
+       * (ignoring case) or made.
+       */
+      folder?: Array<string> | null;
+      /**
+       * Ask or Auto-edit; Full auto is refused. Defaults to the
+       * project's default mode.
+       */
+      mode?: PermissionMode | null;
     }
   | { method: "stop"; agentId: string }
   | { method: "resume"; agentId: string }
@@ -2029,7 +2101,11 @@ export type ExtensionAgentCall =
       options: Partial<AgentOptions>;
     }
   | { method: "tasks"; agentId: string }
-  | { method: "editTasks"; agentId: string; ops: Array<TaskOp> };
+  | { method: "editTasks"; agentId: string; ops: Array<TaskOp> }
+  | { method: "rename"; agentId: string; title: string }
+  | { method: "archive"; agentId: string; archived: boolean }
+  | { method: "moveToFolder"; agentId: string; folder: Array<string> | null }
+  | { method: "pin"; agentId: string; pinned: boolean };
 
 export type MarketplaceSource = {
   id: string;

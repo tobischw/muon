@@ -170,6 +170,26 @@ export function mergeFirstText(title: string, merge: MergeState): string {
   return `“${title}” has ${line.charAt(0).toLowerCase()}${line.slice(1)}.${conflict} Its branch stays either way.`;
 }
 
+/** What "Merge into main?" (an extension's `muon.mergeThread`) offers for a thread. */
+export interface MergeAsk {
+  heading: string;
+  line: string;
+  /** Merge is offered: there's work to merge and it wouldn't conflict. */
+  canMerge: boolean;
+  commitFirst: boolean;
+}
+
+export function mergeAsk(title: string, merge: MergeState | null): MergeAsk {
+  const nothing = (line: string): MergeAsk => ({ heading: "Nothing to merge", line, canMerge: false, commitFirst: false });
+  if (!merge) return nothing(`“${title}” has no branch to merge.`);
+  if (merge.ahead === 0 && !merge.uncommitted) return nothing(`Everything in “${title}” is on ${merge.target}.`);
+  const heading = `Merge into ${merge.target}?`;
+  if ((merge.conflicts ?? 0) > 0) {
+    return { heading, line: `${conflictsLine(merge)}. Ask its agent to resolve them first.`, canMerge: false, commitFirst: false };
+  }
+  return { heading, line: `“${title}”: ${unmergedLine(merge)}.`, canMerge: true, commitFirst: merge.uncommitted };
+}
+
 /** What deleting a thread with unmerged commits loses, said before it happens. */
 export function lostCommitsLine(merge: MergeState): string {
   const these = merge.ahead === 1 ? "Its 1 commit that isn't" : `Its ${merge.ahead} commits that aren't`;

@@ -15,6 +15,7 @@ use super::manifest::{
     CommandDecl, Contributes, Engines, FILE_NAME, HookCommandDecl, HookGroupDecl, Manifest,
     McpServerDecl, Publisher,
 };
+use super::validate::is_slash_name;
 use crate::hooks;
 use crate::protocol::HookEvent;
 use crate::skills;
@@ -192,6 +193,9 @@ fn commands(root: &Path) -> Result<Vec<CommandDecl>> {
             cwd: None,
             confirm: None,
             send: Some(false),
+            when: None,
+            // Claude Code starts them as `/name`; Muon offers them there too.
+            slash: is_slash_name(&stem).then(|| stem.clone()),
         });
     }
     Ok(commands)

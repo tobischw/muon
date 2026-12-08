@@ -10,8 +10,8 @@ use super::external_agents::ExternalAgentDecl;
 use super::runner_profiles::RunnerProfileDecl;
 use super::sharing::{SharingPresetDecl, TeamDecl};
 use crate::protocol::{
-    Activation, BuiltinPreview, CommandCwd, HookEvent, InstructionRole, LayoutSpec, PanelPlacement,
-    PanelScope, PreviewPriority, ThemeAppearance,
+    Activation, BuiltinPreview, CommandCwd, HookEvent, InstructionRole, LayoutSpec, MenuKind,
+    PanelPlacement, PanelScope, PreviewPriority, ThemeAppearance,
 };
 use crate::provider::ModelProfile;
 
@@ -151,6 +151,12 @@ pub struct Contributes {
     pub task_list_actions: Vec<TaskListActionDecl>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub status_items: Vec<StatusItemDecl>,
+    /// Items in Muon's context menus, each running one of the extension's commands.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub menus: BTreeMap<MenuKind, Vec<MenuItemDecl>>,
+    /// Marks the extension may show on thread rows (`muon.ui.setThreadMark`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub thread_marks: Vec<ThreadMarkDecl>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub panels: Vec<PanelDecl>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -180,6 +186,8 @@ impl Contributes {
             && self.composer_actions.is_empty()
             && self.task_list_actions.is_empty()
             && self.status_items.is_empty()
+            && self.menus.is_empty()
+            && self.thread_marks.is_empty()
             && self.panels.is_empty()
             && self.external_agents.is_empty()
     }
@@ -293,6 +301,12 @@ pub struct CommandDecl {
     pub confirm: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub send: Option<bool>,
+    /// Shown only while this holds (see `when.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
+    /// `prompt` commands only: offered as `/<slash>` in the composer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slash: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -463,6 +477,22 @@ pub struct TaskListActionDecl {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct MenuItemDecl {
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ThreadMarkDecl {
+    pub id: String,
+    pub icon: String,
+    pub tooltip: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -4,6 +4,7 @@
 // calls that reach it.
 import {
   CORE_COMMANDS,
+  HOST_LIMITS,
   HOST_METHOD_PERMISSIONS,
   SHOW_PANEL_COMMAND_PREFIX,
   type FrameContext,
@@ -20,9 +21,10 @@ export interface FrameIdentity {
   granted: readonly string[];
   /** Setting keys the extension declares. */
   ownSettings: readonly string[];
-  /** Ids of its panels and status items. */
+  /** Ids of its panels, status items and thread marks. */
   ownPanels: readonly string[];
   ownStatusItems: readonly string[];
+  ownThreadMarks: readonly string[];
 }
 
 /** Methods only a background (`main`) page may call. */
@@ -69,6 +71,36 @@ function str(params: Record<string, unknown>, key: string): string | null {
   return typeof value === "string" ? value : null;
 }
 
+/** Whether the frame may run `commandId`: its own commands, and the core ones code may execute. */
+function mayExecute(frame: FrameIdentity, commandId: string): HostError | null {
+  const has = (permission: string) => frame.granted.includes(permission);
+  // It can push code, so it takes what pushing from a shell would; the user still confirms it.
+  if (commandId === "muon.createBranch" && !has("shell")) return denied("Making a branch needs the shell permission");
+  // It names a thread, so it takes seeing them; the user still confirms the merge.
+  if (commandId === "muon.mergeThread" && !has("agents:read")) return denied("Merging a thread needs agents:read");
+  const allowed =
+    commandId.startsWith(`${frame.extensionId}.`) ||
+    (CORE_COMMANDS as readonly string[]).includes(commandId) ||
+    commandId.startsWith(SHOW_PANEL_COMMAND_PREFIX);
+  return allowed ? null : denied(`Can't run "${commandId}"`);
+}
+
+/** A toast's buttons: a few, each a label and a command the frame may run. */
+function checkToastActions(frame: FrameIdentity, actions: unknown): HostError | null {
+  if (actions === undefined || actions === null) return null;
+  if (!Array.isArray(actions) || actions.length > HOST_LIMITS.toastActions) {
+    return invalid(`"actions" is a list of at most ${HOST_LIMITS.toastActions}`);
+  }
+  for (const action of actions) {
+    if (typeof action !== "object" || action === null || typeof action.label !== "string" || typeof action.command !== "string") {
+      return invalid("Each action needs a label and a command");
+    }
+    const refused = mayExecute(frame, action.command);
+    if (refused) return refused;
+  }
+  return null;
+}
+
 /** Null when the call may go ahead, else the error to answer with. */
 export function checkCall(frame: FrameIdentity, method: string, rawParams: unknown): HostError | null {
   if (!isHostMethod(method)) return { code: "not_found", message: `There's no method "${method}"` };
@@ -102,6 +134,16 @@ export function checkCall(frame: FrameIdentity, method: string, rawParams: unkno
       const itemId = str(params, "itemId");
       return itemId && frame.ownStatusItems.includes(itemId) ? null : denied("Can only set the extension's own status items");
     }
+    case "ui.setThreadMark": {
+      const markId = str(params, "markId");
+      return markId && frame.ownThreadMarks.includes(markId) ? null : denied("Can only set the extension's own thread marks");
+    }
+    case "ui.setBadge": {
+      const panelId = str(params, "panelId");
+      return panelId && frame.ownPanels.includes(panelId) ? null : denied("Can only badge the extension's own panels");
+    }
+    case "ui.toast":
+      return checkToastActions(frame, params.actions);
     case "ui.setTitle":
       return frame.surface === "panel" ? null : denied("Only panels have a title");
     case "ui.openUrl":
@@ -112,16 +154,10 @@ export function checkCall(frame: FrameIdentity, method: string, rawParams: unkno
       const mode = options && typeof options === "object" ? (options as Record<string, unknown>).mode : undefined;
       return mode === "fullAuto" ? denied("Extensions can't switch agents to Full auto") : null;
     }
-    case "commands.execute": {
-      const commandId = str(params, "commandId") ?? "";
-      // It can push code, so it takes what pushing from a shell would; the user still confirms it.
-      if (commandId === "muon.createBranch" && !has("shell")) return denied("Making a branch needs the shell permission");
-      const allowed =
-        commandId.startsWith(`${frame.extensionId}.`) ||
-        (CORE_COMMANDS as readonly string[]).includes(commandId) ||
-        commandId.startsWith(SHOW_PANEL_COMMAND_PREFIX);
-      return allowed ? null : denied(`Can't run "${commandId}"`);
-    }
+    case "agents.startThread":
+      return params.mode === "fullAuto" ? denied("Extensions can't start agents in Full auto") : null;
+    case "commands.execute":
+      return mayExecute(frame, str(params, "commandId") ?? "");
     case "settings.get":
     case "settings.set": {
       const key = str(params, "key") ?? "";
