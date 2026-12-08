@@ -38,7 +38,17 @@ export const engineEvents = [
             }
           }
         ],
-        "extensionId": "muon.providers"
+        "extensionId": "muon.providers",
+        "tiers": {
+          "frontier": [],
+          "standard": [
+            {
+              "entry": "anthropic:claude-sonnet-*",
+              "model": "anthropic:claude-sonnet-5-5"
+            }
+          ],
+          "fast": []
+        }
       }
     ],
     "models": [

@@ -1,6 +1,6 @@
 // Generated from crates/muon-protocol/src/protocol.rs by crates/muon-protocol/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: 2da6196ab81e
+// Source hash: b9aeb3f27796
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -563,6 +563,36 @@ export type ProviderSummary = {
    * user providers.
    */
   extensionId: string | null;
+  /**
+   * The model families of each tier it lists now, for building model
+   * profiles.
+   */
+  tiers: ProviderTierModels;
+};
+
+/**
+ * A provider's model families per tier, best first, as its `tiers` order
+ * them. A family with no listed model is left out.
+ */
+export type ProviderTierModels = {
+  frontier: Array<TierModel>;
+  standard: Array<TierModel>;
+  fast: Array<TierModel>;
+};
+
+/**
+ * One model family of a provider's tier.
+ */
+export type TierModel = {
+  /**
+   * The model profile entry that names the family, `<providerId>:<glob>`,
+   * so a profile follows its new releases.
+   */
+  entry: string;
+  /**
+   * Qualified: the newest model of the family the provider lists now.
+   */
+  model: string;
 };
 
 /**

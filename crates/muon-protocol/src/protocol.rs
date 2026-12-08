@@ -979,6 +979,31 @@ pub struct ProviderSummary {
     /// The extension that contributes this provider; `None` for core and
     /// user providers.
     pub extension_id: Option<String>,
+    /// The model families of each tier it lists now, for building model
+    /// profiles.
+    #[serde(default)]
+    pub tiers: ProviderTierModels,
+}
+
+/// A provider's model families per tier, best first, as its `tiers` order
+/// them. A family with no listed model is left out.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderTierModels {
+    pub frontier: Vec<TierModel>,
+    pub standard: Vec<TierModel>,
+    pub fast: Vec<TierModel>,
+}
+
+/// One model family of a provider's tier.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TierModel {
+    /// The model profile entry that names the family, `<providerId>:<glob>`,
+    /// so a profile follows its new releases.
+    pub entry: String,
+    /// Qualified: the newest model of the family the provider lists now.
+    pub model: String,
 }
 
 /// A model profile for the picker, with the model each tier resolves to now

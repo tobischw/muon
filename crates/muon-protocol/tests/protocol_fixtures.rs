@@ -1605,6 +1605,13 @@ fn provider_summary() -> ProviderSummary {
         error: Some("bad override".into()),
         models: vec![model_info()],
         extension_id: Some("muon.providers".into()),
+        tiers: ProviderTierModels {
+            standard: vec![TierModel {
+                entry: "anthropic:claude-sonnet-*".into(),
+                model: "anthropic:claude-sonnet-5-5".into(),
+            }],
+            ..ProviderTierModels::default()
+        },
     }
 }
 
