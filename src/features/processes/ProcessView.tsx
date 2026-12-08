@@ -27,7 +27,7 @@ export function ProcessView({ processId, autoFocus = false }: { processId: Proce
   const [terminal, setTerminal] = useState<TerminalHandle | null>(null);
   // Each ⌘F counts up, refocusing the find bar when it's already open; 0 is closed.
   const [findRequest, setFindRequest] = useState(0);
-  useProcessFeed(processId, terminal);
+  const hasOutput = useProcessFeed(processId, terminal);
   const interactive = process !== undefined && process.background && isRunning(process);
   const type = useMemo(() => typeInto(processId), [processId]);
   useEffect(() => {
@@ -48,7 +48,13 @@ export function ProcessView({ processId, autoFocus = false }: { processId: Proce
     <div className="flex h-full flex-col" onKeyDownCapture={onKeyDownCapture}>
       <Header process={process} terminal={terminal} onSearch={() => setFindRequest((n) => n + 1)} />
       {findRequest > 0 && terminal && <SearchBar terminal={terminal} focusRequest={findRequest} onClose={() => setFindRequest(0)} />}
-      <div className="selectable min-h-0 flex-1">
+      {/* The terminal selects its own text; the page's selection would paint over its rows. */}
+      <div className="relative min-h-0 flex-1">
+        {hasOutput === false && (
+          <p className="pointer-events-none absolute inset-x-0 top-0 px-3 py-2 text-sm text-muted-foreground">
+            {isRunning(process) ? "No output yet" : "It printed nothing"}
+          </p>
+        )}
         <TerminalView
           ref={setTerminal}
           // Output from a pipe has bare line feeds; a terminal's already has its carriage returns.
