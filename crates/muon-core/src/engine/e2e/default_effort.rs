@@ -39,9 +39,15 @@ async fn new_threads_take_the_models_own_effort_unless_one_was_chosen() {
     assert_eq!(engine.settings().defaults.effort, Effort::Medium);
     // A choice from before stays.
     let (engine, _home) = open(&format!(
+        r#"{{ "agent.defaultModel": "{OPUS}", "agent.defaultEffort": "xhigh" }}"#
+    ));
+    assert_eq!(engine.settings().defaults.effort, Effort::Xhigh);
+    // Except a saved "high": onboarding saved it for everyone, so the store
+    // resets it to the model's own once (see `Store::forget_saved_high_effort`).
+    let (engine, _home) = open(&format!(
         r#"{{ "agent.defaultModel": "{OPUS}", "agent.defaultEffort": "high" }}"#
     ));
-    assert_eq!(engine.settings().defaults.effort, Effort::High);
+    assert_eq!(engine.settings().defaults.effort, Effort::Medium);
 }
 
 #[tokio::test]
