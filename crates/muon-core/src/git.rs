@@ -554,37 +554,14 @@ pub async fn merge(repo: &Path, branch: &str, hooks: Hooks) -> Result<String> {
             return Err(error);
         }
         git(repo, &["merge", "--abort"]).await?;
-        let message = format!(
+        bail!(
             "Merging {branch} conflicts in {}. The merge was undone, leaving {} as it was.",
             conflicts.join(", "),
             repo.display()
         );
-        return Err(Conflicts::new(conflicts, message).into());
     }
     head(repo).await
 }
-
-/// A merge that stopped on conflicts and was undone, leaving everything as
-/// it was. Callers find it with `downcast_ref` to say what conflicted.
-#[derive(Debug)]
-pub struct Conflicts {
-    pub files: Vec<String>,
-    message: String,
-}
-
-impl Conflicts {
-    fn new(files: Vec<String>, message: String) -> Self {
-        Self { files, message }
-    }
-}
-
-impl std::fmt::Display for Conflicts {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-impl std::error::Error for Conflicts {}
 
 async fn has_uncommitted_changes(dir: &Path) -> Result<bool> {
     let status = git(dir, &["status", "--porcelain", "--untracked-files=no"]).await?;
@@ -740,9 +717,6 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("conflicts in a.txt"), "{error}");
-        let error = merge(p, "feature", Hooks::User).await.unwrap_err();
-        let conflicts = error.downcast_ref::<Conflicts>().expect("typed conflicts");
-        assert_eq!(conflicts.files, ["a.txt"]);
         assert_eq!(head(p).await.unwrap(), before);
         assert!(is_clean(p).await.unwrap(), "no half-merged files left");
         assert!(

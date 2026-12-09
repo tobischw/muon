@@ -390,11 +390,12 @@ impl Hooks {
         }
     }
 
-    /// The agent waits on the user, or finished. Output is ignored.
+    /// The agent waits on the user, finished, or reported a problem. Output is ignored.
     pub async fn notification(&self, ctx: &HookContext, kind: NotificationKind, message: &str) {
         let subject = match kind {
             NotificationKind::Waiting => "waiting",
             NotificationKind::Finished => "finished",
+            NotificationKind::Problem => "problem",
         };
         self.run(ctx, HookEvent::Notification, Some(subject), |_| {
             HookEventInput::Notification {

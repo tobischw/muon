@@ -18,7 +18,7 @@ export function sanitizeLayout(
   saved: SerializedDockview,
   keep: (component: string, params: Record<string, unknown> | undefined) => boolean,
 ): SerializedDockview {
-  const layout = migrateTabFlags(saved);
+  const layout = migrateSourceControl(migrateTabFlags(saved));
   const panels = Object.fromEntries(
     Object.entries(layout.panels).filter(
       ([, panel]) => panel.contentComponent !== undefined && keep(panel.contentComponent, panel.params),
@@ -80,6 +80,26 @@ function migrateTabFlags(layout: SerializedDockview): SerializedDockview {
       const { pinned, ...spec } = panel.params;
       return [id, { ...panel, params: { ...spec, preview: pinned === false } }];
     }),
+  );
+  return { ...layout, panels };
+}
+
+/**
+ * Changes and Git were one panel, `sourceControl`, with a toggle between the thread's changes and
+ * the project's branches. An old `changes` or `git` panel becomes one of those; a layout with both
+ * keeps one, the changes one, since that's what a thread's work is.
+ */
+function migrateSourceControl(layout: SerializedDockview): SerializedDockview {
+  // A layout with both keeps the changes panel: it shows the thread's work, the fuller view.
+  const keepChanges = Object.values(layout.panels).some((panel) => panel.params?.kind === "changes");
+  const panels = Object.fromEntries(
+    Object.entries(layout.panels)
+      .filter(([, panel]) => !(keepChanges && panel.params?.kind === "git"))
+      .map(([id, panel]): [string, (typeof layout.panels)[string]] => {
+        const { kind, ...rest } = panel.params ?? {};
+        if (kind !== "changes" && kind !== "git") return [id, panel];
+        return [id, { ...panel, contentComponent: "sourceControl", params: { ...rest, kind: "sourceControl" } }];
+      }),
   );
   return { ...layout, panels };
 }

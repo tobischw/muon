@@ -246,12 +246,12 @@ describe("detaching", () => {
     expect(useTabs.getState().tabs.at(-1)).toMatchObject({ projectId: "q", title: "B", panel: { kind: "agent", agentId: "b", preview: false } });
 
     useTabs.getState().activate(P);
-    open.detachSpec({ kind: "changes" });
-    expect(useTabs.getState().tabs.at(-1)).toMatchObject({ projectId: "p", title: "Changes" });
+    open.detachSpec({ kind: "sourceControl" });
+    expect(useTabs.getState().tabs.at(-1)).toMatchObject({ projectId: "p", title: "Source control" });
 
     const count = useTabs.getState().tabs.length;
     useTabs.getState().showStart();
-    open.detachSpec({ kind: "changes" });
+    open.detachSpec({ kind: "sourceControl" });
     expect(useTabs.getState().tabs).toHaveLength(count);
   });
 });

@@ -6,17 +6,17 @@ import type { PanelKind } from "../panels";
 import { AgentPanel } from "./AgentPanel";
 import { ArtifactPanel, ArtifactsPanel } from "./ArtifactPanels";
 import { BrowserPanel } from "./BrowserPanel";
-import { ChangesPanel } from "./ChangesPanel";
 import { DiffPanel } from "./DiffPanel";
 import { ExtensionPanel } from "./ExtensionPanel";
 import { FilePanel } from "./FilePanel";
 import { FileTreePanel } from "./FileTreePanel";
-import { GitDiffPanel, GitPanel } from "./GitPanels";
+import { GitDiffPanel } from "./GitPanels";
 import { NewThreadPanel } from "./NewThreadPanel";
 import { PeoplePanel } from "./PeoplePanel";
 import { ProcessesPanel, ProcessPanel, TerminalPanel } from "./ProcessPanels";
 import { ProjectPanel } from "./ProjectPanel";
 import { SearchPanel } from "./SearchPanel";
+import { SourceControlPanel } from "./SourceControlPanel";
 import { SkillPanel, SkillsPanel } from "./SkillsPanels";
 import { TeamPanel } from "./TeamPanel";
 import { ThreadsPanel } from "./ThreadsPanel";
@@ -29,8 +29,7 @@ const COMPONENTS: Record<PanelKind, FunctionComponent<IDockviewPanelProps>> = {
   project: ProjectPanel,
   people: PeoplePanel,
   team: TeamPanel,
-  changes: ChangesPanel,
-  git: GitPanel,
+  sourceControl: SourceControlPanel,
   skills: SkillsPanel,
   skill: SkillPanel,
   gitDiff: GitDiffPanel,

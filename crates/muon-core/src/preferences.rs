@@ -287,7 +287,7 @@ fn declarations() -> Vec<Spec> {
             key: keys::VISUAL_PROGRESS,
             category: "Agents + Models",
             title: "Visual progress",
-            description: "Agents screenshot what they build at milestones and when they finish, and look at the screenshots to check their work. Saved as artifacts. Uses Chrome, Chromium, Brave or Edge in the background.",
+            description: "Agents screenshot what they build once it's finished, and look at the screenshots to check it. Saved as artifacts. Uses Chrome, Chromium, Brave or Edge in the background.",
             kind: SettingKind::Boolean,
             default: json!(true),
             applies_to: Engine,
@@ -370,7 +370,7 @@ fn declarations() -> Vec<Spec> {
             key: keys::WHEN_FINISHED,
             category: "Threads",
             title: "When a thread finishes",
-            description: "Whether a finished thread with commits that aren't on your checkout's branch offers to merge them. Muon never merges on its own: a merge is always your click, and the thread's agent gets the branch ready first.",
+            description: "Whether a finished thread with commits that aren't on your checkout's branch offers to merge them. Muon never merges on its own: a merge is always your click, and the thread's agent does it.",
             kind: SettingKind::Enum {
                 options: vec![
                     option("ask", "Ask to merge", "Offer Merge above the composer"),

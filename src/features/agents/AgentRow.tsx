@@ -15,6 +15,8 @@ import { RunnerMark } from "@/features/runners/RunnerBadges";
 import { ThreadRowPresence } from "@/features/multiplayer/PresenceAvatars";
 import { LayoutSuggestionMark } from "@/features/layouts/LayoutSuggestionMark";
 import { UnmergedMark } from "@/features/merging/UnmergedMark";
+import { ProblemMark } from "@/features/problems/ProblemMark";
+import { problemsIn } from "@/features/problems/problems";
 import { ThreadMarks } from "@/features/extensions/contributions/ThreadMarks";
 import { TaskProgress } from "@/features/tasks/TaskProgress";
 import { Elapsed } from "./Elapsed";
@@ -62,13 +64,15 @@ export function AgentRow({ agent, depth, indent = 0, expanded, onToggle, matchHi
   // The thread this agent belongs to is the one open: its finished subagents' answers show.
   const threadOpen = useAgents((s) => selectedId !== null && isWithin(s, agent.info.rootId, selectedId));
   const routed = useRoutedModel(agent.info);
+  const top = depth === 0;
+  // Problems its agents reported, counted once per thread: what runs under it is in its count.
+  const problems = useAgents((s) => (top ? problemsIn(s.agents, agent.info.id) : 0));
   const renaming = useRenameRequest((s) => s.agentId === agent.info.id);
   if (agent.info.kind === "context") return <ContextRow agent={agent} level={depth + indent} selected={selected} />;
   const scheduled = isPendingSchedule(agent) ? agent.schedule : null;
   const needsYou = agent.status === "waiting" || scheduled?.state === "blocked";
   const running = !agent.archived && isRunning(agent.status);
   // Threads lead; what runs under them (subagents, forks) is a size smaller and quieter.
-  const top = depth === 0;
   const titleSize = top ? "text-[15px]" : "text-[13px]";
   const titleTone = top ? "font-medium" : selected ? "text-foreground" : "text-foreground/80";
   // Threads and forks, not subagents: their titles come from their tasks.
@@ -107,6 +111,8 @@ export function AgentRow({ agent, depth, indent = 0, expanded, onToggle, matchHi
           {top && <LayoutSuggestionMark agent={agent} className="self-center" />}
           {/* Commits of its own that aren't merged yet. */}
           {top && <UnmergedMark agent={agent} running={running} className="self-center" />}
+          {/* Its agents reported problems with the task or the environment. */}
+          <ProblemMark count={problems} className="self-center" />
           {/* What extensions mark it with, like an open pull request. */}
           <ThreadMarks agentId={agent.info.id} className="self-center" />
           <span className="ml-auto flex shrink-0 items-baseline gap-2 pl-1 text-xs text-muted-foreground tabular-nums">

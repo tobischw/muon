@@ -28,10 +28,12 @@ export type PanelSpec =
   | { kind: "people"; projectId?: ProjectId }
   /** A team's servers and the projects on them, once signed in with the company (docs/multiplayer/sso.md). */
   | { kind: "team" }
-  /** With `turn`, only what that turn changed (between checkpoints). */
-  | { kind: "changes"; rootId?: AgentId; turn?: number }
-  /** A project's branches and history (features/git); the tab's project without an id. */
-  | { kind: "git"; projectId?: ProjectId }
+  /**
+   * What the thread and the project together: the thread's changed files and its branches and
+   * history. One panel, two sections. With `turn`, only what that turn changed (between checkpoints).
+   * `projectId` says which project; the tab's without it.
+   */
+  | { kind: "sourceControl"; rootId?: AgentId; turn?: number; projectId?: ProjectId }
   /** The skills agents in a project get (features/skills); the tab's project without an id. */
   | { kind: "skills"; projectId?: ProjectId }
   /** One skill's SKILL.md, from the Skills panel; `name` is the skill's, for the tab. */
@@ -92,8 +94,7 @@ export const PANEL_KINDS: readonly PanelKind[] = [
   "project",
   "people",
   "team",
-  "changes",
-  "git",
+  "sourceControl",
   "skills",
   "skill",
   "gitDiff",
@@ -110,7 +111,7 @@ export const PANEL_KINDS: readonly PanelKind[] = [
 ];
 
 /** Kinds that need nothing to show: closed, they can be shown again from ⌘K, a group's + menu or the empty dock. */
-export const STANDALONE_KINDS = ["threads", "fileTree", "changes", "git", "artifacts", "processes", "search", "project", "skills", "people", "team", "browser", "terminal"] as const satisfies readonly PanelKind[];
+export const STANDALONE_KINDS = ["threads", "fileTree", "sourceControl", "artifacts", "processes", "search", "project", "skills", "people", "team", "browser", "terminal"] as const satisfies readonly PanelKind[];
 export type StandaloneKind = (typeof STANDALONE_KINDS)[number];
 
 /** Kinds that open as a reusable preview until kept. */
@@ -139,13 +140,12 @@ export function panelKey(spec: PanelSpec): string {
       return `terminal:${spec.processId ?? "new"}`;
     case "extension":
       return `extension:${spec.extensionId}/${spec.panelId}:${spec.threadId ?? spec.projectId ?? "active"}`;
-    case "changes":
-      return `changes:${spec.rootId ?? "active"}${spec.turn ? `:turn${spec.turn}` : ""}`;
+    case "sourceControl":
+      return `sourceControl:${spec.rootId ?? "active"}${spec.turn ? `:turn${spec.turn}` : ""}`;
     case "artifacts":
       return `${spec.kind}:${spec.rootId ?? "active"}`;
     case "project":
     case "people":
-    case "git":
     case "skills":
       return `${spec.kind}:${spec.projectId ?? "active"}`;
     case "skill":
@@ -165,8 +165,7 @@ const STATIC_TITLES: Partial<Record<PanelKind, string>> = {
   project: "Project",
   people: "Multiplayer",
   team: "Team",
-  changes: "Changes",
-  git: "Git",
+  sourceControl: "Source control",
   skills: "Skills",
   search: "Search",
   artifacts: "Artifacts",
@@ -187,8 +186,8 @@ export function panelTitle(spec: PanelSpec, agentTitle?: string): string {
       return `${fileName(spec.path)} (${diffSourceLabel(spec.source)})`;
     case "gitDiff":
       return `${fileName(spec.path)} (${spec.label})`;
-    case "changes":
-      return spec.turn ? `Turn ${spec.turn} changes` : "Changes";
+    case "sourceControl":
+      return spec.turn ? `Turn ${spec.turn} changes` : "Source control";
     case "artifact":
       return artifactLabel(spec.path);
     case "extension":

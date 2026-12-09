@@ -1,5 +1,5 @@
 import { GitMerge } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ContextMenuFor } from "@/components/ContextMenuFor";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
@@ -27,9 +27,11 @@ interface ChangesPanelProps {
   version: number;
   /** Only what this turn changed; without it, everything since the thread started. */
   turn?: number;
+  /** Rendered at the right of the header, e.g. the section toggle of the source control panel. */
+  header?: ReactNode;
 }
 
-export function ChangesPanel({ agentId, title, version, turn }: ChangesPanelProps) {
+export function ChangesPanel({ agentId, title, version, turn, header }: ChangesPanelProps) {
   const merge = useAgents((s) => s.agents[agentId]?.merge ?? null);
   // What's unmerged also changes when the thread is merged or brought up to date.
   const mergeKey = merge ? promptKey(merge) : "";
@@ -75,6 +77,7 @@ export function ChangesPanel({ agentId, title, version, turn }: ChangesPanelProp
               </Button>
             </>
           )}
+          {header}
         </span>
       </div>
       <ul className="max-h-40 shrink-0 overflow-y-auto border-b py-1">

@@ -228,7 +228,7 @@ describe("placePanel", () => {
       const shells = dock.seed({ kind: "terminal", processId: "p" }).group;
       dock.seed({ kind: "process", processId: "q", preview: false }, shells);
       dock.seed({ ...file("a.ts"), preview: false }, shells);
-      const views = dock.seed({ kind: "changes" }).group;
+      const views = dock.seed({ kind: "sourceControl" }).group;
       expect([sidebar, main, bottom, shells, views].map((g) => groupArea(asGroup(g)))).toEqual(["sidebar", "center", "bottom", "bottom", "sidebar"]);
     });
 
@@ -283,7 +283,7 @@ describe("placePanel", () => {
 
     it("puts side views in the sidebar, or splits them off to the left without one", () => {
       const { dock, sidebar } = sidebarAndThread();
-      placePanel(dock.api, { kind: "changes" });
+      placePanel(dock.api, { kind: "sourceControl" });
       expect(dock.added[0].position).toEqual({ referenceGroup: sidebar, direction: "within" });
 
       const other = fakeDock();
@@ -344,11 +344,11 @@ describe("placePanel", () => {
     // No side view is open, so the changes split off beside the file just added, which is active.
     const fileGroup = dock.active()!.group;
     expect(fileGroup).not.toBe(main.group);
-    placePanel(dock.api, { kind: "changes" }, { beside: true });
+    placePanel(dock.api, { kind: "sourceControl" }, { beside: true });
     expect(dock.added[1].position).toEqual({ referenceGroup: fileGroup, direction: "right" });
 
     const empty = fakeDock();
-    placePanel(empty.api, { kind: "changes" }, { beside: true });
+    placePanel(empty.api, { kind: "sourceControl" }, { beside: true });
     expect(empty.added[0].position).toBeUndefined();
   });
 
@@ -364,9 +364,9 @@ describe("placePanel", () => {
 describe("placePanelInGroup", () => {
   it("moves the panel showing it into the group", () => {
     const dock = fakeDock();
-    const existing = dock.seed({ kind: "changes" });
+    const existing = dock.seed({ kind: "sourceControl" });
     const target = dock.seed({ kind: "threads" }).group;
-    placePanelInGroup(dock.api, { kind: "changes" }, asGroup(target));
+    placePanelInGroup(dock.api, { kind: "sourceControl" }, asGroup(target));
     expect(existing.group).toBe(target);
     expect(dock.added).toEqual([]);
     expect(dock.active()).toBe(existing);

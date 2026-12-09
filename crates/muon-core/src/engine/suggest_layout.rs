@@ -60,7 +60,7 @@ pub(crate) fn definition(inner: &Inner, agent: &Agent) -> Value {
     let description = format!(
         "Suggest a panel layout for the user's workspace. {when} The user sees a small \
          suggestion and applies it or not; nothing changes until then, and the call returns at \
-         once. Suggest each kind of change at most once, and never repeat one. Name a profile, \
+         once. Suggest each kind of change at most once; a repeated suggestion only nags. Name a profile, \
          or give your own spec: {{\"sidebar\": [refs], \"main\": node}}, where a node is \
          {{\"panels\": [refs], \"size\"?: fraction}} or {{\"split\": \"row\"|\"column\", \
          \"children\": [nodes], \"size\"?: fraction}}. Refs: \"thread\" (the thread in focus; \

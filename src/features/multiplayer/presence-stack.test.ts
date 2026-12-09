@@ -114,7 +114,7 @@ describe("placeTarget", () => {
   it("opens their thread and the panel they have open in it", () => {
     expect(placeTarget(place("thread", { thread: "t_1" }))).toEqual({ thread: "t_1", panel: null });
     expect(placeTarget(place("diff", { thread: "t_1", path: "a.ts" }))).toEqual({ thread: "t_1", panel: { kind: "file", agentId: "t_1", path: "a.ts", view: "changes" } });
-    expect(placeTarget(place("diff", { thread: "t_1" }))).toEqual({ thread: "t_1", panel: { kind: "changes", rootId: "t_1" } });
+    expect(placeTarget(place("diff", { thread: "t_1" }))).toEqual({ thread: "t_1", panel: { kind: "sourceControl", rootId: "t_1" } });
     expect(placeTarget(place("file", { thread: "t_1", path: "a.ts" }))).toEqual({ thread: "t_1", panel: { kind: "file", agentId: "t_1", path: "a.ts" } });
   });
 

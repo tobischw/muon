@@ -288,14 +288,9 @@ pub enum Command {
         agent_id: AgentId,
         message: String,
     },
-    /// Ask the thread's agent to get its branch ready to merge; Muon merges
-    /// it into the project's checkout once that turn ends cleanly.
+    /// Ask the thread's agent to merge its branch into the project's
+    /// checkout; Muon records the merge once that turn ends.
     Merge {
-        agent_id: AgentId,
-    },
-    /// "Merge anyway": merge the thread's branch into the project's
-    /// checkout now, without its agent. Refused when it would conflict.
-    MergeNow {
         agent_id: AgentId,
     },
     /// Drop the thread's pending merge request.
@@ -571,7 +566,6 @@ impl Command {
             | DeleteArtifact { agent_id, .. }
             | Commit { agent_id, .. }
             | Merge { agent_id }
-            | MergeNow { agent_id }
             | CancelMerge { agent_id }
             | UpdateThread { agent_id } => Subject::Agent(agent_id),
             UpdateSchedule { thread_id, .. }
@@ -687,7 +681,6 @@ impl Command {
             | DiscardFileChanges { .. }
             | Commit { .. }
             | Merge { .. }
-            | MergeNow { .. }
             | CancelMerge { .. }
             | UpdateThread { .. }
             | DeleteArtifact { .. }

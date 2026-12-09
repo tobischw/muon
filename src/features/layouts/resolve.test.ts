@@ -10,17 +10,17 @@ const context = (over: Partial<LayoutContext> = {}): LayoutContext => ({
   ...over,
 });
 
-/** A resolved tree as kinds, e.g. `["agent", "changes"]` for a group; splits as nested arrays. */
+/** A resolved tree as kinds, e.g. `["agent", "sourceControl"]` for a group; splits as nested arrays. */
 function kinds(node: ResolvedNode): unknown {
   return node.kind === "group" ? node.panels.map((p) => p.kind) : { [node.split]: node.children.map(kinds) };
 }
 
 describe("resolveLayout", () => {
   it("puts Threads first in the sidebar, and nowhere else", () => {
-    const spec: LayoutSpec = { sidebar: ["fileTree", "threads"], main: { split: "row", children: [{ panels: ["thread", "threads"] }, { panels: ["changes"] }] } };
+    const spec: LayoutSpec = { sidebar: ["fileTree", "threads"], main: { split: "row", children: [{ panels: ["thread", "threads"] }, { panels: ["sourceControl"] }] } };
     const layout = resolveLayout(spec, context());
     expect(layout.sidebar.map((p) => p.kind)).toEqual(["threads", "fileTree"]);
-    expect(kinds(layout.main)).toEqual({ row: [["agent"], ["changes"]] });
+    expect(kinds(layout.main)).toEqual({ row: [["agent"], ["sourceControl"]] });
   });
 
   it("skips kinds the dock doesn't know, then the groups and splits they empty", () => {
@@ -45,8 +45,8 @@ describe("resolveLayout", () => {
   });
 
   it("still shows the thread when a spec leaves it out", () => {
-    const layout = resolveLayout({ sidebar: [], main: { split: "row", children: [{ panels: ["changes"] }, { panels: ["artifacts"] }] } }, context());
-    expect(kinds(layout.main)).toEqual({ row: [["agent", "changes"], ["artifacts"]] });
+    const layout = resolveLayout({ sidebar: [], main: { split: "row", children: [{ panels: ["sourceControl"] }, { panels: ["artifacts"] }] } }, context());
+    expect(kinds(layout.main)).toEqual({ row: [["agent", "sourceControl"], ["artifacts"]] });
   });
 
   it("opens a plain browser on the thread's server, and names threads and extension panels", () => {
@@ -75,8 +75,8 @@ describe("resolveLayout", () => {
   });
 
   it("shows a panel in one place only", () => {
-    const layout = resolveLayout({ sidebar: ["changes"], main: { split: "row", children: [{ panels: ["thread", "changes"] }, { panels: ["changes"] }] } }, context());
-    expect(layout.sidebar.map((p) => p.kind)).toEqual(["threads", "changes"]);
+    const layout = resolveLayout({ sidebar: ["sourceControl"], main: { split: "row", children: [{ panels: ["thread", "sourceControl"] }, { panels: ["sourceControl"] }] } }, context());
+    expect(layout.sidebar.map((p) => p.kind)).toEqual(["threads", "sourceControl"]);
     expect(kinds(layout.main)).toEqual(["agent"]);
   });
 
@@ -88,12 +88,12 @@ describe("resolveLayout", () => {
         split: "row",
         children: [
           { panels: ["thread"], size: 0.8 },
-          { split: "column", size: 0.8, children: [leaf("changes"), { split: "row", children: [leaf("artifacts"), { split: "column", children: [leaf("search"), leaf("project")] }] }] },
+          { split: "column", size: 0.8, children: [leaf("sourceControl"), { split: "row", children: [leaf("artifacts"), { split: "column", children: [leaf("search"), leaf("project")] }] }] },
         ],
       },
     };
     const layout = resolveLayout(spec, context());
-    expect(kinds(layout.main)).toEqual({ row: [["agent"], { column: [["changes"], { row: [["artifacts"], ["search", "project"]] }] }] });
+    expect(kinds(layout.main)).toEqual({ row: [["agent"], { column: [["sourceControl"], { row: [["artifacts"], ["search", "project"]] }] }] });
     expect(layout.main.kind === "split" && layout.main.children.map((c) => c.size)).toEqual([0.5, 0.5]);
   });
 });

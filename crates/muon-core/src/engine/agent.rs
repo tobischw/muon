@@ -12,6 +12,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use super::compaction::ContextState;
+use super::elapsed::TurnClock;
 use super::emitter::Emitter;
 use crate::attachments::Attached;
 use crate::extensions::external_agents::ExternalAgentSpec;
@@ -204,6 +205,10 @@ struct Turns {
     started: u64,
     /// Turns up to this number were stopped before they started.
     stopped_through: u64,
+    /// A turn has started and its status hasn't said it ended. Its status
+    /// only turns active once its hooks have run, and a message sent in
+    /// between must still wait for it, as one that can be withdrawn.
+    running: bool,
     /// Stops so far, and how many there had been when the worker took the
     /// promoted message whose turn is about to start (see [`Agent::start_turn`]).
     stops: u64,
@@ -239,6 +244,8 @@ pub(crate) struct Agent {
     pub reads: Arc<ReadLedger>,
     /// How full its context is, for compaction (see `compaction`).
     pub context: Mutex<ContextState>,
+    /// How long its current turn has run (see `elapsed`).
+    pub clock: Mutex<TurnClock>,
     /// It works with its own tools alone: no subagents, questions, widgets
     /// or task list. Scouts run like this.
     pub own_tools_only: bool,
@@ -268,6 +275,7 @@ impl Agent {
                 queued: 0,
                 started: 0,
                 stopped_through: 0,
+                running: false,
                 stops: 0,
                 promoted: None,
             }),
@@ -281,6 +289,7 @@ impl Agent {
             worker: Mutex::new(None),
             reads: Arc::default(),
             context: Mutex::default(),
+            clock: Mutex::default(),
             own_tools_only: false,
         }
     }
@@ -368,6 +377,7 @@ impl Agent {
     pub fn is_busy(&self) -> bool {
         let turns = self.turns.lock().expect("turns lock");
         self.status().is_active()
+            || turns.running
             || turns.queued > turns.started
             || turns.promoted.is_some()
             || self.has_promoted()
@@ -393,6 +403,13 @@ impl Agent {
 
     pub fn take_steering(&self) -> Vec<(String, UserMessage)> {
         std::mem::take(&mut self.pending.lock().expect("pending lock").steering)
+    }
+
+    /// Whether queued message `message_id` is still waiting for its turn.
+    pub fn is_waiting(&self, message_id: &str) -> bool {
+        let pending = self.pending.lock().expect("pending lock");
+        pending.queued.contains_key(message_id)
+            || pending.promoted.iter().any(|(id, _)| id == message_id)
     }
 
     /// Withdraw a message that hasn't been delivered. False if it already was.
@@ -552,6 +569,7 @@ impl Agent {
     pub fn start_turn(&self) -> CancellationToken {
         let mut turns = self.turns.lock().expect("turns lock");
         turns.token = self.retired.child_token();
+        turns.running = true;
         let stopped = match turns.promoted.take() {
             // Promoted ahead of the inbox: stopped only by a stop since it was taken.
             Some(stops) => turns.stops > stops,
@@ -617,6 +635,9 @@ impl Agent {
     }
 
     pub fn set_status(&self, emitter: &Emitter, status: AgentStatus, activity: Option<String>) {
+        if !status.is_active() {
+            self.turns.lock().expect("turns lock").running = false;
+        }
         *self.status.lock().expect("status lock") = status;
         self.emit(emitter, AgentEvent::Status { status, activity });
     }
@@ -788,6 +809,32 @@ pub(crate) mod tests {
         }
     }
 
+    struct Nowhere;
+
+    impl crate::engine::EventSink for Nowhere {
+        fn emit(&self, _envelope: &crate::protocol::Envelope) {}
+    }
+
+    /// The current turn ends, as its status says.
+    fn end_turn(agent: &Agent) {
+        let emitter = Emitter::for_hub(std::sync::Arc::new(Nowhere));
+        agent.set_status(&emitter, crate::protocol::AgentStatus::Idle, None);
+    }
+
+    #[tokio::test]
+    async fn a_turn_is_busy_from_its_start_until_its_status_ends_it() {
+        let (agent, mut inbox) = thread_agent();
+        agent.queue_message("one", None).unwrap();
+        assert!(agent.is_busy(), "waiting in the inbox");
+        next_message(&agent, &mut inbox).await;
+        agent.start_turn();
+        // Its hooks run before its status turns active: a message sent now
+        // still waits behind it, where it can be withdrawn.
+        assert!(agent.is_busy(), "started, status still idle");
+        end_turn(&agent);
+        assert!(!agent.is_busy());
+    }
+
     fn thread_agent() -> (Agent, mpsc::UnboundedReceiver<Inbound>) {
         let (inbox, messages) = mpsc::unbounded_channel();
         let agent = Agent::new(
@@ -863,6 +910,7 @@ pub(crate) mod tests {
         // B's own turn in the inbox is skipped.
         let more = tokio::time::timeout(Duration::from_millis(50), agent.next_turn(&mut inbox));
         assert!(more.await.is_err());
+        end_turn(&agent);
         assert!(!agent.is_busy());
         assert!(agent.interrupt_with("b").is_err(), "already delivered");
     }

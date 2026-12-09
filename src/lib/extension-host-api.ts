@@ -84,9 +84,9 @@ export type MethodPermission = Exclude<CodePermission, `network:${string}` | `ho
  *   title) and opens Muon's Create branch dialog, where the user names the branch and agrees to push
  *   it. It resolves to `{ name, remote, local }`, or null if they cancel.
  * - `muon.mergeThread` (agents:read) takes `{ threadId? }` (the active thread) and opens Muon's merge
- *   confirmation. Nothing merges until the user clicks Merge; then the thread's agent gets the branch
- *   ready and Muon merges it. It resolves to true once merged, false when it wasn't (the agent left
- *   something in the way, the merge was cancelled, a failure), or null if they cancel the dialog.
+ *   confirmation. Nothing merges until the user clicks Merge; then the thread's agent merges its
+ *   branch. It resolves to true once merged, false when it wasn't (the agent left something in the
+ *   way, the merge was cancelled, a failure), or null if they cancel the dialog.
  */
 export const CORE_COMMANDS = ["muon.newThread", "muon.openSettings", "muon.createBranch", "muon.mergeThread"] as const;
 export const SHOW_PANEL_COMMAND_PREFIX = "muon.showPanel:";

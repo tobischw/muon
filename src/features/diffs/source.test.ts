@@ -24,8 +24,8 @@ describe("diff sources", () => {
   });
 
   it("keep a turn's changes apart from the thread's", () => {
-    expect(panelKey({ kind: "changes", rootId: "t1" })).not.toBe(panelKey({ kind: "changes", rootId: "t1", turn: 2 }));
-    expect(panelTitle({ kind: "changes", rootId: "t1", turn: 2 })).toBe("Turn 2 changes");
+    expect(panelKey({ kind: "sourceControl", rootId: "t1" })).not.toBe(panelKey({ kind: "sourceControl", rootId: "t1", turn: 2 }));
+    expect(panelTitle({ kind: "sourceControl", rootId: "t1", turn: 2 })).toBe("Turn 2 changes");
   });
 
   it("label the step in the title", () => {

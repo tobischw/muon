@@ -4,10 +4,10 @@ Panel layouts that suit a kind of work. Muon only suggests them: nothing changes
 
 | Profile | What changes | Suggested for projects with |
 |---|---|---|
-| Website | Browser beside the thread, Changes and Artifacts behind it | `vite.config.*`, `next.config.*`, `astro.config.mjs`, `svelte.config.js`, `nuxt.config.ts`, `angular.json` |
+| Website | Browser beside the thread, Source control and Artifacts behind it | `vite.config.*`, `next.config.*`, `astro.config.mjs`, `svelte.config.js`, `nuxt.config.ts`, `angular.json` |
 | Game | Terminal under the thread, Artifacts beside them | `project.godot`, a Unity project, `conf.lua` (LÖVE) |
-| Backend / API | Terminal under the thread, Changes beside them | `go.mod`, `manage.py`, `pom.xml`, `build.gradle`, `openapi.yaml` |
-| Review | Changes wide beside the thread | |
+| Backend / API | Terminal under the thread, Source control beside them | `go.mod`, `manage.py`, `pom.xml`, `build.gradle`, `openapi.yaml` |
+| Review | Source control wide beside the thread | |
 | Research / writing | Artifacts beside the thread, Project behind them | `mkdocs.yml`, `book.toml`, `_quarto.yml`, `main.tex` |
 | Many agents | Two threads side by side, Processes below them | |
 

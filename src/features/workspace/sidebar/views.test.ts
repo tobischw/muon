@@ -16,7 +16,7 @@ const contribution = (id: string, title: string, placement: PanelContribution["p
 const keys = (items: { key: string }[]) => items.map((v) => v.key);
 const dockPanel = (spec: PanelSpec, inSidebar: boolean, title = "Panel"): DockPanel => ({ key: panelKey(spec), spec, title, inSidebar });
 
-const DEFAULT_KEYS = ["threads", "fileTree:active", "search:active", "changes:active", "git:active", "artifacts:active", "processes:active", "project:active", "skills:active", "people:active"];
+const DEFAULT_KEYS = ["threads", "fileTree:active", "search:active", "sourceControl:active", "artifacts:active", "processes:active", "project:active", "skills:active", "people:active"];
 
 describe("defaultViews", () => {
   it("lists Muon's views, then extension panels that ask for the sidebar, by title", () => {
@@ -132,7 +132,7 @@ describe("viewBadges", () => {
   it("counts waiting threads, changed files, running processes and people asking to join, in their status colors", () => {
     expect(viewBadges({ waiting: 2, finished: 1, working: 4, changed: 1, running: 3, joining: 1 })).toEqual({
       threads: { count: 2, tone: "waiting", label: "2 threads need you" },
-      "changes:active": { count: 1, tone: "idle", label: "1 changed file" },
+      "sourceControl:active": { count: 1, tone: "idle", label: "1 changed file" },
       "processes:active": { count: 3, tone: "working", label: "3 processes running" },
       "people:active": { count: 1, tone: "waiting", label: "1 person wants to join" },
     });

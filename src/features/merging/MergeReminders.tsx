@@ -48,7 +48,7 @@ export function MergeReminders() {
         toast(title, {
           description,
           duration: REMINDER_TOAST_MS,
-          action: { label: "Show", onClick: () => openPanel({ kind: "git", projectId }) },
+          action: { label: "Show", onClick: () => openPanel({ kind: "sourceControl", projectId }) },
         });
       }
     };

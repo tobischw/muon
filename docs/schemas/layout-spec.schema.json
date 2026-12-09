@@ -97,7 +97,7 @@
       "description": "A panel kind, or a small object for kinds that take a parameter.",
       "oneOf": [
         {
-          "description": "A panel kind: `thread` (the thread in focus; each further `thread` is the next most recent thread of the project, or a new thread), `threads` (sidebar only), `fileTree`, `search`, `project`, `changes`, `artifacts`, `processes`, `terminal`, `browser` (on the focused thread's running dev server, if any) or `newThread`.",
+          "description": "A panel kind: `thread` (the thread in focus; each further `thread` is the next most recent thread of the project, or a new thread), `threads` (sidebar only), `fileTree`, `search`, `project`, `sourceControl`, `artifacts`, `processes`, `terminal`, `browser` (on the focused thread's running dev server, if any) or `newThread`.",
           "type": "string",
           "pattern": "^[a-z][a-zA-Z0-9]{0,31}$"
         },

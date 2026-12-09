@@ -25,7 +25,7 @@ import {
 import { state, thread } from "./merge-fixtures";
 
 const requested: AgentEvent = { type: "mergeRequested", target: "main" };
-const asked: AgentEvent = { type: "userMessage", turn: 2, text: "Get this ready to merge into `main`: …" };
+const asked: AgentEvent = { type: "userMessage", turn: 2, text: "Merge this branch into `main` yourself. …" };
 const ended = (end: MergeRequestEnd): AgentEvent => ({ type: "mergeRequestEnded", end });
 
 /** The bar as it reads for a thread: its line, then its buttons. Null when there's none. */
@@ -70,14 +70,14 @@ describe("wording", () => {
   it("asks before an extension's merge, offering it only when there's work that merges cleanly", () => {
     expect(mergeAsk("Fix login", state())).toEqual({
       heading: "Merge into main?",
-      line: "“Fix login”: 3 commits not on main. Its agent gets it ready first.",
+      line: "“Fix login”: 3 commits not on main. Its agent merges it.",
       canMerge: true,
       commitFirst: false,
     });
     expect(mergeAsk("Fix login", state({ ahead: 0, uncommitted: true }))).toMatchObject({ canMerge: true, commitFirst: true });
     // Conflicts are the agent's to resolve before Muon merges.
     expect(mergeAsk("Fix login", state({ conflicts: 2 }))).toMatchObject({
-      line: "“Fix login”: 3 commits not on main. Conflicts with main in 2 files. Its agent gets it ready first.",
+      line: "“Fix login”: 3 commits not on main. Conflicts with main in 2 files. Its agent merges it.",
       canMerge: true,
     });
     expect(mergeAsk("Fix login", state({ ahead: 0 }))).toMatchObject({ heading: "Nothing to merge", canMerge: false });
@@ -97,13 +97,13 @@ describe("the bar", () => {
     expect(bar(state({ behind: 1, conflicts: 2 }))).toBe("Conflicts with main in 2 files · Merge · Review changes · Not yet");
   });
 
-  it("says Preparing the merge while the agent works on it, with Cancel for those who may merge", () => {
+  it("says Merging into main while the agent works on it, with Cancel for those who may merge", () => {
     const working: AgentEvent = { type: "status", status: "working", activity: null };
-    expect(bar(state(), null, "ask", [requested, asked, working])).toBe("Preparing the merge… · Cancel");
-    expect(bar(state(), "approver", "ask", [requested, asked, working])).toBe("Preparing the merge… · Cancel");
-    expect(bar(state(), "collaborator", "ask", [requested, asked, working])).toBe("Preparing the merge…");
+    expect(bar(state(), null, "ask", [requested, asked, working])).toBe("Merging into main… · Cancel");
+    expect(bar(state(), "approver", "ask", [requested, asked, working])).toBe("Merging into main… · Cancel");
+    expect(bar(state(), "collaborator", "ask", [requested, asked, working])).toBe("Merging into main…");
     // Asked from the Changes panel with Don't ask on: it's still the user's merge.
-    expect(bar(state(), null, "never", [requested])).toBe("Preparing the merge… · Cancel");
+    expect(bar(state(), null, "never", [requested])).toBe("Merging into main… · Cancel");
   });
 
   it("goes back to normal once the merge is done or dropped", () => {
@@ -112,19 +112,19 @@ describe("the bar", () => {
     expect(bar(state(), null, "ask", [requested, dropped])).toBe("3 commits not on main · Merge · Review changes · Not yet");
   });
 
-  it("says what's left when the agent's turn ends unmerged, offering Merge anyway only without conflicts", () => {
+  it("says what's left when the agent's turn ends unmerged, with Ask again", () => {
     const left = (end: Partial<Extract<MergeRequestEnd, { kind: "left" }>> = {}) => [requested, asked, ended({ kind: "left", ...end })];
     expect(bar(state({ behind: 1, conflicts: 2 }), null, "ask", left())).toBe("Still conflicts with main in 2 files · Ask again · Review changes · Not yet");
     expect(bar(state(), null, "ask", left({ notReady: "the auth tests fail" }))).toBe(
-      "Not ready: the auth tests fail · Ask again · Merge anyway · Review changes · Not yet",
+      "Not ready: the auth tests fail · Ask again · Review changes · Not yet",
     );
-    expect(bar(state(), null, "ask", left({ notReady: "" }))).toBe("Not ready · Ask again · Merge anyway · Review changes · Not yet");
-    expect(bar(state({ uncommitted: true }), null, "ask", left())).toBe("Uncommitted changes left · Ask again · Merge anyway · Review changes · Not yet");
-    // Only uncommitted work: nothing committed to merge anyway.
+    expect(bar(state(), null, "ask", left({ notReady: "" }))).toBe("Not ready · Ask again · Review changes · Not yet");
+    expect(bar(state({ uncommitted: true }), null, "ask", left())).toBe("Uncommitted changes left · Ask again · Review changes · Not yet");
     expect(bar(state({ ahead: 0, uncommitted: true }), null, "ask", left())).toBe("Uncommitted changes left · Ask again · Review changes · Not yet");
-    expect(bar(state(), null, "ask", left({ error: "the pre-merge hook failed" }))).toBe(
-      "Couldn't merge: the pre-merge hook failed · Ask again · Merge anyway · Review changes · Not yet",
+    expect(bar(state(), null, "ask", left({ error: "The agent didn't merge it into main" }))).toBe(
+      "The agent didn't merge it into main · Ask again · Review changes · Not yet",
     );
+    expect(bar(state({ target: "develop" }), null, "ask", [{ ...requested, target: "develop" }])).toBe("Merging into develop… · Cancel");
     expect(bar(state(), "collaborator", "ask", left({ notReady: "tests" }))).toBe("Not ready: tests · Review changes · Not yet");
     // Ready after all (the user committed, say): Merge as usual.
     expect(bar(state(), null, "ask", left())).toBe("3 commits not on main · Merge · Review changes · Not yet");

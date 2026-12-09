@@ -28,6 +28,7 @@ import {
   type FileShareRequest,
   type Participant,
   type ReceivedFile,
+  type ProblemReport,
   type Reminder,
   type Schedule,
   type Snapshot,
@@ -116,6 +117,8 @@ type ItemBody =
   | { kind: "scheduleFired"; reason: string; origin?: string }
   /** A reminder this thread's agent set went off; `setBy`: whose turn set it, in a shared project. */
   | { kind: "reminder"; message: string; setBy?: MemberId }
+  /** The agent reported a problem with its task or environment. */
+  | { kind: "problem"; report: ProblemReport }
   /** The agent saved, updated or removed a project memory entry (`remember`, `forget`). */
   | ({ kind: "memory" } & Omit<Extract<AgentEvent, { type: "memoryChanged" }>, "type">)
   /** The user shared one of their terminals with the thread's agents, or stopped. */
@@ -231,6 +234,8 @@ export interface AgentState {
   schedule: Schedule | null;
   /** Reminders its agent set that haven't gone off. */
   reminders: Reminder[];
+  /** Problems its agent reported with its task or environment (`report_problem`), oldest first. */
+  problems: ProblemReport[];
   /** The last layout suggested in it, by its agent or a person, whether or not the user took it. */
   layoutSuggestion: LayoutItem | null;
   /** What the user might do after the turn `turn` (`nextStepsSuggested`): the latest suggestions. */
@@ -262,7 +267,7 @@ export interface ModelCallRecord {
 }
 
 /** A merge request (`mergeRequested`, `mergeRequestEnded`); `seq` is its latest event's. */
-export type MergeRequestState = { kind: "pending"; seq: number } | { kind: "ended"; end: MergeRequestEnd; seq: number };
+export type MergeRequestState = { kind: "pending"; target: string; seq: number } | { kind: "ended"; end: MergeRequestEnd; seq: number };
 
 /** Muon asking before sending files to an external agent; `decision` is null while unanswered. */
 export interface ExternalFileRequest {
@@ -386,6 +391,7 @@ function spawn(info: AgentInfo, seq: number, at: number): AgentState {
     everJoined: {},
     schedule: null,
     reminders: [],
+    problems: [],
     layoutSuggestion: null,
     nextSteps: null,
     loops: {},
@@ -625,6 +631,8 @@ function reduceAgent(agent: AgentState, { event, seq, at, by }: Envelope): Agent
     }
     case "reminderCancelled":
       return { ...agent, reminders: agent.reminders.filter((r) => r.id !== event.reminderId) };
+    case "problemReported":
+      return push({ ...agent, problems: [...agent.problems, event.report] }, { kind: "problem", report: event.report, ...meta });
     case "mcpServerProposed":
       return push(agent, { kind: "mcpServerProposal", proposal: event.proposal, state: "pending", addedAs: null, ...meta });
     case "mcpServerProposalResolved":
@@ -677,7 +685,7 @@ function reduceAgent(agent: AgentState, { event, seq, at, by }: Envelope): Agent
     case "mergeChecked":
       return { ...agent, merge: event.state };
     case "mergeRequested":
-      return { ...agent, mergeRequest: { kind: "pending", seq } };
+      return { ...agent, mergeRequest: { kind: "pending", target: event.target, seq } };
     case "mergeRequestEnded":
       return { ...agent, mergeRequest: { kind: "ended", end: event.end, seq } };
     case "conflictsSentToAgent":

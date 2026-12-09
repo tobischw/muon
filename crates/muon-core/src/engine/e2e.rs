@@ -79,6 +79,7 @@ mod smart_models;
 mod teams;
 mod terminals;
 mod tool_safety;
+mod unattended;
 mod web_search;
 mod widget_pins;
 mod workspaces;

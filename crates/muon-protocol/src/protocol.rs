@@ -479,6 +479,12 @@ pub enum AgentEvent {
     ReminderCancelled {
         reminder_id: String,
     },
+    /// The agent reported a problem with its task or its environment
+    /// (`report_problem`, offered in unattended runs): a missing file, a
+    /// credential that doesn't work, a tool that failed silently.
+    ProblemReported {
+        report: ProblemReport,
+    },
     /// The agent proposed adding an MCP server (`add_mcp_server`); the user
     /// adds it, edits it first, or cancels.
     McpServerProposed {
@@ -582,11 +588,11 @@ pub enum AgentEvent {
         target_head: String,
         message: String,
     },
-    /// The user clicked Merge: the thread's agent was asked to get its branch
-    /// ready to merge into `target`, and Muon merges it once that turn ends
-    /// with the branch ahead, nothing conflicting and nothing uncommitted.
-    /// Pending until `MergeRequestEnded`. `by`: who clicked, in a shared
-    /// project; Muon merges only while they may still merge there.
+    /// The user clicked Merge: the thread's agent was asked to merge its
+    /// branch into `target` in the project's checkout. Pending until
+    /// `MergeRequestEnded`, when Muon checks whether it did. `by`: who
+    /// clicked, in a shared project; the merge's git commands run without
+    /// asking only while they may still merge there.
     MergeRequested {
         target: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -837,6 +843,34 @@ pub enum PermissionDecision {
     AllowOnce,
     AllowAlways,
     Deny,
+}
+
+/// A problem an agent reported with its task or its environment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProblemReport {
+    /// One line: what's wrong.
+    pub summary: String,
+    /// What it tried and what it saw.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub details: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kind: Option<ProblemKind>,
+}
+
+/// What a reported problem is with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ProblemKind {
+    /// The task is unclear, contradictory or can't be done as asked.
+    Task,
+    /// Something the task needs is missing or broken: a file, a dependency,
+    /// a service, a credential.
+    Environment,
+    /// A tool failed or gave wrong results without saying so.
+    Tool,
 }
 
 /// Why earlier context was compacted.
@@ -3322,6 +3356,8 @@ pub enum NotificationKind {
     /// Waiting on a permission prompt, a question or a widget.
     Waiting,
     Finished,
+    /// The agent reported a problem with its task or environment (`report_problem`).
+    Problem,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -5037,7 +5073,7 @@ pub struct MergeState {
     pub conflicts: Option<u32>,
 }
 
-/// What Merge or Update did (`mergeThread`, `mergeNow`, `updateThread`).
+/// What Merge or Update did (`mergeThread`, `updateThread`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(
     tag = "kind",
@@ -5045,7 +5081,8 @@ pub struct MergeState {
     rename_all_fields = "camelCase"
 )]
 pub enum MergeOutcome {
-    /// Merged, or nothing to bring in; `head` is the branch's commit now.
+    /// Merged (a remote runner's thread, which Muon merges itself), or
+    /// nothing to bring in; `head` is the branch's commit now.
     Done { head: String },
     /// The thread's agent was asked to do it; Merge then waits for its turn
     /// to end (`MergeRequested`).
@@ -5060,12 +5097,13 @@ pub enum MergeOutcome {
     rename_all_fields = "camelCase"
 )]
 pub enum MergeRequestEnd {
-    /// Muon merged the branch; `head` is the target's new commit.
+    /// The branch is on the target: the agent merged it. `head` is the
+    /// target's commit.
     Merged { head: String },
-    /// The agent's turn ended and the branch wasn't ready, so nothing was
-    /// merged. What's in the way is in the thread's latest `MergeState`,
-    /// and here: what the agent said is left (`not_ready`), or why Muon's
-    /// own merge didn't happen (`error`).
+    /// The agent's turn ended without the branch on the target. What's in
+    /// the way is in the thread's latest `MergeState`, and here: what the
+    /// agent said is left (`not_ready`), or else why it isn't merged
+    /// (`error`).
     Left {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]

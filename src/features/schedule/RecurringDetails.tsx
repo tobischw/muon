@@ -8,12 +8,14 @@ import { openAgent } from "@/features/workspace/open";
 import { useNow } from "@/hooks/use-now";
 import type { RecurringSchedule } from "@/lib/protocol";
 import { useAgents } from "@/store/agents-store";
+import { ProblemMark } from "@/features/problems/ProblemMark";
+import { problemsIn } from "@/features/problems/problems";
 import { describeRecurrence, lastRunLabel, nextRunLabel, runsOf, whenLabel } from "./recurring";
 import { deleteRecurring, openRecurringDialog, runRecurringNow, setRecurringEnabled, skipNextRun } from "./recurring-store";
 
 /**
- * A recurring schedule's settings and the threads its runs started, newest first and live, with
- * Run now, Skip next, Edit and Delete.
+ * A recurring schedule's settings and the threads its runs started, newest first and live (marked
+ * when a run reported problems), with Run now, Skip next, Edit and Delete.
  */
 export function RecurringDetails({ schedule, onClose }: { schedule: RecurringSchedule; onClose: () => void }) {
   const agents = useAgents((s) => s.agents);
@@ -75,7 +77,9 @@ export function RecurringDetails({ schedule, onClose }: { schedule: RecurringSch
                   className="flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-accent"
                 >
                   <StatusGlyph status={run.status} />
-                  <span className="min-w-0 flex-1 truncate">{run.info.title}</span>
+                  <span className="min-w-0 truncate">{run.info.title}</span>
+                  <ProblemMark count={problemsIn(agents, run.info.id)} />
+                  <span className="flex-1" />
                   <span className="shrink-0 text-xs text-muted-foreground">
                     {run.archived ? "Done" : STATUS_LABEL[run.status]} · {whenLabel(run.info.createdAt, now)}
                   </span>

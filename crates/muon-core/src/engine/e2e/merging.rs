@@ -1,10 +1,12 @@
 //! Getting finished work merged: a thread's branch is compared with the
 //! project's after each turn and when the project's branch moves, conflicts
 //! are predicted without touching the user's checkout, and Merge and Update
-//! go through the thread's agent. Merge asks the agent to get the branch
-//! ready, then Muon merges it itself once that turn ends cleanly, with the
-//! user's hooks; anything else leaves the checkout as it was.
+//! go through the thread's agent. On Merge the agent does the whole job, the
+//! merge into the user's checkout included (with their hooks), and Muon
+//! records it once the turn ends; the git commands that needs in the
+//! checkout run without asking during that turn only.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -16,23 +18,32 @@ use tokio_util::sync::CancellationToken;
 
 use super::{Recorder, bundled_extensions, git, is_idle, reply, tool_use, use_model};
 use crate::chamber::{ChamberError, ErrorCode, Roster, RosterChange};
+use crate::engine::agent::Agent;
 use crate::engine::{Engine, NewMessage, NewThread, as_actor};
 use crate::preferences::keys;
 use crate::protocol::{
-    AgentEvent, AgentId, AgentOptions, Effort, Envelope, MemberInfo, MergeDropped, MergeOutcome,
-    MergeRequestEnd, MergeState, MessageMode, PermissionMode, Project, ProjectPolicy, Role,
+    AgentEvent, AgentId, AgentOptions, AgentStatus, Effort, Envelope, MemberInfo, MergeDropped,
+    MergeOutcome, MergeRequestEnd, MergeState, MessageMode, PermissionMode, Project, ProjectPolicy,
+    Role,
 };
 use crate::provider::{
     ModelRequest, ModelResponse, Provider, ProviderError, StopReason, StreamEvent,
 };
 
-const READY: &str = "Done. It's ready to merge.";
+const READY: &str = "Merged into main.";
 
-/// Makes one tool call at the start of each turn, the next from its list,
-/// then replies `reply`. With a gate, every step waits for a permit, so a
-/// test decides when turns move on.
+/// Stands for the git commands a merge request names for the checkout:
+/// the scripted agent runs each, as written, but the abort.
+const FOLLOW: &str = "follow the request";
+
+/// Plays a script, a turn at a time: each entry is a tool call, a list of
+/// them, or [`FOLLOW`]. A turn makes its calls one step each, then replies
+/// `reply`. With a gate, every step waits for a permit, so a test decides
+/// when turns move on.
 struct Turns {
-    calls: Mutex<Vec<Value>>,
+    turns: Mutex<VecDeque<Value>>,
+    /// What's left of the current turn.
+    current: Mutex<VecDeque<Value>>,
     reply: String,
     gate: Option<Arc<Semaphore>>,
 }
@@ -52,20 +63,71 @@ impl Provider for Turns {
             }
         }
         let last = request.messages.last().cloned().unwrap_or_default();
-        let answered_a_call = last["content"]
-            .as_array()
-            .is_some_and(|blocks| blocks.iter().any(|b| b["type"] == "tool_result"));
-        if !answered_a_call {
-            let mut calls = self.calls.lock().unwrap();
-            if !calls.is_empty() {
-                return Ok(reply(vec![calls.remove(0)], StopReason::ToolUse));
-            }
+        let mut current = self.current.lock().unwrap();
+        if starts_turn(&last) {
+            let next = self.turns.lock().unwrap().pop_front();
+            *current = next
+                .map(|turn| calls(&turn, &text_of(&last)))
+                .unwrap_or_default();
+        }
+        if let Some(call) = current.pop_front() {
+            return Ok(reply(vec![call], StopReason::ToolUse));
         }
         on_event(StreamEvent::TextDelta(self.reply.clone()));
         Ok(reply(
             vec![json!({"type": "text", "text": self.reply})],
             StopReason::EndTurn,
         ))
+    }
+}
+
+/// Whether `message` is someone's message, which starts a turn, rather than
+/// tool results (and Muon's notes) for the next step. After a stopped turn,
+/// results for its unanswered calls share a message with the next one.
+fn starts_turn(message: &Value) -> bool {
+    let Value::Array(blocks) = &message["content"] else {
+        return true;
+    };
+    let someones = |b: &Value| {
+        let text = b["text"].as_str().unwrap_or_default();
+        b["type"] == "text"
+            && (!text.starts_with("[Muon]") || text.starts_with("[Muon] A message from"))
+    };
+    !blocks.iter().any(|b| b["type"] == "tool_result") || blocks.iter().any(someones)
+}
+
+/// A turn's calls: `turn` itself, each of a list, or the request's commands.
+fn calls(turn: &Value, message: &str) -> VecDeque<Value> {
+    match turn {
+        Value::Array(each) => each.iter().flat_map(|t| calls(t, message)).collect(),
+        Value::String(follow) if follow == FOLLOW => checkout_commands(message)
+            .into_iter()
+            .enumerate()
+            .map(|(i, command)| tool_use(&format!("c{i}"), "bash", json!({ "command": command })))
+            .collect(),
+        call => VecDeque::from([call.clone()]),
+    }
+}
+
+/// The git commands for the checkout a message names in backticks, but the abort.
+fn checkout_commands(message: &str) -> Vec<String> {
+    let quoted = message.split('`').skip(1).step_by(2);
+    quoted
+        .filter(|c| c.starts_with("git -C ") && !c.ends_with("merge --abort"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// All the text of a message, whether a string or blocks.
+fn text_of(message: &Value) -> String {
+    match &message["content"] {
+        Value::String(text) => text.clone(),
+        Value::Array(blocks) => blocks
+            .iter()
+            .filter_map(|b| b["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
     }
 }
 
@@ -81,25 +143,46 @@ fn bash(command: &str) -> Value {
     tool_use("b1", "bash", json!({ "command": command }))
 }
 
-/// The agent's answer to a merge request with conflicts in README.md.
+/// A turn that makes no calls.
+fn nothing() -> Value {
+    json!([])
+}
+
+/// The agent's resolving of conflicts in README.md with `main`, in its worktree.
 const RESOLVE: &str =
     "git merge main; printf 'both\\n' > README.md && git add -A && git commit -qm 'Merge main'";
+
+/// From the worktree: its branch, the checkout it was made from, and the
+/// merge into it the way the request words it.
+const MERGE: &str = "b=$(git branch --show-current); c=$(git rev-parse --git-common-dir)/..; \
+                     git -C \"$c\" merge --no-ff -m \"Merge $b\" \"$b\"";
+
+/// [`MERGE`], aborted when it conflicts.
+const MERGE_OR_ABORT: &str = "b=$(git branch --show-current); c=$(git rev-parse --git-common-dir)/..; \
+     git -C \"$c\" merge --no-ff -m \"Merge $b\" \"$b\" || git -C \"$c\" merge --abort";
+
+/// [`MERGE`], only when the checkout has no uncommitted changes of the user's.
+const CHECKED_MERGE: &str = "b=$(git branch --show-current); c=$(git rev-parse --git-common-dir)/..; \
+     test -z \"$(git -C \"$c\" status --porcelain --untracked-files=no)\" && \
+     git -C \"$c\" merge --no-ff -m \"Merge $b\" \"$b\"";
 
 /// What `Setup::with` runs threads on.
 struct Script {
     settings: Value,
-    calls: Vec<Value>,
+    turns: Vec<Value>,
     reply: &'static str,
     gated: bool,
+    mode: PermissionMode,
 }
 
 impl Script {
-    fn new(calls: Vec<Value>) -> Self {
+    fn new(turns: Vec<Value>) -> Self {
         Self {
             settings: json!({}),
-            calls,
+            turns,
             reply: READY,
             gated: false,
+            mode: PermissionMode::FullAuto,
         }
     }
 
@@ -109,6 +192,10 @@ impl Script {
 
     fn reply(self, reply: &'static str) -> Self {
         Self { reply, ..self }
+    }
+
+    fn mode(self, mode: PermissionMode) -> Self {
+        Self { mode, ..self }
     }
 
     /// Each model step waits for [`Setup::release`].
@@ -128,6 +215,7 @@ struct Setup {
     engine: Engine,
     project: Project,
     gate: Arc<Semaphore>,
+    mode: PermissionMode,
 }
 
 /// A repository on `main` with one commit, and a hook that logs each merge
@@ -153,7 +241,8 @@ async fn repo() -> tempfile::TempDir {
 fn open(home: &Path, recorder: Arc<Recorder>, script: &Script, gate: &Arc<Semaphore>) -> Engine {
     let engine = Engine::open(home.to_path_buf(), bundled_extensions(), recorder).unwrap();
     let turns = Turns {
-        calls: Mutex::new(script.calls.clone()),
+        turns: Mutex::new(script.turns.iter().cloned().collect()),
+        current: Mutex::default(),
         reply: script.reply.to_owned(),
         gate: script.gated.then(|| gate.clone()),
     };
@@ -183,6 +272,7 @@ impl Setup {
             engine,
             project,
             gate,
+            mode: script.mode,
         }
     }
 
@@ -208,7 +298,7 @@ impl Setup {
         let options = AgentOptions {
             model: "test".into(),
             effort: Effort::Low,
-            mode: PermissionMode::FullAuto,
+            mode: self.mode,
         };
         self.engine
             .create_thread(NewThread::new(&self.project.id, "Add a feature", options))
@@ -313,6 +403,28 @@ impl Setup {
             .collect()
     }
 
+    fn agent(&self, thread: &str) -> Arc<Agent> {
+        self.engine.inner.agent(thread).unwrap()
+    }
+
+    /// `git -C <checkout> <args>`, as the merge request words it.
+    fn in_checkout(&self, args: &str) -> String {
+        format!("git -C {} {args}", self.project.path)
+    }
+
+    /// The merge into the checkout the request asks `thread`'s agent for.
+    fn merge_command(&self, thread: &str) -> String {
+        let branch = self.agent(thread).info.branch.clone().unwrap();
+        self.in_checkout(&format!("merge --no-ff -m \"Merge {branch}\" {branch}"))
+    }
+
+    fn asked_permission(&self, thread: &str) -> bool {
+        let events = self.recorder.events();
+        events.iter().any(|e| {
+            e.agent_id == thread && matches!(e.event, AgentEvent::PermissionRequested { .. })
+        })
+    }
+
     /// The merges the user's hooks saw in their own checkout.
     fn merges_into_checkout(&self) -> usize {
         let log = std::fs::read_to_string(self.repo.join(".git/merges.log")).unwrap_or_default();
@@ -384,8 +496,12 @@ async fn checkout(repo: &Path) -> (String, String, bool) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn merge_asks_the_agent_to_resolve_conflicts_then_muon_merges_once_with_hooks() {
-    let s = Setup::new(vec![write("README.md", "thread\n"), bash(RESOLVE)]).await;
+async fn merge_asks_the_agent_to_merge_and_muon_records_it_once() {
+    let s = Setup::new(vec![
+        write("README.md", "thread\n"),
+        json!([bash(RESOLVE), FOLLOW]),
+    ])
+    .await;
     let thread = s.thread().await;
     s.merge_state(&thread, |m| m.ahead == 1).await;
 
@@ -401,24 +517,25 @@ async fn merge_asks_the_agent_to_resolve_conflicts_then_muon_merges_once_with_ho
         "comparing never touches it"
     );
 
-    // Merge asks the agent, as a message from the user naming the branch.
+    // Merge asks the agent, as a message from the user naming the branch and the checkout.
     let outcome = s.engine.merge(&thread).await.unwrap();
     assert_eq!(outcome, MergeOutcome::Asked);
     assert_eq!(s.requested(&thread, 1).await, [None]);
     let head = merged(s.request_end(&thread, 1).await);
-    let asked = s.messages(&thread);
-    assert_eq!(asked.len(), 2);
+    let asked = &s.messages(&thread)[1];
     assert!(
-        asked[1].starts_with("Get this ready to merge into `main`: commit any uncommitted work"),
-        "{}",
-        asked[1]
+        asked.starts_with("Merge this branch into `main` yourself. The user clicked Merge"),
+        "{asked}"
     );
-    assert!(asked[1].contains("Don't touch the project's own checkout"));
+    assert!(asked.contains(&s.merge_command(&thread)), "{asked}");
 
-    // The agent merged main into its branch in its worktree; Muon merged
-    // that into the checkout, once, with the user's hooks.
+    // The agent resolved the conflict on its branch, then merged that into
+    // the checkout, once, with the user's hooks; Muon recorded it.
     assert_eq!(output(&s.repo, &["rev-parse", "HEAD"]).await, head);
     assert_eq!(output(&s.repo, &["show", "HEAD:README.md"]).await, "both");
+    let branch = s.agent(&thread).info.branch.clone().unwrap();
+    let subject = output(&s.repo, &["log", "-1", "--format=%s"]).await;
+    assert_eq!(subject, format!("Merge {branch}"), "the way Muon merges");
     assert_eq!(s.merges_into_checkout(), 1);
     let (_, status, merging) = checkout(&s.repo).await;
     assert!(status.is_empty() && !merging, "{status}");
@@ -427,69 +544,87 @@ async fn merge_asks_the_agent_to_resolve_conflicts_then_muon_merges_once_with_ho
         .await;
     settle().await;
     assert_eq!(request_ends(&s.recorder.events(), &thread).len(), 1);
-    assert_eq!(s.merges_into_checkout(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_turn_that_leaves_conflicts_merges_nothing_and_says_so() {
-    // Its try writes something else instead.
-    let s = Setup::new(vec![
-        write("README.md", "thread\n"),
-        write("notes.txt", "notes\n"),
-    ])
+async fn a_merge_into_the_checkout_that_conflicts_is_aborted_and_can_be_asked_again() {
+    let s = Setup::with(
+        Script::new(vec![
+            write("README.md", "thread\n"),
+            bash(MERGE_OR_ABORT),
+            json!([bash(RESOLVE), FOLLOW]),
+        ])
+        .reply("Not ready: merging into main conflicts in README.md"),
+    )
     .await;
     let thread = s.thread().await;
     s.merge_state(&thread, |m| m.ahead == 1).await;
     s.commit_on_main("README.md", "main\n").await;
     let before = checkout(&s.repo).await;
 
-    assert_eq!(s.engine.merge(&thread).await.unwrap(), MergeOutcome::Asked);
+    s.engine.merge(&thread).await.unwrap();
     let end = s.request_end(&thread, 1).await;
-    let nothing_said = MergeRequestEnd::Left {
-        not_ready: None,
+    let not_ready = MergeRequestEnd::Left {
+        not_ready: Some("merging into main conflicts in README.md".into()),
         error: None,
     };
-    assert_eq!(end, nothing_said);
-    let state = s.merge_state(&thread, |m| m.ahead == 2).await;
-    assert_eq!(state.conflicts, Some(1), "what's in the way");
-    assert_eq!(checkout(&s.repo).await, before);
+    assert_eq!(end, not_ready);
+    assert_eq!(
+        checkout(&s.repo).await,
+        before,
+        "aborted: not left half-merged"
+    );
     assert_eq!(s.merges_into_checkout(), 0);
+    let state = s.merge_state(&thread, |m| m.behind == 1).await;
+    assert_eq!(state.conflicts, Some(1), "what the bar shows");
 
-    // "Merge anyway" isn't offered with conflicts, and refuses them.
-    let refused = s.engine.merge_now(&thread).await.unwrap_err();
-    assert_eq!(refused.to_string(), "Conflicts with main in 1 file");
-    assert_eq!(checkout(&s.repo).await, before);
+    // Ask again: it resolves on its branch and merges. A merged branch is
+    // merged, whatever the reply says.
+    s.engine.merge(&thread).await.unwrap();
+    merged(s.request_end(&thread, 2).await);
+    assert_eq!(output(&s.repo, &["show", "HEAD:README.md"]).await, "both");
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_branch_the_agent_says_isnt_ready_waits_for_merge_anyway() {
+async fn the_agent_leaves_the_users_uncommitted_changes_alone() {
     let s = Setup::with(
-        Script::new(vec![write("feature.txt", "new\n"), bash("true")])
-            .reply("Merged main in.\n\nNot ready: the auth tests fail."),
+        Script::new(vec![write("feature.txt", "new\n"), bash(CHECKED_MERGE)])
+            .reply("Not ready: your checkout has uncommitted changes to README.md"),
     )
     .await;
     let thread = s.thread().await;
     s.merge_state(&thread, |m| m.ahead == 1).await;
+    // The user is in the middle of something in their checkout.
+    std::fs::write(s.repo.join("README.md"), "mine, not saved\n").unwrap();
     let before = checkout(&s.repo).await;
 
     s.engine.merge(&thread).await.unwrap();
     let end = s.request_end(&thread, 1).await;
-    let not_ready = MergeRequestEnd::Left {
-        not_ready: Some("the auth tests fail.".into()),
+    let refused = MergeRequestEnd::Left {
+        not_ready: Some("your checkout has uncommitted changes to README.md".into()),
         error: None,
     };
-    assert_eq!(end, not_ready);
+    assert_eq!(end, refused);
     assert_eq!(checkout(&s.repo).await, before);
+    let theirs = std::fs::read_to_string(s.repo.join("README.md")).unwrap();
+    assert_eq!(theirs, "mine, not saved\n");
+    assert_eq!(s.merges_into_checkout(), 0);
+}
 
-    // The user merges anyway: Muon's own merge, with their hooks.
-    let head = done(s.engine.merge_now(&thread).await.unwrap());
-    assert_eq!(output(&s.repo, &["rev-parse", "HEAD"]).await, head);
-    assert_eq!(output(&s.repo, &["show", "HEAD:feature.txt"]).await, "new");
-    assert_eq!(s.merges_into_checkout(), 1);
-    // Nothing left: neither kind of merge has anything to do.
-    let nothing = s.engine.merge(&thread).await.unwrap_err();
-    assert_eq!(nothing.to_string(), "Everything in this thread is on main");
-    assert!(s.engine.merge_now(&thread).await.is_err());
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_that_doesnt_merge_says_so() {
+    let s = Setup::new(vec![write("feature.txt", "new\n"), nothing()]).await;
+    let thread = s.thread().await;
+    s.merge_state(&thread, |m| m.ahead == 1).await;
+    let before = checkout(&s.repo).await;
+    s.engine.merge(&thread).await.unwrap();
+    let not_merged = MergeRequestEnd::Left {
+        not_ready: None,
+        error: Some("The agent didn't merge it into main".into()),
+    };
+    assert_eq!(s.request_end(&thread, 1).await, not_merged);
+    assert_eq!(checkout(&s.repo).await, before);
+    assert!(s.notices(&thread).iter().all(|n| !n.starts_with("Merged")));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -497,7 +632,10 @@ async fn uncommitted_work_is_committed_by_the_agent_then_merged() {
     let s = Setup::with(
         Script::new(vec![
             write("feature.txt", "new\n"),
-            bash("git add -A && git commit -qm 'Add the feature'"),
+            json!([
+                bash("git add -A && git commit -qm 'Add the feature'"),
+                bash(MERGE)
+            ]),
         ])
         .settings(json!({ "threads.autoCommit": false })),
     )
@@ -515,7 +653,7 @@ async fn uncommitted_work_is_committed_by_the_agent_then_merged() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn uncommitted_changes_left_at_the_end_keep_it_from_merging() {
+async fn uncommitted_changes_left_at_the_end_keep_it_unmerged() {
     let s = Setup::with(
         Script::new(vec![
             write("feature.txt", "new\n"),
@@ -538,6 +676,76 @@ async fn uncommitted_changes_left_at_the_end_keep_it_from_merging() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_checkout_commands_run_without_asking_only_for_the_merge() {
+    let s = Setup::with(
+        Script::new(vec![write("feature.txt", "new\n"), FOLLOW.into()])
+            .mode(PermissionMode::AutoEdit),
+    )
+    .await;
+    let thread = s.thread().await;
+    s.merge_state(&thread, |m| m.ahead == 1).await;
+    s.idle(&thread, 1).await;
+    let agent = s.agent(&thread);
+    let merge = s.merge_command(&thread);
+    assert!(!s.engine.inner.merge_allows(&agent, &merge), "not asked to");
+
+    // In "Ask before commands", each git command the request names for the
+    // checkout runs as written, without a prompt.
+    s.engine.merge(&thread).await.unwrap();
+    let head = merged(s.request_end(&thread, 1).await);
+    assert_eq!(output(&s.repo, &["rev-parse", "HEAD"]).await, head);
+    assert!(!s.asked_permission(&thread));
+
+    // Only those, and only while the merge is pending.
+    assert!(!s.engine.inner.merge_allows(&agent, &merge));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_grant_covers_the_named_commands_of_a_started_request_only() {
+    let s = Setup::with(Script::new(vec![write("feature.txt", "new\n")]).gated()).await;
+    let thread = s.thread().await;
+    s.release(2);
+    s.merge_state(&thread, |m| m.ahead == 1).await;
+    s.idle(&thread, 1).await;
+    let agent = s.agent(&thread);
+    let merge = s.merge_command(&thread);
+
+    // Waiting behind another turn, the request grants nothing yet.
+    s.send(&thread, "One more thing", MessageMode::Queue);
+    s.engine.merge(&thread).await.unwrap();
+    assert!(!s.engine.inner.merge_allows(&agent, &merge));
+    s.release(1);
+    s.recorder
+        .wait_until("the request's turn", |events| {
+            let delivered = events.iter().filter(|e| {
+                e.agent_id == thread && matches!(e.event, AgentEvent::MessageDelivered { .. })
+            });
+            (delivered.count() == 1).then_some(())
+        })
+        .await;
+    for command in [
+        merge.clone(),
+        s.in_checkout("branch --show-current"),
+        s.in_checkout("status --porcelain --untracked-files=no"),
+        s.in_checkout("merge --abort"),
+        s.in_checkout("rev-parse HEAD"),
+    ] {
+        assert!(s.engine.inner.merge_allows(&agent, &command), "{command}");
+    }
+    for command in [
+        s.in_checkout("merge --no-ff main"),
+        s.in_checkout("reset --hard"),
+        s.in_checkout("push --force"),
+        format!("{merge} && rm -rf ~"),
+        format!("{merge} --force"),
+    ] {
+        assert!(!s.engine.inner.merge_allows(&agent, &command), "{command}");
+    }
+    s.engine.cancel_merge(&thread).unwrap();
+    assert!(!s.engine.inner.merge_allows(&agent, &merge));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn cancelling_or_a_message_drops_the_pending_merge() {
     let s = Setup::with(Script::new(vec![write("feature.txt", "new\n")]).gated()).await;
     let thread = s.thread().await;
@@ -545,19 +753,18 @@ async fn cancelling_or_a_message_drops_the_pending_merge() {
     s.merge_state(&thread, |m| m.ahead == 1).await;
     s.idle(&thread, 1).await;
     let before = checkout(&s.repo).await;
+    let cancelled = MergeRequestEnd::Dropped {
+        reason: MergeDropped::Cancelled,
+    };
 
-    // Cancel while the agent prepares it: its turn goes on, nothing merges.
+    // Cancel while the agent works on it stops that turn: its job was the merge.
     s.engine.merge(&thread).await.unwrap();
     // A second click while it's pending changes nothing.
     assert_eq!(s.engine.merge(&thread).await.unwrap(), MergeOutcome::Asked);
     s.requested(&thread, 1).await;
     s.engine.cancel_merge(&thread).unwrap();
-    let cancelled = MergeRequestEnd::Dropped {
-        reason: MergeDropped::Cancelled,
-    };
     assert_eq!(s.request_end(&thread, 1).await, cancelled);
-    s.release(1);
-    s.idle(&thread, 2).await;
+    stopped(&s, &thread, 1).await;
 
     // The user writes before the request's turn ends.
     s.engine.merge(&thread).await.unwrap();
@@ -567,28 +774,67 @@ async fn cancelling_or_a_message_drops_the_pending_merge() {
     };
     assert_eq!(s.request_end(&thread, 2).await, overtaken);
     s.release(2);
-    s.idle(&thread, 4).await;
+    s.idle(&thread, 3).await;
 
-    // Waiting behind another turn, Cancel withdraws the request itself.
+    // Waiting behind another turn, Cancel withdraws the request itself and
+    // leaves that turn running. The turn before it is held at its first
+    // step, so the request is certainly still queued when Cancel lands.
     s.send(&thread, "One more thing", MessageMode::Queue);
     s.engine.merge(&thread).await.unwrap();
+    let queued = s
+        .recorder
+        .wait_until("the request queued", |events| {
+            events.iter().rev().find_map(|e| match &e.event {
+                AgentEvent::MessageQueued {
+                    message_id, text, ..
+                } if e.agent_id == thread && text.starts_with("Merge this branch") => {
+                    Some(message_id.clone())
+                }
+                _ => None,
+            })
+        })
+        .await;
     s.engine.cancel_merge(&thread).unwrap();
     assert_eq!(s.request_end(&thread, 3).await, cancelled);
     s.recorder
         .wait_for("the request withdrawn", |e| {
-            e.agent_id == thread && matches!(e.event, AgentEvent::MessageCancelled { .. })
+            e.agent_id == thread
+                && matches!(&e.event, AgentEvent::MessageCancelled { message_id } if *message_id == queued)
         })
         .await;
     s.release(1);
-    s.idle(&thread, 5).await;
+    s.idle(&thread, 4).await;
     settle().await;
-    assert_eq!(s.messages(&thread).len(), 5, "the last request never ran");
+    let messages = s.messages(&thread);
+    assert_eq!(
+        messages.len(),
+        5,
+        "the last request never ran: {messages:?}"
+    );
 
     assert_eq!(request_ends(&s.recorder.events(), &thread).len(), 3);
     assert_eq!(s.requests(&thread).len(), 3, "one per click but the repeat");
     assert_eq!(checkout(&s.repo).await, before);
     assert_eq!(s.merges_into_checkout(), 0);
-    assert!(s.notices(&thread).iter().all(|n| !n.starts_with("Merged")));
+}
+
+/// Until `thread` has been stopped `n` times.
+async fn stopped(s: &Setup, thread: &str, n: usize) {
+    s.recorder
+        .wait_until("the turn stopped", |events| {
+            let stops = events.iter().filter(|e| {
+                e.agent_id == thread
+                    && matches!(
+                        e.event,
+                        AgentEvent::Status {
+                            status: AgentStatus::Cancelled,
+                            ..
+                        }
+                    )
+            });
+            (stops.count() >= n).then_some(())
+        })
+        .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -608,56 +854,67 @@ async fn stopping_the_agent_drops_the_pending_merge() {
     assert_eq!(s.merges_into_checkout(), 0);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn after_a_restart_a_pending_merge_is_checked_once_and_merged_only_if_clean() {
-    let s = Setup::new(vec![write("feature.txt", "new\n")]).await;
-    let thread = s.thread().await;
-    s.merge_state(&thread, |m| m.ahead == 1).await;
-    s.idle(&thread, 1).await;
-    // Muon closed after the request's turn ended, before it merged.
-    let agent = s.engine.inner.agent(&thread).unwrap();
+/// Muon closed with `thread`'s merge pending, after its turn ended.
+fn pending_at_quit(s: &Setup, thread: &str) {
     let requested = AgentEvent::MergeRequested {
         target: "main".into(),
         by: None,
     };
-    agent.emit(&s.engine.inner.emitter, requested);
-    drop(agent);
+    s.agent(thread).emit(&s.engine.inner.emitter, requested);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_restart_a_merge_the_agent_made_is_recorded_once() {
+    let s = Setup::new(vec![write("feature.txt", "new\n")]).await;
+    let thread = s.thread().await;
+    s.merge_state(&thread, |m| m.ahead == 1).await;
+    s.idle(&thread, 1).await;
+    pending_at_quit(&s, &thread);
+    // The agent had merged into the checkout.
+    let branch = s.agent(&thread).info.branch.clone().unwrap();
+    let message = format!("Merge {branch}");
+    git(
+        &s.repo,
+        &["merge", "--no-ff", "-q", "-m", &message, &branch],
+    )
+    .await;
+    let head = output(&s.repo, &["rev-parse", "HEAD"]).await;
 
     let s = s.restart(Script::new(Vec::new()));
-    let head = merged(s.request_end(&thread, 1).await);
-    assert_eq!(output(&s.repo, &["rev-parse", "HEAD"]).await, head);
-    assert_eq!(s.merges_into_checkout(), 1);
+    assert_eq!(merged(s.request_end(&thread, 1).await), head);
+    s.recorder
+        .wait_for("the notice", |e| {
+            e.agent_id == thread
+                && matches!(&e.event, AgentEvent::Notice { message } if message == "Merged into main")
+        })
+        .await;
 
     // Once only: another restart finds nothing pending.
     let s = s.restart(Script::new(Vec::new()));
     settle().await;
     assert!(request_ends(&s.recorder.events(), &thread).is_empty());
-    assert_eq!(s.merges_into_checkout(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn after_a_restart_a_pending_merge_that_isnt_clean_stays_unmerged() {
-    let s = Setup::new(vec![write("README.md", "thread\n")]).await;
+async fn after_a_restart_an_unmerged_request_says_so() {
+    let s = Setup::new(vec![write("feature.txt", "new\n")]).await;
     let thread = s.thread().await;
     s.merge_state(&thread, |m| m.ahead == 1).await;
     s.idle(&thread, 1).await;
-    s.commit_on_main("README.md", "main\n").await;
     let before = checkout(&s.repo).await;
-    let agent = s.engine.inner.agent(&thread).unwrap();
-    let requested = AgentEvent::MergeRequested {
-        target: "main".into(),
-        by: None,
-    };
-    agent.emit(&s.engine.inner.emitter, requested);
-    drop(agent);
+    pending_at_quit(&s, &thread);
 
     let s = s.restart(Script::new(Vec::new()));
-    assert!(matches!(
-        s.request_end(&thread, 1).await,
-        MergeRequestEnd::Left { .. }
-    ));
-    assert_eq!(checkout(&s.repo).await, before);
-    assert_eq!(s.merges_into_checkout(), 0);
+    let not_merged = MergeRequestEnd::Left {
+        not_ready: None,
+        error: Some("The agent didn't merge it into main".into()),
+    };
+    assert_eq!(s.request_end(&thread, 1).await, not_merged);
+    assert_eq!(
+        checkout(&s.repo).await,
+        before,
+        "Muon never merges it itself"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -668,7 +925,7 @@ async fn after_a_restart_a_merge_whose_turn_was_cut_off_is_dropped() {
     s.merge_state(&thread, |m| m.ahead == 1).await;
     s.idle(&thread, 1).await;
     let before = checkout(&s.repo).await;
-    // Muon quits while the agent prepares the merge.
+    // Muon quits while the agent works on the merge.
     s.engine.merge(&thread).await.unwrap();
     s.recorder
         .wait_until("the request's turn to start", |events| {
@@ -784,10 +1041,10 @@ async fn nothing_merges_without_a_click_even_with_the_old_automatic_setting() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn cleanup_keeps_unmerged_work_which_can_still_be_merged_from_done() {
-    let s = Setup::new(vec![write("feature.txt", "new\n")]).await;
+    let s = Setup::new(vec![write("feature.txt", "new\n"), bash(MERGE)]).await;
     let thread = s.thread().await;
     let state = s.merge_state(&thread, |m| m.ahead == 1).await;
-    let agent = s.engine.inner.agent(&thread).unwrap();
+    let agent = s.agent(&thread);
     let branch = agent.info.branch.clone().unwrap();
 
     // Automatic cleanup moves it to Done and removes its (clean) worktree folder.
@@ -797,7 +1054,7 @@ async fn cleanup_keeps_unmerged_work_which_can_still_be_merged_from_done() {
     let still = s.engine.inner.check_merge(&agent).await.unwrap();
     assert_eq!((still.ahead, still.uncommitted), (1, false));
 
-    // Merge reopens it for the agent, which gets it ready; then Muon merges.
+    // Merge reopens it for the agent, which merges it.
     s.engine.merge(&thread).await.unwrap();
     merged(s.request_end(&thread, 1).await);
     assert_eq!(output(&s.repo, &["show", "HEAD:feature.txt"]).await, "new");
@@ -827,7 +1084,15 @@ fn is_forbidden(error: &anyhow::Error) -> bool {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn in_a_shared_project_only_an_approvers_click_merges() {
-    let s = Setup::with(Script::new(vec![write("feature.txt", "new\n")]).gated()).await;
+    let s = Setup::with(
+        Script::new(vec![
+            write("feature.txt", "new\n"),
+            FOLLOW.into(),
+            FOLLOW.into(),
+        ])
+        .gated(),
+    )
+    .await;
     let roster = Roster {
         owner: OWNER.into(),
         members: vec![
@@ -855,7 +1120,7 @@ async fn in_a_shared_project_only_an_approvers_click_merges() {
     assert!(s.requests(&thread).is_empty());
 
     // An approver's click is recorded with the request. They lose the role
-    // before the turn ends: the agent's done, but nothing merges.
+    // before the agent starts: its git commands in the checkout ask again.
     merge_as(APPROVER).await.unwrap();
     assert_eq!(s.requested(&thread, 1).await, [Some(APPROVER.to_owned())]);
     let demoted = RosterChange::RoleChanged {
@@ -864,18 +1129,26 @@ async fn in_a_shared_project_only_an_approvers_click_merges() {
     };
     s.engine.update_roster(project, demoted).unwrap();
     s.release(1);
-    let end = s.request_end(&thread, 1).await;
-    let not_theirs = MergeRequestEnd::Left {
-        not_ready: None,
-        error: Some("Only approvers can merge here".into()),
-    };
-    assert_eq!(end, not_theirs);
+    s.recorder
+        .wait_for("a prompt", |e| {
+            e.agent_id == thread && matches!(e.event, AgentEvent::PermissionRequested { .. })
+        })
+        .await;
+    as_actor(Some(OWNER.into()), async { s.engine.cancel_merge(&thread) })
+        .await
+        .unwrap();
+    s.request_end(&thread, 1).await;
     assert_eq!(checkout(&s.repo).await, before);
 
-    // The owner is an approver and up: their click merges.
+    // The owner is an approver and up: their agent merges, in the floor's
+    // "Ask before commands" mode, without a prompt for the checkout.
     merge_as(OWNER).await.unwrap();
-    s.release(1);
+    s.release(5);
     merged(s.request_end(&thread, 2).await);
     assert_eq!(output(&s.repo, &["show", "HEAD:feature.txt"]).await, "new");
     assert_eq!(s.merges_into_checkout(), 1);
+    let prompts = s.recorder.events().into_iter().filter(|e| {
+        e.agent_id == thread && matches!(e.event, AgentEvent::PermissionRequested { .. })
+    });
+    assert_eq!(prompts.count(), 1, "only the demoted approver's");
 }

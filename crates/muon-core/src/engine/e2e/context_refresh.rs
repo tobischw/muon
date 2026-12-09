@@ -185,6 +185,17 @@ impl Setup {
         (thread, branch)
     }
 
+    /// The thread's agent merges its branch into the project's checkout on
+    /// Merge, and Muon records that as the request ends.
+    async fn merge(&self, thread: &str) {
+        let (_, branch) = self.workspace(thread);
+        let repo = Path::new(&self.project.path);
+        let message = format!("Merge {branch}");
+        git(repo, &["merge", "--no-ff", "-q", "-m", &message, &branch]).await;
+        let agent = self.engine.inner.agent(thread).unwrap();
+        self.engine.inner.after_thread_merged(&agent, "main").await;
+    }
+
     fn workspace(&self, thread: &str) -> (PathBuf, String) {
         let spawned = self
             .recorder
@@ -230,7 +241,7 @@ fn context_agents(events: &[Envelope], updating: bool) -> Vec<String> {
 async fn a_merge_updates_the_document_from_the_previous_one_and_the_log() {
     let setup = Setup::new(json!({})).await;
     let (thread, branch) = setup.thread_with_web_app("web").await;
-    setup.engine.merge_now(&thread).await.unwrap();
+    setup.merge(&thread).await;
 
     let update = setup
         .recorder
@@ -282,8 +293,8 @@ async fn merges_close_together_make_one_update() {
     // the same, so one counts as running until both are waiting.
     let (refresh, project) = (&setup.engine.inner.context_refresh, &setup.project.id);
     refresh.build_started(project);
-    setup.engine.merge_now(&first).await.unwrap();
-    setup.engine.merge_now(&second).await.unwrap();
+    setup.merge(&first).await;
+    setup.merge(&second).await;
     let deadline = tokio::time::Instant::now() + super::PATIENCE;
     while refresh.waiting(project) < 2 {
         assert!(
@@ -329,7 +340,7 @@ async fn a_running_thread_hears_about_the_update_at_its_next_step() {
     let slow = setup.thread("Take it slow").await;
     setup.model.entered.notified().await;
 
-    setup.engine.merge_now(&merged).await.unwrap();
+    setup.merge(&merged).await;
     let update = setup
         .recorder
         .wait_for(
@@ -367,7 +378,7 @@ async fn turned_off_nothing_runs_and_no_one_is_told() {
         .recorder
         .wait_for("other thread idle", |e| is_idle(e, &idle))
         .await;
-    setup.engine.merge_now(&first).await.unwrap();
+    setup.merge(&first).await;
     tokio::time::sleep(Duration::from_millis(1200)).await;
 
     assert_eq!(setup.context_agents().len(), 1, "only the build");
@@ -388,7 +399,7 @@ async fn turned_off_nothing_runs_and_no_one_is_told() {
         json!({ "context.buildAutomatically": false, "context.autoRefresh": true }),
     );
     let (second, _) = setup.thread_with_web_app("docs-site").await;
-    setup.engine.merge_now(&second).await.unwrap();
+    setup.merge(&second).await;
     tokio::time::sleep(Duration::from_millis(1200)).await;
     assert_eq!(setup.context_agents().len(), 1);
     assert!(setup.engine.inner.notes.waiting().is_empty());

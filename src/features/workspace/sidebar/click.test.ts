@@ -12,8 +12,8 @@ describe("where a panel is", () => {
   it("tells the sidebar's panels from those dragged elsewhere and those not open", () => {
     expect(inSidebar(open, "agent:t-1")).toBe(true);
     expect(openElsewhere(open, "search:active")).toBe(true);
-    expect(inSidebar(open, "changes:active")).toBe(false);
-    expect(openElsewhere(open, "changes:active")).toBe(false);
+    expect(inSidebar(open, "sourceControl:active")).toBe(false);
+    expect(openElsewhere(open, "sourceControl:active")).toBe(false);
   });
 });
 
@@ -25,7 +25,7 @@ describe("clickAction", () => {
 
   it("shows a panel behind the front one, of any kind, or a view that isn't open", () => {
     expect(clickAction(open, "agent:t-1")).toBe("show");
-    expect(clickAction(open, "changes:active")).toBe("show");
+    expect(clickAction(open, "sourceControl:active")).toBe("show");
   });
 
   it("expands a collapsed sidebar, even on the panel it was showing", () => {

@@ -1,12 +1,15 @@
-//! Merge and Update go through the thread's agent. Merge asks it to get the
-//! branch ready (commit, bring the project's branch in, resolve conflicts,
-//! run the checks) and records a pending request (`MergeRequested`). When
-//! that turn ends, Muon merges the branch itself if it's clean, so the one
-//! write to the user's checkout stays in Muon's own code, with their hooks.
-//! Otherwise the request ends saying what's left. A new message, a stop or
-//! Cancel drops it, and a restart re-checks it once. Update only asks:
-//! nothing reaches the checkout.
+//! Merge and Update go through the thread's agent. Merge asks it to do the
+//! whole job: commit, bring the project's branch in and resolve conflicts,
+//! run the checks, then merge its branch into the project's checkout, the
+//! way Muon's own merge did, and records a pending request
+//! (`MergeRequested`). While that turn runs, the few git commands the merge
+//! needs in the checkout run without asking ([`Inner::merge_allows`]). When
+//! the turn ends, Muon checks whether the branch is on the target now and
+//! records how it went. A new message, a stop or Cancel drops the request,
+//! and a restart checks it once. Update only asks: nothing reaches the
+//! checkout.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow, bail};
@@ -15,7 +18,8 @@ use super::{MergeWatch, has_own_branch};
 use crate::chamber::{ChamberError, ErrorCode};
 use crate::engine::agent::{Agent, UserMessage};
 use crate::engine::{Engine, Inner};
-use crate::git::merging;
+use crate::git::{self, merging};
+use crate::permissions;
 use crate::preferences::keys;
 use crate::protocol::{
     AgentEvent, AgentId, AgentStatus, MemberId, MergeDropped, MergeOutcome, MergeRequestEnd,
@@ -65,6 +69,11 @@ impl MergeWatch {
         }
     }
 
+    fn request(&self, thread: &str) -> Option<Request> {
+        let requests = self.requests.lock().expect("merge watch lock");
+        requests.get(thread).cloned()
+    }
+
     /// Ends `thread`'s pending request here: whoever takes it says how it ended.
     fn take_request(&self, thread: &str) -> Option<Request> {
         let mut requests = self.requests.lock().expect("merge watch lock");
@@ -87,24 +96,26 @@ impl Engine {
         self.inner.request_merge(&thread).await
     }
 
-    /// Cancel on "Preparing the merge…": nothing will be merged, and a
-    /// request still waiting for its turn is withdrawn. The agent isn't
-    /// stopped if it already started.
+    /// Cancel on "Merging…": a request still waiting for its turn is
+    /// withdrawn, and one already running is stopped, since that turn's
+    /// job is the merge.
     pub fn cancel_merge(&self, agent_id: &str) -> Result<()> {
         let thread = self.inner.thread_of(agent_id)?;
-        if let Some(request) = self.inner.merges.take_request(&thread.info.id) {
-            if let Some(message_id) = request.queued
-                && thread.withdraw(&message_id)
-            {
+        let Some(request) = self.inner.merges.take_request(&thread.info.id) else {
+            return Ok(());
+        };
+        self.inner
+            .end_request(&thread, dropped(MergeDropped::Cancelled));
+        match request.queued {
+            Some(message_id) if thread.withdraw(&message_id) => {
                 thread.emit(
                     &self.inner.emitter,
                     AgentEvent::MessageCancelled { message_id },
                 );
+                Ok(())
             }
-            self.inner
-                .end_request(&thread, dropped(MergeDropped::Cancelled));
+            _ => self.cancel(&thread.info.id),
         }
-        Ok(())
     }
 
     /// Update: ask the thread's agent to bring the project branch's new
@@ -126,7 +137,10 @@ impl Inner {
         if state.ahead == 0 && !state.uncommitted {
             bail!("Everything in this thread is on {}", target.branch);
         }
-        let message = self.sent_by(project, by.clone(), merge_request(&target.branch))?;
+        let checkout = self.project(project)?.path;
+        let branch = thread.info.branch.as_deref().unwrap_or_default();
+        let text = merge_request(&target.branch, &checkout, branch);
+        let message = self.sent_by(project, by.clone(), text)?;
         // Recorded before the message goes out: an idle agent starts at once.
         let id = &thread.info.id;
         let request = Request::new(target.branch.clone(), by.clone());
@@ -210,26 +224,45 @@ impl Inner {
         }
     }
 
+    /// Whether `command`, run by `agent`, is one of the git commands its
+    /// merge needs in the project's checkout: only for the thread's own
+    /// agent, once the request's turn has started (not while it waits
+    /// behind another), and while whoever clicked may still merge. Any other
+    /// command, or any command another time, is judged as usual.
+    pub(in crate::engine) fn merge_allows(&self, agent: &Agent, command: &str) -> bool {
+        let Some(request) = self.merges.request(&agent.info.id) else {
+            return false;
+        };
+        let waiting = request
+            .queued
+            .as_ref()
+            .is_some_and(|id| agent.is_waiting(id));
+        let project = &agent.info.project_id;
+        let (Some(branch), Ok(project_info)) =
+            (agent.info.branch.as_deref(), self.project(project))
+        else {
+            return false;
+        };
+        !waiting
+            && self.may_merge(project, request.by.as_ref())
+            && permissions::is_one_of(command, &checkout_commands(&project_info.path, branch))
+    }
+
     /// `thread`'s turn ended with nothing more queued: finish its pending
     /// merge request, if it has one. Whether it had one.
     pub(super) async fn finish_merge_request(self: &Arc<Self>, thread: &Agent) -> bool {
         let Some(request) = self.merges.take_request(&thread.info.id) else {
             return false;
         };
-        let end = match thread.status() {
-            AgentStatus::Idle => self.merge_if_ready(thread, &request).await,
-            _ => {
-                self.check_merge(thread).await;
-                dropped(MergeDropped::Stopped)
-            }
-        };
+        let cut_off = thread.status() != AgentStatus::Idle;
+        let end = self.request_end(thread, &request, cut_off).await;
         self.end_request(thread, end);
         true
     }
 
-    /// Merge requests still pending when Muon last closed: one whose turn
-    /// was cut off is dropped, and one whose turn had ended is checked once
-    /// and merged if it's ready.
+    /// Merge requests still pending when Muon last closed are checked once:
+    /// merged if the branch is on the target, dropped if their turn was cut
+    /// off, and otherwise left saying why.
     pub(in crate::engine) fn resume_merge_requests(
         self: &Arc<Self>,
         interrupted: &[(AgentId, AgentId)],
@@ -238,26 +271,33 @@ impl Inner {
             let Ok(thread) = self.agent(&id) else {
                 continue;
             };
-            if interrupted.iter().any(|(t, _)| *t == id) {
-                self.end_request(&thread, dropped(MergeDropped::Stopped));
-                continue;
-            }
+            let cut_off = interrupted.iter().any(|(t, _)| *t == id);
             let inner = Arc::clone(self);
             tokio::spawn(async move {
-                let end = inner.merge_if_ready(&thread, &request).await;
+                let end = inner.request_end(&thread, &request, cut_off).await;
                 inner.end_request(&thread, end);
             });
         }
     }
 
-    /// The request's turn ended well: merge if the branch is ahead, nothing
-    /// conflicts, nothing is uncommitted, the agent didn't say it isn't ready,
-    /// and whoever clicked may still merge here.
-    async fn merge_if_ready(
+    /// How a request whose turn is over went: merged when the branch is on
+    /// the target now, however the turn ended (the agent may have merged
+    /// before it stopped); otherwise dropped if the turn was cut off, or
+    /// left saying what's in the way.
+    async fn request_end(
         self: &Arc<Self>,
         thread: &Agent,
         request: &Request,
+        cut_off: bool,
     ) -> MergeRequestEnd {
+        if let Some(head) = self.merged_into(thread, &request.target).await {
+            self.after_thread_merged(thread, &request.target).await;
+            return MergeRequestEnd::Merged { head };
+        }
+        if cut_off {
+            self.check_merge(thread).await;
+            return dropped(MergeDropped::Stopped);
+        }
         let not_ready = not_ready(&thread.conversation.lock().await.last_reply());
         let Some((target, state)) = self.check_merge_against(thread).await else {
             return left(
@@ -272,17 +312,29 @@ impl Inner {
             );
             return left(not_ready, Some(moved));
         }
-        let clean = state.ahead > 0 && state.conflicts.unwrap_or(0) == 0 && !state.uncommitted;
-        if !clean || not_ready.is_some() {
+        if not_ready.is_some() || state.conflicts.unwrap_or(0) > 0 || state.uncommitted {
             return left(not_ready, None);
         }
-        if !self.may_merge(&thread.info.project_id, request.by.as_ref()) {
-            return left(None, Some("Only approvers can merge here".into()));
+        let not_merged = format!("The agent didn't merge it into {}", request.target);
+        left(None, Some(not_merged))
+    }
+
+    /// The commit `target` is on, when `thread`'s branch is in its history
+    /// and nothing in its worktree is left uncommitted.
+    async fn merged_into(&self, thread: &Agent, target: &str) -> Option<String> {
+        let branch = thread.info.branch.as_deref()?;
+        let project = self.project(&thread.info.project_id).ok()?;
+        let repo = Path::new(&project.path);
+        let head = git::rev_parse(repo, branch).await.ok()?;
+        let worktree = thread.cwd();
+        // A thread in Done may have no worktree folder: then nothing is uncommitted.
+        if worktree.exists() && !git::is_clean(&worktree).await.unwrap_or(false) {
+            return None;
         }
-        match self.merge_into_target(thread).await {
-            Ok(head) => MergeRequestEnd::Merged { head },
-            Err(error) => left(None, Some(format!("{error:#}"))),
+        if !merging::is_ancestor(repo, &head, target).await {
+            return None;
         }
+        git::rev_parse(repo, target).await.ok()
     }
 
     fn end_request(&self, thread: &Agent, end: MergeRequestEnd) {
@@ -298,20 +350,76 @@ fn dropped(reason: MergeDropped) -> MergeRequestEnd {
     MergeRequestEnd::Dropped { reason }
 }
 
-/// What the agent is asked on Merge.
-fn merge_request(target: &str) -> String {
+/// What the agent is asked on Merge: the whole job, the merge into the
+/// checkout included, done the way Muon's own merge was (`git merge --no-ff`,
+/// "Merge <branch>") so history looks the same. Each boundary says why.
+fn merge_request(target: &str, checkout: &str, branch: &str) -> String {
+    let git = format!("git -C {}", shell_word(checkout));
     format!(
-        "Get this ready to merge into `{target}`: commit any uncommitted work, merge `{target}` \
-         into your branch here in your worktree, resolve any conflicts, and run the project's \
-         checks if you know them, fixing what fails. Don't touch the project's own checkout: \
-         Muon merges once you're done. If something is still in the way, say \"Not ready:\" and what."
+        "Merge this branch into `{target}` yourself. The user clicked Merge, so this is them asking \
+         you to merge into their checkout at {checkout}.\n\
+         \n\
+         1. Commit any uncommitted work here.\n\
+         2. Merge `{target}` into your branch here in your worktree and resolve any conflicts.\n\
+         3. Run the project's checks if you know them, and fix what fails.\n\
+         4. Run `{git} branch --show-current`. Merge only if it prints `{target}`: the user picked \
+         that branch.\n\
+         5. Run `{git} status --porcelain --untracked-files=no`. Merge only if it prints nothing: \
+         anything it lists is the user's own work. Never commit, stash, discard or overwrite it; \
+         stop and say so.\n\
+         6. Run `{git} merge --no-ff -m \"Merge {branch}\" {branch}`, the way Muon merges. If it \
+         conflicts, run `{git} merge --abort` so their checkout isn't left half-merged, and fix it \
+         on your branch instead.\n\
+         7. Reply with the merge commit from `{git} rev-parse HEAD`.\n\
+         \n\
+         Don't force anything, rewrite history or touch any other branch: they're the user's. If \
+         you can't merge, say \"Not ready:\" and why."
     )
 }
 
+/// The git commands `merge_request` gives the agent for the checkout, as
+/// the words that run: allowed without asking during its turn.
+fn checkout_commands(checkout: &str, branch: &str) -> Vec<Vec<String>> {
+    let message = format!("Merge {branch}");
+    let tails: [&[&str]; 5] = [
+        &["branch", "--show-current"],
+        &["status", "--porcelain", "--untracked-files=no"],
+        &["merge", "--no-ff", "-m", &message, branch],
+        &["merge", "--abort"],
+        &["rev-parse", "HEAD"],
+    ];
+    tails
+        .iter()
+        .map(|tail| {
+            let head = ["git", "-C", checkout];
+            head.iter()
+                .chain(tail.iter())
+                .map(|w| (*w).to_owned())
+                .collect()
+        })
+        .collect()
+}
+
+/// `word` as one shell word: as it is when that's safe, else single-quoted.
+fn shell_word(word: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_./:@+,".contains(c);
+    if !word.is_empty() && word.chars().all(plain) {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
+}
+
 /// What the agent is asked on Update.
+/// Rebasing rewrites the thread's commits, which the system prompt otherwise
+/// rules out, so that message says it's the user's choice and for which branch.
 fn update_request(target: &str, rebase: bool) -> String {
     let how = match rebase {
-        true => format!("rebase your branch onto `{target}`"),
+        true => format!(
+            "the user chose rebasing for this branch, so rebase your branch onto `{target}` \
+             (only your branch, never `{target}` or any other); rewriting its history this once is \
+             what they asked for. Do it"
+        ),
         false => format!("merge `{target}` into your branch"),
     };
     format!(
@@ -345,30 +453,58 @@ fn not_ready(reply: &str) -> Option<String> {
     )
 }
 
-/// What a merge into `target` would conflict in, as the bar says it.
-pub(super) fn conflicts_with(target: &str, files: usize) -> String {
-    match files {
-        1 => format!("Conflicts with {target} in 1 file"),
-        n => format!("Conflicts with {target} in {n} files"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn the_requests_name_the_branch_and_stay_out_of_the_checkout() {
-        let merge = merge_request("develop");
-        assert!(merge.starts_with("Get this ready to merge into `develop`:"));
-        assert!(merge.contains("merge `develop` into your branch here in your worktree"));
-        assert!(merge.contains("commit any uncommitted work"));
-        assert!(merge.contains("Don't touch the project's own checkout"));
+    fn the_merge_request_spells_out_the_safe_way_and_its_commands_are_allowed() {
+        let merge = merge_request("develop", "/Users/me/My App", "muon/fix-ab12");
+        assert!(merge.starts_with("Merge this branch into `develop` yourself."));
+        assert!(
+            merge.contains(
+                "this is them asking you to merge into their checkout at /Users/me/My App"
+            )
+        );
+        assert!(merge.contains("Commit any uncommitted work here"));
+        assert!(merge.contains("Merge `develop` into your branch here in your worktree"));
+        assert!(merge.contains("Never commit, stash, discard or overwrite it"));
+        assert!(merge.contains("Don't force anything, rewrite history or touch any other branch"));
         assert!(merge.contains("\"Not ready:\""));
+        // Every command it names in the checkout is one the turn allows, as quoted.
+        let allowed = checkout_commands("/Users/me/My App", "muon/fix-ab12");
+        let named: Vec<&str> = merge
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .filter(|c| c.starts_with("git -C"))
+            .collect();
+        assert_eq!(named.len(), 5);
+        for command in named {
+            assert!(permissions::is_one_of(command, &allowed), "{command}");
+        }
+        assert!(merge.contains(
+            "git -C '/Users/me/My App' merge --no-ff -m \"Merge muon/fix-ab12\" muon/fix-ab12"
+        ));
+        assert!(!permissions::is_one_of(
+            "git -C '/Users/me/My App' merge --no-ff main",
+            &allowed
+        ));
+        assert!(!permissions::is_one_of(
+            "git -C '/Users/me/My App' reset --hard",
+            &allowed
+        ));
+        assert_eq!(shell_word("/tmp/repo"), "/tmp/repo");
+        assert_eq!(shell_word("/tmp/it's"), "'/tmp/it'\\''s'");
         let update = update_request("main", false);
         assert!(update.contains("merge `main` into your branch here in your worktree"));
         assert!(update.contains("resolve any conflicts"));
-        assert!(update_request("main", true).contains("rebase your branch onto `main`"));
+        let rebase = update_request("main", true);
+        assert!(rebase.starts_with(
+            "Bring in `main`'s new commits: the user chose rebasing for this branch, so rebase your \
+             branch onto `main` (only your branch, never `main` or any other); rewriting its history \
+             this once is what they asked for. Do it here in your worktree"
+        ));
     }
 
     #[test]
@@ -405,11 +541,5 @@ mod tests {
         watch.add_request("t2", Request::new("main".into(), None));
         assert_eq!(watch.take_all().len(), 1);
         assert!(watch.take_request("t2").is_none());
-    }
-
-    #[test]
-    fn conflicts_read_as_the_bar_says_them() {
-        assert_eq!(conflicts_with("main", 1), "Conflicts with main in 1 file");
-        assert_eq!(conflicts_with("main", 2), "Conflicts with main in 2 files");
     }
 }

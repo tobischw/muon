@@ -1,6 +1,6 @@
 // Generated from crates/muon-protocol/src/protocol.rs by crates/muon-protocol/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: 93b9f5d7d8da
+// Source hash: edb2c4b5d39e
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -242,6 +242,7 @@ export type AgentEvent =
   | { type: "reminderSet"; reminder: Reminder }
   | { type: "reminderFired"; reminderId: string; message: string; reason: string }
   | { type: "reminderCancelled"; reminderId: string }
+  | { type: "problemReported"; report: ProblemReport }
   | { type: "mcpServerProposed"; proposal: McpServerProposal }
   | { type: "mcpServerProposalResolved"; proposalId: string; addedAs: string | null }
   | { type: "layoutSuggested"; suggestion: LayoutSuggestion }
@@ -437,6 +438,26 @@ export type QuestionAnswer = {
 };
 
 export type PermissionDecision = "allowOnce" | "allowAlways" | "deny";
+
+/**
+ * A problem an agent reported with its task or its environment.
+ */
+export type ProblemReport = {
+  /**
+   * One line: what's wrong.
+   */
+  summary: string;
+  /**
+   * What it tried and what it saw.
+   */
+  details?: string;
+  kind?: ProblemKind;
+};
+
+/**
+ * What a reported problem is with.
+ */
+export type ProblemKind = "task" | "environment" | "tool";
 
 /**
  * Why earlier context was compacted.
@@ -2528,7 +2549,7 @@ export type HookEventInput =
 
 export type SessionSource = "startup" | "resume";
 
-export type NotificationKind = "waiting" | "finished";
+export type NotificationKind = "waiting" | "finished" | "problem";
 
 export type HookToolResponse = {
   is_error: boolean;
@@ -4105,7 +4126,7 @@ export type MergeState = {
 };
 
 /**
- * What Merge or Update did (`mergeThread`, `mergeNow`, `updateThread`).
+ * What Merge or Update did (`mergeThread`, `updateThread`).
  */
 export type MergeOutcome = { kind: "done"; head: string } | { kind: "asked" };
 

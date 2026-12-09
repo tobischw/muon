@@ -3,20 +3,10 @@ import { DiffControls } from "@/features/diffs/DiffControls";
 import { DiffHeader } from "@/features/diffs/DiffHeader";
 import { DiffPane } from "@/features/diffs/DiffPane";
 import { useDiffLayout } from "@/features/diffs/use-diff-layout";
-import { Git } from "@/features/git/GitPanel";
-import { PanelMessage } from "@/features/inspector/PanelMessage";
 import type { DiffNavigator } from "@/features/inspector/monaco/DiffView";
 import { useLoad } from "@/hooks/use-load";
 import { api } from "@/lib/api";
-import { useActiveProject } from "../tabs-store";
 import type { PanelProps } from "./types";
-
-export function GitPanel({ params }: PanelProps<"git">) {
-  const active = useActiveProject();
-  const projectId = params.projectId ?? active;
-  if (!projectId) return <PanelMessage>Open a project to see its branches.</PanelMessage>;
-  return <Git key={projectId} projectId={projectId} />;
-}
 
 /** One file between two commits, in the same diff editor as a thread's changes. */
 export function GitDiffPanel({ params }: PanelProps<"gitDiff">) {

@@ -41,7 +41,7 @@ pub(crate) fn definition() -> Value {
         json!({
             "type": "object",
             "properties": with_trigger(json!({
-                "prompt": {"type": "string", "description": "The whole task, as for a new thread: it won't see this conversation"},
+                "prompt": {"type": "string", "description": "The whole task, as for a new thread: it won't see this conversation. With `repeat`, what one run does"},
                 "title": {"type": "string", "description": "A 2-5 word name, e.g. \"Linter audit\""},
                 "repeat": {"type": "string", "description": "For work that repeats: a 5-field cron expression in the user's local time, e.g. \"0 9 * * 1\" for every Monday at 9:00. Not with after_threads, at or in_minutes"},
                 "base": {"type": "string", "description": "With repeat: the branch each run starts from, e.g. \"origin/main\". Default: the project's main branch"},

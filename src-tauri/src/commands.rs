@@ -182,7 +182,6 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'st
         delete_artifact,
         commit_thread,
         merge_thread,
-        merge_now,
         cancel_merge,
         update_thread,
         models,
@@ -1785,16 +1784,10 @@ async fn commit_thread(hub: State<'_, Hub>, agent_id: String, message: String) -
     on_runner(&hub, Command::Commit { agent_id, message }).await
 }
 
-/// Merge: the thread's agent gets the branch ready, then Muon merges it.
+/// Merge: the thread's agent merges its branch into the project's checkout.
 #[tauri::command]
 async fn merge_thread(hub: State<'_, Hub>, agent_id: String) -> Result<Value> {
     on_runner(&hub, Command::Merge { agent_id }).await
-}
-
-/// "Merge anyway": merges now, without the agent.
-#[tauri::command]
-async fn merge_now(hub: State<'_, Hub>, agent_id: String) -> Result<Value> {
-    on_runner(&hub, Command::MergeNow { agent_id }).await
 }
 
 #[tauri::command]

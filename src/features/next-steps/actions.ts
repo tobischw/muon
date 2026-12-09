@@ -32,7 +32,7 @@ export function pickStep(info: AgentInfo, turn: number, step: NextStep, send: bo
 function runStep(info: AgentInfo, step: NextStep): void {
   switch (step.kind) {
     case "review":
-      return openPanel({ kind: "changes", rootId: info.id });
+      return openPanel({ kind: "sourceControl", rootId: info.id });
     case "preview":
       return openPort(step.port);
     case "command":

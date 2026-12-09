@@ -47,9 +47,12 @@ pub(crate) fn definition(smart_models: bool) -> Value {
     let mut description = String::from(
         "Start a subagent on a self-contained task: a broad search, an investigation, or a \
          separable piece of implementation. It has your tools, works in the same directory, sees \
-         only the prompt you give it, and returns its final report. Put several task calls in one \
-         reply to run them in parallel. A subagent can split its own work the same way, a few \
-         levels deep; do small or tightly coupled work yourself. To continue a subagent that \
+         only the prompt you give it, and returns its final report. It's worth it when parts of \
+         the work are independent and can run in parallel (put several task calls in one reply), \
+         or when the searching and output would crowd your own context. You get only its report, \
+         so ask for what you'll need rather than redoing its lookups, and do small or tightly \
+         coupled work yourself. A subagent can split its own work the same way, a few levels \
+         deep. To continue a subagent that \
          stopped, failed, was interrupted or needs follow-up, pass its id as `resume` (see \
          `list_subagents`): it keeps everything it did and gets `prompt` as the next instruction.",
     );

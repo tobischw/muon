@@ -607,7 +607,7 @@
             "properties": {
               "id": { "$ref": "#/$defs/localId" },
               "title": { "type": "string", "minLength": 1 },
-              "description": { "description": "One line on what it changes, e.g. \"Browser beside the thread, Changes behind it\".", "type": "string", "minLength": 1 },
+              "description": { "description": "One line on what it changes, e.g. \"Browser beside the thread, Source control behind it\".", "type": "string", "minLength": 1 },
               "spec": { "$ref": "layout-spec.schema.json#/$defs/spec" },
               "detect": {
                 "description": "Files that mark a project the profile suits; any one of them is enough. Relative to the project root.",
