@@ -186,9 +186,25 @@ async fn guardrails_block_destroying_the_disk_but_not_ls() {
     }
     // `false &&` keeps the command harmless even if the hook didn't run, and
     // Ask mode would hold it for approval; guardrails still sees `rm -rf /`.
+    // The `touch`es show a blocked call never ran. Guardrails is persistent,
+    // so its later calls go to the process the first one started.
     let model = Arc::new(ScriptedRun::new(|_, steps| match steps {
-        0 => calling("b1", "bash", json!({"command": "false && rm -rf /"})),
+        0 => calling(
+            "b1",
+            "bash",
+            json!({"command": "touch b1; false && rm -rf /"}),
+        ),
         1 => calling("b2", "bash", json!({"command": "ls"})),
+        2 => calling(
+            "w1",
+            "write_file",
+            json!({"path": ".env", "content": "KEY=1\n"}),
+        ),
+        3 => calling(
+            "b3",
+            "bash",
+            json!({"command": "touch b3; false && rm -rf ~"}),
+        ),
         _ => say("Done."),
     }));
     let s = setup(json!({}), model.clone()).await;
@@ -196,13 +212,18 @@ async fn guardrails_block_destroying_the_disk_but_not_ls() {
     let events = s.recorder.events();
 
     let requests = model.requests();
-    assert!(
-        requests[1].contains(
-            "A PreToolUse hook (muon.guardrails) blocked this call: Guardrails (rm-rf-root)"
-        ),
-        "{}",
-        requests[1]
-    );
+    for (request, rule) in [(1, "rm-rf-root"), (3, "env-file"), (4, "rm-rf-root")] {
+        let blocked =
+            format!("A PreToolUse hook (muon.guardrails) blocked this call: Guardrails ({rule})");
+        assert!(
+            requests[request].contains(&blocked),
+            "{}",
+            requests[request]
+        );
+    }
+    for never_ran in ["b1", "b3", ".env"] {
+        assert!(!s.repo.path().join(never_ran).exists(), "{never_ran} ran");
+    }
     let guard = |decision| Run {
         extension: Some(GUARDRAILS.into()),
         event: HookEvent::PreToolUse,
@@ -211,11 +232,12 @@ async fn guardrails_block_destroying_the_disk_but_not_ls() {
         rewrote: false,
         added_context: false,
     };
+    let deny = Some(HookDecision::Deny);
     assert_eq!(
         runs(&events, &thread),
-        [guard(Some(HookDecision::Deny)), guard(None)]
+        [guard(deny), guard(None), guard(deny), guard(deny)]
     );
-    // `ls` ran without asking; the blocked call never got as far as asking.
+    // `ls` ran without asking; the blocked calls never got as far as asking.
     assert!(
         !events
             .iter()

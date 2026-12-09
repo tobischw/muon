@@ -2013,3 +2013,13 @@ A project hook's or `.mcp.json` server's command line often runs a script from t
 ### Extensions turned off in a project
 Calls that act on an agent (`agents.send`, `stop`, `tasks`, …) are checked in that agent's project, and `startThread` in its target project. `agents.list`, `get` and `transcript`, and forwarded agent events, leave out agents of projects where the extension is off (`extensionProjects`).
 
+
+## 24. Amendment: persistent command hooks (2026-12-08)
+
+Guardrails' hooks started `node` for every `bash`, `edit_file` and `write_file` call: about 48 ms per call, before the tool ran, which a long turn pays dozens of times. A command hook may now set `"persistent": true`. Muon starts it once and keeps it running (`hooks/served.rs`): with `MUON_HOOK_PERSISTENT=1` in its environment, it reads one hook input per line on stdin and answers each with one line of JSON, `{"exitCode": 0 | 2 | …, "stdout": "…", "stderr": "…"}`, how a one-shot run would have ended. Both kinds go through the same mapping, so they block, rewrite, add context and fail the same way, and hooks still run one at a time in their fixed order, each answer awaited before the next hook or the tool.
+
+- **One process per command, folder and environment:** each agent worktree and each set of the extension's settings gets its own process, so it sees what a one-shot run would. Calls to one process take turns.
+- **Stopped** when it doesn't answer within the hook's `timeout`, writes anything that isn't an answer, or the turn is stopped mid-call (the call fails as a one-shot run's would, so `failClosed` applies); after 10 idle minutes; and when Muon quits, which closes its stdin. One that ends without answering failed, whatever its exit code: blocking takes an answer.
+- **Rejected:** code hooks (they run in the desktop's webview, so threads on runners would lose them, §22) and rules evaluated by core (§22).
+
+Guardrails is persistent; `guard.mjs` serves when `MUON_HOOK_PERSISTENT` is set and runs once otherwise.

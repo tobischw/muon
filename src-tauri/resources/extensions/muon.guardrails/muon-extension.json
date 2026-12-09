@@ -58,6 +58,7 @@
               "type": "command",
               "command": "node \"$MUON_EXTENSION_PATH/hooks/guard.mjs\" --strict \"$MUON_SETTING_GUARDRAILS_STRICT\" --extra-commands \"$MUON_SETTING_GUARDRAILS_EXTRA_BLOCKED_COMMANDS\" --allow-force-push \"$MUON_SETTING_GUARDRAILS_ALLOW_FORCE_PUSH\"",
               "timeout": 10,
+              "persistent": true,
               "failClosed": {
                 "command": [
                   "\\brm\\b[^;&|\\n]*--no-preserve-root",
@@ -78,6 +79,7 @@
               "type": "command",
               "command": "node \"$MUON_EXTENSION_PATH/hooks/guard.mjs\" --extra-paths \"$MUON_SETTING_GUARDRAILS_EXTRA_PROTECTED_PATHS\"",
               "timeout": 10,
+              "persistent": true,
               "failClosed": {
                 "path": [
                   "(^|/)\\.env(\\.[^/]*)?$",

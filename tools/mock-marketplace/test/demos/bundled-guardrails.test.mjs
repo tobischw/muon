@@ -2,6 +2,7 @@
 // which Muon applies when the hooks can't run. They must cover every default rule, so nothing the
 // guard stops slips through while it's off, and must leave ordinary work alone.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
@@ -74,4 +75,27 @@ test("failClosed covers every protected file, for both file tools", (t) => {
       assert.ok(!covered(patterns, file), `failClosed lets ${file} through`);
     }
   }
+});
+
+test("persistent, it answers each input line as a run of its own would end", (t) => {
+  const cwd = tempProject(t);
+  const inputs = [
+    ...BLOCKED_COMMANDS.map((command) => ({ tool_name: "bash", tool_input: { command } })),
+    ...ORDINARY_COMMANDS.map((command) => ({ tool_name: "bash", tool_input: { command } })),
+    ...PROTECTED_PATHS.map((p) => ({ tool_name: "write_file", tool_input: { path: p } })),
+    ...ORDINARY_PATHS.map((p) => ({ tool_name: "edit_file", tool_input: { path: p } })),
+  ].map((fields) => hookInput(cwd, "PreToolUse", fields));
+  const served = spawnSync(process.execPath, [SCRIPT], {
+    cwd,
+    input: inputs.map((input) => `${JSON.stringify(input)}\n`).join(""),
+    encoding: "utf8",
+    env: { ...process.env, MUON_HOOK_PERSISTENT: "1" },
+  });
+  assert.equal(served.status, 0, served.stderr);
+  const answers = served.stdout.trimEnd().split("\n").map((line) => JSON.parse(line));
+  assert.equal(answers.length, inputs.length, "one answer per input line");
+  inputs.forEach((input, i) => {
+    const alone = runHook(SCRIPT, input);
+    assert.deepEqual(answers[i], { exitCode: alone.code, stdout: alone.stdout, stderr: alone.stderr }, JSON.stringify(input.tool_input));
+  });
 });

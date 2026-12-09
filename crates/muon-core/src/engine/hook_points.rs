@@ -246,6 +246,7 @@ impl Inner {
                     env: Vec::new(),
                     timeout: crate::hooks::DEFAULT_TIMEOUT,
                     fail_closed: None,
+                    persistent: false,
                     scripts: Default::default(),
                 })
             })

@@ -252,6 +252,7 @@ fn hooks(root: &Path) -> Result<BTreeMap<HookEvent, Vec<HookGroupDecl>>> {
                             command: h.command?,
                             timeout: h.timeout.map(|t| t.clamp(1, 600)),
                             fail_closed: Default::default(),
+                            persistent: false,
                         })
                     })
                     .collect();

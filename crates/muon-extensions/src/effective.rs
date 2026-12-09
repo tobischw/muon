@@ -535,6 +535,7 @@ fn hook_specs(m: &Manifest, vars: &Vars) -> Vec<HookSpec> {
                         .min(hooks::MAX_TIMEOUT),
                     fail_closed: (!hook.fail_closed.is_empty())
                         .then(|| FailClosed(hook.fail_closed.clone())),
+                    persistent: hook.persistent,
                     scripts: Default::default(),
                 })
             })

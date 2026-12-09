@@ -13,6 +13,7 @@ mod command;
 mod output;
 pub mod project_file;
 pub mod scripts;
+mod served;
 #[cfg(test)]
 mod tests;
 
@@ -59,6 +60,9 @@ pub struct HookSpec {
     pub timeout: Duration,
     /// What a `PreToolUse` guard blocks while it can't run.
     pub fail_closed: Option<FailClosed>,
+    /// A command hook whose process stays running between calls (manifest
+    /// `persistent`; see `served`).
+    pub persistent: bool,
     /// A project hook's scripts as approved; a changed copy in the agent's
     /// worktree isn't run.
     pub scripts: scripts::Scripts,
@@ -525,8 +529,12 @@ impl Hooks {
                 let mut env: Vec<(&str, OsString)> = command_env(ctx, spec);
                 env.extend(spec.env.iter().map(|(k, v)| (k.as_str(), v.into())));
                 env.extend(runtimes.iter().map(|(k, v)| (k.as_str(), v.clone())));
-                match command::run(command, &ctx.cwd, &env, &json, spec.timeout, &ctx.cancel).await
-                {
+                let (cwd, timeout, cancel) = (&ctx.cwd, spec.timeout, &ctx.cancel);
+                let exit = match spec.persistent {
+                    true => served::run(command, cwd, &env, &json, timeout, cancel).await,
+                    false => command::run(command, cwd, &env, &json, timeout, cancel).await,
+                };
+                match exit {
                     Exit::Proceed { stdout } => match output::parse(spec.event, &stdout) {
                         Ok(output) => Outcome::Output(output),
                         Err(message) => Outcome::Failed {

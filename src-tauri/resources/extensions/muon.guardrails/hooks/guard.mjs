@@ -2,7 +2,9 @@
 // Guardrails (bundled with Muon, from the muon-samples.guardrails demo): a
 // PreToolUse command hook. Reads the hook input as JSON on stdin; exits 2
 // with the reason on stderr to block the call, 0 to let it run. Any error
-// inside the hook fails open (exit 0) with a note on stderr.
+// inside the hook fails open (exit 0) with a note on stderr. The manifest
+// marks it persistent, so Muon keeps one process running and sends it one
+// input per line instead (see `serve`), sparing Node's start-up per call.
 //
 // On by default, so the default rules only catch what is almost never
 // intended. Rules marked `strict` have real uses and run only with
@@ -10,6 +12,7 @@
 
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 
 const BLOCK_EXIT_CODE = 2;
@@ -232,19 +235,37 @@ async function readStdin() {
   return text;
 }
 
-async function main() {
+/**
+ * How a run with `text` as its input ends, as a hook's exit code, stdout and stderr.
+ * Any error inside the hook fails open (exit 0) with a note on stderr.
+ */
+export function answer(text, options) {
   let verdict;
   try {
-    const input = JSON.parse(await readStdin());
-    verdict = evaluate(input, optionsFromArgs(process.argv.slice(2)));
+    verdict = evaluate(JSON.parse(text), options);
   } catch (error) {
-    process.stderr.write(`guardrails: skipped, ${error.message}\n`);
-    process.exit(0);
+    return { exitCode: 0, stdout: "", stderr: `guardrails: skipped, ${error.message}\n` };
   }
   if (verdict.blocked) {
-    process.stderr.write(`Guardrails (${verdict.rule}): ${verdict.reason}.\n`);
-    process.exit(BLOCK_EXIT_CODE);
+    return { exitCode: BLOCK_EXIT_CODE, stdout: "", stderr: `Guardrails (${verdict.rule}): ${verdict.reason}.\n` };
   }
+  return { exitCode: 0, stdout: "", stderr: "" };
+}
+
+/** Persistent (`MUON_HOOK_PERSISTENT`): one input per line on stdin, one answer per line on stdout. */
+async function serve(options) {
+  const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  for await (const line of lines) {
+    if (line.trim()) process.stdout.write(`${JSON.stringify(answer(line, options))}\n`);
+  }
+}
+
+async function main() {
+  const options = optionsFromArgs(process.argv.slice(2));
+  if (process.env.MUON_HOOK_PERSISTENT === "1") return serve(options);
+  const { exitCode, stderr } = answer(await readStdin(), options);
+  process.stderr.write(stderr);
+  process.exit(exitCode);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) main();

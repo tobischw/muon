@@ -93,7 +93,12 @@ pub async fn run(
     };
     let stdout = collect(stdout).await;
     let stderr = collect(stderr).await;
-    match status.code() {
+    exit(status.code(), stdout, stderr)
+}
+
+/// What a hook that ended with `code` (`None`: killed by a signal) decided.
+pub(super) fn exit(code: Option<i32>, stdout: String, stderr: String) -> Exit {
+    match code {
         Some(0) => Exit::Proceed { stdout },
         Some(BLOCK_EXIT_CODE) => Exit::Block { stderr },
         Some(code) => Exit::Failed {
@@ -107,14 +112,14 @@ pub async fn run(
     }
 }
 
-fn failed(message: String) -> Exit {
+pub(super) fn failed(message: String) -> Exit {
     Exit::Failed {
         message,
         missing_program: false,
     }
 }
 
-async fn read_capped(mut pipe: impl AsyncRead + Unpin) -> String {
+pub(super) async fn read_capped(mut pipe: impl AsyncRead + Unpin) -> String {
     let mut kept = Vec::new();
     let _ = (&mut pipe)
         .take(MAX_OUTPUT as u64)
@@ -125,7 +130,7 @@ async fn read_capped(mut pipe: impl AsyncRead + Unpin) -> String {
     String::from_utf8_lossy(&kept).into_owned()
 }
 
-async fn collect(reader: tokio::task::JoinHandle<String>) -> String {
+pub(super) async fn collect(reader: tokio::task::JoinHandle<String>) -> String {
     let abort = reader.abort_handle();
     match tokio::time::timeout(PIPE_GRACE, reader).await {
         Ok(Ok(text)) => text,

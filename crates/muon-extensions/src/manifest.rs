@@ -459,6 +459,10 @@ pub struct HookCommandDecl {
     /// proceed. See [`crate::hooks::FailClosed`].
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub fail_closed: BTreeMap<String, Vec<String>>,
+    /// The command stays running and answers one input per line, instead
+    /// of starting for every call. See `muon_harness::hooks::served`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub persistent: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

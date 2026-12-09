@@ -281,6 +281,7 @@ fn command_hook(event: HookEvent, matcher: Option<&str>, origin: &str, command: 
         env: Vec::new(),
         timeout: Duration::from_secs(10),
         fail_closed: None,
+        persistent: false,
         scripts: Default::default(),
     }
 }
@@ -452,6 +453,7 @@ async fn context_prompts_and_stops() {
                 env: Vec::new(),
                 timeout: DEFAULT_TIMEOUT,
                 fail_closed: None,
+                persistent: false,
                 scripts: Default::default(),
             },
             command_hook(
@@ -644,6 +646,112 @@ async fn a_guard_that_cant_run_blocks_only_what_it_guards() {
     assert_eq!(*host.guards.lock().unwrap(), [None]);
 }
 
+/// A persistent hook that blocks `rm` and lets the rest through, counting
+/// its starts in `starts` in its folder.
+fn persistent_rm_guard(answer_with: &str) -> HookSpec {
+    let script = format!(
+        r#"[ "$MUON_HOOK_PERSISTENT" = 1 ] || exit 1; echo >> starts
+        while read -r line; do {answer_with}; done"#
+    );
+    HookSpec {
+        persistent: true,
+        ..guard_hook(&script, &[r"\brm\b"])
+    }
+}
+
+/// Answers `rm` calls with a block and the rest with proceed.
+const BLOCKS_RM: &str = r#"case "$line" in
+    *'"command":"rm'*) echo '{"exitCode":2,"stderr":"no rm"}' ;;
+    *) echo '{"exitCode":0,"stdout":""}' ;;
+    esac"#;
+
+fn starts(dir: &std::path::Path) -> usize {
+    std::fs::read_to_string(dir.join("starts")).map_or(0, |text| text.lines().count())
+}
+
+#[tokio::test]
+async fn a_persistent_hook_starts_once_and_blocks_like_a_one_shot_hook() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = Arc::new(Host::default());
+    let hooks = Hooks::new(vec![persistent_rm_guard(BLOCKS_RM)], host.clone());
+    let ctx = context(dir.path());
+    let decision = |command: &'static str| {
+        let (hooks, ctx) = (hooks.clone(), ctx.clone());
+        async move {
+            let verdict = hooks
+                .pre_tool(&ctx, "bash", &json!({ "command": command }))
+                .await;
+            (verdict.decision, verdict.reason)
+        }
+    };
+    let blocked = (Some(HookDecision::Deny), Some("no rm".to_owned()));
+    assert_eq!(decision("rm -rf build").await, blocked);
+    assert_eq!(decision("ls").await, (None, None));
+
+    // Calls at once take turns, and each gets the answer to its own input.
+    let calls = (0..8).map(|i| decision(if i % 2 == 0 { "rm x" } else { "ls" }));
+    let answers = futures::future::join_all(calls).await;
+    for (i, answer) in answers.into_iter().enumerate() {
+        let expected = if i % 2 == 0 {
+            blocked.clone()
+        } else {
+            (None, None)
+        };
+        assert_eq!(answer, expected, "call {i}");
+    }
+    assert_eq!(starts(dir.path()), 1, "one process served every call");
+    assert_eq!(*host.guards.lock().unwrap(), vec![None; 10]);
+}
+
+#[tokio::test]
+async fn a_persistent_guard_that_stops_answering_fails_closed_and_starts_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = context(dir.path());
+    let rm = json!({ "command": "rm -rf build" });
+    let reason = |verdict: HookVerdict| {
+        assert_eq!(verdict.decision, Some(HookDecision::Deny));
+        verdict.reason.unwrap()
+    };
+
+    // Ends without answering, even with exit code 0 or 2: that isn't a decision.
+    for code in [0, 2] {
+        let guard = persistent_rm_guard(&format!("exit {code}"));
+        let hooks = Hooks::new(vec![guard], Arc::new(Host::default()));
+        let why = reason(hooks.pre_tool(&ctx, "bash", &rm).await);
+        assert!(
+            why.starts_with("it couldn't run (ended without answering)"),
+            "{why}"
+        );
+    }
+    // Answers with something else, or too late.
+    let guard = persistent_rm_guard("echo hello");
+    let hooks = Hooks::new(vec![guard], Arc::new(Host::default()));
+    let why = reason(hooks.pre_tool(&ctx, "bash", &rm).await);
+    assert!(
+        why.contains("answered with something other than a hook answer"),
+        "{why}"
+    );
+    let guard = HookSpec {
+        timeout: Duration::from_secs(1),
+        ..persistent_rm_guard("sleep 30")
+    };
+    let hooks = Hooks::new(vec![guard], Arc::new(Host::default()));
+    let why = reason(hooks.pre_tool(&ctx, "bash", &rm).await);
+    assert!(
+        why.starts_with("it couldn't run (timed out after 1 s)"),
+        "{why}"
+    );
+
+    // A process that went away is started again for the next call.
+    let before = starts(dir.path());
+    let hooks = Hooks::new(
+        vec![persistent_rm_guard("exit 0")],
+        Arc::new(Host::default()),
+    );
+    hooks.pre_tool(&ctx, "bash", &rm).await;
+    assert_eq!(starts(dir.path()), before + 1);
+}
+
 /// The bundled Guardrails without Node: its hooks can't start, so the calls
 /// it exists to stop are blocked and everything else runs.
 #[tokio::test]
@@ -665,6 +773,7 @@ async fn bundled_guardrails_without_node_fail_closed_on_what_they_guard() {
             let fail_closed = serde_json::from_value(hook["failClosed"].clone()).unwrap();
             Some(HookSpec {
                 fail_closed: Some(FailClosed(fail_closed)),
+                persistent: hook["persistent"] == true,
                 ..command_hook(
                     HookEvent::PreToolUse,
                     group["matcher"].as_str(),

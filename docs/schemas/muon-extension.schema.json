@@ -454,6 +454,7 @@
               "type": { "const": "command" },
               "command": { "description": "Shell text, never substituted. Use \"$MUON_EXTENSION_PATH\" and \"$MUON_SETTING_<KEY>\" environment variables, not ${extensionPath} or ${setting:…}.", "type": "string", "minLength": 1 },
               "timeout": { "description": "Seconds.", "type": "integer", "minimum": 1, "maximum": 600, "default": 60 },
+              "persistent": { "description": "Keep the command running between calls instead of starting it for each one. With MUON_HOOK_PERSISTENT=1 set, it reads one hook input per line on stdin and answers each with one line of JSON: {\"exitCode\", \"stdout\", \"stderr\"}, how a one-shot run would have ended. Write nothing else to stdout.", "type": "boolean", "default": false },
               "failClosed": {
                 "description": "PreToolUse only. When the hook can't run (its program is missing, it times out or crashes), deny the calls whose tool input field (the key, e.g. command or path) matches one of these regexes; the rest proceed unchecked. Name only the calls the hook exists to stop.",
                 "type": "object",

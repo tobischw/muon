@@ -169,6 +169,7 @@ fn specs(project: &Path, definition: &Value, names: ToolNames) -> Vec<HookSpec> 
                     env: Vec::new(),
                     timeout,
                     fail_closed: None,
+                    persistent: false,
                     scripts: scripts::referenced(project, [command]),
                 });
             }
