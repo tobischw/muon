@@ -147,7 +147,8 @@ impl LocalTurnHost {
 
     /// The results of the latest step's calls join the history, in the
     /// order of the calls, then the thread is saved, so quitting mid-turn
-    /// loses nothing.
+    /// loses nothing. The save is written beside the next request, which
+    /// takes far longer, rather than holding it up.
     async fn flush_results(&self) {
         let blocks = {
             let mut state = self.state();
@@ -167,7 +168,7 @@ impl LocalTurnHost {
             .messages
             .push(json!({ "role": "user", "content": results }));
         if self.agent.inbox().is_some() {
-            self.inner.save(&self.agent).await;
+            self.inner.save_in_background(&self.agent).await;
         } else if self.agent.info.kind == AgentKind::Subagent {
             let status = self.agent.status();
             self.inner.save_subagent(&self.agent, status, None).await;

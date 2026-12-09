@@ -32,7 +32,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, RwLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 pub(crate) use muon_io::fs::{OWNER_ONLY, write_atomic};
@@ -113,9 +115,36 @@ pub struct Store {
     /// folder back. Saves hold it for reading while they write, so a delete
     /// waits for a save in progress and every later save sees the tombstone.
     deleted: RwLock<HashSet<AgentId>>,
+    /// Thread saves, which run on more than one task (see [`ThreadSave`]).
+    thread_saves: ThreadSaves,
     /// The organization's managed settings, read once at open.
     managed: Managed,
 }
+
+/// A thread's record taken for saving, with the order it was taken in.
+pub struct ThreadSave {
+    record: ThreadRecord,
+    revision: u64,
+}
+
+/// Saves of a thread may be written from several tasks (a step's in the
+/// background, the turn end's right away), so they can finish out of order.
+/// Each carries the revision it was taken at, and one older than what a
+/// thread's file already holds is skipped rather than written over it.
+#[derive(Default)]
+struct ThreadSaves {
+    /// Counts across every thread, so a thread brought back by a new agent
+    /// (a Done thread reopened) still saves newer revisions than before.
+    taken: AtomicU64,
+    /// Per thread, the newest revision written, held while one is written.
+    written: Mutex<HashMap<AgentId, Arc<Mutex<u64>>>>,
+    /// Saves started in the background and not yet written.
+    in_background: Mutex<usize>,
+    written_all: Condvar,
+}
+
+/// How long quitting waits for saves under way.
+const SAVES_AT_QUIT: Duration = Duration::from_secs(5);
 
 impl Store {
     pub fn open(root: PathBuf) -> Result<Self> {
@@ -134,6 +163,7 @@ impl Store {
             root,
             logs: Mutex::new(HashMap::new()),
             deleted: RwLock::default(),
+            thread_saves: ThreadSaves::default(),
             rules_lock: Mutex::new(()),
             folders_lock: Mutex::new(()),
             recurring_lock: Mutex::new(()),
@@ -461,14 +491,62 @@ impl Store {
     }
 
     /// Save a thread, unless it was deleted.
-    pub fn save_thread(&self, record: &ThreadRecord) -> Result<()> {
+    /// Take `record` to save, as the thread is now. Take it while the
+    /// thread's conversation is locked, so revisions follow its changes.
+    pub fn thread_save(&self, record: ThreadRecord) -> ThreadSave {
+        let revision = self.thread_saves.taken.fetch_add(1, Ordering::SeqCst) + 1;
+        ThreadSave { record, revision }
+    }
+
+    /// [`Self::save_thread`] on a blocking thread, so the caller doesn't
+    /// wait for the disk. [`Self::wait_for_saves`] waits for it.
+    pub fn save_thread_in_background(self: &Arc<Self>, save: ThreadSave) {
+        *self.thread_saves.in_background.lock().expect("saves lock") += 1;
+        let store = Arc::clone(self);
+        tokio::task::spawn_blocking(move || {
+            if let Err(e) = store.save_thread(&save) {
+                tracing::error!("failed to save thread: {e:#}");
+            }
+            let mut pending = store.thread_saves.in_background.lock().expect("saves lock");
+            *pending -= 1;
+            store.thread_saves.written_all.notify_all();
+        });
+    }
+
+    /// Wait (a while, at most) for the saves started in the background to
+    /// be written: called at quit, so quitting mid-turn loses no step.
+    pub fn wait_for_saves(&self) {
+        let pending = self.thread_saves.in_background.lock().expect("saves lock");
+        let _ =
+            self.thread_saves
+                .written_all
+                .wait_timeout_while(pending, SAVES_AT_QUIT, |pending| *pending > 0);
+    }
+
+    /// Write a thread's record, unless a newer one was written already.
+    pub fn save_thread(&self, save: &ThreadSave) -> Result<()> {
+        let ThreadSave { record, revision } = save;
         let deleted = self.deleted.read().expect("deleted lock");
         if deleted.contains(&record.info.id) {
             return Ok(());
         }
+        let written = self
+            .thread_saves
+            .written
+            .lock()
+            .expect("thread saves lock")
+            .entry(record.info.id.clone())
+            .or_default()
+            .clone();
+        let mut written = written.lock().expect("thread save lock");
+        if *written >= *revision {
+            return Ok(());
+        }
         let dir = self.thread_dir(&record.info.id)?;
         fs::create_dir_all(&dir)?;
-        write_json(&dir.join("thread.json"), record)
+        write_json(&dir.join("thread.json"), record)?;
+        *written = *revision;
+        Ok(())
     }
 
     /// Save a subagent, unless its thread was deleted.
@@ -781,6 +859,28 @@ mod tests {
             loop_owner: None,
             event,
         }
+    }
+
+    #[test]
+    fn an_older_thread_save_never_replaces_a_newer_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().to_path_buf()).unwrap();
+        let record = |title: &str| -> ThreadRecord {
+            serde_json::from_value(serde_json::json!({
+                "info": { "id": "t1", "parentId": null, "rootId": "t1", "projectId": "p1",
+                          "kind": "thread", "title": title, "color": 0, "cwd": "/tmp",
+                          "options": { "model": "m", "effort": "low", "mode": "autoEdit" },
+                          "branch": null, "forkedFrom": null, "createdAt": 0 },
+                "baseSha": null, "messages": [], "turnEnds": [], "checkpoints": {}
+            }))
+            .unwrap()
+        };
+        // A step's save taken first but written last, as a background write can be.
+        let step = store.thread_save(record("after the step"));
+        let turn_end = store.thread_save(record("after the turn"));
+        store.save_thread(&turn_end).unwrap();
+        store.save_thread(&step).unwrap();
+        assert_eq!(store.threads()[0].info.title, "after the turn");
     }
 
     #[test]

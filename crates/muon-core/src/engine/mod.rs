@@ -91,7 +91,7 @@ use crate::protocol::{
 };
 use crate::provider::Registry;
 use crate::skills::SkillBook;
-use crate::store::{Store, SubagentRecord};
+use crate::store::{Store, SubagentRecord, ThreadSave};
 use crate::tools::{Roots, ToolSet};
 use crate::{attachments, git};
 
@@ -759,10 +759,22 @@ impl Inner {
     }
 
     async fn save(&self, agent: &Agent) {
-        let conversation = agent.conversation.lock().await;
-        if let Err(e) = self.store.save_thread(&agent.to_record(&conversation)) {
+        let save = self.take_save(agent).await;
+        if let Err(e) = self.store.save_thread(&save) {
             tracing::error!("failed to save thread: {e:#}");
         }
+    }
+
+    /// [`Self::save`], with the writing done on another thread: a step's
+    /// save goes to disk while its next request is under way, not before.
+    async fn save_in_background(&self, agent: &Agent) {
+        let save = self.take_save(agent).await;
+        self.store.save_thread_in_background(save);
+    }
+
+    async fn take_save(&self, agent: &Agent) -> ThreadSave {
+        let conversation = agent.conversation.lock().await;
+        self.store.thread_save(agent.to_record(&conversation))
     }
 }
 
@@ -885,6 +897,7 @@ impl Engine {
         // Before flushing, so the processes' final records reach the log.
         self.inner.processes.shutdown();
         self.inner.store.flush();
+        self.inner.store.wait_for_saves();
         self.inner.store.mark_clean_exit();
         // MCP clients clean up through the runtime, which this may be outside of.
         let _runtime = self.inner.runtime.enter();

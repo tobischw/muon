@@ -174,7 +174,8 @@ async fn finish_turn(inner: &Inner, agent: &Agent, turn: u32) {
             Err(e) => tracing::warn!("checkpoint failed: {e:#}"),
         }
     }
-    if let Err(e) = inner.store.save_thread(&agent.to_record(&conversation)) {
+    let save = inner.store.thread_save(agent.to_record(&conversation));
+    if let Err(e) = inner.store.save_thread(&save) {
         tracing::error!("failed to save thread: {e:#}");
     }
 }
