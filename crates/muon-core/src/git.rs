@@ -334,13 +334,36 @@ impl TempIndex {
 }
 
 /// Stage the whole working tree into a scratch index and return its tree id.
+/// The scratch index starts as a copy of the checkout's own, whose file stats
+/// let `add -A` skip unchanged files; one read from `HEAD` has none, so every
+/// file is hashed again (half a second in a 20,000-file repository, at every
+/// turn's checkpoint).
 async fn snapshot_tree(dir: &Path, index: &TempIndex) -> Result<String> {
-    git_with_index(dir, &["read-tree", "HEAD"], Some(&index.path)).await?;
+    let copied = match own_index(dir) {
+        Some(own) => tokio::fs::copy(own, &index.path).await.is_ok(),
+        None => false,
+    };
+    if !copied {
+        git_with_index(dir, &["read-tree", "HEAD"], Some(&index.path)).await?;
+    }
     git_with_index(dir, &["add", "-A"], Some(&index.path)).await?;
     Ok(git_with_index(dir, &["write-tree"], Some(&index.path))
         .await?
         .trim()
         .to_owned())
+}
+
+/// The index file of the checkout rooted at `dir`: `.git/index`, or for a
+/// linked worktree the one in the folder its `.git` file points to. `None`
+/// for a folder inside a checkout, or one git lays out some other way.
+fn own_index(dir: &Path) -> Option<PathBuf> {
+    let dot_git = dir.join(".git");
+    if dot_git.is_dir() {
+        return Some(dot_git.join("index"));
+    }
+    let link = std::fs::read_to_string(&dot_git).ok()?;
+    let git_dir = link.strip_prefix("gitdir:")?.trim();
+    Some(dir.join(git_dir).join("index"))
 }
 
 /// Save the working tree as a commit on top of HEAD, kept alive by `ref_name`.
@@ -656,6 +679,46 @@ mod tests {
         assert!(
             git(p, &["diff", "--cached", "--quiet"]).await.is_ok(),
             "user index untouched"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_worktree_checkpoint_is_its_working_tree_whatever_is_staged() {
+        let repo = init_repo().await;
+        std::fs::write(repo.path().join(".gitignore"), "*.log\n").unwrap();
+        std::fs::write(repo.path().join("b.txt"), "bee\n").unwrap();
+        git(repo.path(), &["add", "-A"]).await.unwrap();
+        git(repo.path(), &["commit", "-qm", "more"]).await.unwrap();
+        let parent = tempfile::tempdir().unwrap();
+        let p = &parent.path().join("wt");
+        let base = head(repo.path()).await.unwrap();
+        add_worktree(repo.path(), p, "muon/wt", &base)
+            .await
+            .unwrap();
+        assert!(own_index(p).is_some_and(|index| index.exists()));
+
+        // Staged, then changed again: the checkpoint has the file as it is now.
+        std::fs::write(p.join("a.txt"), "staged\n").unwrap();
+        git(p, &["add", "a.txt"]).await.unwrap();
+        std::fs::write(p.join("a.txt"), "now\n").unwrap();
+        std::fs::remove_file(p.join("b.txt")).unwrap();
+        std::fs::write(p.join("new.txt"), "hi\n").unwrap();
+        std::fs::write(p.join("build.log"), "ignored\n").unwrap();
+
+        let sha = checkpoint(p, "refs/muon/wt/1", "checkpoint").await.unwrap();
+        let files = git(p, &["ls-tree", "-r", "--name-only", &sha])
+            .await
+            .unwrap();
+        assert_eq!(
+            files.lines().collect::<Vec<_>>(),
+            [".gitignore", "a.txt", "new.txt"]
+        );
+        assert_eq!(show(p, &sha, "a.txt").await, "now\n");
+        let staged = git(p, &["diff", "--cached", "--name-only"]).await.unwrap();
+        assert_eq!(
+            staged.trim(),
+            "a.txt",
+            "the worktree's own index is left as it was"
         );
     }
 
