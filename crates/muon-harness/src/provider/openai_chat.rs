@@ -335,6 +335,7 @@ impl StreamDecoder for Decoder<'_> {
             usage: self.usage,
             invalid_tool_inputs,
             rate_limits: Vec::new(),
+            duration_ms: 0,
         })
     }
 }

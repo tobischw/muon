@@ -124,6 +124,7 @@ export const providerSummary = {
     }
   ],
   "extensionId": "muon.providers",
+  "local": false,
   "tiers": {
     "frontier": [],
     "standard": [

@@ -42,6 +42,7 @@ function provider(id: string, name: string, keyStatus: KeyStatus, tiers: Partial
     error: null,
     models: [],
     extensionId: null,
+    local: false,
     tiers: { frontier: [], standard: [], fast: [], ...tiers },
   };
 }

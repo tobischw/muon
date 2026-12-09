@@ -435,6 +435,7 @@ impl Endpoint {
         on_event: &mut (dyn FnMut(StreamEvent) + Send),
         cancel: &CancellationToken,
     ) -> Result<ModelResponse, AttemptError> {
+        let started = Instant::now();
         let send = async {
             let authorized = self
                 .authorize(request, renewed)
@@ -493,10 +494,14 @@ impl Endpoint {
                 .map_err(|error| interrupted(&decoder, error))?;
         }
         let emitted = decoder.emitted();
-        let finished = decoder.finish().map(|response| ModelResponse {
-            rate_limits,
-            ..response
-        });
+        let duration_ms = started.elapsed().as_millis() as u64;
+        let finished = decoder
+            .finish()
+            .map(|response| ModelResponse {
+                rate_limits,
+                duration_ms,
+                ..response
+            });
         finished.map_err(|error| classify(error, emitted))
     }
 

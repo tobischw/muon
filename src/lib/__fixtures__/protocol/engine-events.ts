@@ -39,6 +39,7 @@ export const engineEvents = [
           }
         ],
         "extensionId": "muon.providers",
+        "local": false,
         "tiers": {
           "frontier": [],
           "standard": [

@@ -85,6 +85,24 @@ pub struct ProviderDef {
     pub server_tools: BTreeMap<String, ServerToolDef>,
 }
 
+/// Whether a provider's server runs on this machine, from its base URL: a
+/// loopback host (`localhost`, `127.0.0.1`, `[::1]`, `*.localhost`). Anything
+/// else — a LAN or public address, or a URL that doesn't parse — counts as
+/// remote. Used to tell local models from hosted ones.
+#[must_use]
+pub fn is_local_base_url(base_url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(base_url) else {
+        return false;
+    };
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    match host.trim_matches(['[', ']']).parse::<std::net::IpAddr>() {
+        Ok(ip) => ip.is_loopback() || ip.is_unspecified(),
+        Err(_) => host == "localhost" || host.ends_with(".localhost"),
+    }
+}
+
 /// A provider's own tool behind one of Muon's generic names. In a model
 /// hint, set fields replace the provider's and the rest are kept.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

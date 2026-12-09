@@ -49,6 +49,7 @@ mod mcp;
 mod mcp_add;
 mod memory;
 mod merging;
+mod model_calls;
 mod model_profiles;
 mod multiplayer;
 mod network_retries;
@@ -125,6 +126,7 @@ impl Provider for SkipsTitles {
                 usage: Usage::default(),
                 invalid_tool_inputs: Default::default(),
                 rate_limits: Vec::new(),
+                duration_ms: 0,
             });
         }
         self.0.stream(request, on_event, cancel).await
@@ -203,6 +205,7 @@ fn reply(content: Vec<Value>, stop_reason: StopReason) -> ModelResponse {
         },
         invalid_tool_inputs: Default::default(),
         rate_limits: Vec::new(),
+        duration_ms: 0,
     }
 }
 

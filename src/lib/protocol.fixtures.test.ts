@@ -68,6 +68,7 @@ const AGENT_EVENT_TAGS: Record<AgentEvent["type"], true> = {
   movedToFolder: true,
   compacted: true,
   contextUsed: true,
+  modelCall: true,
   tasksChanged: true,
   stepsCollapsed: true,
   nextStepsSuggested: true,
@@ -191,7 +192,7 @@ describe("protocol fixtures from Rust", () => {
     } satisfies AllKeys<Project>],
     ["ProviderSummary", summaries.providerSummary, {
       id: true, name: true, api: true, builtIn: true, path: true, keyStatus: true, keyEnv: true,
-      keyCommand: true, error: true, models: true, extensionId: true, tiers: true,
+      keyCommand: true, error: true, models: true, extensionId: true, local: true, tiers: true,
     } satisfies AllKeys<ProviderSummary>],
     ["ExtensionSummary", summaries.extensionSummary, {
       id: true, version: true, displayName: true, description: true, icon: true, categories: true,

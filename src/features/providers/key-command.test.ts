@@ -15,6 +15,7 @@ function provider(overrides: Partial<ProviderSummary> = {}): ProviderSummary {
     models: [],
     tiers: { frontier: [], standard: [], fast: [] },
     extensionId: "muon.providers",
+    local: false,
     ...overrides,
   };
 }

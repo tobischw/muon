@@ -52,6 +52,7 @@ fn response(content: Vec<Value>, stop_reason: StopReason, input_tokens: u64) -> 
         },
         invalid_tool_inputs: Default::default(),
         rate_limits: Vec::new(),
+        duration_ms: 0,
     }
 }
 

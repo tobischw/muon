@@ -6,7 +6,7 @@ use super::Inner;
 use super::agent::Agent;
 use super::compaction::ContextState;
 use crate::preferences::keys;
-use crate::protocol::{AgentEvent, AgentOptions, AgentStatus, RateLimit, Task};
+use crate::protocol::{AgentEvent, AgentOptions, AgentStatus, RateLimit, Task, Usage};
 use crate::provider::{Registry, ServerToolEvent, ServerToolRequest};
 use muon_harness::{LoopAgent, LoopSettings};
 
@@ -80,5 +80,17 @@ impl LoopAgent for EngineLoopAgent<'_> {
     fn provider_replied(&self, provider: &str, rate_limits: &[RateLimit]) {
         self.inner.record_rate_limits(provider, rate_limits);
         self.inner.refresh_balances(Some(provider));
+    }
+
+    fn model_call(&self, model: &str, duration_ms: u64, usage: &Usage, error: Option<&str>) {
+        self.agent.emit(
+            &self.inner.emitter,
+            AgentEvent::ModelCall {
+                model: model.to_owned(),
+                duration_ms,
+                usage: *usage,
+                error: error.map(str::to_owned),
+            },
+        );
     }
 }

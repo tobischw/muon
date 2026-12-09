@@ -554,6 +554,7 @@ impl Entry {
             error: self.error.clone(),
             models: self.model_infos(),
             extension_id: self.extension_id.clone(),
+            local: def.is_some_and(|d| super::definition::is_local_base_url(&d.base_url)),
             tiers: self.tier_models(),
         }
     }

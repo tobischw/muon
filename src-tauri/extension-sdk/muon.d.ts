@@ -87,6 +87,53 @@ export interface Question {
   multiSelect: boolean;
 }
 
+/** Tokens a model call used, or an agent used so far. */
+export interface Usage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+}
+
+/** How full an agent's context is, after a reply or a compaction. */
+export interface ContextUsage {
+  model: string;
+  promptTokens: number;
+  cachedTokens: number;
+  turnOutputTokens: number;
+  contextWindow: number | null;
+  maxOutputTokens: number | null;
+  compactAt: number;
+}
+
+/** One model call's stats, from a `modelCall` event. */
+export interface ModelCallLite {
+  /** `provider:model`, as the request asked for it. */
+  model: string;
+  /** What the call took, in milliseconds. */
+  durationMs: number;
+  /** This call's tokens. */
+  usage: Usage;
+  /** Why the call failed, when it did. */
+  error?: string;
+}
+
+/** A provider's summary, from `providers.list`. */
+export interface ProviderSummary {
+  id: string;
+  name: string;
+  api: "anthropic-messages" | "openai-chat" | "openai-responses" | "gemini" | "bedrock";
+  builtIn: boolean;
+  path: string | null;
+  keyStatus: "saved" | "missing" | "notNeeded" | "command" | "env";
+  keyEnv: string | null;
+  error: string | null;
+  models: { id: string; label: string; provider: string; providerId: string; note: string; available: boolean; contextWindow: number | null; pricing: { input: number | null; output: number | null; cacheRead: number | null; cacheWrite: number | null } | null }[];
+  extensionId: string | null;
+  /** Its server runs on this machine (a loopback base URL), so its models are local. */
+  local: boolean;
+}
+
 export type AgentEventLite =
   | { type: "spawned" | "status" | "finished"; agent: AgentSummary }
   /** It asked you something; a `status` event follows once it's answered. */
@@ -103,6 +150,12 @@ export type AgentEventLite =
   | { type: "skillsChanged"; projectId: string | null }
   /** Its task list changed: the whole list, as `agents.tasks` would read it. */
   | { type: "tasks"; agentId: string; tasks: Task[] }
+  /** Its cumulative usage changed, after each model call. */
+  | { type: "usage"; agentId: string; usage: Usage }
+  /** How full its context is, after a reply or a compaction. */
+  | { type: "contextUsed"; agentId: string; context: ContextUsage }
+  /** One model call finished: its duration, tokens and any error. */
+  | { type: "modelCall"; agentId: string; model: string; durationMs: number; usage: Usage; error?: string }
   /** Needs transcripts:read. */
   | { type: "text"; agentId: string; text: string }
   /** Needs transcripts:read. */
@@ -393,6 +446,11 @@ export interface Muon {
   net: {
     /** network:<origin> (or network:*); redirects are followed only to granted origins. Responses up to 1 MB. */
     fetch(url: string, init?: FetchInit): Promise<FetchResponse>;
+  };
+
+  providers: {
+    /** Every provider this project can see, with its models and whether it runs locally. */
+    list(): Promise<ProviderSummary[]>;
   };
 
   clipboard: {

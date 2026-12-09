@@ -51,6 +51,8 @@ pub trait LoopAgent: Send + Sync {
     fn server_tool(&self, event: ServerToolEvent);
     /// `provider` answered a request, with these rate limits.
     fn provider_replied(&self, provider: &str, rate_limits: &[RateLimit]);
+    /// One model call finished: its stats go out for local-model panels.
+    fn model_call(&self, model: &str, duration_ms: u64, usage: &Usage, error: Option<&str>);
 }
 
 /// The settings the loop reads, as they are when it asks.
@@ -242,6 +244,7 @@ async fn drive(
         let response = match provider.stream(&request, &mut on_event, cancel).await {
             Ok(response) => response,
             Err(ProviderError::Api(error)) => {
+                agent.model_call(&options.model, 0, &Usage::default(), Some(&error));
                 let rejected = (!fed_back)
                     .then(|| provider.rejected_block(&request, &error))
                     .flatten();
@@ -257,7 +260,10 @@ async fn drive(
                 }
                 return Err(LoopError::Failed(error));
             }
-            Err(other) => return Err(other.into()),
+            Err(other) => {
+                agent.model_call(&options.model, 0, &Usage::default(), Some(&other.to_string()));
+                return Err(other.into());
+            }
         };
         fed_back = false;
         // A refused reply counts its usage but never joins the history.
@@ -272,6 +278,12 @@ async fn drive(
         if let Some(provider_id) = &provider_id {
             agent.provider_replied(provider_id, &response.rate_limits);
         }
+        agent.model_call(
+            &options.model,
+            response.duration_ms,
+            &response.usage,
+            None,
+        );
         if refused {
             return Err(LoopError::Failed(
                 "The model declined to continue this request.".into(),

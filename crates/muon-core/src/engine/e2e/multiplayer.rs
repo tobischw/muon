@@ -123,6 +123,7 @@ fn reply(content: Vec<Value>, stop_reason: StopReason, input_tokens: u64) -> Mod
         },
         invalid_tool_inputs: Default::default(),
         rate_limits: Vec::new(),
+        duration_ms: 0,
     }
 }
 

@@ -890,6 +890,7 @@ mod tests {
             "muon.pr-helper",
             "muon.cost-guard",
             "muon.ticket-board",
+            "muon.local-models",
         ] {
             assert!(active.iter().any(|a| a == id), "{id} in {active:?}");
         }
@@ -899,6 +900,9 @@ mod tests {
             ("muon.cost-guard", "panel.html"),
             ("muon.cost-guard", "spend.js"),
             ("muon.pr-helper", "panel.js"),
+            ("muon.local-models", "main.html"),
+            ("muon.local-models", "panel.html"),
+            ("muon.local-models", "stats.js"),
         ] {
             let version = registry
                 .extension(id)
@@ -925,6 +929,13 @@ mod tests {
             );
         }
         assert!(granted("muon.pr-helper").iter().any(|g| g == "shell"));
+        assert!(granted("muon.local-models").iter().any(|g| g == "agents:read"));
+        assert!(
+            granted("muon.local-models")
+                .iter()
+                .any(|g| g == "network:http://localhost:11434"),
+            "network grant"
+        );
 
         let effective = registry.effective(None);
         let fetch = effective

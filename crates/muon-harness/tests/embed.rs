@@ -56,6 +56,7 @@ impl Provider for Scripted {
             usage: Usage::default(),
             invalid_tool_inputs: Default::default(),
             rate_limits: Vec::new(),
+            duration_ms: 0,
         })
     }
 }
@@ -221,6 +222,9 @@ impl LoopAgent for Recorder {
     fn server_tool(&self, _event: ServerToolEvent) {}
 
     fn provider_replied(&self, _provider: &str, _rate_limits: &[RateLimit]) {}
+
+    fn model_call(&self, _model: &str, _duration_ms: u64, _usage: &Usage, _error: Option<&str>) {
+    }
 }
 
 /// The model's API, from a provider file an extension would contribute, served by `provider`.
