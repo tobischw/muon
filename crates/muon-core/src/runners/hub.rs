@@ -313,9 +313,9 @@ impl HubInner {
     }
 
     /// A command for a runner that doesn't share our disk: code goes along
-    /// with new threads, and merges happen here, into the user's checkout,
-    /// straight away: the remote agent can't see that checkout's branch to
-    /// prepare a merge, so a remote thread's Merge stays mechanical.
+    /// with new threads, and merges happen here, into the user's checkout:
+    /// the remote agent can't reach that checkout to merge into it, so a
+    /// remote thread's Merge is Muon's own.
     async fn call_remote(&self, link: &Arc<Link>, mut command: Command) -> Result<Value> {
         if link.state() != RunnerState::Connected {
             bail!("{} is unreachable", link.name);
@@ -332,7 +332,7 @@ impl HubInner {
                 self.check_same_runner(link, &request.trigger)?;
                 *base = Some(self.send_project(link, project_id).await?);
             }
-            Command::Merge { agent_id } | Command::MergeNow { agent_id } => {
+            Command::Merge { agent_id } => {
                 let head = self.merge_remote(link, agent_id).await?;
                 return Ok(serde_json::to_value(MergeOutcome::Done { head })?);
             }

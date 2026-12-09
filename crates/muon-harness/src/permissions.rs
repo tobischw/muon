@@ -274,6 +274,21 @@ fn simple_command(command: &str) -> Option<Vec<Word>> {
     (stages.len() == 1).then(|| stages.remove(0))
 }
 
+/// Whether `command` is exactly one of `allowed`, word for word, with no
+/// shell syntax beyond words and quotes and no globs. Muon allows such
+/// commands for a single task the user started (merging a thread into
+/// their checkout), and their words can be paths with spaces, which rule
+/// patterns can't hold.
+pub fn is_one_of(command: &str, allowed: &[Vec<String>]) -> bool {
+    let Some(words) = simple_command(command.trim()) else {
+        return false;
+    };
+    !words.iter().any(|w| w.pattern)
+        && allowed
+            .iter()
+            .any(|a| a.len() == words.len() && a.iter().zip(&words).all(|(a, w)| *a == w.text))
+}
+
 /// An option that makes an otherwise read-only command write or execute.
 enum Flag {
     /// `--name`, `--name=…`, or an abbreviation (git and GNU tools accept those).
@@ -1211,6 +1226,48 @@ mod tests {
             "pnpm test > out",
         ] {
             assert!(!is_offerable_rule(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn granted_commands_match_word_for_word() {
+        let allowed = vec![
+            ["git", "-C", "/Users/me/My App", "merge", "--abort"]
+                .map(String::from)
+                .to_vec(),
+            [
+                "git",
+                "-C",
+                "/Users/me/My App",
+                "merge",
+                "-m",
+                "Merge muon/x",
+                "muon/x",
+            ]
+            .map(String::from)
+            .to_vec(),
+        ];
+        assert!(is_one_of(
+            "git -C '/Users/me/My App' merge --abort",
+            &allowed
+        ));
+        assert!(is_one_of(
+            r#"git -C "/Users/me/My App" merge --abort "#,
+            &allowed
+        ));
+        assert!(is_one_of(
+            "git -C /Users/me/My\\ App merge -m 'Merge muon/x' muon/x",
+            &allowed
+        ));
+        for other in [
+            "git -C /Users/me/My merge --abort",
+            "git -C '/Users/me/My App' merge --abort && rm -rf ~",
+            "git -C '/Users/me/My App' merge --abort; true",
+            "git -C '/Users/me/My App' merge --abort --force",
+            "git -C '/Users/me/My App' merge -m 'Merge muon/x' muon/*",
+            "git -C \"$HOME\" merge --abort",
+        ] {
+            assert!(!is_one_of(other, &allowed), "{other}");
         }
     }
 

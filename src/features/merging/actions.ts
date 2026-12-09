@@ -1,6 +1,6 @@
 // Merging a thread and bringing the project's new commits into threads. Both ask the thread's agent:
-// Merge has it get the branch ready (commit, bring the project's branch in, resolve conflicts, run the
-// checks), then Muon merges once that turn ends cleanly. Failures to ask are toasts.
+// Merge has it commit, bring the project's branch in, resolve conflicts, run the checks and merge its
+// branch into the checkout; Muon records the merge when that turn ends. Failures to ask are toasts.
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import type { AgentId } from "@/lib/protocol";
@@ -10,15 +10,15 @@ import { requestEndedAfter } from "./merge-state";
 const targetOf = (agentId: AgentId) => useAgents.getState().agents[agentId]?.merge?.target ?? "your branch";
 
 /**
- * Merge: the agent gets the branch ready and Muon merges it then. A remote runner's thread merges at
- * once. `quiet` leaves the saying to the bar, which shows "Preparing the merge…". Whether it started.
+ * Merge: the agent merges the branch. A remote runner's thread merges at once. `quiet` leaves the
+ * saying to the bar, which shows "Merging into main…". Whether it started.
  */
 export async function mergeThread(agentId: AgentId, { quiet = false } = {}): Promise<boolean> {
   const target = targetOf(agentId);
   try {
     const outcome = await api.mergeThread(agentId);
     if (outcome.kind === "done") toast.success(`Merged into ${target}`);
-    else if (!quiet) toast(`Preparing the merge into ${target}`);
+    else if (!quiet) toast(`Merging into ${target}`);
     return true;
   } catch (err) {
     toast.error("Couldn't merge", { description: String(err) });
@@ -53,20 +53,7 @@ export async function mergeAndWait(agentId: AgentId): Promise<boolean> {
   });
 }
 
-/** "Merge anyway": Muon merges what's committed now, without the agent. */
-export async function mergeAnyway(agentId: AgentId): Promise<boolean> {
-  const target = targetOf(agentId);
-  try {
-    await api.mergeNow(agentId);
-    toast.success(`Merged into ${target}`);
-    return true;
-  } catch (err) {
-    toast.error("Couldn't merge", { description: String(err) });
-    return false;
-  }
-}
-
-/** Cancel on "Preparing the merge…": nothing merges; the agent isn't stopped. */
+/** Cancel on "Merging into main…": a waiting request is withdrawn, a running one stopped. */
 export async function cancelMerge(agentId: AgentId): Promise<void> {
   try {
     await api.cancelMerge(agentId);

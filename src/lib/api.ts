@@ -418,13 +418,11 @@ export const api = {
   commitThread: (agentId: AgentId, message: string) =>
     invoke<string>("commit_thread", { agentId, message }),
   /**
-   * Asks the thread's agent to get its branch ready to merge (`mergeRequested`); Muon merges it into
-   * the project's checkout once that turn ends cleanly. A remote runner's thread merges at once.
+   * Asks the thread's agent to merge its branch into the project's checkout (`mergeRequested`); Muon
+   * records it when that turn ends. A remote runner's thread merges at once.
    */
   mergeThread: (agentId: AgentId) => invoke<MergeOutcome>("merge_thread", { agentId }),
-  /** "Merge anyway": merges into the project's checkout now, without the agent; refused on conflicts. */
-  mergeNow: (agentId: AgentId) => invoke<MergeOutcome>("merge_now", { agentId }),
-  /** Drops the thread's pending merge request. */
+  /** Drops the thread's pending merge: withdraws the request, or stops its turn. */
   cancelMerge: (agentId: AgentId) => invoke<void>("cancel_merge", { agentId }),
   /**
    * Asks the thread's agent to bring the project branch's new commits into its branch, in its own

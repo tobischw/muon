@@ -30,40 +30,51 @@ When a thread finishes with work that isn't merged, a bar above the composer say
 
 ### What Merge does
 
-Merge goes through the thread's agent. It sends the agent a message, shown in the thread as yours:
+Merge asks the thread's agent to do the merge. It sends the agent a message, shown in the thread as yours, with the real branch names and your project's folder:
 
-> Get this ready to merge into `main`: commit any uncommitted work, merge `main` into your branch here in your worktree, resolve any conflicts, and run the project's checks if you know them, fixing what fails. Don't touch the project's own checkout: Muon merges once you're done. If something is still in the way, say "Not ready:" and what.
+> Merge this branch into `main` yourself. The user clicked Merge, so this is them asking you to merge into their checkout at ~/code/app.
+>
+> 1. Commit any uncommitted work here.
+> 2. Merge `main` into your branch here in your worktree and resolve any conflicts.
+> 3. Run the project's checks if you know them, and fix what fails.
+> 4. Run `git -C ~/code/app branch --show-current`. Merge only if it prints `main`: the user picked that branch.
+> 5. Run `git -C ~/code/app status --porcelain --untracked-files=no`. Merge only if it prints nothing: anything it lists is the user's own work. Never commit, stash, discard or overwrite it; stop and say so.
+> 6. Run `git -C ~/code/app merge --no-ff -m "Merge muon/add-dark-mode-k3x9" muon/add-dark-mode-k3x9`, the way Muon merges. If it conflicts, run `git -C ~/code/app merge --abort` so their checkout isn't left half-merged, and fix it on your branch instead.
+> 7. Reply with the merge commit from `git -C ~/code/app rev-parse HEAD`.
+>
+> Don't force anything, rewrite history or touch any other branch: they're the user's. If you can't merge, say "Not ready:" and why.
 
-If the agent is working, the message waits for its turn to end; it doesn't interrupt. The bar says **Preparing the merge…** with **Cancel**.
+If the agent is working, the message waits for its turn to end; it doesn't interrupt. The bar says **Merging into main…** with **Cancel**.
 
-When that turn ends, Muon looks at the branch again. If it's ahead of yours, nothing conflicts, nothing is uncommitted and the agent didn't say it isn't ready, Muon merges it itself: `git merge --no-ff` into whatever branch your checkout has checked out, with your git hooks. You already asked by clicking, so there's no second click, and the thread says "Merged into main". The agent only ever works in its own worktree; the one change to your checkout is Muon's merge, which refuses when your checkout has uncommitted changes of its own.
+The merge is a plain `git merge --no-ff` with the message "Merge <branch>", so your history looks as it always has, and your git hooks run as they do for any merge. The agent's other work stays in its worktree.
 
-Otherwise nothing is merged, and the bar says what's left:
+The commands the message names for your checkout, exactly as written, run without asking during that turn, whatever the thread's permission mode, so you aren't asked to approve the merge you just clicked. Nothing else is loosened: any other command in your checkout, or the same ones at any other time, asks as usual.
 
-| The bar says | What it offers |
+When that turn ends, Muon checks whether the thread's branch is now part of your branch. If it is, the thread says "Merged into main", and Muon compares your other threads with your branch again and lets the project context catch up, as it did when it merged itself. Otherwise nothing changed in your checkout, and the bar says what's left, with **Ask again**:
+
+| The bar says | Why |
 |---|---|
-| Still conflicts with main in 2 files | **Ask again** |
-| Not ready: the auth tests fail | **Ask again**, **Merge anyway** |
-| Uncommitted changes left | **Ask again**, **Merge anyway** when there are commits to merge |
+| Still conflicts with main in 2 files | The agent couldn't resolve them |
+| Not ready: the auth tests fail | What the agent said is in the way, such as your own uncommitted changes |
+| Uncommitted changes left | Work in the thread's worktree isn't committed |
+| The agent didn't merge it into main | It finished without merging, and didn't say why |
 
-**Merge anyway** merges what's committed now, without asking the agent. It's never offered with conflicts, and refuses them: Muon never starts a merge into your checkout that would conflict, and with a git too old to predict conflicts (before 2.38), one that meets them is undone.
-
-The pending merge is dropped, and the bar goes back to normal, when you click **Cancel**, when anyone sends the thread a message before the turn ends, or when the agent stops or fails. Cancel withdraws the message if it's still waiting; an agent already at work carries on, but nothing is merged. A pending merge is kept across a restart: if its turn had ended, Muon checks it once and merges only if it's ready; if Muon closed during the turn, it's dropped.
+The pending merge is dropped, and the bar goes back to normal, when you click **Cancel**, when anyone sends the thread a message before the turn ends, or when the agent stops or fails. Cancel withdraws the message if it's still waiting, and stops the agent if it has started, since that turn's job was the merge. A pending merge is kept across a restart: Muon checks it once, and records the merge if the agent made it.
 
 Agents know their work lands only once it's merged. They say when it's ready, and don't merge it themselves unless you ask.
 
 Reminders stay quiet:
 
 - Thread rows show a small merge mark while their branch has commits that aren't merged, in Done too.
-- Moving such a thread to Done asks **Merge first?** once, with Merge or Done anyway. Merge keeps the thread out of Done while its agent gets it ready; Done keeps the branch either way.
+- Moving such a thread to Done asks **Merge first?** once, with Merge or Done anyway. Merge keeps the thread out of Done while its agent merges it; Done keeps the branch either way.
 - The Git panel counts finished threads that aren't merged.
 - A finished thread that sat unmerged for a while gets one reminder (**Settings → Threads → Remind about unmerged threads**, 2 hours by default, 0 for none).
 
-**Settings → Threads → When a thread finishes** chooses between **Ask to merge** (the default) and **Don't ask**, which leaves merging to the Changes panel. It only decides whether the bar offers Merge; a merge you ask for from anywhere shows **Preparing the merge…** either way. Earlier versions also offered "Merge automatically", which now reads as Ask to merge, and "Ask the agent to fix merge conflicts", which is gone: conflicts are always the agent's, as part of Merge.
+**Settings → Threads → When a thread finishes** chooses between **Ask to merge** (the default) and **Don't ask**, which leaves merging to the Changes panel. It only decides whether the bar offers Merge; a merge you ask for from anywhere shows **Merging into main…** either way. Earlier versions also offered "Merge automatically", which now reads as Ask to merge, and "Ask the agent to fix merge conflicts", which is gone: conflicts are always the agent's, as part of Merge.
 
-In a shared project, only approvers can click Merge, Update or Cancel; everyone else sees "Waiting for someone to merge". The message to the agent counts as the approver's, like any message they send, and runs on the host as the thread's normal turn. Muon merges at the end only if whoever clicked is still an approver; if not, the bar says so and another approver can click.
+In a shared project, only approvers can click Merge, Update or Cancel; everyone else sees "Waiting for someone to merge". The message to the agent counts as the approver's, like any message they send, and runs on the host, where the checkout is, as the thread's normal turn. Its git commands in the checkout run without asking only while whoever clicked is still an approver; otherwise they ask like any other command.
 
-Threads on a remote runner merge straight away, as before: the branch is fetched to this Mac and merged into your checkout with the repository's hooks off, since the remote agent can't see your checkout's branch to prepare the merge.
+Threads on a remote runner merge straight away, as before: their agent can't reach the checkout on this Mac, so Muon fetches the branch here and merges it into your checkout itself, with the repository's hooks off.
 
 ### Keeping threads up to date
 

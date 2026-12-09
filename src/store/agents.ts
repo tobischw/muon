@@ -253,7 +253,7 @@ export interface AgentState {
 }
 
 /** A merge request (`mergeRequested`, `mergeRequestEnded`); `seq` is its latest event's. */
-export type MergeRequestState = { kind: "pending"; seq: number } | { kind: "ended"; end: MergeRequestEnd; seq: number };
+export type MergeRequestState = { kind: "pending"; target: string; seq: number } | { kind: "ended"; end: MergeRequestEnd; seq: number };
 
 /** Muon asking before sending files to an external agent; `decision` is null while unanswered. */
 export interface ExternalFileRequest {
@@ -662,7 +662,7 @@ function reduceAgent(agent: AgentState, { event, seq, at, by }: Envelope): Agent
     case "mergeChecked":
       return { ...agent, merge: event.state };
     case "mergeRequested":
-      return { ...agent, mergeRequest: { kind: "pending", seq } };
+      return { ...agent, mergeRequest: { kind: "pending", target: event.target, seq } };
     case "mergeRequestEnded":
       return { ...agent, mergeRequest: { kind: "ended", end: event.end, seq } };
     case "conflictsSentToAgent":

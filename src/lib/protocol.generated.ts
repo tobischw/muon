@@ -1,6 +1,6 @@
 // Generated from crates/muon-protocol/src/protocol.rs by crates/muon-protocol/tests/protocol_ts.rs.
 // Don't edit. Change the Rust types, then run `pnpm gen:protocol`.
-// Source hash: 47ab0f83865d
+// Source hash: d02eac5f95b1
 
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
@@ -4101,7 +4101,7 @@ export type MergeState = {
 };
 
 /**
- * What Merge or Update did (`mergeThread`, `mergeNow`, `updateThread`).
+ * What Merge or Update did (`mergeThread`, `updateThread`).
  */
 export type MergeOutcome = { kind: "done"; head: string } | { kind: "asked" };
 
